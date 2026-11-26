@@ -1,0 +1,2003 @@
+{
+  "schemaVersion": 1,
+  "originalParityEstablished": false,
+  "classicPlacement": {
+    "sourceId": "AR0111#actor4",
+    "patch": "international 1.1.4315",
+    "areaSha256": "f2c0a1ea7e53d3159b8812d9f45504ab6abcac2b00adf3a09059fe3ed6fa89d9",
+    "name": "Slave",
+    "position": [
+      996,
+      278
+    ],
+    "flags": 1,
+    "schedule": 4294967295,
+    "dialogue": "",
+    "creature": "SLAVE4",
+    "scripts": [
+      "",
+      "",
+      "",
+      "",
+      "",
+      ""
+    ]
+  },
+  "supportingSource": "Installed BG1EE base KEY/BIFF records; original CRE, DLG and BCS behavior remains unverified.",
+  "eeAreaActorCodes": [
+    "FLAM7",
+    "FLAM7",
+    "FLAM9"
+  ],
+  "classicContainerLock": {
+    "sourceId": "AR0111#container1",
+    "name": "Container 1",
+    "position": [
+      375,
+      1009
+    ],
+    "originalDifficulty": 100,
+    "eeDifficulty": 90,
+    "otherParsedFieldsEqual": true
+  },
+  "resources": {
+    "AR0111.ARE": {
+      "sha256": "b443033c3ef7ea61a6f3dd1492f6c130b1f90e8e5916f3c34d49bdfe957f3d83",
+      "size": 2504,
+      "origin": "key_biff"
+    },
+    "SLAVE4.CRE": {
+      "sha256": "835b279052a6c33899dde32b2e24a44f8f5858aab1f048b8c0a71af5997a242a",
+      "size": 1076,
+      "origin": "key_biff"
+    },
+    "SLAVE4.DLG": {
+      "sha256": "8004f567c4e13c838c01aca43e398954c20792674c41ba6a41f5482405fb3322",
+      "size": 386,
+      "origin": "key_biff"
+    },
+    "ACTION.IDS": {
+      "sha256": "fb4b2c021fc4131d10863420a7bfda0e947bc86766e30edf6c4cabb38ccc2129",
+      "size": 16590,
+      "origin": "key_biff"
+    },
+    "TRIGGER.IDS": {
+      "sha256": "74072a62b4d27259759a81ce465226a67bc673a100c7a4aa8b0b7d89f7d44d30",
+      "size": 9859,
+      "origin": "key_biff"
+    },
+    "SLAVE.BCS": {
+      "sha256": "250a864a586f48513baaaf9a40b27d81a6cedddf2b6c320a5b9235031237f47d",
+      "size": 225,
+      "origin": "key_biff"
+    },
+    "RUNENEMY.BCS": {
+      "sha256": "8971d33989063802078052afed64f9ecc4779f7287f3b60cc6886fdb95680247",
+      "size": 1286,
+      "origin": "key_biff"
+    },
+    "WTASIGHT.BCS": {
+      "sha256": "8abcceeb3cff075568496f696930c30dda499b5d22f146e6eb8cc385719bd6a3",
+      "size": 1408,
+      "origin": "key_biff"
+    },
+    "SLAVLEAD.DLG": {
+      "sha256": "f4e9951d8653d54bdf1f5567c14693f7ba397d1790c9ac0e2224def009d4b981",
+      "size": 477,
+      "origin": "key_biff"
+    }
+  },
+  "creature": {
+    "name_strref": 13884,
+    "short_name_strref": 13885,
+    "flags": 83886081,
+    "kill_xp": 7,
+    "gold": 0,
+    "hit_points": 2,
+    "max_hit_points": 2,
+    "allegiance": 128,
+    "race": 1,
+    "class": 155,
+    "alignment": 34,
+    "death_variable": "None",
+    "dialogue": "SLAVE4",
+    "scripts": [
+      "SLAVE",
+      "RUNENEMY",
+      "NONE",
+      "NONE",
+      "WTASIGHT"
+    ],
+    "items": [],
+    "known_spells": [],
+    "memorized_spells": [],
+    "effect_count": 0,
+    "effects_interpreted": false,
+    "sha256": "835b279052a6c33899dde32b2e24a44f8f5858aab1f048b8c0a71af5997a242a",
+    "itemSlots": [
+      65535,
+      65535,
+      65535,
+      65535,
+      65535,
+      65535,
+      65535,
+      65535,
+      65535,
+      65535,
+      65535,
+      65535,
+      65535,
+      65535,
+      65535,
+      65535,
+      65535,
+      65535,
+      65535,
+      65535,
+      65535,
+      65535,
+      65535,
+      65535,
+      65535,
+      65535,
+      65535,
+      65535,
+      65535,
+      65535,
+      65535,
+      65535,
+      65535,
+      65535,
+      65535,
+      65535,
+      65535,
+      65535,
+      0,
+      0
+    ],
+    "animation": 51968,
+    "gender": 1
+  },
+  "dialogueStates": [
+    {
+      "sourceId": "SLAVE4.DLG#state0",
+      "speaker": "SLAVE4",
+      "state": 0,
+      "entryConditions": [
+        {
+          "op": "True",
+          "args": []
+        }
+      ],
+      "edges": [
+        {
+          "sourceId": "SLAVE4.DLG#state0/transition0",
+          "index": 0,
+          "flags": 1,
+          "replyStrref": 4421,
+          "journalStrref": null,
+          "conditions": [],
+          "actions": [],
+          "target": {
+            "dialogue": "SLAVE4",
+            "state": 1
+          }
+        },
+        {
+          "sourceId": "SLAVE4.DLG#state0/transition1",
+          "index": 1,
+          "flags": 1,
+          "replyStrref": 4422,
+          "journalStrref": null,
+          "conditions": [],
+          "actions": [],
+          "target": {
+            "dialogue": "SLAVE4",
+            "state": 2
+          }
+        }
+      ],
+      "triggerIndex": 1,
+      "speakerStrref": 4420
+    },
+    {
+      "sourceId": "SLAVE4.DLG#state1",
+      "speaker": "SLAVE4",
+      "state": 1,
+      "entryConditions": [],
+      "edges": [
+        {
+          "sourceId": "SLAVE4.DLG#state1/transition2",
+          "index": 2,
+          "flags": 8,
+          "replyStrref": null,
+          "journalStrref": null,
+          "conditions": [],
+          "actions": [],
+          "target": {
+            "dialogue": "",
+            "state": null
+          }
+        }
+      ],
+      "triggerIndex": null,
+      "speakerStrref": 4423
+    },
+    {
+      "sourceId": "SLAVE4.DLG#state2",
+      "speaker": "SLAVE4",
+      "state": 2,
+      "entryConditions": [],
+      "edges": [
+        {
+          "sourceId": "SLAVE4.DLG#state2/transition3",
+          "index": 3,
+          "flags": 8,
+          "replyStrref": null,
+          "journalStrref": null,
+          "conditions": [],
+          "actions": [],
+          "target": {
+            "dialogue": "",
+            "state": null
+          }
+        }
+      ],
+      "triggerIndex": null,
+      "speakerStrref": 4424
+    },
+    {
+      "sourceId": "SLAVE4.DLG#state3",
+      "speaker": "SLAVE4",
+      "state": 3,
+      "entryConditions": [
+        {
+          "op": "StateCheck",
+          "args": [
+            {
+              "symbol": "Myself"
+            },
+            {
+              "symbol": "STATE_CHARMED"
+            }
+          ]
+        }
+      ],
+      "edges": [
+        {
+          "sourceId": "SLAVE4.DLG#state3/transition4",
+          "index": 4,
+          "flags": 8,
+          "replyStrref": null,
+          "journalStrref": null,
+          "conditions": [],
+          "actions": [],
+          "target": {
+            "dialogue": "",
+            "state": null
+          }
+        }
+      ],
+      "triggerIndex": 0,
+      "speakerStrref": 6400
+    },
+    {
+      "sourceId": "SLAVE4.DLG#state4",
+      "speaker": "SLAVE4",
+      "state": 4,
+      "entryConditions": [],
+      "edges": [
+        {
+          "sourceId": "SLAVE4.DLG#state4/transition5",
+          "index": 5,
+          "flags": 8,
+          "replyStrref": null,
+          "journalStrref": null,
+          "conditions": [],
+          "actions": [],
+          "target": {
+            "dialogue": "",
+            "state": null
+          }
+        }
+      ],
+      "triggerIndex": null,
+      "speakerStrref": 9078
+    }
+  ],
+  "scriptBlocks": {
+    "SLAVE": [
+      {
+        "sourceId": "SLAVE.BCS#block0",
+        "conditions": [
+          {
+            "sourceId": "SLAVE.BCS#offset9",
+            "operation": "Global",
+            "integers": [
+              1,
+              0,
+              0,
+              0
+            ],
+            "strings": [
+              "GLOBALFREESLAV",
+              ""
+            ],
+            "selectors": [
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              }
+            ],
+            "negated": false
+          }
+        ],
+        "actions": [
+          {
+            "sourceId": "SLAVE.BCS#offset93",
+            "operation": "DestroySelf",
+            "integers": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "strings": [
+              "",
+              ""
+            ],
+            "selectors": [
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              },
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              },
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              }
+            ]
+          }
+        ],
+        "semanticsEvaluated": false,
+        "responses": [
+          {
+            "weight": 100,
+            "actionIds": [
+              "SLAVE.BCS#offset93"
+            ]
+          }
+        ]
+      }
+    ],
+    "RUNENEMY": [
+      {
+        "sourceId": "RUNENEMY.BCS#block0",
+        "conditions": [
+          {
+            "sourceId": "RUNENEMY.BCS#offset9",
+            "operation": "See",
+            "integers": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "strings": [
+              "",
+              ""
+            ],
+            "selectors": [
+              {
+                "ids": [
+                  255,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              }
+            ],
+            "negated": false
+          },
+          {
+            "sourceId": "RUNENEMY.BCS#offset69",
+            "operation": "Gender",
+            "integers": [
+              1,
+              0,
+              0,
+              0
+            ],
+            "strings": [
+              "",
+              ""
+            ],
+            "selectors": [
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              }
+            ],
+            "negated": false
+          },
+          {
+            "sourceId": "RUNENEMY.BCS#offset127",
+            "operation": "General",
+            "integers": [
+              1,
+              0,
+              0,
+              0
+            ],
+            "strings": [
+              "",
+              ""
+            ],
+            "selectors": [
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              }
+            ],
+            "negated": false
+          },
+          {
+            "sourceId": "RUNENEMY.BCS#offset185",
+            "operation": "Allegiance",
+            "integers": [
+              255,
+              1,
+              0,
+              0
+            ],
+            "strings": [
+              "",
+              ""
+            ],
+            "selectors": [
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              }
+            ],
+            "negated": true
+          }
+        ],
+        "actions": [
+          {
+            "sourceId": "RUNENEMY.BCS#offset256",
+            "operation": "PlaySound",
+            "integers": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "strings": [
+              "EDWIN43",
+              ""
+            ],
+            "selectors": [
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              },
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              },
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              }
+            ]
+          },
+          {
+            "sourceId": "RUNENEMY.BCS#offset382",
+            "operation": "RunAwayFromNoLeaveArea",
+            "integers": [
+              30,
+              0,
+              0,
+              0,
+              0
+            ],
+            "strings": [
+              "",
+              ""
+            ],
+            "selectors": [
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              },
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  18,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              },
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              }
+            ]
+          },
+          {
+            "sourceId": "RUNENEMY.BCS#offset512",
+            "operation": "RunAwayFromNoLeaveArea",
+            "integers": [
+              30,
+              0,
+              0,
+              0,
+              0
+            ],
+            "strings": [
+              "",
+              ""
+            ],
+            "selectors": [
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              },
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  18,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              },
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              }
+            ]
+          }
+        ],
+        "semanticsEvaluated": false,
+        "responses": [
+          {
+            "weight": 10,
+            "actionIds": [
+              "RUNENEMY.BCS#offset256",
+              "RUNENEMY.BCS#offset382"
+            ]
+          },
+          {
+            "weight": 90,
+            "actionIds": [
+              "RUNENEMY.BCS#offset512"
+            ]
+          }
+        ]
+      },
+      {
+        "sourceId": "RUNENEMY.BCS#block1",
+        "conditions": [
+          {
+            "sourceId": "RUNENEMY.BCS#offset649",
+            "operation": "See",
+            "integers": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "strings": [
+              "",
+              ""
+            ],
+            "selectors": [
+              {
+                "ids": [
+                  255,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              }
+            ],
+            "negated": false
+          },
+          {
+            "sourceId": "RUNENEMY.BCS#offset709",
+            "operation": "Gender",
+            "integers": [
+              2,
+              0,
+              0,
+              0
+            ],
+            "strings": [
+              "",
+              ""
+            ],
+            "selectors": [
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              }
+            ],
+            "negated": false
+          },
+          {
+            "sourceId": "RUNENEMY.BCS#offset767",
+            "operation": "General",
+            "integers": [
+              1,
+              0,
+              0,
+              0
+            ],
+            "strings": [
+              "",
+              ""
+            ],
+            "selectors": [
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              }
+            ],
+            "negated": false
+          },
+          {
+            "sourceId": "RUNENEMY.BCS#offset825",
+            "operation": "Allegiance",
+            "integers": [
+              255,
+              1,
+              0,
+              0
+            ],
+            "strings": [
+              "",
+              ""
+            ],
+            "selectors": [
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              }
+            ],
+            "negated": true
+          }
+        ],
+        "actions": [
+          {
+            "sourceId": "RUNENEMY.BCS#offset896",
+            "operation": "PlaySound",
+            "integers": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "strings": [
+              "FCHIL05",
+              ""
+            ],
+            "selectors": [
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              },
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              },
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              }
+            ]
+          },
+          {
+            "sourceId": "RUNENEMY.BCS#offset1022",
+            "operation": "RunAwayFromNoLeaveArea",
+            "integers": [
+              30,
+              0,
+              0,
+              0,
+              0
+            ],
+            "strings": [
+              "",
+              ""
+            ],
+            "selectors": [
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              },
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  18,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              },
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              }
+            ]
+          },
+          {
+            "sourceId": "RUNENEMY.BCS#offset1152",
+            "operation": "RunAwayFromNoLeaveArea",
+            "integers": [
+              30,
+              0,
+              0,
+              0,
+              0
+            ],
+            "strings": [
+              "",
+              ""
+            ],
+            "selectors": [
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              },
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  18,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              },
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              }
+            ]
+          }
+        ],
+        "semanticsEvaluated": false,
+        "responses": [
+          {
+            "weight": 10,
+            "actionIds": [
+              "RUNENEMY.BCS#offset896",
+              "RUNENEMY.BCS#offset1022"
+            ]
+          },
+          {
+            "weight": 90,
+            "actionIds": [
+              "RUNENEMY.BCS#offset1152"
+            ]
+          }
+        ]
+      }
+    ],
+    "WTASIGHT": [
+      {
+        "sourceId": "WTASIGHT.BCS#block0",
+        "conditions": [
+          {
+            "sourceId": "WTASIGHT.BCS#offset9",
+            "operation": "StateCheck",
+            "integers": [
+              4,
+              0,
+              0,
+              0
+            ],
+            "strings": [
+              "",
+              ""
+            ],
+            "selectors": [
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              }
+            ],
+            "negated": false
+          }
+        ],
+        "actions": [
+          {
+            "sourceId": "WTASIGHT.BCS#offset79",
+            "operation": "RandomWalkContinuous",
+            "integers": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "strings": [
+              "",
+              ""
+            ],
+            "selectors": [
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              },
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              },
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              }
+            ]
+          }
+        ],
+        "semanticsEvaluated": false,
+        "responses": [
+          {
+            "weight": 100,
+            "actionIds": [
+              "WTASIGHT.BCS#offset79"
+            ]
+          }
+        ]
+      },
+      {
+        "sourceId": "WTASIGHT.BCS#block1",
+        "conditions": [
+          {
+            "sourceId": "WTASIGHT.BCS#offset214",
+            "operation": "Heard",
+            "integers": [
+              111,
+              0,
+              0,
+              0
+            ],
+            "strings": [
+              "",
+              ""
+            ],
+            "selectors": [
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              }
+            ],
+            "negated": false
+          }
+        ],
+        "actions": [
+          {
+            "sourceId": "WTASIGHT.BCS#offset283",
+            "operation": "MoveToObject",
+            "integers": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "strings": [
+              "",
+              ""
+            ],
+            "selectors": [
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              },
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  12,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              },
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              }
+            ]
+          }
+        ],
+        "semanticsEvaluated": false,
+        "responses": [
+          {
+            "weight": 100,
+            "actionIds": [
+              "WTASIGHT.BCS#offset283"
+            ]
+          }
+        ]
+      },
+      {
+        "sourceId": "WTASIGHT.BCS#block2",
+        "conditions": [
+          {
+            "sourceId": "WTASIGHT.BCS#offset418",
+            "operation": "AttackedBy",
+            "integers": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "strings": [
+              "",
+              ""
+            ],
+            "selectors": [
+              {
+                "ids": [
+                  30,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              }
+            ],
+            "negated": false
+          },
+          {
+            "sourceId": "WTASIGHT.BCS#offset473",
+            "operation": "Allegiance",
+            "integers": [
+              255,
+              1,
+              0,
+              0
+            ],
+            "strings": [
+              "",
+              ""
+            ],
+            "selectors": [
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              }
+            ],
+            "negated": true
+          }
+        ],
+        "actions": [
+          {
+            "sourceId": "WTASIGHT.BCS#offset545",
+            "operation": "Enemy",
+            "integers": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "strings": [
+              "",
+              ""
+            ],
+            "selectors": [
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              },
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              },
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              }
+            ]
+          }
+        ],
+        "semanticsEvaluated": false,
+        "responses": [
+          {
+            "weight": 100,
+            "actionIds": [
+              "WTASIGHT.BCS#offset545"
+            ]
+          }
+        ]
+      },
+      {
+        "sourceId": "WTASIGHT.BCS#block3",
+        "conditions": [
+          {
+            "sourceId": "WTASIGHT.BCS#offset679",
+            "operation": "See",
+            "integers": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "strings": [
+              "",
+              ""
+            ],
+            "selectors": [
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  12,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              }
+            ],
+            "negated": false
+          },
+          {
+            "sourceId": "WTASIGHT.BCS#offset738",
+            "operation": "InWeaponRange",
+            "integers": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "strings": [
+              "",
+              ""
+            ],
+            "selectors": [
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  18,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              }
+            ],
+            "negated": false
+          }
+        ],
+        "actions": [
+          {
+            "sourceId": "WTASIGHT.BCS#offset809",
+            "operation": "AttackReevaluate",
+            "integers": [
+              30,
+              0,
+              0,
+              0,
+              0
+            ],
+            "strings": [
+              "",
+              ""
+            ],
+            "selectors": [
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              },
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  12,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              },
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              }
+            ]
+          }
+        ],
+        "semanticsEvaluated": false,
+        "responses": [
+          {
+            "weight": 100,
+            "actionIds": [
+              "WTASIGHT.BCS#offset809"
+            ]
+          }
+        ]
+      },
+      {
+        "sourceId": "WTASIGHT.BCS#block4",
+        "conditions": [
+          {
+            "sourceId": "WTASIGHT.BCS#offset946",
+            "operation": "AttackedBy",
+            "integers": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "strings": [
+              "",
+              ""
+            ],
+            "selectors": [
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              }
+            ],
+            "negated": false
+          },
+          {
+            "sourceId": "WTASIGHT.BCS#offset1000",
+            "operation": "InWeaponRange",
+            "integers": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "strings": [
+              "",
+              ""
+            ],
+            "selectors": [
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  10,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              }
+            ],
+            "negated": false
+          }
+        ],
+        "actions": [
+          {
+            "sourceId": "WTASIGHT.BCS#offset1071",
+            "operation": "Attack",
+            "integers": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "strings": [
+              "",
+              ""
+            ],
+            "selectors": [
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              },
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  10,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              },
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              }
+            ]
+          }
+        ],
+        "semanticsEvaluated": false,
+        "responses": [
+          {
+            "weight": 100,
+            "actionIds": [
+              "WTASIGHT.BCS#offset1071"
+            ]
+          }
+        ]
+      },
+      {
+        "sourceId": "WTASIGHT.BCS#block5",
+        "conditions": [
+          {
+            "sourceId": "WTASIGHT.BCS#offset1205",
+            "operation": "See",
+            "integers": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "strings": [
+              "",
+              ""
+            ],
+            "selectors": [
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  12,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              }
+            ],
+            "negated": false
+          }
+        ],
+        "actions": [
+          {
+            "sourceId": "WTASIGHT.BCS#offset1276",
+            "operation": "MoveToObject",
+            "integers": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "strings": [
+              "",
+              ""
+            ],
+            "selectors": [
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              },
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  18,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              },
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              }
+            ]
+          }
+        ],
+        "semanticsEvaluated": false,
+        "responses": [
+          {
+            "weight": 100,
+            "actionIds": [
+              "WTASIGHT.BCS#offset1276"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "outsideMineProducer": {
+    "sourceId": "SLAVLEAD.DLG#state4/transition6",
+    "index": 6,
+    "flags": 12,
+    "replyStrref": null,
+    "journalStrref": null,
+    "conditions": [],
+    "actions": [
+      {
+        "op": "TakePartyGold",
+        "args": [
+          100
+        ]
+      },
+      {
+        "op": "SetGlobal",
+        "args": [
+          "FREESLAV",
+          "GLOBAL",
+          1
+        ]
+      },
+      {
+        "op": "EscapeArea",
+        "args": []
+      }
+    ],
+    "target": {
+      "dialogue": "",
+      "state": null
+    }
+  }
+}
