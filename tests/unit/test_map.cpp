@@ -1227,6 +1227,64 @@ std::shared_ptr<CMap> loadNativeStaticTerrainDocument(const std::shared_ptr<CGam
     return map;
 }
 
+void testTerrainRotationVariationIsDeterministicAndMapScoped() {
+    auto game = CGameLoader::loadGame();
+    auto document = makeNativeStaticTerrainDocument(game);
+    document["properties"].erase("staticTerrainData");
+    auto &layer = document["layers"][0];
+    layer["width"] = 8;
+    layer["height"] = 8;
+    layer["properties"]["xBound"] = 7;
+    layer["properties"]["yBound"] = 7;
+    layer["properties"]["default"] = "GrassTile";
+    layer["data"] = std::vector<int>(64, 0);
+    document["tilesets"] = json::array({{{"tileproperties", {{"1", {{"type", "GroundTile"}}},
+                                                              {"2", {{"type", "MountainTile"}}}}}}});
+    layer["data"][0] = 2;
+    layer["data"][1] = 3;
+
+    const auto legacy = loadNativeStaticTerrainDocument(game, document);
+    expect_true(!legacy->getTerrainRotationVariation() && legacy->getTile(2, 1, 0)->getTerrainRotation() == 0,
+                "legacy maps must remain unrotated");
+
+    document["properties"]["terrainRotationVariation"] = true;
+    const auto map = loadNativeStaticTerrainDocument(game, document);
+    expect_true(map->getTerrainRotationVariation(), "the authored map opt-in must enable terrain rotations");
+    std::vector<std::shared_ptr<CTile>> tiles;
+    for (int y = 0; y < 8; ++y)
+        for (int x = 0; x < 8; ++x)
+            tiles.push_back(map->getTile(x, y, 0));
+
+    const auto revision = map->getNavigationRevision();
+    const auto epoch = map->getRoutingEpoch();
+    const auto rng = vstd::rng();
+    std::vector<int> rotations;
+    std::set<int> grassRotations;
+    for (const auto &tile : tiles) {
+        const auto rotation = tile->getTerrainRotation();
+        rotations.push_back(rotation);
+        if (tile->getTileType() == "grass")
+            grassRotations.insert(rotation);
+    }
+    expect_true(grassRotations == std::set<int>{0, 90, 180, 270},
+                "implicit grass cells must use all four quarter turns");
+    expect_true(tiles[0]->getTileType() == "ground" && tiles[0]->canStep() &&
+                    tiles[1]->getTileType() == "mountain" && !tiles[1]->canStep() && rotations[1] == 0,
+                "authored ground and mountain must preserve their collision and mountain orientation");
+    for (std::size_t i = 0; i < tiles.size(); ++i)
+        expect_true(tiles[i]->getTerrainRotation() == rotations[i], "repeated tile queries must not change orientation");
+    expect_true(map->getNavigationRevision() == revision && map->getRoutingEpoch() == epoch && vstd::rng() == rng,
+                "visual orientation must not invalidate navigation or consume gameplay RNG");
+
+    const auto reloaded = loadNativeStaticTerrainDocument(game, document);
+    for (int y = 7; y >= 0; --y)
+        for (int x = 7; x >= 0; --x)
+            expect_true(reloaded->getTile(x, y, 0)->getTerrainRotation() == rotations[y * 8 + x],
+                        "reloading in a different materialization order must retain terrain orientation");
+    expect_true(legacy->getTile(2, 1, 0)->getTerrainRotation() == 0,
+                "inactive map ownership must prevent rotation settings leaking between maps");
+}
+
 void testStaticTerrainNativeLookupSnapshotAndCanonicalOverlay() {
     auto game = CGameLoader::loadGame();
     auto map = loadNativeStaticTerrainDocument(game, makeNativeStaticTerrainDocument(game));
@@ -5044,6 +5102,8 @@ int main(int argc, char **argv) {
     nativeTestProfile().run("test_map_tiles_bounds_wrapping_and_object_cache",
                             test_map_tiles_bounds_wrapping_and_object_cache);
     nativeTestProfile().run("test_tile_movement_cost_deserialization", test_tile_movement_cost_deserialization);
+    nativeTestProfile().run("testTerrainRotationVariationIsDeterministicAndMapScoped",
+                            testTerrainRotationVariationIsDeterministicAndMapScoped);
     nativeTestProfile().run("testStaticTerrainNativeLookupSnapshotAndCanonicalOverlay",
                             testStaticTerrainNativeLookupSnapshotAndCanonicalOverlay);
     nativeTestProfile().run("testStaticTerrainStrictAdmissionAndLegacyMapCompatibility",
