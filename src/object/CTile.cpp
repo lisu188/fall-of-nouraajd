@@ -22,6 +22,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "core/CPythonOverrides.h"
 
 #include <algorithm>
+#include <cstdint>
 
 CTile::CTile() {}
 
@@ -124,6 +125,25 @@ void CTile::setTileType(const std::string &tileType) {
         return;
     CTile::tileType = tileType;
     notifyTerrainChanged();
+}
+
+int CTile::getTerrainRotation() {
+    if (tileType != "grass" && tileType != "ground" && tileType != "desert" &&
+        tileType != "snow" && tileType != "wasteland")
+        return 0;
+    const auto map = getMap();
+    if (!map || !map->getTerrainRotationVariation())
+        return 0;
+
+    std::uint32_t hash = static_cast<std::uint32_t>(posx) * 0x9e3779b9u;
+    hash ^= static_cast<std::uint32_t>(posy) * 0x85ebca6bu;
+    hash ^= static_cast<std::uint32_t>(posz) * 0xc2b2ae35u;
+    hash ^= hash >> 16;
+    hash *= 0x7feb352du;
+    hash ^= hash >> 15;
+    hash *= 0x846ca68bu;
+    hash ^= hash >> 16;
+    return static_cast<int>(hash & 3u) * 90;
 }
 
 void CTile::addTerrainObserver(const std::shared_ptr<CMap> &map) {
