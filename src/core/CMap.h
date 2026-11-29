@@ -325,6 +325,9 @@ class CMap : public CGameObject {
 
     std::string getMapName();
 
+    bool getTerrainRotationVariation() const { return terrainRotationVariation; }
+    void setTerrainRotationVariation(bool enabled) { terrainRotationVariation = enabled; }
+
     std::string getCombatHistory();
 
     void setCombatHistory(std::string history);
@@ -390,6 +393,7 @@ class CMap : public CGameObject {
     bool permanentPlayerDeath = false;
     std::shared_ptr<CPlayer> defeatedPlayer;
     std::string mapName;
+    bool terrainRotationVariation = false;
     std::string activeSimulationRegion;
     std::uint64_t simulationRegionRevision = 0;
     std::string combatHistory;
