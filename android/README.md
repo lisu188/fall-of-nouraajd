@@ -10,7 +10,7 @@ and calls `game.new()`.
 - ABI: `arm64-v8a`
 - minimum Android API: 28
 - orientation: landscape
-- Android Gradle Plugin: 9.3.1
+- Android Gradle Plugin: 9.5.1
 - Java: 17
 - Android NDK: 29.0.14206865, shared by dependency bootstrap and the Gradle native build
 - CMake: 3.31.5, explicitly selected by Gradle (C++26 features require 3.30 or newer)
@@ -18,7 +18,7 @@ and calls `game.new()`.
 
 API 28 matches the API floor used by vcpkg's current tested `arm64-android` triplet. Lower Android versions are not claimed by this MVP until the dependency triplet is explicitly rebuilt/tested for a lower API level.
 
-The Gradle wrapper is not committed yet. AGP 9.3 requires Gradle 9.5.0 or newer in the 9.5 line.
+The Gradle wrapper is not committed yet. AGP 9.5.1 requires Gradle 9.6.0 or newer.
 
 ## Preferred dependency bootstrap
 

@@ -1238,13 +1238,14 @@ void testTerrainRotationVariationIsDeterministicAndMapScoped() {
     layer["properties"]["yBound"] = 7;
     layer["properties"]["default"] = "GrassTile";
     layer["data"] = std::vector<int>(64, 0);
-    document["tilesets"] = json::array({{{"tileproperties", {{"1", {{"type", "GroundTile"}}},
-                                                              {"2", {{"type", "MountainTile"}}}}}}});
-    layer["data"][0] = 2;
-    layer["data"][1] = 3;
+    document["tilesets"] = json::array({{{"tileproperties", json::object()}}});
+    document["tilesets"][0]["tileproperties"]["1"] = {{"type", "GroundTile"}};
+    document["tilesets"][0]["tileproperties"]["2"] = {{"type", "MountainTile"}};
+    layer["data"][1] = 2;
+    layer["data"][2] = 3;
 
     const auto legacy = loadNativeStaticTerrainDocument(game, document);
-    expect_true(!legacy->getTerrainRotationVariation() && legacy->getTile(2, 1, 0)->getTerrainRotation() == 0,
+    expect_true(!legacy->getTerrainRotationVariation() && legacy->getTile(3, 1, 0)->getTerrainRotation() == 0,
                 "legacy maps must remain unrotated");
 
     document["properties"]["terrainRotationVariation"] = true;
@@ -1268,9 +1269,10 @@ void testTerrainRotationVariationIsDeterministicAndMapScoped() {
     }
     expect_true(grassRotations == std::set<int>{0, 90, 180, 270},
                 "implicit grass cells must use all four quarter turns");
-    expect_true(tiles[0]->getTileType() == "ground" && tiles[0]->canStep() &&
-                    tiles[1]->getTileType() == "mountain" && !tiles[1]->canStep() && rotations[1] == 0,
-                "authored ground and mountain must preserve their collision and mountain orientation");
+    expect_true(tiles[1]->getTileType() == "ground" && tiles[1]->canStep() && rotations[1] != 0 &&
+                    tiles[2]->getTileType() == "mountain" && !tiles[2]->canStep() && rotations[2] == 0,
+                "authored ground must rotate and mountain must remain unrotated without changing collision");
+    expect_true(rotations[11] != 0, "the ownership regression must exercise a nonzero orientation");
     for (std::size_t i = 0; i < tiles.size(); ++i)
         expect_true(tiles[i]->getTerrainRotation() == rotations[i], "repeated tile queries must not change orientation");
     expect_true(map->getNavigationRevision() == revision && map->getRoutingEpoch() == epoch && vstd::rng() == rng,
@@ -1281,7 +1283,7 @@ void testTerrainRotationVariationIsDeterministicAndMapScoped() {
         for (int x = 7; x >= 0; --x)
             expect_true(reloaded->getTile(x, y, 0)->getTerrainRotation() == rotations[y * 8 + x],
                         "reloading in a different materialization order must retain terrain orientation");
-    expect_true(legacy->getTile(2, 1, 0)->getTerrainRotation() == 0,
+    expect_true(legacy->getTile(3, 1, 0)->getTerrainRotation() == 0,
                 "inactive map ownership must prevent rotation settings leaking between maps");
 }
 

@@ -218,8 +218,7 @@ void bindGameplayObjects(py::module_ &m) {
         .def("onStep", &CTile::onStep, "Handle a creature stepping on this tile.")
         .def("getMovementCost", &CTile::getMovementCost, "Return this tile's pathfinding movement cost.")
         .def("setMovementCost", &CTile::setMovementCost, "Set this tile's pathfinding movement cost.")
-        .def("getTileType", &CTile::getTileType, "Return this tile's terrain type.")
-        .def("getTerrainRotation", &CTile::getTerrainRotation, "Return deterministic terrain rotation in degrees.");
+        .def("getTileType", &CTile::getTileType, "Return this tile's terrain type.");
     m.attr("CTileBase") = ctile;
 
     py::class_<CItem, CMapObject, std::shared_ptr<CItem>>(m, "CItem", "Base inventory/equipment item.")
