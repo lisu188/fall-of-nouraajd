@@ -468,7 +468,6 @@ void CSevenSunsMerchantStock::validateSettled(const std::shared_ptr<CCreature> &
             ::seven_suns_merchant_stock_detail::stored<std::string>(actor, "plugin_citySevenSunsLineage") == lineage &&
             ::seven_suns_merchant_stock_detail::stored<bool>(actor, "plugin_cityInventoryInitialized") &&
             ::seven_suns_merchant_stock_detail::stored<bool>(actor, "plugin_cityHooksInstalled") &&
-            ::seven_suns_merchant_stock_detail::stored<int>(actor, "sourceKillXp") == 420 &&
             ::seven_suns_merchant_stock_detail::stored<int>(actor, "sourceSchedule") == -1 &&
             ::seven_suns_merchant_stock_detail::stored<std::string>(actor, "sourceScheduleRaw") == "0xffffffff" &&
             ::seven_suns_merchant_stock_detail::stored<int>(actor, "sourceAllegiance") == 255 &&
@@ -499,8 +498,10 @@ void CSevenSunsMerchantStock::validatePrepared(const Prepared &prepared, const s
         "Seven Suns prepared native controller or Attack action changed");
     requireCurrent();
     ::seven_suns_merchant_stock_detail::require(
-        actor->isAlive() && actor->getHp() == 28 && actor->getHpMax() == 28 && actor->getMana() == 0 &&
-            !actor->isNpc() && actor->getStringProperty("affiliation") == "cityHostile" && !actor->getRace() &&
+        // After publication the certified reward takes precedence over the generic city XP property.
+        ::seven_suns_merchant_stock_detail::stored<int>(actor, "sourceKillXp") == 420 && actor->isAlive() &&
+            actor->getHp() == 28 && actor->getHpMax() == 28 && actor->getMana() == 0 && !actor->isNpc() &&
+            actor->getStringProperty("affiliation") == "cityHostile" && !actor->getRace() &&
             !actor->getCreatureClass() && actor->getClassTracks().empty() && actor->getTemplates().empty() &&
             actor->getEffects().empty() && stats->getDmgMin() == 1 && stats->getDmgMax() == 12 &&
             stats->getHit() == 75 && stats->getDamage() == 0 && stats->getCrit() == 0 && stats->getStrength() == 6 &&

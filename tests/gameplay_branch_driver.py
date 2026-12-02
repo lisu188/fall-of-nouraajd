@@ -425,6 +425,7 @@ class GameplayBranchDriver:
             replay=method
             in {
                 "move",
+                "startMapTurn",
                 "setTarget",
                 "useItem",
                 "useAction",
@@ -963,6 +964,25 @@ class GameplayBranchDriver:
         )
         return True
 
+    def _moveWithCombatLoot(self, gui):
+        self.requireIsolatedGui()
+        loop = self.engine("event_loop.instance")
+        turn = self.call(gui, "startMapTurn")
+        try:
+            for _ in range(600):
+                if self.call(turn, "poll"):
+                    return
+                self.call(loop, "run")
+                loot = self.nativePanel("CGameLootPanel", required=False)
+                if loot is not None:
+                    self.test.assertEqual(self.player, self.call(loot, "getObjectProperty", "creature"))
+                    self.test.assertTrue(self.call(loot, "keyboardEvent", gui, 768, 13))
+                    self.test.assertIsNone(self.call(loot, "getParent"))
+                    self.record({"nativeLootCollected": True}, replay=True)
+            self.test.fail("Combat turn did not finish within 600 display frames")
+        finally:
+            self.harness._mcp_tool(self.session, "engine_release_handles", {"handles": [turn["__handle__"]]})
+
     def tick(self):
         if self.turns >= 20000:
             self.test.fail(("Route turn budget exhausted", self.snapshot()))
@@ -977,7 +997,11 @@ class GameplayBranchDriver:
         if recovery:
             recovery()
         beforeAmbientCaveTurn(self)
-        self.call(self.game_map, "move")
+        gui = self.call(self.game, "getGui") if self.case.collect_combat_loot else None
+        if gui is None:
+            self.call(self.game_map, "move")
+        else:
+            self._moveWithCombatLoot(gui)
         self.pump()
         self._captureHuntMovement(origin, self.coords())
         self.turns += 1
