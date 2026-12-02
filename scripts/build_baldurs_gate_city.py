@@ -303,7 +303,10 @@ def applyCityEnvironmentAppearances(source, config):
 def cityActorAppearance(properties, source, appearances):
     code = properties["sourceCreature"]
     if code == "SLAVE4" and properties["sourceActor"] == "AR0111#actor4":
-        if properties["sourceCreatureSha256"] != "835b279052a6c33899dde32b2e24a44f8f5858aab1f048b8c0a71af5997a242a":
+        if (
+            properties["plugin_cityCreatureSha256"]
+            != "835b279052a6c33899dde32b2e24a44f8f5858aab1f048b8c0a71af5997a242a"
+        ):
             raise ValueError("Unreviewed palace captive appearance")
         return CITY_APPEARANCE_PREFIX + "commonerMan"
     creature = source["creatures"][code]
@@ -736,9 +739,11 @@ def addDucalCaptive(source, facts, config, place, usablePosition):
     if name in config or name + "Dialog" in config:
         raise ValueError("Palace captive resource identity already exists")
     props = nativeActorProperties(placement, "AR0111", creature)
-    props.update(sourceCreatureSha256=creature["sha256"], sourceOriginalAreaSha256=placement["areaSha256"])
+    props.update(plugin_cityCreatureSha256=creature["sha256"], plugin_cityOriginalAreaSha256=placement["areaSha256"])
     point = usablePosition("AR0111", placement["position"], reserve=True)
-    props.update(sourcePlacementX=point[0], sourcePlacementY=point[1], sourcePlacementZ=point[2])
+    props.update(
+        plugin_citySourcePlacementX=point[0], plugin_citySourcePlacementY=point[1], plugin_citySourcePlacementZ=point[2]
+    )
     config[name] = definition("CCreature", **props)
     place(name, point)
 
@@ -772,7 +777,6 @@ def addDucalCaptive(source, facts, config, place, usablePosition):
             state("WORK", "As you command.", option(0, "Leave.")),
             state("FREE", "We owe you our thanks!", option(0, "Leave.")),
             state("CHARMED", "I am only a captive. They tell me nothing.", option(0, "Leave.")),
-            state("WARN", "Keep away!", option(0, "Leave.")),
         ],
     )
 

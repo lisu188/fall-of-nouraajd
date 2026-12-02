@@ -17,8 +17,8 @@ def addCaptiveObligations(source, config, methods, add):
     targets = (
         [actor_id]
         if actor.get("sourceActor") == placement["sourceId"]
-        and actor.get("sourceCreatureSha256") == source["resources"]["SLAVE4.CRE"]["sha256"]
-        and actor.get("sourceOriginalAreaSha256") == original_area_hash
+        and actor.get("plugin_cityCreatureSha256") == source["resources"]["SLAVE4.CRE"]["sha256"]
+        and actor.get("plugin_cityOriginalAreaSha256") == original_area_hash
         else []
     )
     dialogue_targets = (
@@ -85,11 +85,13 @@ def addCaptiveObligations(source, config, methods, add):
             prerequisites={"entryConditions": state["entryConditions"], "triggerIndex": state["triggerIndex"]},
             choices=[edge["sourceId"] for edge in state["edges"]],
             facts={
-                "nativeState": state_names[i],
+                "nativeState": state_names[i] if state_target else None,
+                "sourceOrphanState": i == 4,
                 "reachableFromNormalEntry": i in (0, 1, 2),
                 "sourceSpeakerStrref": state["speakerStrref"],
             },
             targets=state_target,
+            gaps=["The supporting dialogue has no entry trigger or incoming edge for this warning."] if i == 4 else [],
         )
         for j, edge in enumerate(state["edges"]):
             destination = edge["target"]["state"]

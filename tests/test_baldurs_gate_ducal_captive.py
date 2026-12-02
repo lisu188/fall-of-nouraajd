@@ -71,6 +71,22 @@ class DucalCaptiveSourceTest(unittest.TestCase):
         self.assertEqual(list(range(6)), [e["index"] for s in states for e in s["edges"]])
         self.assertTrue(all(not e["actions"] and e["journalStrref"] is None for s in states for e in s["edges"]))
 
+    def testShippedCaptiveUsesSupportedPluginPropertiesAndOnlyReachableDialogue(self):
+        config = read("res/maps/baldursGate/config.json")
+        actor = config["cityAr0111Actor4"]["properties"]
+        self.assertEqual(self.source["classicPlacement"]["areaSha256"], actor["plugin_cityOriginalAreaSha256"])
+        self.assertEqual(self.source["creature"]["sha256"], actor["plugin_cityCreatureSha256"])
+        self.assertEqual((141, 52, 1), tuple(actor["plugin_citySourcePlacement" + axis] for axis in "XYZ"))
+        authored = config["cityAr0111Actor4Dialog"]["properties"]["states"]
+        self.assertEqual(
+            {"ENTRY", "FORGE", "WORK", "FREE", "CHARMED"}, {row["properties"]["stateId"] for row in authored}
+        )
+        warning = self.source["dialogueStates"][4]
+        self.assertIsNone(warning["triggerIndex"])
+        self.assertFalse(
+            any(edge["target"]["state"] == 4 for row in self.source["dialogueStates"] for edge in row["edges"])
+        )
+
     def testIndependentMinePaymentAndAllWeightedScriptResponsesRetainTheirRecords(self):
         source = self.source
         self.assertEqual(["SLAVE", "RUNENEMY", "NONE", "NONE", "WTASIGHT"], source["creature"]["scripts"])

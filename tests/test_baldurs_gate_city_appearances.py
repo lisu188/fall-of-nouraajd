@@ -23,7 +23,7 @@ PREFIX = "maps/baldursGate/images/npc/"
 # The reviewed Seven Suns integration adds its stock, warning quest and dialogue metadata to the ff0b baseline.
 # Restore reviewed environment paths and remove source actor artwork/assets; all gameplay fields remain frozen.
 GAMEPLAY_SHA256_WITH_SEVEN_SUNS = "3c62c252a5790d00b209aa0b3c9bdf98daf5a9d4d2578f1b49c35f9948648f02"
-GAMEPLAY_SHA256_WITH_DUCAL_CAPTIVE = "9139c265818c2c57987b47b7783b35b156af83646843778c9994dc717f07fd92"
+GAMEPLAY_SHA256_WITH_DUCAL_CAPTIVE = "9bb01b7ddfb301132e1f71d9cf9a124a28b424e110b4a63d5899ce000ca8d404"
 
 
 def readJson(path):

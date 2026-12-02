@@ -8165,7 +8165,7 @@ def load(self, context):
                     or actor.getStringProperty("sourceCreature") != "SLAVE4"
                 ):
                     return
-                point = Coords(*(actor.getNumericProperty("sourcePlacement" + axis) for axis in ("X", "Y", "Z")))
+                point = Coords(*(actor.getNumericProperty("plugin_citySourcePlacement" + axis) for axis in ("X", "Y", "Z")))
                 if hero(self).getCoords() == point:
                     return
                 actor.setStringProperty("name", name)
