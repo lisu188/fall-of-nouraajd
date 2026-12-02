@@ -973,7 +973,7 @@ class GameplayBranchDriver:
                 if self.call(turn, "poll"):
                     return
                 self.call(loop, "run")
-                loot = self.call(gui, "findChild", "CGameLootPanel")
+                loot = self.nativePanel("CGameLootPanel", required=False)
                 if loot is not None:
                     self.test.assertEqual(self.player, self.call(loot, "getObjectProperty", "creature"))
                     self.test.assertTrue(self.call(loot, "keyboardEvent", gui, 768, 13))

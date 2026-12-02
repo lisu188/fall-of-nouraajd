@@ -28,11 +28,16 @@ import subprocess
 
 class GameplayBranchDriverTest(unittest.TestCase):
     def testPresentedCombatTurnCollectsOnlyThePlayersActualLootAndReleasesItsHandle(self):
+        import mcp
+
+        self.assertIn("startMapTurn", mcp.MCP_ALLOWED_HANDLE_METHODS["CGui"])
+        self.assertEqual({"poll"}, mcp.MCP_ALLOWED_HANDLE_METHODS["CGuiMapTurn"])
         for owner in ("player", "other"):
             with self.subTest(owner=owner):
                 driver = self.driver()
                 driver.requireIsolatedGui = Mock()
                 driver.engine = Mock(return_value="loop")
+                driver.nativePanel = Mock(return_value="loot")
                 turn = {"__handle__": "turn"}
                 completed = False
 
@@ -44,8 +49,6 @@ class GameplayBranchDriverTest(unittest.TestCase):
                         return completed
                     if (handle, method) == ("loop", "run"):
                         return
-                    if (handle, method, args) == ("gui", "findChild", ("CGameLootPanel",)):
-                        return "loot"
                     if (handle, method, args) == ("loot", "getObjectProperty", ("creature",)):
                         return {"__handle__": owner}
                     if (handle, method, args) == ("loot", "keyboardEvent", ("gui", 768, 13)):
@@ -64,6 +67,7 @@ class GameplayBranchDriverTest(unittest.TestCase):
                         driver._moveWithCombatLoot("gui")
                     self.assertFalse(completed)
                 driver.harness._mcp_tool.assert_called_once_with(None, "engine_release_handles", {"handles": ["turn"]})
+                driver.nativePanel.assert_called_once_with("CGameLootPanel", required=False)
 
     def testNativeGuiRequiresAnExplicitCaseAndAnIsolatedSoftwareDisplay(self):
         driver = self.driver()
