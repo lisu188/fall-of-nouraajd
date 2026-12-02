@@ -3589,6 +3589,8 @@ def sevenSunsDeathSnapshot(d, expected):
 
 
 def sevenSunsFiveDeathRoute(d):
+    from tests.gameplay_branch_driver import readNewNativeTrace
+
     start(d)
     d.assertNativeCombatOutcomes()
     first_combat_sequence = d._combat_trace_seq
@@ -3605,6 +3607,8 @@ def sevenSunsFiveDeathRoute(d):
         ("AR0603", ("cityAr0603Actor2",), "basementFive"),
     )
     for area, names, branch in floors:
+        before_xp = d.call(d.player, "getNumericProperty", "exp")
+        before_sequence = d._combat_trace_seq
         travel(d, area)
         if area != "AR0603":
             merchantRevealForFloor(d, area)
@@ -3622,9 +3626,16 @@ def sevenSunsFiveDeathRoute(d):
         witness = sevenSunsDeathSnapshot(d, expected)
         d.test.assertEqual({"AR0601": 2, "AR0602": 4, "AR0603": 5}[area], len(witness["lineages"]))
         earned = resources(d)
+        awards = [
+            row["delta"]
+            for row in readNewNativeTrace(d.trace_path, {}, before_sequence)
+            if row["event"] == "experience_changed" and row["actor"].get("isPlayer") is True
+        ]
+        d.test.assertEqual([420] * len(names), awards)
+        d.test.assertEqual(before_xp + sum(awards), earned[1])
         d.test.assertEqual(witness, sevenSunsDeathSnapshot(d, expected))
         d.test.assertEqual(earned, resources(d), "Witness queries grant no extra rewards")
-        d.check(SEVEN_SUNS_DEATH_PREFIX + branch, True, witness=witness, sourceScope="counter-only")
+        d.check(SEVEN_SUNS_DEATH_PREFIX + branch, True, witness=witness, experienceAwards=awards)
         if len(expected) in (2, 5):
             d.saveAndReload("city-seven-suns-deaths-" + str(len(expected)))
             d.test.assertEqual(witness, sevenSunsDeathSnapshot(d, expected))
@@ -3656,6 +3667,7 @@ CASES += (
         sources=SOURCES + ("tests/fixtures/baldurs_gate_seven_suns_merchants.json",),
         duration_seconds=1200,
         isolated_gui=True,
+        collect_combat_loot=True,
     ),
 )
 for _owner, _method in (
