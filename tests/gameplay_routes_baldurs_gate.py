@@ -3382,6 +3382,8 @@ def merchantCounterRoute(d):
 
 
 def merchantScheduleRoute(d):
+    from tests.gameplay_branch_driver import readNewNativeTrace
+
     start(d)
     lineage = SEVEN_SUNS_MERCHANT_LINEAGES[0]
     QuestRoute(d).contact(lineage)
@@ -3392,21 +3394,32 @@ def merchantScheduleRoute(d):
     protected, plot = merchantProtectedControls(d), sevenSunsNoPlotCredit(d)
     merchantConversation(d, lineage, (1, 5, 11, 12))
     trace = merchantTraceCursor(d)
+    before_first_replacement = trace["sequence"]
     merchantAwaitReplacement(d, lineage, trace)
     for name in SEVEN_SUNS_MERCHANT_LINEAGES[:2]:
         merchantReplacement(d, name, *snapshots[name])
     for name in SEVEN_SUNS_MERCHANT_LINEAGES[2:]:
         d.test.assertEqual(snapshots[name][0], d.object(name)["__handle__"])
     travel(d, "AR0602")
-    merchantAwaitReplacement(d, SEVEN_SUNS_MERCHANT_LINEAGES[2], trace)
+    merchantAwaitReplacement(d, SEVEN_SUNS_MERCHANT_LINEAGES[2], merchantTraceCursor(d))
     for name in SEVEN_SUNS_MERCHANT_LINEAGES[2:]:
         merchantReplacement(d, name, *snapshots[name])
     d.test.assertEqual(protected, merchantProtectedControls(d))
     merchantNoOldCredit(d, plot)
+    replacements = [
+        {"area": row["area"], "turn": row["turn"], "count": row["replaced"]}
+        for row in readNewNativeTrace(d.trace_path, {}, before_first_replacement)
+        if row.get("event") == "seven_suns_merchants_settle" and row["replaced"]
+    ]
+    d.test.assertEqual(
+        ["AR0601", "AR0601", "AR0602", "AR0602"],
+        [row["area"] for row in replacements for _ in range(row["count"])],
+    )
     d.check(
         SEVEN_SUNS_MERCHANT_PREFIX + "fourLineageScheduling",
         True,
         areas=["AR0601", "AR0602"],
+        coordinatorTrace=replacements,
         actualRows=merchantState(d),
     )
 
