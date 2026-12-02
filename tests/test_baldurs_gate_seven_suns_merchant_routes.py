@@ -19,6 +19,31 @@ DRIVER = ROOT / "tests/gameplay_branch_driver.py"
 
 class SevenSunsMerchantRoutesTest(unittest.TestCase):
 
+    def testMerchantResultOwnerChecksTheOptionalReplacementBeforeReadingIt(self):
+        lineage = "cityAr0601Actor1"
+        key = "plugin_citySevenSunsMerchantNew_" + lineage
+        original, replacement = object(), object()
+        properties = {}
+
+        def read(clock, method, name):
+            self.assertIs(clock, properties)
+            self.assertEqual(key, name)
+            if method == "hasProperty":
+                return name in properties
+            self.assertEqual("getObjectProperty", method)
+            return properties[name]
+
+        driver = SimpleNamespace(test=self, call=read, object={"cityClock": properties, lineage: original}.__getitem__)
+        self.assertIs(original, routes.merchantResultOwner(driver, lineage, False))
+        with self.assertRaises(AssertionError):
+            routes.merchantResultOwner(driver, lineage, True)
+        properties[key] = None
+        self.assertIs(original, routes.merchantResultOwner(driver, lineage, False))
+        properties[key] = replacement
+        self.assertIs(replacement, routes.merchantResultOwner(driver, lineage, True))
+        with self.assertRaises(AssertionError):
+            routes.merchantResultOwner(driver, lineage, False)
+
     def testDeathCountMcpDispatchIsClockSpecificReadonlyAndChecksBeforeDescriptors(self):
         import mcp
 

@@ -3255,6 +3255,14 @@ def merchantRevealForFloor(d, area):
     merchantAwaitReplacement(d, eligible[0], trace)
 
 
+def merchantResultOwner(d, lineage, reveals):
+    clock = d.object("cityClock")
+    key = "plugin_citySevenSunsMerchantNew_" + lineage
+    replacement = d.call(clock, "getObjectProperty", key) if d.call(clock, "hasProperty", key) else None
+    d.test.assertEqual(reveals, replacement is not None, "The retained replacement must match the dialogue outcome")
+    return replacement or d.object(lineage)
+
+
 def sevenSunsMerchantRoute(d, *, lineage, entry, path):
     start(d)
     QuestRoute(d).contact(lineage)
@@ -3288,7 +3296,8 @@ def sevenSunsMerchantRoute(d, *, lineage, entry, path):
     for edge in row["edges"]:
         d.check(SEVEN_SUNS_MERCHANT_PREFIX + "edge." + str(edge), True, actualEdges=row["edges"])
     trace = merchantTraceCursor(d)
-    if path[-1] in (12, 17, 21, 22, 23):
+    reveals = path[-1] in (12, 17, 21, 22, 23)
+    if reveals:
         d.test.assertEqual(1, sevenSunsGlobal(d, "Doppleganger"))
         d.test.assertEqual(1, sevenSunsGlobal(d, "Laola"))
         inactive = {
@@ -3319,12 +3328,12 @@ def sevenSunsMerchantRoute(d, *, lineage, entry, path):
         d.check(SEVEN_SUNS_MERCHANT_PREFIX + "nonReveal", True, actualEdges=row["edges"])
         d.check(SEVEN_SUNS_MERCHANT_PREFIX + "coordinatorTrace", True, nativeRecords=records)
     stable_row = merchantRow(d, lineage)
-    retained = d.call(d.object("cityClock"), "getObjectProperty", "plugin_citySevenSunsMerchantNew_" + lineage)
-    registered = sevenSunsOwned(d, retained or d.object(lineage))
+    owner = merchantResultOwner(d, lineage, reveals)
+    d.test.assertEqual(new if reveals else actor, owner)
+    registered = sevenSunsOwned(d, owner)
     d.saveAndReload("city-merchant-after-source-result")
     d.test.assertEqual(stable_row, merchantRow(d, lineage))
-    retained = d.call(d.object("cityClock"), "getObjectProperty", "plugin_citySevenSunsMerchantNew_" + lineage)
-    d.test.assertEqual(registered, sevenSunsOwned(d, retained or d.object(lineage)))
+    d.test.assertEqual(registered, sevenSunsOwned(d, merchantResultOwner(d, lineage, reveals)))
     d.test.assertEqual(protected, merchantProtectedControls(d))
     d.check(SEVEN_SUNS_MERCHANT_PREFIX + "saveReload", True, actualRow=stable_row)
 
