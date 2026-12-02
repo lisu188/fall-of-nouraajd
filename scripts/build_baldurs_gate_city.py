@@ -1369,6 +1369,8 @@ def compileCity(source, quests=None):
                 "forbidPicking": difficulty >= 100 or bool(container["flags"] & 4),
                 "forbidForcing": container["break_difficulty"] >= 100 or bool(container["flags"] & 4),
             }
+            if container["sourceId"] == chest_lock["sourceId"] and difficulty == 100:
+                props["forbidForcing"] = True
             config[name] = definition("BaldursGateContainer", **props)
             place(name, usablePosition(area_id, container["position"], reserve=True))
 

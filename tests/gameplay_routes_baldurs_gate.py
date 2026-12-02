@@ -1667,30 +1667,30 @@ def ducalCaptive(d, *, freed):
     d.test.assertTrue(d.call(chest, "getBoolProperty", "forbidPicking"))
     d.test.assertTrue(d.flag("plugin_cityDucalCaptiveSettled"))
     before_chest = resources(d)
-    if freed:
-        stats = d.call(d.player, "getStats")
-        agility = d.call(stats, "getNumericProperty", "agility")
-        d.test.assertGreaterEqual(agility, d.call(chest, "getNumericProperty", "lockAgility"))
-        d.test.assertFalse(d.condition(chest_dialog, "canUnlock"))
-        d.choose(chest_dialog, "unlock")
-        d.test.assertTrue(d.call(chest, "getBoolProperty", "locked"))
-        d.test.assertEqual(before_chest, resources(d))
-    else:
-        d.test.assertEqual(14, d.call(chest, "getNumericProperty", "forceStrength"))
-        openContainer(d, chest_name, forced=True)
-        d.test.assertTrue(d.call(chest, "getBoolProperty", "plugin_cityForced"))
-        d.test.assertEqual(before_chest[0] + 9560, resources(d)[0])
-    after_chest = resources(d)
+    source_contents = read(d, chest, "contents", [])
+    d.test.assertEqual(9560, next(sourceQuantity(row) for row in source_contents if row["item"] == "MISC07"))
+    method, stat, threshold = ("unlock", "agility", "lockAgility") if freed else ("force", "strength", "forceStrength")
+    ability = d.call(d.call(d.player, "getStats"), "getNumericProperty", stat)
+    d.test.assertGreaterEqual(ability, d.call(chest, "getNumericProperty", threshold))
+    d.test.assertTrue(d.call(chest, "getBoolProperty", "forbidForcing"))
+    d.test.assertFalse(d.condition(chest_dialog, "canUnlock" if freed else "canForce"))
+    for action in (method, "open"):
+        d.choose(chest_dialog, action)
+    d.test.assertTrue(d.call(chest, "getBoolProperty", "locked"))
+    d.test.assertEqual(before_chest, resources(d))
     d.saveAndReload("city-palace-mine-history")
     restored_chest = d.object(chest_name)
-    d.test.assertEqual(after_chest, resources(d))
-    d.test.assertEqual(freed, d.call(restored_chest, "getBoolProperty", "locked"))
-    d.test.assertEqual(not freed, d.call(restored_chest, "getBoolProperty", "looted"))
+    d.test.assertEqual(before_chest, resources(d))
+    d.test.assertTrue(d.call(restored_chest, "getBoolProperty", "locked"))
+    d.test.assertFalse(d.call(restored_chest, "getBoolProperty", "looted"))
+    d.test.assertEqual(source_contents, read(d, restored_chest, "contents", []))
     d.check(
-        "baldursGate.palace.originalLockPickingRefused" if freed else "baldursGate.palace.originalLockForced",
+        "baldursGate.palace.originalLockPickingRefused" if freed else "baldursGate.palace.originalLockBashingRefused",
         True,
         sourceId="AR0111#container1",
-        goldDelta=after_chest[0] - before_chest[0],
+        stat=stat,
+        ability=ability,
+        goldDelta=0,
     )
     expected_history = "freed" if freed else "held"
     d.test.assertEqual(expected_history, read(d, d.game_map, "plugin_cityHistory", {})["cloakwoodWorkers"])
@@ -2304,7 +2304,7 @@ CASES = (
             "baldurs-gate-ducal-captive-held",
             MAP,
             (MAP,),
-            ("baldursGate.palace.captiveReplies", "baldursGate.palace.originalLockForced"),
+            ("baldursGate.palace.captiveReplies", "baldursGate.palace.originalLockBashingRefused"),
             partial(ducalCaptive, freed=False),
             classes=("Warrior",),
             sources=SOURCES,

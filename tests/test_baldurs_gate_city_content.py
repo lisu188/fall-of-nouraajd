@@ -394,6 +394,28 @@ class BaldursGateCityContentTest(unittest.TestCase):
         city.player.moveTo(0, 0, 0)
         self.assertFalse(dialog.canSpeakDucalCaptive())
 
+    def testPreviouslySettledPalaceSaveCorrectsBashingWithoutUndoingPlayerProgress(self):
+        city = CityModel()
+        city.game_map.setBoolProperty("plugin_cityDucalCaptiveSettled", True)
+        chest = CityObject(
+            city,
+            "cityAr0111Container1",
+            sourceContainer="AR0111#container1",
+            sourceLockDifficulty=100,
+            forbidPicking=True,
+            forbidForcing=False,
+            locked=False,
+            looted=True,
+            contents="city-json:[]",
+        )
+        city.game_map.addObject(chest)
+        city.clock.settleDucalCaptive()
+        self.assertTrue(chest.getBoolProperty("forbidForcing"))
+        self.assertTrue(chest.getBoolProperty("looted"))
+        self.assertFalse(chest.getBoolProperty("locked"))
+        self.assertEqual("city-json:[]", chest.getStringProperty("contents"))
+        self.assertIsNone(city.game_map.getObjectByName("cityAr0111Actor4"))
+
     def testDucalCaptiveReleaseAndRecordedDeathDoNotRematerialize(self):
         from tests.gameplay_routes_baldurs_gate import documents
 

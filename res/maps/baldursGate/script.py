@@ -8143,16 +8143,19 @@ def load(self, context):
 
         def settleDucalCaptive(self):
             game_map = self.getMap()
+            if not game_map.getBoolProperty("plugin_cityDucalLockSettled"):
+                chest = game_map.getObjectByName("cityAr0111Container1")
+                if (
+                    chest
+                    and chest.getStringProperty("sourceContainer") == "AR0111#container1"
+                    and chest.getNumericProperty("sourceLockDifficulty") in (90, 100)
+                ):
+                    chest.setNumericProperty("sourceLockDifficulty", 100)
+                    chest.setBoolProperty("forbidPicking", True)
+                    chest.setBoolProperty("forbidForcing", True)
+                    game_map.setBoolProperty("plugin_cityDucalLockSettled", True)
             if game_map.getBoolProperty("plugin_cityDucalCaptiveSettled"):
                 return
-            chest = game_map.getObjectByName("cityAr0111Container1")
-            if (
-                chest
-                and chest.getStringProperty("sourceContainer") == "AR0111#container1"
-                and chest.getNumericProperty("sourceLockDifficulty") == 90
-            ):
-                chest.setNumericProperty("sourceLockDifficulty", 100)
-                chest.setBoolProperty("forbidPicking", True)
             name = "cityAr0111Actor4"
             actor = game_map.getObjectByName(name)
             released = read(game_map, "plugin_cityHistory", {}).get("cloakwoodWorkers") == "freed"

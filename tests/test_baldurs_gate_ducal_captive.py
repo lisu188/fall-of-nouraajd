@@ -87,6 +87,15 @@ class DucalCaptiveSourceTest(unittest.TestCase):
             any(edge["target"]["state"] == 4 for row in self.source["dialogueStates"] for edge in row["edges"])
         )
 
+    def testOriginalHundredLockRefusesStrengthAndAgilityWhileRetainingSourceLoot(self):
+        chest = read("res/maps/baldursGate/config.json")["cityAr0111Container1"]["properties"]
+        self.assertEqual(self.source["classicContainerLock"]["originalDifficulty"], chest["sourceLockDifficulty"])
+        self.assertTrue(chest["forbidForcing"])
+        self.assertTrue(chest["forbidPicking"])
+        self.assertEqual(0, chest["sourceBreakDifficulty"])
+        contents = json.loads(chest["contents"].removeprefix("city-json:"))
+        self.assertEqual(9560, next(row for row in contents if row["item"] == "MISC07")["charges"][0])
+
     def testIndependentMinePaymentAndAllWeightedScriptResponsesRetainTheirRecords(self):
         source = self.source
         self.assertEqual(["SLAVE", "RUNENEMY", "NONE", "NONE", "WTASIGHT"], source["creature"]["scripts"])

@@ -412,8 +412,13 @@ body/stock/reward conversion and the original Scar outcome conditions remain ope
 The official original 1.1.4315 patch places a fourth actor, SLAVE4, beside the forge at
 (996, 278) in AR0111. The first chest has lock difficulty 100. The supporting Enhanced
 Edition area omits this captive and sets the lock to 90. The city uses the patched
-placement and lock, including on first basement access from older saves. Forcing the
-chest still uses the city's reinforced-lock strength check.
+placement and lock, including on first basement access from older saves. A fresh chest
+rejects both picking and bashing even when the hero qualifies for ordinary checks.
+An older save retains gold or items already removed from the chest. In GemRB's
+implementation the container passes its lock difficulty to both actions, and both reject
+100. Verification against the original executable remains open.
+[Container actions](https://github.com/gemrb/gemrb/blob/1900789bdd50e4c263e7d85a853f802fe21c2ec2/gemrb/core/Scriptable/Container.cpp#L133-L145)
+and [lock checks](https://github.com/gemrb/gemrb/blob/1900789bdd50e4c263e7d85a853f802fe21c2ec2/gemrb/core/Scriptable/Highlightable.cpp#L159-L180).
 
 The Cloakwood workers' starting-history choice controls the captive's presence. In the
 supporting scripts, paying the mine leader sets FREESLAV and the captive's separate

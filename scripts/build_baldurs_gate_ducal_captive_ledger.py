@@ -150,13 +150,20 @@ def addCaptiveObligations(source, config, methods, add):
         "containerLock",
         proof("/classicContainerLock", "AR0111.ARE", original=True) + proof("/classicContainerLock", "AR0111.ARE"),
         facts=lock,
-        conversion={"useOriginalDifficulty": 100, "nativeForbidPicking": True, "nativeForbidForcing": False},
+        urls=[
+            "https://github.com/gemrb/gemrb/blob/1900789bdd50e4c263e7d85a853f802fe21c2ec2/gemrb/core/Scriptable/Container.cpp#L133-L145",
+            "https://github.com/gemrb/gemrb/blob/1900789bdd50e4c263e7d85a853f802fe21c2ec2/gemrb/core/Scriptable/Highlightable.cpp#L159-L180",
+        ],
+        gaps=[
+            "The original area proves difficulty 100. GemRB corroborates the picking and bashing rules; original executable verification is pending."
+        ],
+        conversion={"useOriginalDifficulty": 100, "nativeForbidPicking": True, "nativeForbidForcing": True},
         targets=(
             ["cityAr0111Container1"]
             if chest.get("sourceContainer") == lock["sourceId"]
             and chest.get("sourceLockDifficulty") == lock["originalDifficulty"]
             and chest.get("forbidPicking")
-            and not chest.get("forbidForcing")
+            and chest.get("forbidForcing")
             else []
         ),
     )

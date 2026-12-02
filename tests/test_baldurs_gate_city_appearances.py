@@ -23,7 +23,7 @@ PREFIX = "maps/baldursGate/images/npc/"
 # The reviewed Seven Suns integration adds its stock, warning quest and dialogue metadata to the ff0b baseline.
 # Restore reviewed environment paths and remove source actor artwork/assets; all gameplay fields remain frozen.
 GAMEPLAY_SHA256_WITH_SEVEN_SUNS = "3c62c252a5790d00b209aa0b3c9bdf98daf5a9d4d2578f1b49c35f9948648f02"
-GAMEPLAY_SHA256_WITH_DUCAL_CAPTIVE = "9bb01b7ddfb301132e1f71d9cf9a124a28b424e110b4a63d5899ce000ca8d404"
+GAMEPLAY_SHA256_WITH_DUCAL_CAPTIVE = "026f32548091fa352a52f08affb37b102c8e9048f692630bd727e6f8f9366676"
 
 
 def readJson(path):
@@ -164,7 +164,9 @@ class BaldursGateCityAppearanceTest(unittest.TestCase):
         previous = deepcopy(current)
         previous["config"].pop("cityAr0111Actor4")
         previous["config"].pop("cityAr0111Actor4Dialog")
-        previous["config"]["cityAr0111Container1"]["properties"].update(sourceLockDifficulty=90, forbidPicking=False)
+        previous["config"]["cityAr0111Container1"]["properties"].update(
+            sourceLockDifficulty=90, forbidPicking=False, forbidForcing=False
+        )
         for layer in previous["map"]["layers"]:
             if layer.get("type") == "objectgroup":
                 layer["objects"] = [obj for obj in layer["objects"] if obj["name"] != "cityAr0111Actor4"]
