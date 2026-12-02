@@ -12,6 +12,29 @@ from tests.gameplay_branch_types import testName
 
 
 class NadineRouteTest(unittest.TestCase):
+    def testKeyboardRoutesReachAllThreeSpeakersWithoutOpeningIncidentalDialogs(self):
+        streets, portals = routes.cityMovementCells(avoid_interactions=True)
+        walkable, _ = routes.cityMovementCells()
+        commoner = (173, 112, 0)
+        self.assertIn(commoner, walkable)
+        self.assertNotIn(commoner, streets)
+        geometry = routes.documents()["geometry"]
+        for speaker, doorstep in routes.NADINE_DOORSTEPS.items():
+            area = routes.documents()["config"][speaker]["properties"]["sourceArea"]
+            path = routes.cityTravelPath(
+                (207, 85, 0),
+                "AR0800",
+                area,
+                geometry["connections"],
+                lambda link: link["to"] != "AR0108",
+                geometry["atlas"],
+                streets,
+                portals,
+                target=doorstep,
+            )
+            self.assertEqual(area, path[-1]["to"])
+            self.assertIn(doorstep, streets - portals)
+
     def testClassicStateCasesAndUnplayedAlternativesAreDistinct(self):
         prefix = "baldurs-gate-nadine-"
         ledger = json.loads((routes.ROOT / "tests/fixtures/baldurs_gate_city_ledger.json").read_text(encoding="utf-8"))
@@ -77,9 +100,9 @@ class NadineRouteTest(unittest.TestCase):
         first = {"kind": "nativeReader", "title": "Euric", "body": "First line"}
         second = {"kind": "nativeReader", "title": "Euric", "body": "Second line"}
         driver = SimpleNamespace(test=self, chooseUi=Mock(return_value={"panels": [first, second]}))
-        with patch.object(routes, "QuestRoute") as planner:
+        with patch.object(routes, "approachCitySpeakerUi") as approach:
             routes.nadineTalk(driver, routes.EURIC, "First line", "Second line")
-            planner.return_value.contact.assert_called_once_with(routes.EURIC)
+            approach.assert_called_once_with(driver, routes.EURIC, routes.NADINE_DOORSTEPS[routes.EURIC])
             driver.chooseUi.assert_called_once_with(routes.EURIC + "Dialog", "talk", dialogue_choices=[])
             for panels in (
                 [second, first],

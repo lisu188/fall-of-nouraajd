@@ -101,8 +101,8 @@ def pathBetween(start_area, destination, connections, allowed):
     raise AssertionError(f"No currently permitted source route from {start_area} to {destination}")
 
 
-@lru_cache(maxsize=1)
-def cityMovementCells():
+@lru_cache(maxsize=2)
+def cityMovementCells(avoid_interactions=False):
     document = json.loads((ROOT / "res/maps/baldursGate/map.json").read_text(encoding="utf-8"))
     definitions = json.loads((ROOT / "res/config/tiles.json").read_text(encoding="utf-8"))
     definitions.update(documents()["config"])
@@ -112,7 +112,7 @@ def cityMovementCells():
         for index, row in tileset.get("tileproperties", {}).items()
         if definitions[row["type"]]["properties"].get("canStep", False)
     }
-    walkable, portals = set(), set()
+    walkable, portals, interactions = set(), set(), set()
     for layer in document["layers"]:
         level = int(layer["properties"]["level"])
         if layer["type"] == "tilelayer":
@@ -122,12 +122,19 @@ def cityMovementCells():
                 if gid in walkable_ids
             )
         elif layer["type"] == "objectgroup":
+            if avoid_interactions:
+                interactions.update(
+                    (int(row["x"] // document["tilewidth"]), int(row["y"] // document["tileheight"]), level)
+                    for row in layer["objects"]
+                    if definitions[row["name"]].get("class")
+                    in {"CCreature", "BaldursGateContainer", "BaldursGateDoor", "BaldursGateRegion"}
+                )
             portals.update(
                 (int(row["x"] // document["tilewidth"]), int(row["y"] // document["tileheight"]), level)
                 for row in layer["objects"]
                 if definitions[row["name"]].get("class") == "BaldursGatePortal"
             )
-    return frozenset(walkable), frozenset(portals)
+    return frozenset(walkable - interactions), frozenset(portals)
 
 
 def cityApproachParents(origin, bounds, walkable, portals):
@@ -205,10 +212,11 @@ def cityTravelPath(
     raise AssertionError(f"No currently permitted source route from {start_area} at {origin} to {destination}")
 
 
-def approachCityObject(d, name, *, reenter=False):
+def approachCityObject(d, name, *, reenter=False, movement_cells=None):
     area_id, origin = currentArea(d), d.coords()
-    target = d.coords(d.object(name))
-    walkable, portals = cityMovementCells()
+    target_object = d.object(name)
+    target = d.coords(target_object)
+    walkable, portals = movement_cells or cityMovementCells()
     bounds = documents()["geometry"]["atlas"][area_id]["bounds"]
     initial_turns = d.turns
     budget = max(128, 4 * sum(abs(a - b) for a, b in zip(origin, target)) + 128)
@@ -216,6 +224,20 @@ def approachCityObject(d, name, *, reenter=False):
     def advance(point, *, final=False):
         remaining = budget - (d.turns - initial_turns)
         d.test.assertGreater(remaining, 0, ("City approach turn budget exhausted", name, budget))
+        if final and movement_cells and d.call(target_object, "getBoolProperty", "locked"):
+            # Entering a locked doorway opens a blocking modal inside the movement call.
+            # Use the actual door panel while standing beside it, before requesting the crossing.
+            dialog = name + "Dialog"
+            key = d.call(target_object, "getStringProperty", "lockKey")
+            if key and resources(d)[2][key]:
+                d.chooseUi(dialog, "useKey", immediate=True)
+            else:
+                action, condition = (
+                    ("unlock", "canUnlock") if d.condition(dialog, "canUnlock") else ("force", "canForce")
+                )
+                d.test.assertTrue(d.condition(dialog, condition), ("Cannot open the authored doorway", name))
+                d.chooseUi(dialog, action, immediate=True)
+            d.test.assertFalse(d.call(target_object, "getBoolProperty", "locked"), ("Door is still locked", name))
         d.navigateCoords(point, limit=remaining)
         d.test.assertLessEqual(d.turns - initial_turns, budget, ("City approach turn budget exhausted", name, budget))
         if not final or point not in portals:
@@ -278,7 +300,7 @@ def contactCityObject(d, name):
     requireCurrent()
 
 
-def travel(d, destination, *, destination_point=None, target=None):
+def travel(d, destination, *, destination_point=None, target=None, movement_cells=None):
     config, geometry = documents()["config"], documents()["geometry"]
     phase = d.number("plugin_cityPhase") or 5
 
@@ -305,7 +327,7 @@ def travel(d, destination, *, destination_point=None, target=None):
         geometry["connections"],
         allowed,
         geometry["atlas"],
-        *cityMovementCells(),
+        *(movement_cells or cityMovementCells()),
         **destination_options,
     )
     traversed = []
@@ -318,7 +340,7 @@ def travel(d, destination, *, destination_point=None, target=None):
             tuple(d.call(portal, "getNumericProperty", "target" + axis) for axis in "XYZ"),
             (name, "Actual source destination"),
         )
-        approachCityObject(d, name)
+        approachCityObject(d, name, movement_cells=movement_cells)
         if currentArea(d) != link["to"]:
             portal = d.object(name)
             if d.call(portal, "getBoolProperty", "locked"):
@@ -329,7 +351,7 @@ def travel(d, destination, *, destination_point=None, target=None):
                     condition = "canUnlock" if method == "unlock" else "canForce"
                     d.test.assertTrue(d.condition(dialog, condition), ("Source entrance remains locked", name))
                     d.choose(dialog, method)
-            approachCityObject(d, name, reenter=True)
+            approachCityObject(d, name, reenter=True, movement_cells=movement_cells)
         d.test.assertEqual(link["to"], currentArea(d), (name, "Actual portal arrival"))
         d.test.assertEqual(tuple(link["target"]), d.coords(), (name, "Actual source arrival coordinates"))
         d.test.assertEqual(link["to"], d.string("activeSimulationRegion"))
@@ -3671,11 +3693,25 @@ NADINE = "cityAr0715Actor1"
 EURIC = "cityAr1306Actor7"
 NADINE_QUEST = "cityNadineEuricQuest"
 NADINE_REACTIONS = {"ordinary": "Warrior", "favorable": "Sorcerer", "refused": "Warrior", "stolen-reward": "Assasin"}
+NADINE_DOORSTEPS = {NADINE: (89, 159, 3), EURIC: (198, 75, 4), "cityAr0002Actor1": (11, 9, 1)}
+
+
+def approachCitySpeakerUi(d, name, doorstep):
+    actor = d.object(name)
+    area = currentArea(d, actor)
+    d.test.assertEqual(1, sum(abs(a - b) for a, b in zip(doorstep, d.coords(actor))))
+    movement_cells = cityMovementCells(avoid_interactions=True)
+    travel(d, area, target=doorstep, movement_cells=movement_cells)
+    bounds = documents()["geometry"]["atlas"][area]["bounds"]
+    for point in cityApproachPath(d.coords(), doorstep, bounds, *movement_cells):
+        d.navigateCoords(point)
+    d.test.assertEqual(doorstep, d.coords())
+    d.test.assertEqual(1, sum(abs(a - b) for a, b in zip(d.coords(), d.coords(d.object(name)))))
 
 
 def nadineTalk(d, actor, *lines):
     title = "Nadine" if actor == NADINE else "Euric"
-    QuestRoute(d).contact(actor)
+    approachCitySpeakerUi(d, actor, NADINE_DOORSTEPS[actor])
     witness = d.chooseUi(actor + "Dialog", "talk", dialogue_choices=[])
     d.test.assertEqual([{"kind": "nativeReader", "title": title, "body": line} for line in lines], witness["panels"])
 
@@ -3709,7 +3745,7 @@ def nadineRefusal(d, initial):
     d.test.assertTrue(d.call(d.object(NADINE), "getBoolProperty", "plugin_cityNadineRefusedHelp"))
     d.saveAndReload("nadine-refused")
     temple = "cityAr0002Actor1"
-    QuestRoute(d).contact(temple)
+    approachCitySpeakerUi(d, temple, NADINE_DOORSTEPS[temple])
     for _ in range(5):
         if nadineSocial(d) >= 7:
             break
@@ -3730,8 +3766,7 @@ def nadineRefusal(d, initial):
 
 def nadineRoute(d, *, outcome):
     start(d)
-    planner = QuestRoute(d)
-    planner.contact(NADINE)
+    approachCitySpeakerUi(d, NADINE, NADINE_DOORSTEPS[NADINE])
     original = nadineItems(d, d.object(NADINE))
     d.test.assertEqual({"AMUL01", "AMUL14"}, set(original))
     d.test.assertFalse(nadineItems(d, d.player))
@@ -3772,7 +3807,7 @@ def nadineRoute(d, *, outcome):
     delivered = resources(d)
     nadineTalk(d, EURIC, "Tell my mother I'm doing well when you see her.")
     d.test.assertEqual(delivered, resources(d))
-    planner.contact(NADINE)
+    approachCitySpeakerUi(d, NADINE, NADINE_DOORSTEPS[NADINE])
     reward_owner = d.player if stolen else d.object(NADINE)
     necklace = nadineItems(d, reward_owner)["AMUL01"]
     d.test.assertEqual(original["AMUL01"][0], necklace[0])
