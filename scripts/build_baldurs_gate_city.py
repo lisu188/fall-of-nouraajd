@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "tests/fixtures/baldurs_gate_city_source.json"
 QUESTS = ROOT / "tests/fixtures/baldurs_gate_city_quests.json"
 CUSTODY_SOURCE = ROOT / "tests/fixtures/baldurs_gate_city_prison_source.json"
+DUCAL_CAPTIVE = ROOT / "tests/fixtures/baldurs_gate_ducal_captive.json"
 POISON_DIALOGUE = ROOT / "tests/fixtures/baldurs_gate_city_poison_dialogue.json"
 POISON_FOLLOWUP = ROOT / "tests/fixtures/baldurs_gate_city_poison_followup.json"
 POISON_TEXT = ROOT / "tests/fixtures/baldurs_gate_city_poison_semantic.json"
@@ -301,6 +302,10 @@ def applyCityEnvironmentAppearances(source, config):
 
 def cityActorAppearance(properties, source, appearances):
     code = properties["sourceCreature"]
+    if code == "SLAVE4" and properties["sourceActor"] == "AR0111#actor4":
+        if properties["sourceCreatureSha256"] != "835b279052a6c33899dde32b2e24a44f8f5858aab1f048b8c0a71af5997a242a":
+            raise ValueError("Unreviewed palace captive appearance")
+        return CITY_APPEARANCE_PREFIX + "commonerMan"
     creature = source["creatures"][code]
     if code not in appearances:
         raise ValueError("Unaudited City appearance for " + code)
@@ -684,9 +689,107 @@ def layoutAreas(areas):
     return width, height, result
 
 
+def nativeActorProperties(actor, area_id, cre):
+    hostile = cre.get("allegiance", 128) >= 200
+    stats = {
+        "strength": 6,
+        "agility": 6,
+        "stamina": max(1, math.ceil(cre.get("max_hit_points", 35) / 7)),
+        "intelligence": 6,
+        "dmgMin": 4,
+        "dmgMax": 8,
+        "hit": 75,
+        "mainStat": "strength",
+    }
+    return {
+        "label": actor.get("displayName") or actor["name"] or actor["creature"],
+        "npc": not hostile,
+        "canStep": True,
+        "affiliation": "cityHostile" if hostile else "cityResidents",
+        "simulationRegion": area_id,
+        "sourceArea": area_id,
+        "sourceCreature": actor["creature"],
+        "sourceActor": actor.get("sourceId", ""),
+        "sourceDialogue": actor.get("dialogue") or cre.get("dialogue", ""),
+        "sourceSchedule": actor["schedule"],
+        "sourceKillXp": cre.get("kill_xp", 0),
+        "sw": -20,
+        "baseStats": definition("CStats", **stats),
+        "fightController": definition("CMonsterFightController"),
+        "actions": [{"ref": "Attack"}],
+        "sourceInventory": json.dumps(cre.get("items", []), separators=(",", ":")),
+        "sourceItemSlots": json.dumps(cre.get("itemSlots", []), separators=(",", ":")),
+        "controller": (definition("CTargetController", target="player") if hostile else definition("CController")),
+        "gold": cre.get("gold", 0),
+    }
+
+
+def addDucalCaptive(source, facts, config, place, usablePosition):
+    placement = facts["classicPlacement"]
+    creature = facts["creature"]
+    existing = [row["creature"] for row in source["areas"]["AR0111"]["actors"]]
+    if existing != facts["eeAreaActorCodes"] or existing != ["FLAM7", "FLAM7", "FLAM9"]:
+        raise ValueError("Review the palace basement's existing placements before adding the original fourth actor")
+    if (placement["sourceId"], placement["creature"], placement["position"]) != ("AR0111#actor4", "SLAVE4", [996, 278]):
+        raise ValueError("Original palace captive placement changed")
+    name = identity(placement["sourceId"])
+    if name in config or name + "Dialog" in config:
+        raise ValueError("Palace captive resource identity already exists")
+    props = nativeActorProperties(placement, "AR0111", creature)
+    props.update(sourceCreatureSha256=creature["sha256"], sourceOriginalAreaSha256=placement["areaSha256"])
+    point = usablePosition("AR0111", placement["position"], reserve=True)
+    props.update(sourcePlacementX=point[0], sourcePlacementY=point[1], sourcePlacementZ=point[2])
+    config[name] = definition("CCreature", **props)
+    place(name, point)
+
+    def option(number, text, target="EXIT", **args):
+        return definition("CDialogOption", number=number, text=text, nextStateId=target, **args)
+
+    def state(name, text, *options):
+        return definition("CDialogState", stateId=name, text=text, options=list(options))
+
+    config[name + "Dialog"] = definition(
+        "BaldursGateDialog",
+        speaker=placement["name"],
+        actorId=name,
+        states=[
+            state(
+                "ENTRY",
+                "A captive works at the forge.",
+                option(0, "Speak.", "FORGE", condition="canSpeakDucalCaptive"),
+                option(1, "Speak.", "CHARMED", condition="canSpeakCharmedDucalCaptive"),
+                option(2, "Inspect possessions.", "ENTRY", action="showInventory"),
+                option(3, "Attempt theft.", "ENTRY", action="pickPocket"),
+                option(4, "Attack.", action="attack"),
+                option(5, "Leave."),
+            ),
+            state(
+                "FORGE",
+                "The heat is unbearable. Did you come to get us out?",
+                option(0, "No. Stay at your post.", "WORK"),
+                option(1, "You're free. You can leave.", "FREE"),
+            ),
+            state("WORK", "As you command.", option(0, "Leave.")),
+            state("FREE", "We owe you our thanks!", option(0, "Leave.")),
+            state("CHARMED", "I am only a captive. They tell me nothing.", option(0, "Leave.")),
+            state("WARN", "Keep away!", option(0, "Leave.")),
+        ],
+    )
+
+
 def compileCity(source, quests=None):
     quests = quests or json.loads(QUESTS.read_text(encoding="utf-8"))
     source = copy.deepcopy(source)
+    captive = json.loads(DUCAL_CAPTIVE.read_text(encoding="utf-8"))
+    chest_lock = captive["classicContainerLock"]
+    chest = source["areas"]["AR0111"]["containers"][0]
+    if (
+        chest["sourceId"] != chest_lock["sourceId"]
+        or chest["position"] != chest_lock["position"]
+        or chest["lock_difficulty"] != chest_lock["eeDifficulty"]
+    ):
+        raise ValueError("Unrecognized first palace basement container")
+    chest["lock_difficulty"] = chest_lock["originalDifficulty"]
     custody_source = json.loads(CUSTODY_SOURCE.read_text(encoding="utf-8"))
     prepareCustodyActors(source, custody_source)
     departure_rule = source.get("scriptSourceRules", {}).get("LEAVECH7.BCS", {})
@@ -987,40 +1090,7 @@ def compileCity(source, quests=None):
                 else identity(actor.get("sourceId", area_id + " Actor " + str(index)))
             )
             cre = source["creatures"].get(actor.get("creatureMetadata", actor["creature"]), {})
-            hostile = cre.get("allegiance", 128) >= 200
-            stats = {
-                "strength": 6,
-                "agility": 6,
-                "stamina": max(1, math.ceil(cre.get("max_hit_points", 35) / 7)),
-                "intelligence": 6,
-                "dmgMin": 4,
-                "dmgMax": 8,
-                "hit": 75,
-                "mainStat": "strength",
-            }
-            props = {
-                "label": actor.get("displayName") or actor["name"] or actor["creature"],
-                "npc": not hostile,
-                "canStep": True,
-                "affiliation": "cityHostile" if hostile else "cityResidents",
-                "simulationRegion": area_id,
-                "sourceArea": area_id,
-                "sourceCreature": actor["creature"],
-                "sourceActor": actor.get("sourceId", ""),
-                "sourceDialogue": actor.get("dialogue") or cre.get("dialogue", ""),
-                "sourceSchedule": actor["schedule"],
-                "sourceKillXp": cre.get("kill_xp", 0),
-                "sw": -20,
-                "baseStats": definition("CStats", **stats),
-                "fightController": definition("CMonsterFightController"),
-                "actions": [{"ref": "Attack"}],
-                "sourceInventory": json.dumps(cre.get("items", []), separators=(",", ":")),
-                "sourceItemSlots": json.dumps(cre.get("itemSlots", []), separators=(",", ":")),
-                "controller": (
-                    definition("CTargetController", target="player") if hostile else definition("CController")
-                ),
-                "gold": cre.get("gold", 0),
-            }
+            props = nativeActorProperties(actor, area_id, cre)
             props.update(sevenSunsMerchantProperties(name, actor["creature"], cre))
             if "LEAVECH7" in cre.get("scripts", []):
                 props.update(phaseMax=5, sourceDepartureScript="LEAVECH7")
@@ -1454,6 +1524,7 @@ def compileCity(source, quests=None):
                 }
             )
 
+    addDucalCaptive(source, captive, config, place, usablePosition)
     tile_set = copy.deepcopy(
         json.loads((ROOT / "res/maps/candlekeep/map.json").read_text(encoding="utf-8"))["tilesets"]
     )
@@ -1610,6 +1681,21 @@ def compileDialogs(config, quests):
                 )
             )
         options.append(definition("CDialogOption", text="Return to exploration.", nextStateId="EXIT"))
+        if class_id == "BaldursGateStart":
+            # Keep the existing reply numbers stable for saved games and native input recordings.
+            for text, action in (
+                ("Earlier history: I paid the mine leader to free the workers.", "historyCloakwoodWorkersFreed"),
+                ("Earlier history: I did not pay to free the mine workers.", "historyCloakwoodWorkersHeld"),
+            ):
+                options.append(
+                    definition(
+                        "CDialogOption",
+                        text=text,
+                        action=action,
+                        condition="canChooseCloakwoodWorkersHistory",
+                        nextStateId="ENTRY",
+                    )
+                )
         for number, option in enumerate(options):
             option["properties"]["number"] = number
         dialogs[name + "Dialog"] = definition(

@@ -23,6 +23,7 @@ PREFIX = "maps/baldursGate/images/npc/"
 # The reviewed Seven Suns integration adds its stock, warning quest and dialogue metadata to the ff0b baseline.
 # Restore reviewed environment paths and remove source actor artwork/assets; all gameplay fields remain frozen.
 GAMEPLAY_SHA256_WITH_SEVEN_SUNS = "3c62c252a5790d00b209aa0b3c9bdf98daf5a9d4d2578f1b49c35f9948648f02"
+GAMEPLAY_SHA256_WITH_DUCAL_CAPTIVE = "9139c265818c2c57987b47b7783b35b156af83646843778c9994dc717f07fd92"
 
 
 def readJson(path):
@@ -155,13 +156,26 @@ class BaldursGateCityAppearanceTest(unittest.TestCase):
 
     def testOnlySourceActorAppearanceAndDeclaredAssetsDifferFromFrozenGameplay(self):
         actors = sourceActors(self.config)
-        self.assertEqual(1327, len(actors.keys() - {"citySevenSunsRevealedDoppss"}))
+        self.assertEqual(1327, len(actors.keys() - {"citySevenSunsRevealedDoppss", "cityAr0111Actor4"}))
+        self.assertEqual("SLAVE4", actors["cityAr0111Actor4"]["properties"]["sourceCreature"])
         self.assertEqual(PREFIX + "doppelganger", actors["citySevenSunsRevealedDoppss"]["properties"]["animation"])
-        self.assertEqual(
-            GAMEPLAY_SHA256_WITH_SEVEN_SUNS,
-            digest(withoutAppearance(self.document, self.config, self.geometry, self.dialogs)),
-            "Actor identity, ownership, stats, placement, schedules, quests, dialogue and collision must remain intact",
-        )
+        current = withoutAppearance(self.document, self.config, self.geometry, self.dialogs)
+        self.assertEqual(GAMEPLAY_SHA256_WITH_DUCAL_CAPTIVE, digest(current))
+        previous = deepcopy(current)
+        previous["config"].pop("cityAr0111Actor4")
+        previous["config"].pop("cityAr0111Actor4Dialog")
+        previous["config"]["cityAr0111Container1"]["properties"].update(sourceLockDifficulty=90, forbidPicking=False)
+        for layer in previous["map"]["layers"]:
+            if layer.get("type") == "objectgroup":
+                layer["objects"] = [obj for obj in layer["objects"] if obj["name"] != "cityAr0111Actor4"]
+        previous["map"]["nextobjectid"] -= 1
+        start = previous["dialogs"]["cityStartDialog"]["properties"]["states"][0]["properties"]
+        start["options"] = [
+            row
+            for row in start["options"]
+            if row["properties"].get("action") not in ("historyCloakwoodWorkersHeld", "historyCloakwoodWorkersFreed")
+        ]
+        self.assertEqual(GAMEPLAY_SHA256_WITH_SEVEN_SUNS, digest(previous))
         apply = self.requireAppearanceHelper()
         config = deepcopy(self.config)
         name = "cityPoisonMarek1"
@@ -188,7 +202,7 @@ class BaldursGateCityAppearanceTest(unittest.TestCase):
         self.assertEqual(425, len(codes))
         self.assertEqual(len(codes), len(set(codes)))
         self.assertEqual(
-            {row["properties"]["sourceCreature"] for row in sourceActors(self.config).values()}, set(codes)
+            {row["properties"]["sourceCreature"] for row in sourceActors(self.config).values()}, set(codes) | {"SLAVE4"}
         )
         source = deepcopy(self.source)
         source["creatures"] = dict(reversed(list(source["creatures"].items())))

@@ -406,3 +406,20 @@ MCP route requires a fresh native victory against every counted actor, checkpoin
 and later ordinary turns. The route is pending until executed against the exact
 staged binary. Pre-transformation lethal attacks, attack-attempt timing, the basement
 body/stock/reward conversion and the original Scar outcome conditions remain open.
+
+### Ducal Palace basement
+
+The official original 1.1.4315 patch places a fourth actor, SLAVE4, beside the forge at
+(996, 278) in AR0111. The first chest has lock difficulty 100. The supporting Enhanced
+Edition area omits this captive and sets the lock to 90. The city uses the patched
+placement and lock, including on first basement access from older saves. Forcing the
+chest still uses the city's reinforced-lock strength check.
+
+The Cloakwood workers' starting-history choice controls the captive's presence. In the
+supporting scripts, paying the mine leader sets FREESLAV and the captive's separate
+script removes him. Recording this as outside history grants no city quest credit and
+costs no starting gold. While the captive remains, either reply at the forge allows
+another conversation. Even telling him he can leave grants no item or reward and leaves
+him at the forge. A live charm effect selects his separate charmed reply. The source
+ledger tracks the unattached warning state, the supporting creature and dialogue records,
+and the outstanding alarm, flight and hostile AI branches individually.

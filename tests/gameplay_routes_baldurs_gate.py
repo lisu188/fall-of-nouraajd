@@ -1641,6 +1641,73 @@ def excursionRoute(d, key, choice_key):
     )
 
 
+def ducalCaptive(d, *, freed):
+    from tests.gameplay_branch_driver import readNewNativeTrace
+
+    start(d)
+    d.navigateTo("cityStart")
+    history = "historyCloakwoodWorkers" + ("Freed" if freed else "Held")
+    initial = resources(d)
+    d.choose("cityStartDialog", history)
+    d.test.assertEqual(initial, resources(d))
+    d.choose("cityStartDialog", "finishHistoryChoices")
+    planner = QuestRoute(d)
+    for index, word in ((1, "One"), (2, "Two")):
+        switch = "cityPalaceSwitch" + str(index)
+        planner.contact(switch)
+        d.choose(switch + "Dialog", "pressPalaceSwitch" + word)
+    travel(d, "AR0111")
+    d.test.assertEqual("AR0111", currentArea(d))
+    name = "cityAr0111Actor4"
+    chest = d.object("cityAr0111Container1")
+    d.test.assertEqual(100, d.call(chest, "getNumericProperty", "sourceLockDifficulty"))
+    d.test.assertTrue(d.call(chest, "getBoolProperty", "forbidPicking"))
+    d.test.assertTrue(d.flag("plugin_cityDucalCaptiveSettled"))
+    d.saveAndReload("city-palace-mine-history")
+    expected_history = "freed" if freed else "held"
+    d.test.assertEqual(expected_history, read(d, d.game_map, "plugin_cityHistory", {})["cloakwoodWorkers"])
+    actor = d.object(name, required=False)
+    if freed:
+        d.test.assertIsNone(actor)
+        d.test.assertNotIn(name, read(d, d.game_map, "plugin_cityDeaths", {}))
+        d.check("baldursGate.palace.captiveFreed", True, actor=name, history=expected_history)
+        return
+    d.test.assertIsNotNone(actor)
+    planner.contact(name)
+    dialog_id = name + "Dialog"
+    d.test.assertTrue(d.condition(dialog_id, "canSpeakDucalCaptive"))
+    d.test.assertFalse(d.condition(dialog_id, "canSpeakCharmedDucalCaptive"))
+    before = resources(d), d.questNames(), d.questNames(completed=True), d.coords(actor)
+    gui = d.enableIsolatedGui()
+    for reply, terminal in ((0, "WORK"), (1, "FREE")):
+        dialog = d.call(d.game, "createObject", dialog_id)
+        handler = d.call(d.game, "getGuiHandler")
+        d.assertNativeCombatOutcomes()
+        after = d._combat_trace_seq
+        panel = d.call(handler, "openDialog", dialog)
+        d.test.assertEqual(panel, d.nativePanel("CGameDialogPanel"))
+        for key in (1, reply + 1, 1):
+            d.call(panel, "keyboardEvent", gui, 768, ord(str(key)))
+            d.pump()
+        d.test.assertIsNone(d.call(panel, "getParent"))
+        choices = [
+            row
+            for row in readNewNativeTrace(d.trace_path, {}, after)
+            if row.get("event") == "dialog_option_selected" and row.get("dialog", {}).get("typeId") == dialog_id
+        ]
+        d.test.assertEqual(
+            [("ENTRY", 0, "FORGE"), ("FORGE", reply, terminal), (terminal, 0, "EXIT")],
+            [(row["stateId"], row["optionNumber"], row["nextStateId"]) for row in choices],
+        )
+        d.test.assertEqual(
+            before, (resources(d), d.questNames(), d.questNames(completed=True), d.coords(d.object(name)))
+        )
+    d.saveAndReload("city-palace-captive-both-replies")
+    d.test.assertEqual(before, (resources(d), d.questNames(), d.questNames(completed=True), d.coords(d.object(name))))
+    d.test.assertNotIn(name, read(d, d.game_map, "plugin_cityDeaths", {}))
+    d.check("baldursGate.palace.captiveReplies", True, actor=name, states=["WORK", "FREE"], history=expected_history)
+
+
 def palaceAndTrap(d):
     start(d)
     planner = QuestRoute(d)
@@ -2206,6 +2273,27 @@ def custodyUi(d):
 CASES = (
     (
         RouteCase(
+            "baldurs-gate-ducal-captive-held",
+            MAP,
+            (MAP,),
+            ("baldursGate.palace.captiveReplies",),
+            partial(ducalCaptive, freed=False),
+            classes=("Warrior",),
+            sources=SOURCES,
+            duration_seconds=600,
+            isolated_gui=True,
+        ),
+        RouteCase(
+            "baldurs-gate-ducal-captive-freed",
+            MAP,
+            (MAP,),
+            ("baldursGate.palace.captiveFreed",),
+            partial(ducalCaptive, freed=True),
+            classes=("Wayfarer",),
+            sources=SOURCES,
+            duration_seconds=600,
+        ),
+        RouteCase(
             "baldurs-gate-tour",
             MAP,
             (MAP,),
@@ -2456,6 +2544,18 @@ CASES += (
 
 
 SOURCE_BRANCHES = {
+    "res/maps/baldursGate/script.py:BaldursGateDialog.canSpeakCharmedDucalCaptive": ("baldursGate.palace.captiveReplies",),
+    "res/maps/baldursGate/script.py:BaldursGateDialog.canSpeakDucalCaptive": ("baldursGate.palace.captiveReplies",),
+    "res/maps/baldursGate/script.py:BaldursGateDialog.historyCloakwoodWorkersHeld": (
+        "baldursGate.palace.captiveReplies",
+    ),
+    "res/maps/baldursGate/script.py:BaldursGateDialog.historyCloakwoodWorkersFreed": (
+        "baldursGate.palace.captiveFreed",
+    ),
+    "res/maps/baldursGate/script.py:BaldursGateDialog.canChooseCloakwoodWorkersHistory": (
+        "baldursGate.palace.captiveReplies",
+        "baldursGate.palace.captiveFreed",
+    ),
     "res/maps/baldursGate/script.py:BaldursGateUnderstandingTome.onUse": ("baldursGate.book08.disabledUseNoMutation",),
     "res/maps/baldursGate/script.py:BaldursGateCustodyQuest.isCompleted": ("baldursGate.custody.escapeNoReward",),
     "res/maps/baldursGate/script.py:BaldursGateDialog.showInventory": ("baldursGate.inventory.nativeReader",),

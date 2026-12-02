@@ -94,7 +94,6 @@ class BaldursGateCityGeometryTest(unittest.TestCase):
                 for key in ("level", "default", "outOfBounds", "xBound", "yBound"):
                     self.assertEqual("string", layer["propertytypes"].get(key))
 
-
     maxDiff = 1200
 
     @classmethod
@@ -231,7 +230,12 @@ class BaldursGateCityGeometryTest(unittest.TestCase):
                             self.assertEqual(
                                 self.canonicalInventory(source_object["items"]), decodeCityData(properties["contents"])
                             )
-                            self.assertEqual(source_object["lock_difficulty"], properties["sourceLockDifficulty"])
+                            if source_object["sourceId"] == "AR0111#container1":
+                                lock = readJson(FIXTURES / "baldurs_gate_ducal_captive.json")["classicContainerLock"]
+                                self.assertEqual(lock["eeDifficulty"], source_object["lock_difficulty"])
+                                self.assertEqual(lock["originalDifficulty"], properties["sourceLockDifficulty"])
+                            else:
+                                self.assertEqual(source_object["lock_difficulty"], properties["sourceLockDifficulty"])
                             self.assertEqual(bool(source_object["trapped"]), properties["trapped"])
                             self.assertEqual(source_object["key"], properties["sourceKey"])
                         else:
@@ -279,7 +283,9 @@ class BaldursGateCityGeometryTest(unittest.TestCase):
         self.assertEqual(self.source["counts"]["actors"] - excluded_actors, counts["Actor"])
         self.assertEqual(self.source["counts"]["containers"], counts["Container"])
         self.assertEqual(
-            counts["Actor"] + sum(record["scopeClassification"] == "city" for record in self.source["campaignNpcs"]),
+            counts["Actor"]
+            + sum(record["scopeClassification"] == "city" for record in self.source["campaignNpcs"])
+            + 1,
             sum("sourceActor" in self.config[name].get("properties", {}) for name in self.objects),
         )
         self.assertEqual(
@@ -598,7 +604,11 @@ class BaldursGateCityGeometryTest(unittest.TestCase):
                 continue
             actor = sources.get(properties["sourceActor"], {})
             creature_id = actor.get("creatureMetadata", properties["sourceCreature"])
-            creature = self.source["creatures"][creature_id]
+            if properties["sourceActor"] == "AR0111#actor4":
+                self.assertEqual("SLAVE4", creature_id)
+                creature = readJson(FIXTURES / "baldurs_gate_ducal_captive.json")["creature"]
+            else:
+                creature = self.source["creatures"][creature_id]
             if "LEAVECH7" not in (*actor.get("scripts", []), *creature.get("scripts", [])):
                 self.assertNotIn("sourceDepartureScript", properties, name)
                 continue
@@ -736,6 +746,8 @@ class BaldursGateCityGeometryTest(unittest.TestCase):
             for actor in area["actors"]
         )
         source_actor_count += sum(record["scopeClassification"] == "city" for record in self.source["campaignNpcs"])
+        self.assertEqual("AR0111#actor4", restored["config"]["cityAr0111Actor4"]["properties"]["sourceActor"])
+        source_actor_count += 1
         actor_templates = decodeCityData(restored["config"]["cityClock"]["properties"]["actorDefinitions"])
         poison = poisonSourceContentFacts(
             restored["config"],

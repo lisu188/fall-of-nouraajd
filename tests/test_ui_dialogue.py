@@ -351,6 +351,7 @@ def poisonSourceContentFacts(config, source, document, dialogue, followup):
         if isinstance(row, dict)
         and isinstance(row.get("properties", {}).get("states"), list)
         and name not in new_dialogues
+        and name != "cityAr0111Actor4Dialog"
     }
     legacy_sha = hashlib.sha256(json.dumps(legacy, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     require(
@@ -932,6 +933,9 @@ class DialogueContentTest(unittest.TestCase):
                     documents.append(value)
 
             if map_dir.name == "baldursGate":
+                captive_id = "cityAr0111Actor4"
+                self.assertEqual("SLAVE4", definitions[captive_id]["properties"]["sourceDialogue"])
+                self.assertEqual(captive_id, definitions[captive_id + "Dialog"]["properties"]["actorId"])
                 custody_facts = assertCustodyDialogueProvenance(
                     self, definitions, readJson("tests/fixtures/baldurs_gate_city_prison_source.json")
                 )
@@ -981,7 +985,7 @@ class DialogueContentTest(unittest.TestCase):
                         self.assertEqual(len(numbers), len(set(numbers)))
         self.assertEqual(
             {
-                "baldursGate": 2124 + len(custody_facts) + len(poison_facts["dialogueIds"]),
+                "baldursGate": 2125 + len(custody_facts) + len(poison_facts["dialogueIds"]),
                 "candlekeep": 84,
                 "castleGriffinCliff": 2,
                 "castleGuardianAngels": 2,
