@@ -50,6 +50,31 @@ class DucalCaptiveSourceTest(unittest.TestCase):
             ),
         )
 
+    def testOriginalExecutableAndEnglishFeedbackIdentifyBothHundredLockFailures(self):
+        with tempfile.TemporaryDirectory() as directory:
+            wrong = Path(directory) / "wrong.exe"
+            wrong.write_bytes(b"MZ")
+            with self.assertRaisesRegex(ValueError, "BGMain.exe"):
+                audit.auditOriginalLock(wrong, wrong, [])
+        original = self.source["originalEngineLock"]
+        self.assertEqual(
+            (audit.PATCH_ENGINE_SHA256, 5022720), (original["engine"]["sha256"], original["engine"]["size"])
+        )
+        english = original["englishTlk"]
+        self.assertEqual((audit.PATCH_TLK_SHA256, 3100553), (english["sha256"], english["size"]))
+        self.assertEqual((0x26, 0x4C8), (original["load"]["areaLockOffset"], original["load"]["objectLockOffset"]))
+        for action, success, failure in (("pick", 16517, 16518), ("bash", 9916, 9914)):
+            record = original["actions"][action]
+            self.assertEqual((0x4C8, 100), (record["objectLockOffset"], record["rejectAtOrAbove"]))
+            self.assertEqual((success, failure), (record["success"]["strref"], record["failure"]["strref"]))
+            self.assertEqual(record["success"]["dispatcherVA"], record["failure"]["dispatcherVA"])
+        used = {s["speakerStrref"] for s in self.source["dialogueStates"]}
+        used.update(
+            e["replyStrref"] for s in self.source["dialogueStates"] for e in s["edges"] if e["replyStrref"] is not None
+        )
+        self.assertEqual(used | {16517, 16518, 9914, 9916}, {int(k) for k in english["strrefs"]})
+        self.assertTrue(all(text["length"] and len(text["sha256"]) == 64 for text in english["strrefs"].values()))
+
     def testActorCarriesNothingAndHasIndependentFiveStateSixEdgeDialogue(self):
         facts = self.source
         creature = facts["creature"]

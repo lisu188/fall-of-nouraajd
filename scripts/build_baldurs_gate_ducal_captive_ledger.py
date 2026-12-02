@@ -33,6 +33,19 @@ def addCaptiveObligations(source, config, methods, add):
         digest = original_area_hash if original else source["resources"][resource]["sha256"]
         return [{"fixture": CAPTIVE_PATH, "pointer": pointer, "resource": resource, "sha256": digest}]
 
+    engine = source["originalEngineLock"]
+
+    def originalEngineProof(pointer, resource, digest):
+        return {
+            "fixture": CAPTIVE_PATH,
+            "pointer": "/originalEngineLock/" + pointer,
+            "resource": resource,
+            "sha256": digest,
+        }
+
+    def originalTextProof(strref):
+        return originalEngineProof("englishTlk/strrefs/" + str(strref), "dialog.tlk", engine["englishTlk"]["sha256"])
+
     def row(identifier, family, evidence, **kwargs):
         add(
             identifier,
@@ -81,7 +94,7 @@ def addCaptiveObligations(source, config, methods, add):
         row(
             state["sourceId"],
             "dialogueState",
-            proof(pointer, "SLAVE4.DLG"),
+            proof(pointer, "SLAVE4.DLG") + [originalTextProof(state["speakerStrref"])],
             prerequisites={"entryConditions": state["entryConditions"], "triggerIndex": state["triggerIndex"]},
             choices=[edge["sourceId"] for edge in state["edges"]],
             facts={
@@ -105,7 +118,8 @@ def addCaptiveObligations(source, config, methods, add):
             row(
                 edge["sourceId"],
                 "dialogueTransition",
-                proof(f"{pointer}/edges/{j}", "SLAVE4.DLG"),
+                proof(f"{pointer}/edges/{j}", "SLAVE4.DLG")
+                + ([originalTextProof(edge["replyStrref"])] if edge["replyStrref"] is not None else []),
                 prerequisites={"conditions": edge["conditions"]},
                 facts={"replyStrref": edge["replyStrref"]},
                 effects={"target": edge["target"], "actions": edge["actions"], "journalStrref": edge["journalStrref"]},
@@ -148,14 +162,17 @@ def addCaptiveObligations(source, config, methods, add):
     row(
         lock["sourceId"] + ":originalLock",
         "containerLock",
-        proof("/classicContainerLock", "AR0111.ARE", original=True) + proof("/classicContainerLock", "AR0111.ARE"),
+        proof("/classicContainerLock", "AR0111.ARE", original=True)
+        + proof("/classicContainerLock", "AR0111.ARE")
+        + [
+            originalEngineProof("actions", "BGMain.exe", engine["engine"]["sha256"]),
+            originalTextProof(engine["actions"]["pick"]["failure"]["strref"]),
+            originalTextProof(engine["actions"]["bash"]["failure"]["strref"]),
+        ],
         facts=lock,
         urls=[
             "https://github.com/gemrb/gemrb/blob/1900789bdd50e4c263e7d85a853f802fe21c2ec2/gemrb/core/Scriptable/Container.cpp#L133-L145",
             "https://github.com/gemrb/gemrb/blob/1900789bdd50e4c263e7d85a853f802fe21c2ec2/gemrb/core/Scriptable/Highlightable.cpp#L159-L180",
-        ],
-        gaps=[
-            "The original area proves difficulty 100. GemRB corroborates the picking and bashing rules; original executable verification is pending."
         ],
         conversion={"useOriginalDifficulty": 100, "nativeForbidPicking": True, "nativeForbidForcing": True},
         targets=(

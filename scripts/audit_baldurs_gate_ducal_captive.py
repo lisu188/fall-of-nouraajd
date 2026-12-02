@@ -7,6 +7,7 @@ import argparse
 import json
 from pathlib import Path
 import re
+import struct
 
 try:
     from . import audit_baldurs_gate_palace as palace
@@ -18,6 +19,77 @@ except ImportError:
 
 PATCH_AREA_SHA256 = "f2c0a1ea7e53d3159b8812d9f45504ab6abcac2b00adf3a09059fe3ed6fa89d9"
 SCRIPT_NAMES = ("SLAVE", "RUNENEMY", "WTASIGHT")
+
+
+PATCH_ENGINE_SHA256 = "eeff4ad22b7aef78b8a94ccb599a37634cec9806ceb0916f86bcb99e5776c131"
+PATCH_TLK_SHA256 = "5dcbcbab5df9f808b42d0d1ffa88e63ce264f0aeb3f8682f4da2e7d661635678"
+
+
+def auditOriginalLock(engine_path, tlk_path, dialogue_strrefs):
+    engine = Path(engine_path).read_bytes()
+    if source.sha256(engine) != PATCH_ENGINE_SHA256:
+        raise ValueError("Expected BGMain.exe from the original international 1.1.4315 patch")
+    tlk = Path(tlk_path).read_bytes()
+    if source.sha256(tlk) != PATCH_TLK_SHA256:
+        raise ValueError("Expected English dialog.tlk from the original international 1.1.4315 patch")
+
+    # This exact PE image maps .text VA 0x401000 to file offset 0x400.
+    def word(address, fmt="I"):
+        return struct.unpack_from("<" + fmt, engine, address - 0x401000 + 0x400)[0]
+
+    def feedback(push_address, call_address, strref_offset):
+        kind = word(push_address + 1, "B")
+        dispatcher = call_address + 5 + word(call_address + 1, "i")
+        table = word(0x716E1F + 3)
+        base = word(0x716E03 + 2, "B")
+        handler = word(table + (kind - base) * 4)
+        return {
+            "feedbackKind": kind,
+            "dispatcherVA": dispatcher,
+            "handlerVA": handler,
+            "strref": word(handler + strref_offset),
+        }
+
+    actions = {}
+    for action, compare, good, bad, strref_deltas in (
+        ("pick", 0x749100, (0x7493C7, 0x7493CF), (0x74965B, 0x749663), (42, 43)),
+        ("bash", 0x74A7AC, (0x74A7BD, 0x74A7C5), (0x74ACDF, 0x74ACE7), (43, 43)),
+    ):
+        # cmp eax, imm8 then jae rel32 (unsigned threshold).
+        branch = compare + 3
+        if word(compare, "H") != 0xF883 or word(branch, "H") != 0x830F:
+            raise ValueError("Unexpected comparison or branch opcode in the original lock action")
+        actions[action] = {
+            "compareVA": compare,
+            "objectLockOffset": word(compare - 4),
+            "rejectAtOrAbove": word(compare + 2, "B"),
+            "rejectionVA": branch + 6 + word(branch + 2, "i"),
+            "success": feedback(*good, strref_deltas[0]),
+            "failure": feedback(*bad, strref_deltas[1]),
+        }
+    text_start = struct.unpack_from("<I", tlk, 14)[0]
+    strrefs = set(dialogue_strrefs)
+    for result in actions.values():
+        strrefs.update(result[k]["strref"] for k in ("success", "failure"))
+    strings = {}
+    for strref in sorted(strrefs):
+        offset, length = struct.unpack_from("<II", tlk, 18 + strref * 26 + 18)
+        strings[str(strref)] = {
+            "length": length,
+            "sha256": source.sha256(tlk[text_start + offset : text_start + offset + length]),
+        }
+    return {
+        "patch": "international 1.1.4315",
+        "engine": {"sha256": PATCH_ENGINE_SHA256, "size": len(engine)},
+        "englishTlk": {"sha256": PATCH_TLK_SHA256, "size": len(tlk), "strrefs": strings},
+        "load": {
+            "areaFieldReadVA": 0x46BE08,
+            "areaLockOffset": word(0x46BE08 + 3, "B"),
+            "storeVA": 0x46BE0C,
+            "objectLockOffset": word(0x46BE0C + 3),
+        },
+        "actions": actions,
+    }
 
 
 def auditCaptive(original_area, game_root):
@@ -114,8 +186,18 @@ def main():
     parser.add_argument("--classic-area", required=True, type=Path)
     parser.add_argument("--game-root", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--classic-engine", type=Path, help="Patched BGMain.exe for the original lock action audit")
+    parser.add_argument("--classic-tlk", type=Path, help="Patched original English dialog.tlk")
     args = parser.parse_args()
+    if bool(args.classic_engine) != bool(args.classic_tlk):
+        parser.error("--classic-engine and --classic-tlk must be supplied together")
     report = auditCaptive(args.classic_area, args.game_root)
+    if args.classic_engine:
+        strrefs = [s["speakerStrref"] for s in report["dialogueStates"]]
+        strrefs.extend(
+            e["replyStrref"] for s in report["dialogueStates"] for e in s["edges"] if e["replyStrref"] is not None
+        )
+        report["originalEngineLock"] = auditOriginalLock(args.classic_engine, args.classic_tlk, strrefs)
     args.output.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
 

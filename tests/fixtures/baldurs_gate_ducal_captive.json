@@ -1999,5 +1999,106 @@
       "dialogue": "",
       "state": null
     }
+  },
+  "originalEngineLock": {
+    "patch": "international 1.1.4315",
+    "engine": {
+      "sha256": "eeff4ad22b7aef78b8a94ccb599a37634cec9806ceb0916f86bcb99e5776c131",
+      "size": 5022720
+    },
+    "englishTlk": {
+      "sha256": "5dcbcbab5df9f808b42d0d1ffa88e63ce264f0aeb3f8682f4da2e7d661635678",
+      "size": 3100553,
+      "strrefs": {
+        "4420": {
+          "length": 58,
+          "sha256": "2e247383707dc04884b82304858d86c20d0ca6d74da07c77870ecafd7eec6034"
+        },
+        "4421": {
+          "length": 25,
+          "sha256": "b377022b6d1b29f2888bde1370638ee6cdd3e3f4639072063a2a8878bc7ad363"
+        },
+        "4422": {
+          "length": 24,
+          "sha256": "31c5d865d7712e186e8305d8640b71257a841492195a98bd966a62563b843564"
+        },
+        "4423": {
+          "length": 12,
+          "sha256": "8d7d8cecaa47329049e344595def94fadc75440854570b90e1accaca87dd6904"
+        },
+        "4424": {
+          "length": 39,
+          "sha256": "d57b638f93ec37908ea158009e7d4e8403b9614d4a49829b2587fb5b18a3f6eb"
+        },
+        "6400": {
+          "length": 39,
+          "sha256": "adb1fa3fbb2d6774fd39783622e025bd06832c0bfdc967ae0d4e7a7d63641199"
+        },
+        "9078": {
+          "length": 17,
+          "sha256": "6e54350c1df881d018839b0815e568e5430ec6711b1d0f2dac1a9bb7c1695410"
+        },
+        "9914": {
+          "length": 34,
+          "sha256": "9cb4e7810d8220eb260ae8601456a6859ee768539079677943826a8d354af286"
+        },
+        "9916": {
+          "length": 43,
+          "sha256": "c6681f6a9f9231ae1bd7594c511872165198a00649b12e05b101818a133aaa2b"
+        },
+        "16517": {
+          "length": 19,
+          "sha256": "b03a4ff499c06769225f11b46fad3f40a309644c2f89a6ccf45fc0b74679c45c"
+        },
+        "16518": {
+          "length": 16,
+          "sha256": "427840d4821eaef5b71a84b885b897085932116b2e72d29b208899587b734ca5"
+        }
+      }
+    },
+    "load": {
+      "areaFieldReadVA": 4636168,
+      "areaLockOffset": 38,
+      "storeVA": 4636172,
+      "objectLockOffset": 1224
+    },
+    "actions": {
+      "pick": {
+        "compareVA": 7639296,
+        "objectLockOffset": 1224,
+        "rejectAtOrAbove": 100,
+        "rejectionVA": 7640059,
+        "success": {
+          "feedbackKind": 8,
+          "dispatcherVA": 7433624,
+          "handlerVA": 7440147,
+          "strref": 16517
+        },
+        "failure": {
+          "feedbackKind": 9,
+          "dispatcherVA": 7433624,
+          "handlerVA": 7440239,
+          "strref": 16518
+        }
+      },
+      "bash": {
+        "compareVA": 7645100,
+        "objectLockOffset": 1224,
+        "rejectAtOrAbove": 100,
+        "rejectionVA": 7645823,
+        "success": {
+          "feedbackKind": 26,
+          "dispatcherVA": 7433624,
+          "handlerVA": 7440517,
+          "strref": 9916
+        },
+        "failure": {
+          "feedbackKind": 27,
+          "dispatcherVA": 7433624,
+          "handlerVA": 7440610,
+          "strref": 9914
+        }
+      }
+    }
   }
 }
