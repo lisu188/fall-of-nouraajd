@@ -2377,6 +2377,7 @@ def load(self, context):
                 return
             clock(self).ensureCitySourceKillXp()
             if claim_once(world(self), "plugin_cityInitialized"):
+                world(self).setBoolProperty("plugin_cityContainerArtworkInstalled", True)
                 world(self).setBoolProperty("plugin_cityFlag_custodyHearing", False)
                 player = hero(self)
                 player.addExp(10000)

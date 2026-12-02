@@ -120,8 +120,12 @@ class BaldursGateContainerArtworkTest(unittest.TestCase):
             model.game_map.addObject(obj)
             objects.append(obj)
         before = [deepcopy(obj.properties) for obj in objects]
+        model.game_map.getObjectByName = Mock(wraps=model.game_map.getObjectByName)
         model.clock.restoreContainerArtwork()
+        self.assertEqual(639, model.game_map.getObjectByName.call_count)
+        self.assertEqual(639, len({call.args[0] for call in model.game_map.getObjectByName.call_args_list}))
         model.clock.restoreContainerArtwork()
+        self.assertEqual(639, model.game_map.getObjectByName.call_count)
         before[0]["animation"] = EXPECTED[3]
         self.assertEqual(before, [obj.properties for obj in objects])
         provider.load.assert_called_once_with("maps/baldursGate/data/containerArtwork.json")

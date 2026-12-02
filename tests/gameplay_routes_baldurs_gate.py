@@ -565,14 +565,16 @@ def openContainer(d, name, *, forced=False):
 
 def ownership(d):
     start(d)
+    d.test.assertTrue(d.call(d.game_map, "getBoolProperty", "plugin_cityContainerArtworkInstalled"))
     containers = {
         "cityAr0800Container1": "woodenBarrel",
         "cityAr0800Container2": "woodenBarrel",
         "cityAr0800Container12": "shippingCrate",
     }
     for name, appearance in containers.items():
-        d.test.assertEqual("maps/baldursGate/images/interactions/" + appearance,
-                           d.call(d.object(name), "getStringProperty", "animation"))
+        d.test.assertEqual(
+            "maps/baldursGate/images/interactions/" + appearance, d.call(d.object(name), "getStringProperty", "animation")
+        )
         openContainer(d, name)
     before = resources(d)
     d.saveAndReload("city-source-loot")
@@ -581,8 +583,9 @@ def ownership(d):
     for name, appearance in containers.items():
         visit(d, name, "open")
         owner = d.object(name)
-        d.test.assertEqual("maps/baldursGate/images/interactions/" + appearance,
-                           d.call(owner, "getStringProperty", "animation"))
+        d.test.assertEqual(
+            "maps/baldursGate/images/interactions/" + appearance, d.call(owner, "getStringProperty", "animation")
+        )
         d.test.assertEqual([], read(d, owner, "contents", []))
         d.test.assertTrue(d.call(owner, "getBoolProperty", "looted"))
     d.check(
