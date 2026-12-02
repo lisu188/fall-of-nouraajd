@@ -112,6 +112,8 @@ MCP_ALLOWED_HANDLE_METHODS = {
         "getParent",
         "keyboardEvent",
     },
+    "CGui": {"startMapTurn"},
+    "CGuiMapTurn": {"poll"},
     "CGameQuestPanel": {"getText"},
     "CGameCampaignPanel": {
         "getBody",
