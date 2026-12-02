@@ -28,12 +28,12 @@ class SevenSunsMerchantRoutesTest(unittest.TestCase):
         def read(clock, method, name):
             self.assertIs(clock, properties)
             self.assertEqual(key, name)
-            if method == "hasProperty":
-                return name in properties
             self.assertEqual("getObjectProperty", method)
             return properties[name]
 
-        driver = SimpleNamespace(test=self, call=read, object={"cityClock": properties, lineage: original}.__getitem__)
+        driver = SimpleNamespace(
+            test=self, call=read, properties=dict, object={"cityClock": properties, lineage: original}.__getitem__
+        )
         self.assertIs(original, routes.merchantResultOwner(driver, lineage, False))
         with self.assertRaises(AssertionError):
             routes.merchantResultOwner(driver, lineage, True)

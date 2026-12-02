@@ -3258,7 +3258,7 @@ def merchantRevealForFloor(d, area):
 def merchantResultOwner(d, lineage, reveals):
     clock = d.object("cityClock")
     key = "plugin_citySevenSunsMerchantNew_" + lineage
-    replacement = d.call(clock, "getObjectProperty", key) if d.call(clock, "hasProperty", key) else None
+    replacement = d.call(clock, "getObjectProperty", key) if key in d.properties(clock) else None
     d.test.assertEqual(reveals, replacement is not None, "The retained replacement must match the dialogue outcome")
     return replacement or d.object(lineage)
 
