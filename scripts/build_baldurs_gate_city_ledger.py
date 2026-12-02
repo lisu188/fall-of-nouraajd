@@ -174,6 +174,7 @@ def buildLedger(
         if urls:
             row["sourceUrls"] = urls
         entries.append(row)
+        return row
 
     def selectTargets(selectors):
         return sorted(
@@ -651,6 +652,43 @@ def buildLedger(
         )
 
     for index, row in enumerate(quests.get("quests", [])):
+        if row["id"] == "nadineEuric" and "classicDialogue" in row:
+            classic = row["classicDialogue"]
+            ordinary = "baldurs-gate-nadine-ordinary_Warrior"
+            favorable = "baldurs-gate-nadine-favorable_Sorcerer"
+            stolen = "baldurs-gate-nadine-stolen-reward_Assasin"
+            cases = (
+                ["baldurs-gate-nadine-refused_Warrior"],
+                [ordinary, favorable, stolen],
+                [ordinary, favorable, stolen],
+                [ordinary],
+                [],
+                [],
+                [favorable, stolen],
+            )
+            for state, facts in enumerate(classic["states"]):
+                entry = add(
+                    f"NADIN.DLG:classicState{state}",
+                    "dialogueBehavior",
+                    [
+                        evidence(
+                            f"/quests/{index}/classicDialogue/states/{state}",
+                            classic["sha256"],
+                            "NADIN.DLG",
+                            quest=True,
+                        )
+                    ],
+                    area="AR0715",
+                    facts={"edition": classic["patch"], "state": state, "edge": state, **facts},
+                    targets=selectTargets(row["givers"]),
+                    callbacks=["talk", "nadineConversation"],
+                    gaps=(
+                        ["Unreachable from dialogue in the original patched resource."]
+                        if state == 5
+                        else ["Integrated native validation and owner acceptance pending."]
+                    ),
+                )
+                entry["testStatus"]["nativeCases"] = cases[state]
         key = row["id"][:1].upper() + row["id"][1:]
         choices = [
             (

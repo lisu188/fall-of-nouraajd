@@ -19,6 +19,12 @@ python scripts/build_baldurs_gate_source_fixture.py --game-root "C:\Program File
 
 The general auditor retains its existing Candlekeep invocation. Use `--scope city --area AR0800` with `scripts/audit_candlekeep_source.py` to audit the bounded city dependency closure. Audit output belongs outside the original installation and outside resource configuration directories.
 
+## Nadine and Euric
+
+Nadine lives downstairs in AR0715. Her seven dialogue states are present in the international BG1 1.1.4315 patch. A first reaction below 7 consumes her introductory refusal. A first reaction of 7 or higher starts journal entry 15780 and transfers the amulet she owns. Until delivery she reminds the player to find her son. After delivery a reaction from 7 to 11 earns 300 XP, and a reaction of 12 or higher earns 400 XP. Both rewards require Euric to have survived and grant one local reputation point. Nadine gives her remaining necklace and leaves. A stolen necklace stays with its current owner.
+
+At the southeastern inn in AR1306, Euric recognizes one AMUL14 carried by the hero or a living recruited companion once his mother has asked for help. Handing it over earns 1,100 XP once. The original English talk table contains Euric’s greeting, two delivery lines and later greeting. The installed EE base supplies his state order and party-item action. EE assigns journals 27301 on acceptance, 27051 on delivery, and 27302 on completion. All three are beyond the original patch talk table’s 22,186 entries. The scenario uses Nadine’s original 15780 and updates the existing quest objective on delivery. Original EURIC.DLG and its journal behavior remain outstanding. [Central district walkthrough](https://www.forgottenwars.com/bg1/ar0700.htm) and [southeastern district walkthrough](https://www.forgottenwars.com/bg1/ar1300.htm).
+
 ## Disabled poison source foundation
 
 The city builder stages seven retained poison dialogue graphs, including TENYA2: 84 states, 135 transitions and
