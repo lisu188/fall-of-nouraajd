@@ -3420,7 +3420,8 @@ def merchantSharedGlobalRoute(d):
     warning_state, warning_owned = sevenSunsReceipt(d), sevenSunsOwned(d, warning)
     d.test.assertEqual(1, sevenSunsGlobal(d, "AskedForTour"))
     lineage = SEVEN_SUNS_MERCHANT_LINEAGES[0]
-    planner.contact(lineage)
+    d.test.assertEqual(currentArea(d), currentArea(d, d.object(lineage)))
+    d.navigateTo(lineage, adjacent=True)
     merchantConversation(d, lineage, (0, 3))
     merchantConversation(d, lineage, (14, 17))
     d.test.assertEqual(1, sevenSunsGlobal(d, "AskedForTour"))
@@ -3512,6 +3513,7 @@ def sevenSunsMerchantCases():
                 sources=sources,
                 duration_seconds=1200,
                 isolated_gui=True,
+                collect_combat_loot=suffix in ("floor-scheduling", "shared-globals", "combat-persistence"),
             )
         )
     return tuple(cases)

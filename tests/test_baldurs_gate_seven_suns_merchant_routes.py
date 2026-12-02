@@ -328,6 +328,10 @@ class SevenSunsMerchantRoutesTest(unittest.TestCase):
             {tuple(row["edges"]) for row in facts["completePaths"] if row["setsRevealGlobal"]},
             {tuple(case.run.keywords["path"]) for case in paths if case.collect_combat_loot},
         )
+        self.assertEqual(
+            {"floor-scheduling", "shared-globals", "combat-persistence"},
+            {case.id.split("-merchant-")[1] for case in cases if case not in paths and case.collect_combat_loot},
+        )
         self.assertEqual({row["id"] for row in facts["lineages"]}, {case.run.keywords["lineage"] for case in paths})
         self.assertTrue(all(case.isolated_gui and case.duration_seconds <= 1200 for case in cases))
         declared = {branch for case in cases for branch in case.branches}
