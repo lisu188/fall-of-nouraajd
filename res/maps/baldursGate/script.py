@@ -780,6 +780,8 @@ def load(self, context):
             visited.append(area)
             write(game_map, "plugin_cityVisitedAreas", visited)
         game_map.setStringProperty("activeSimulationRegion", area)
+        if area == "AR0111":
+            clock(obj).settleDucalCaptive()
 
     def applyCondition(obj, condition):
         game_map, player = world(obj), hero(obj)
@@ -2543,6 +2545,37 @@ def load(self, context):
         def actor(self):
             return world(self).getObjectByName(self.getStringProperty("actorId"))
 
+        def ducalCaptiveState(self):
+            if (
+                self.getStringProperty("actorId") != "cityAr0111Actor4"
+                or currentArea(self) != "AR0111"
+                or not self.canInteract()
+            ):
+                return ""
+            actor = self.actor()
+            if (
+                actor.getStringProperty("sourceActor") != "AR0111#actor4"
+                or actor.getStringProperty("sourceCreature") != "SLAVE4"
+            ):
+                return ""
+            if read(world(self), "plugin_cityHistory", {}).get("cloakwoodWorkers") == "freed":
+                return ""
+            from game import CEffect
+
+            charmed = any(
+                isinstance(effect, CEffect)
+                and effect.hasTag("cityPoisonCharmed")
+                and effect.getNumericProperty("timeLeft") > 0
+                for effect in actor.getEffects()
+            )
+            return "CHARMED" if charmed else "FORGE"
+
+        def canSpeakDucalCaptive(self):
+            return self.ducalCaptiveState() == "FORGE"
+
+        def canSpeakCharmedDucalCaptive(self):
+            return self.ducalCaptiveState() == "CHARMED"
+
         def canInteract(self, resume_custody=False):
             actor, player = self.actor(), hero(self)
             if (
@@ -3478,6 +3511,17 @@ def load(self, context):
 
         def historyTenyaKilled(self):
             return self.recordHistory("tenya", "killed")
+
+        def historyCloakwoodWorkersFreed(self):
+            return self.recordHistory("cloakwoodWorkers", "freed")
+
+        def historyCloakwoodWorkersHeld(self):
+            return self.recordHistory("cloakwoodWorkers", "held")
+
+        def canChooseCloakwoodWorkersHistory(self):
+            return self.canFinishHistoryChoices() and "cloakwoodWorkers" not in read(
+                world(self), "plugin_cityHistory", {}
+            )
 
         def historyEldothJoined(self):
             if not self.canFinishHistoryChoices():
@@ -8097,6 +8141,53 @@ def load(self, context):
                         game_map.setBoolProperty("plugin_cityFlag_poisonFatal", True)
             return ticks
 
+        def settleDucalCaptive(self):
+            game_map = self.getMap()
+            if not game_map.getBoolProperty("plugin_cityDucalLockSettled"):
+                chest = game_map.getObjectByName("cityAr0111Container1")
+                if (
+                    chest
+                    and chest.getStringProperty("sourceContainer") == "AR0111#container1"
+                    and chest.getNumericProperty("sourceLockDifficulty") in (90, 100)
+                ):
+                    chest.setNumericProperty("sourceLockDifficulty", 100)
+                    chest.setBoolProperty("forbidPicking", True)
+                    chest.setBoolProperty("forbidForcing", True)
+                    game_map.setBoolProperty("plugin_cityDucalLockSettled", True)
+            if game_map.getBoolProperty("plugin_cityDucalCaptiveSettled"):
+                return
+            name = "cityAr0111Actor4"
+            actor = game_map.getObjectByName(name)
+            released = read(game_map, "plugin_cityHistory", {}).get("cloakwoodWorkers") == "freed"
+            if not actor and not released and name not in read(game_map, "plugin_cityDeaths", {}):
+                # Earlier city saves lack this original static placement. Materialize it once on first access.
+                actor = self.getGame().createObject(name)
+                if (
+                    not isinstance(actor, CCreature)
+                    or actor.getStringProperty("sourceActor") != "AR0111#actor4"
+                    or actor.getStringProperty("sourceCreature") != "SLAVE4"
+                ):
+                    return
+                point = Coords(*(actor.getNumericProperty("plugin_citySourcePlacement" + axis) for axis in ("X", "Y", "Z")))
+                if hero(self).getCoords() == point:
+                    return
+                actor.setStringProperty("name", name)
+                actor.setNumericProperty("posx", point.x)
+                actor.setNumericProperty("posy", point.y)
+                actor.setNumericProperty("posz", point.z)
+                game_map.addObject(actor)
+                self.initializeActor(actor)
+            if actor:
+                if (
+                    actor.getStringProperty("sourceActor") != "AR0111#actor4"
+                    or actor.getStringProperty("sourceCreature") != "SLAVE4"
+                ):
+                    return
+                if released:
+                    actor.setBoolProperty("plugin_cityDeparted", True)
+                    game_map.removeObject(actor)
+            game_map.setBoolProperty("plugin_cityDucalCaptiveSettled", True)
+
         def initializeActor(self, actor):
             if not isinstance(actor, CCreature) or actor.isPlayer():
                 return
@@ -8329,6 +8420,8 @@ def load(self, context):
             if not self.getMap().getBoolProperty("plugin_cityInitialized"):
                 return
             game_map = self.getMap()
+            if game_map.getStringProperty("activeSimulationRegion") == "AR0111":
+                self.settleDucalCaptive()
             start = game_map.getObjectByName("cityStart")
             if start:
                 point, origin = hero(self).getCoords(), start.getCoords()

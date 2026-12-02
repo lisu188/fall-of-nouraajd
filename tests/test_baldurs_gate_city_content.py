@@ -204,7 +204,7 @@ class CityModel:
         )
         api.CMap = type("BoundMapApi", (), {"getObjectByName": staticmethod(ModelMap.getObjectByName)})
         api.CMapObject = type("BoundMapObjectApi", (), {"getMap": staticmethod(ModelObject.getMap)})
-        for name in ("CDialog", "CBuilding", "CQuest", "CTrigger", "CEvent", "CScrollBase"):
+        for name in ("CDialog", "CBuilding", "CQuest", "CTrigger", "CEvent", "CScrollBase", "CEffect"):
             setattr(api, name, type(name, (CityObject,), {}))
 
         def register(_context):
@@ -233,6 +233,7 @@ class CityModel:
         with patch.dict(sys.modules, game=api):
             exec(compile(SCRIPT.read_text(encoding="utf-8"), str(SCRIPT), "exec"), namespace)
             namespace["load"](None, self)
+        self.effect_type = api.CEffect
         self.namespace = namespace
         self.clock = self.createObject("BaldursGateClock")
         self.clock.setStringProperty("name", "cityClock")
@@ -354,6 +355,88 @@ class CityModel:
 
 
 class BaldursGateCityContentTest(unittest.TestCase):
+
+    def testDucalCaptiveOlderSaveMigrationPreservesLootAndUsesLiveCharm(self):
+        from tests.gameplay_routes_baldurs_gate import documents
+
+        city = CityModel()
+        actor_id, chest_id = "cityAr0111Actor4", "cityAr0111Container1"
+        city.resources[actor_id] = documents()["config"][actor_id]
+        chest = CityObject(
+            city,
+            chest_id,
+            sourceContainer="AR0111#container1",
+            sourceLockDifficulty=90,
+            locked=False,
+            looted=True,
+            contents="city-json:[]",
+        )
+        city.game_map.addObject(chest)
+        city.game_map.setStringProperty("activeSimulationRegion", "AR0111")
+        city.clock.settleDucalCaptive()
+        actor = city.game_map.getObjectByName(actor_id)
+        self.assertIsNotNone(actor)
+        self.assertEqual(100, chest.getNumericProperty("sourceLockDifficulty"))
+        self.assertTrue(chest.getBoolProperty("forbidPicking"))
+        self.assertFalse(chest.getBoolProperty("locked"))
+        self.assertTrue(chest.getBoolProperty("looted"))
+        self.assertEqual("city-json:[]", chest.getStringProperty("contents"))
+        city.clock.settleDucalCaptive()
+        self.assertIs(actor, city.game_map.getObjectByName(actor_id))
+        dialog = city.dialog(actor)
+        self.assertTrue(dialog.canSpeakDucalCaptive())
+        active = city.effect_type(city, "charm", timeLeft=2, tags=["cityPoisonCharmed"])
+        actor.setEffects([active])
+        self.assertTrue(dialog.canSpeakCharmedDucalCaptive())
+        self.assertFalse(dialog.canSpeakDucalCaptive())
+        active.setNumericProperty("timeLeft", 0)
+        self.assertTrue(dialog.canSpeakDucalCaptive())
+        city.player.moveTo(0, 0, 0)
+        self.assertFalse(dialog.canSpeakDucalCaptive())
+
+    def testPreviouslySettledPalaceSaveCorrectsBashingWithoutUndoingPlayerProgress(self):
+        city = CityModel()
+        city.game_map.setBoolProperty("plugin_cityDucalCaptiveSettled", True)
+        chest = CityObject(
+            city,
+            "cityAr0111Container1",
+            sourceContainer="AR0111#container1",
+            sourceLockDifficulty=100,
+            forbidPicking=True,
+            forbidForcing=False,
+            locked=False,
+            looted=True,
+            contents="city-json:[]",
+        )
+        city.game_map.addObject(chest)
+        city.clock.settleDucalCaptive()
+        self.assertTrue(chest.getBoolProperty("forbidForcing"))
+        self.assertTrue(chest.getBoolProperty("looted"))
+        self.assertFalse(chest.getBoolProperty("locked"))
+        self.assertEqual("city-json:[]", chest.getStringProperty("contents"))
+        self.assertIsNone(city.game_map.getObjectByName("cityAr0111Actor4"))
+
+    def testDucalCaptiveReleaseAndRecordedDeathDoNotRematerialize(self):
+        from tests.gameplay_routes_baldurs_gate import documents
+
+        actor_id = "cityAr0111Actor4"
+        for freed in (False, True):
+            with self.subTest(freed=freed):
+                city = CityModel()
+                city.resources[actor_id] = documents()["config"][actor_id]
+                if freed:
+                    actor = city.createObject(actor_id)
+                    city.game_map.addObject(actor)
+                    city.clock.initializeActor(actor)
+                    city.game_map.setStringProperty("plugin_cityHistory", '{"cloakwoodWorkers":"freed"}')
+                else:
+                    city.game_map.setStringProperty("plugin_cityDeaths", json.dumps({actor_id: True}))
+                deaths = city.game_map.getStringProperty("plugin_cityDeaths")
+                city.clock.settleDucalCaptive()
+                city.clock.settleDucalCaptive()
+                self.assertIsNone(city.game_map.getObjectByName(actor_id))
+                self.assertEqual(deaths, city.game_map.getStringProperty("plugin_cityDeaths"))
+                self.assertTrue(city.game_map.getBoolProperty("plugin_cityDucalCaptiveSettled"))
 
     def testAngelKillSelectorsUseTheSameAuditedAreaCreature(self):
         from tests.gameplay_routes_baldurs_gate import documents, selectorMatches
@@ -2768,6 +2851,7 @@ class BaldursGateCityContentTest(unittest.TestCase):
         model, dialog = self.interludeFixture()
         model.game_map.setBoolProperty("plugin_cityFlag_cityInterludeReady", True)
         model.game_map.setStringProperty("plugin_cityQuest_optionalDeferred", "active")
+        self.assertTrue(dialog.finishHistoryChoices())
         self.assertTrue(dialog.cityInterlude())
         after_offer = dict(model.game_map.properties)
         for _ in range(3):
@@ -2776,7 +2860,9 @@ class BaldursGateCityContentTest(unittest.TestCase):
         self.assertEqual(after_offer, model.game_map.properties)
         self.assertEqual(5, model.game_map.getNumericProperty("plugin_cityPhase"))
         self.assertEqual("active", model.game_map.getStringProperty("plugin_cityQuest_optionalDeferred"))
-        exit_option = self.interludeOptions()[-1]["properties"]
+        options = [row["properties"] for row in self.interludeOptions()]
+        visible = [row for row in options if not row.get("condition") or getattr(dialog, row["condition"])()]
+        exit_option = visible[-1]
         self.assertEqual("Return to exploration.", exit_option["text"])
         self.assertEqual("EXIT", exit_option["nextStateId"])
         self.assertNotIn("action", exit_option)

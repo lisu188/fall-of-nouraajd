@@ -2080,6 +2080,7 @@ class BaldursGateCityRoutesTest(unittest.TestCase):
             {
                 "baldurs-gate-native-inventory",
                 "baldurs-gate-native-failed-theft",
+                "baldurs-gate-ducal-captive-held",
                 "baldurs-gate-native-trading",
                 "baldurs-gate-native-companion-inventory",
                 "baldurs-gate-native-custody",

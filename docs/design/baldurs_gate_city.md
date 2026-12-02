@@ -406,3 +406,28 @@ MCP route requires a fresh native victory against every counted actor, checkpoin
 and later ordinary turns. The route is pending until executed against the exact
 staged binary. Pre-transformation lethal attacks, attack-attempt timing, the basement
 body/stock/reward conversion and the original Scar outcome conditions remain open.
+
+### Ducal Palace basement
+
+The official original 1.1.4315 patch places a fourth actor, SLAVE4, beside the forge at
+(996, 278) in AR0111. The first chest has lock difficulty 100. The supporting Enhanced
+Edition area omits this captive and sets the lock to 90. The city uses the patched
+placement and lock, including on first basement access from older saves. A fresh chest
+rejects both picking and bashing even when the hero qualifies for ordinary checks.
+An older save retains gold or items already removed from the chest. The original
+patched BGMain.exe reads the ARE lock field at offset 0x26 into the container's
+field at 0x4C8. The lockpick and bash actions each branch to failure when this field
+is 100 or greater. The original English dialog.tlk identifies the respective failure
+messages as 16518 and 9914. The development auditor reproduces these field reads,
+branch targets, feedback table entries and string fingerprints from the original
+patch with `--classic-engine` and `--classic-tlk` alongside the area and EE root.
+Its output contains no executable bytes or dialogue text.
+
+The Cloakwood workers' starting-history choice controls the captive's presence. In the
+supporting scripts, paying the mine leader sets FREESLAV and the captive's separate
+script removes him. Recording this as outside history grants no city quest credit and
+costs no starting gold. While the captive remains, either reply at the forge allows
+another conversation. Even telling him he can leave grants no item or reward and leaves
+him at the forge. A live charm effect selects his separate charmed reply. The source
+ledger tracks the unattached warning state, the supporting creature and dialogue records,
+and the outstanding alarm, flight and hostile AI branches individually.

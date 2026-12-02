@@ -29,7 +29,7 @@ def readJson(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def expectedIds(source, quests, warning=None, dopmer=None, stock=None, *, poison=None, followup=None):
+def expectedIds(source, quests, warning=None, dopmer=None, stock=None, *, poison=None, followup=None, captive=None):
     """Enumerate audited records independently from implementation/config mapping."""
     result = set()
     for area_id, area in source["areas"].items():
@@ -115,6 +115,24 @@ def expectedIds(source, quests, warning=None, dopmer=None, stock=None, *, poison
         for actor in area["actors"]
     ):
         result.add("SSDopple#selectedCityDeaths")
+    if captive is not None:
+        result.update(
+            {
+                "AR0111#actor4",
+                "AR0111#actor4:conversation",
+                "SLAVE4:creature",
+                "AR0111#container1:originalLock",
+                "SLAVE4:SLAVLEAD.DLG#state4/transition6",
+            }
+        )
+        result.update(f"SLAVE4.DLG#state{i}" for i in range(5))
+        owner_states = [0, 0, 1, 2, 3, 4]
+        result.update(f"SLAVE4.DLG#state{state}/transition{i}" for i, state in enumerate(owner_states))
+        result.update(
+            f"SLAVE4:{name}.BCS#block{i}"
+            for name, count in (("SLAVE", 1), ("RUNENEMY", 2), ("WTASIGHT", 6))
+            for i in range(count)
+        )
     return result
 
 
@@ -515,6 +533,7 @@ class BaldursGateCityLedgerUnitTest(unittest.TestCase):
                 (ledger_builder.CONFIG_PATH, self.config),
                 (POISON_PATH, poison),
                 (FOLLOWUP_PATH, readJson(ROOT / FOLLOWUP_PATH)),
+                (ledger_builder.CAPTIVE_PATH, readJson(ROOT / ledger_builder.CAPTIVE_PATH)),
                 (ledger_builder.OUTPUT_PATH, self.ledger()),
             ):
                 target = root / path
@@ -618,6 +637,7 @@ class BaldursGateCityLedgerUnitTest(unittest.TestCase):
     def sevenSunsDeathLedger(self, inputs, *, poison=None, followup=None):
         return buildLedger(
             *inputs,
+            captive=readJson(ROOT / ledger_builder.CAPTIVE_PATH),
             warning=readJson(ROOT / WARNING_PATH),
             dopmer=readJson(ROOT / DOPMER_PATH),
             stock=readJson(ROOT / STOCK_PATH),
@@ -750,7 +770,8 @@ class BaldursGateCityLedgerUnitTest(unittest.TestCase):
         source, quests, config, script = self.sevenSunsDeathInputs()
         ledger = self.sevenSunsDeathLedger((source, quests, {}, ""))
         expected = expectedIds(
-            source, quests, readJson(ROOT / WARNING_PATH), readJson(ROOT / DOPMER_PATH), readJson(ROOT / STOCK_PATH)
+            source, quests, readJson(ROOT / WARNING_PATH), readJson(ROOT / DOPMER_PATH), readJson(ROOT / STOCK_PATH),
+            captive=readJson(ROOT / ledger_builder.CAPTIVE_PATH),
         )
         self.assertEqual(expected, {row["id"] for row in ledger["entries"]})
         row = next(row for row in ledger["entries"] if row["id"] == "SSDopple#selectedCityDeaths")
@@ -1227,6 +1248,7 @@ class BaldursGateClock:
         routes = "def sevenSunsMerchantRoute(): pass\n"
         poison = readJson(ROOT / POISON_PATH)
         followup = readJson(ROOT / FOLLOWUP_PATH)
+        captive = readJson(ROOT / ledger_builder.CAPTIVE_PATH)
         expected = buildLedger(
             self.full_source,
             quests,
@@ -1237,6 +1259,7 @@ class BaldursGateClock:
             stock=self.stock,
             poison=poison,
             followup=followup,
+            captive=captive,
         )
         with tempfile.TemporaryDirectory() as name:
             root = Path(name)
@@ -1258,6 +1281,7 @@ class BaldursGateClock:
                 STOCK_PATH: self.stock,
                 POISON_PATH: poison,
                 FOLLOWUP_PATH: followup,
+                ledger_builder.CAPTIVE_PATH: captive,
                 generator.OUTPUT_PATH: expected,
             }
             calls = []
@@ -1389,6 +1413,7 @@ class BaldursGateCityLedgerFixtureTest(unittest.TestCase):
         cls.script = (ROOT / "res/maps/baldursGate/script.py").read_text(encoding="utf-8")
         cls.poison = readJson(ROOT / POISON_PATH)
         cls.followup = readJson(ROOT / FOLLOWUP_PATH)
+        cls.captive = readJson(ROOT / ledger_builder.CAPTIVE_PATH)
         cls.ledger = readJson(ROOT / "tests/fixtures/baldurs_gate_city_ledger.json")
         cls.warning = readJson(ROOT / WARNING_PATH) if (ROOT / WARNING_PATH).is_file() else None
         cls.dopmer = readJson(ROOT / DOPMER_PATH) if (ROOT / DOPMER_PATH).is_file() else None
@@ -1409,6 +1434,7 @@ class BaldursGateCityLedgerFixtureTest(unittest.TestCase):
             stock=cls.stock,
             poison=cls.poison,
             followup=cls.followup,
+            captive=cls.captive,
         )
 
     def testSavedLedgerCoversEverySourceObligationAndMatchesCurrentInputs(self):
@@ -1421,6 +1447,7 @@ class BaldursGateCityLedgerFixtureTest(unittest.TestCase):
                 self.stock,
                 poison=self.poison,
                 followup=self.followup,
+                captive=self.captive,
             ),
             {row["id"] for row in self.ledger["entries"]},
         )
@@ -1434,6 +1461,7 @@ class BaldursGateCityLedgerFixtureTest(unittest.TestCase):
             "tests/fixtures/baldurs_gate_city_quests.json": self.quests,
             POISON_PATH: self.poison,
             FOLLOWUP_PATH: self.followup,
+            ledger_builder.CAPTIVE_PATH: self.captive,
             **({WARNING_PATH: self.warning} if self.warning is not None else {}),
             **({DOPMER_PATH: self.dopmer} if self.dopmer is not None else {}),
             **({STOCK_PATH: self.stock} if self.stock is not None else {}),
