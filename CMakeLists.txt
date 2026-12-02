@@ -435,9 +435,7 @@ configure_file(res/maps/usurpergate/dialog.json maps/usurpergate/dialog.json)
 configure_file(res/maps/usurpergate/map.json maps/usurpergate/map.json)
 configure_file(res/maps/usurpergate/script.py maps/usurpergate/script.py)
 
-# Stage every map's declared map-local assets (see stage_map_declared_assets above). This is a
-# no-op for every map today because none declare an "assets" array; it activates automatically the
-# moment a map adds one.
+# Stage declared map-local files, including Baldur's Gate artwork and its saved-container appearance index.
 set(GAME_STAGED_MAPS
     nouraajd siege ritual vhulmarn kadath ninemarches sunderedmarch gravemoor
     hearthfall usurpergate test multilevel candlekeep baldursGate)

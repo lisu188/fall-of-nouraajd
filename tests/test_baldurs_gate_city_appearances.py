@@ -16,6 +16,7 @@ from unittest.mock import patch
 
 from scripts import build_baldurs_gate_city as builder
 from tests.test_baldurs_gate_city_environment import normalizeEnvironmentAnimations
+from tests.test_baldurs_gate_city_container_art import normalizeContainerAnimations
 
 ROOT = Path(__file__).resolve().parents[1]
 MAP_ROOT = ROOT / "res/maps/baldursGate"
@@ -49,6 +50,7 @@ def withoutAppearance(document, config, geometry, dialogs):
     document, config = deepcopy(document), deepcopy(config)
     document.pop("assets", None)
     normalizeEnvironmentAnimations(config)
+    normalizeContainerAnimations(config)
     for row in sourceActors(config).values():
         row["properties"].pop("animation", None)
     return {"map": document, "config": config, "geometry": geometry, "dialogs": dialogs}
@@ -265,7 +267,7 @@ class BaldursGateCityAppearanceTest(unittest.TestCase):
         assets = self.document.get("assets")
         self.assertIsInstance(assets, list)
         self.assertEqual(41, sum(row["path"].startswith("images/npc/") for row in assets))
-        self.assertEqual(65, len(assets))
+        self.assertEqual(75, len(assets))
         cmake_source = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
         match = re.search(r"(?ms)^function\(stage_map_declared_assets map_name\).*?^endfunction\(\)", cmake_source)
         self.assertIsNotNone(match)
@@ -300,7 +302,7 @@ class BaldursGateCityAppearanceTest(unittest.TestCase):
             staged_root = staged / "maps/baldursGate"
             self.assertEqual(
                 set(row["path"] for row in assets),
-                {p.relative_to(staged_root).as_posix() for p in staged_root.rglob("*.png")},
+                {p.relative_to(staged_root).as_posix() for p in staged_root.rglob("*") if p.is_file()},
             )
             for row in assets:
                 self.assertEqual(payload, (staged_root / row["path"]).read_bytes(), row["path"])

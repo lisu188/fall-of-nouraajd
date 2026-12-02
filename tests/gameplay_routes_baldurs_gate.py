@@ -565,18 +565,30 @@ def openContainer(d, name, *, forced=False):
 
 def ownership(d):
     start(d)
-    openContainer(d, "cityAr0800Container1")
-    openContainer(d, "cityAr0800Container2")
+    containers = {
+        "cityAr0800Container1": "woodenBarrel",
+        "cityAr0800Container2": "woodenBarrel",
+        "cityAr0800Container12": "shippingCrate",
+    }
+    for name, appearance in containers.items():
+        d.test.assertEqual("maps/baldursGate/images/interactions/" + appearance,
+                           d.call(d.object(name), "getStringProperty", "animation"))
+        openContainer(d, name)
     before = resources(d)
     d.saveAndReload("city-source-loot")
     travel(d, "AR0700")
     travel(d, "AR0800")
-    visit(d, "cityAr0800Container1", "open")
-    visit(d, "cityAr0800Container2", "open")
+    for name, appearance in containers.items():
+        visit(d, name, "open")
+        owner = d.object(name)
+        d.test.assertEqual("maps/baldursGate/images/interactions/" + appearance,
+                           d.call(owner, "getStringProperty", "animation"))
+        d.test.assertEqual([], read(d, owner, "contents", []))
+        d.test.assertTrue(d.call(owner, "getBoolProperty", "looted"))
     d.check(
         "baldursGate.ownership.exactLootAndReload",
         before == resources(d),
-        sourceIds=("AR0800#container1", "AR0800#container2"),
+        sourceIds=("AR0800#container1", "AR0800#container2", "AR0800#container12"),
     )
 
 
