@@ -3472,11 +3472,12 @@ def sevenSunsMerchantCases():
     sources = SOURCES + ("tests/fixtures/baldurs_gate_seven_suns_merchants.json",)
     cases = []
     for index, (entry, path) in enumerate(SEVEN_SUNS_MERCHANT_PATHS):
+        reveals = path[-1] in (12, 17, 21, 22, 23)
         branches = SEVEN_SUNS_MERCHANT_COMMON + (SEVEN_SUNS_MERCHANT_PREFIX + "path." + "_".join(map(str, path)),)
         branches += tuple(SEVEN_SUNS_MERCHANT_PREFIX + "edge." + str(edge) for edge in path)
         branches += tuple(
             SEVEN_SUNS_MERCHANT_PREFIX + name
-            for name in (("replacementOwned", "noOldCredit") if path[-1] in (12, 17, 21, 22, 23) else ("nonReveal",))
+            for name in (("replacementOwned", "noOldCredit") if reveals else ("nonReveal",))
         )
         cases.append(
             RouteCase(
@@ -3491,6 +3492,7 @@ def sevenSunsMerchantCases():
                 sources=sources,
                 duration_seconds=1200,
                 isolated_gui=True,
+                collect_combat_loot=reveals,
             )
         )
     for suffix, callback, branch in (

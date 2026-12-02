@@ -324,6 +324,10 @@ class SevenSunsMerchantRoutesTest(unittest.TestCase):
             {tuple(case.run.keywords["path"]) for case in paths},
         )
         self.assertEqual(set(PLAYER_CLASSES), {hero for case in paths for hero in case.classes})
+        self.assertEqual(
+            {tuple(row["edges"]) for row in facts["completePaths"] if row["setsRevealGlobal"]},
+            {tuple(case.run.keywords["path"]) for case in paths if case.collect_combat_loot},
+        )
         self.assertEqual({row["id"] for row in facts["lineages"]}, {case.run.keywords["lineage"] for case in paths})
         self.assertTrue(all(case.isolated_gui and case.duration_seconds <= 1200 for case in cases))
         declared = {branch for case in cases for branch in case.branches}
