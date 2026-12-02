@@ -1659,11 +1659,39 @@ def ducalCaptive(d, *, freed):
     travel(d, "AR0111")
     d.test.assertEqual("AR0111", currentArea(d))
     name = "cityAr0111Actor4"
-    chest = d.object("cityAr0111Container1")
+    chest_name = "cityAr0111Container1"
+    chest_dialog = chest_name + "Dialog"
+    planner.contact(chest_name)
+    chest = d.object(chest_name)
     d.test.assertEqual(100, d.call(chest, "getNumericProperty", "sourceLockDifficulty"))
     d.test.assertTrue(d.call(chest, "getBoolProperty", "forbidPicking"))
     d.test.assertTrue(d.flag("plugin_cityDucalCaptiveSettled"))
+    before_chest = resources(d)
+    if freed:
+        stats = d.call(d.player, "getStats")
+        agility = d.call(stats, "getNumericProperty", "agility")
+        d.test.assertGreaterEqual(agility, d.call(chest, "getNumericProperty", "lockAgility"))
+        d.test.assertFalse(d.condition(chest_dialog, "canUnlock"))
+        d.choose(chest_dialog, "unlock")
+        d.test.assertTrue(d.call(chest, "getBoolProperty", "locked"))
+        d.test.assertEqual(before_chest, resources(d))
+    else:
+        d.test.assertEqual(14, d.call(chest, "getNumericProperty", "forceStrength"))
+        openContainer(d, chest_name, forced=True)
+        d.test.assertTrue(d.call(chest, "getBoolProperty", "plugin_cityForced"))
+        d.test.assertEqual(before_chest[0] + 9560, resources(d)[0])
+    after_chest = resources(d)
     d.saveAndReload("city-palace-mine-history")
+    restored_chest = d.object(chest_name)
+    d.test.assertEqual(after_chest, resources(d))
+    d.test.assertEqual(freed, d.call(restored_chest, "getBoolProperty", "locked"))
+    d.test.assertEqual(not freed, d.call(restored_chest, "getBoolProperty", "looted"))
+    d.check(
+        "baldursGate.palace.originalLockPickingRefused" if freed else "baldursGate.palace.originalLockForced",
+        True,
+        sourceId="AR0111#container1",
+        goldDelta=after_chest[0] - before_chest[0],
+    )
     expected_history = "freed" if freed else "held"
     d.test.assertEqual(expected_history, read(d, d.game_map, "plugin_cityHistory", {})["cloakwoodWorkers"])
     actor = d.object(name, required=False)
@@ -2276,7 +2304,7 @@ CASES = (
             "baldurs-gate-ducal-captive-held",
             MAP,
             (MAP,),
-            ("baldursGate.palace.captiveReplies",),
+            ("baldursGate.palace.captiveReplies", "baldursGate.palace.originalLockForced"),
             partial(ducalCaptive, freed=False),
             classes=("Warrior",),
             sources=SOURCES,
@@ -2287,7 +2315,7 @@ CASES = (
             "baldurs-gate-ducal-captive-freed",
             MAP,
             (MAP,),
-            ("baldursGate.palace.captiveFreed",),
+            ("baldursGate.palace.captiveFreed", "baldursGate.palace.originalLockPickingRefused"),
             partial(ducalCaptive, freed=True),
             classes=("Wayfarer",),
             sources=SOURCES,
