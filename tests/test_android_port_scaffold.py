@@ -265,6 +265,7 @@ class AndroidPortScaffoldTest(unittest.TestCase):
                     (prefix / "lib" / f"libpython{version}.so").mkdir()
             dependency_libs = project / "dependencies/lib"
             dependency_libs.mkdir(parents=True)
+            (dependency_libs / "libpython3.14.so").write_text("vcpkg Python runtime", encoding="utf-8")
             for name in ("libSDL2.so", "libSDL2_image.so", "libSDL2_ttf.so"):
                 (dependency_libs / name).write_text(f"release {name}", encoding="utf-8")
             preserved_libraries = {
@@ -289,6 +290,7 @@ class AndroidPortScaffoldTest(unittest.TestCase):
                 + generated_directories
                 + 'val repositoryRoot = file("repository")\n'
                 'val pythonPrefix = file("official")\n'
+                'val pythonLibrary = selectPythonLibrary(pythonPrefix)\n'
                 'val dependencyPrefix = file("dependencies")\n'
                 'val pythonStdlibDir = file("official/lib/python3.14")\n'
                 + staging_tasks
