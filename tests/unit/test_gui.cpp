@@ -4892,6 +4892,15 @@ void testTerrainProxyRendersWorldCellOrientation() {
     auto original = gui->getTextureCache()->getTexture("images/tiles/grass");
     auto &context = gui->getRenderContext();
     std::shared_ptr<CStaticAnimation> reused;
+    auto checkPixels = [&](int expectedRotation) {
+        clearTilePixels(gui);
+        reused->renderObject(gui, target, 0);
+        const auto actual = readTilePixels(gui);
+        clearTilePixels(gui);
+        expect_true(context.copyEx(original, nullptr, *target, expectedRotation, nullptr, SDL_FLIP_NONE),
+                    "the full-size terrain reference must draw");
+        expect_true(actual == readTilePixels(gui), "map proxy pixels must match the expected rotation of the source");
+    };
     auto check = [&](int cameraX, int expectedRotation) {
         player->setPosX(cameraX);
         const auto objects = world->getProxiedObjects(gui, gui->getTileCountX() / 2 + 2, gui->getTileCountY() / 2 + 1);
@@ -4900,13 +4909,7 @@ void testTerrainProxyRendersWorldCellOrientation() {
         if (!proxy)
             return;
         reused = proxy;
-        clearTilePixels(gui);
-        proxy->renderObject(gui, target, 0);
-        const auto actual = readTilePixels(gui);
-        clearTilePixels(gui);
-        expect_true(context.copyEx(original, nullptr, *target, expectedRotation, nullptr, SDL_FLIP_NONE),
-                    "the full-size terrain reference must draw");
-        expect_true(actual == readTilePixels(gui), "map proxy pixels must match the expected rotation of the source");
+        checkPixels(expectedRotation);
     };
     check(2, 90); // Shared grass at x=3 belongs to a second, unrotated map.
     check(1, 0);  // Road resets the reused proxy.
@@ -4923,6 +4926,18 @@ void testTerrainProxyRendersWorldCellOrientation() {
     }
     map->setTerrainRotationVariation(false);
     check(3, 0);
+    if (!reused)
+        return;
+    const auto builds = gui->getTextureCache()->getTileTextureBuildCountForTesting();
+    target->w = target->h = 31;
+    reused->setTerrainRotation(45);
+    checkPixels(45);
+    expect_true(gui->getTextureCache()->getTileTextureBuildCountForTesting() == builds,
+                "non-quarter turns must retain full-size texture sampling");
+    player->setAnimation("images/tiles/grass");
+    reused->setObject(player);
+    reused->setTerrainRotation(90);
+    checkPixels(0);
 }
 
 void testShippedSpriteTexturesLoadAndRenderWithinSizeLimit() {
