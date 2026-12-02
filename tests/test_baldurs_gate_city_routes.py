@@ -2079,6 +2079,8 @@ class BaldursGateCityRoutesTest(unittest.TestCase):
         self.assertEqual(
             {
                 "baldurs-gate-native-inventory",
+                "baldurs-gate-palace-basement-door",
+                "baldurs-gate-north-ward-door",
                 "baldurs-gate-native-failed-theft",
                 "baldurs-gate-native-trading",
                 "baldurs-gate-native-companion-inventory",

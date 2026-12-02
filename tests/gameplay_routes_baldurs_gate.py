@@ -1641,23 +1641,80 @@ def excursionRoute(d, key, choice_key):
     )
 
 
-def palaceAndTrap(d):
-    start(d)
-    planner = QuestRoute(d)
+def pressPalaceSwitches(d, planner):
     for index in (1, 2):
         planner.contact("cityPalaceSwitch" + str(index))
         d.choose("cityPalaceSwitch" + str(index) + "Dialog", "pressPalaceSwitch" + ("One" if index == 1 else "Two"))
     d.test.assertTrue(d.flag("plugin_cityFlag_palaceCourtyardOpen"))
+
+
+def checkDoorState(d, name, source, opened):
+    door = d.object(name)
+    d.test.assertEqual(source, d.call(door, "getStringProperty", "sourceDoor"))
+    d.test.assertIs(opened, d.call(door, "getBoolProperty", "open"))
+    animation = "maps/baldursGate/images/interactions/" + ("openDoor" if opened else "closedDoor")
+    d.test.assertEqual(animation, d.call(door, "getStringProperty", "animation"))
+    d.test.assertTrue(d.call(door, "getBoolProperty", "canStep"))
+
+
+def cityDoorUi(d, *, basement):
+    start(d)
+    planner = QuestRoute(d)
+    if basement:
+        pressPalaceSwitches(d, planner)
+    name, source = ("cityAr0111Door1", "AR0111#door1") if basement else ("cityAr0200Door12", "AR0200#door12")
+    planner.contact(name)
+    owner = d.object(name)
+    dialog = name + "Dialog"
+    d.test.assertEqual(basement, d.call(owner, "getBoolProperty", "locked"))
+    d.test.assertEqual(basement, d.call(owner, "getBoolProperty", "forbidClosing"))
+    checkDoorState(d, name, source, False)
+    initial = resources(d)
+    selected = []
+
+    def choose(action):
+        selected.append(d.chooseUi(dialog, action, dialogue_choices=(), dialogue_dialog_ids=()))
+
+    if basement:
+        choose("open")
+        checkDoorState(d, name, source, False)
+        d.test.assertTrue(d.call(owner, "getBoolProperty", "locked"))
+        d.test.assertTrue(d.condition(dialog, "canUnlock"))
+        choose("unlock")
+        d.test.assertFalse(d.call(owner, "getBoolProperty", "locked"))
+    choose("open")
+    checkDoorState(d, name, source, True)
+    d.saveAndReload("city-door-open-" + name)
+    checkDoorState(d, name, source, True)
+    choose("close")
+    checkDoorState(d, name, source, basement)
+    d.saveAndReload("city-door-close-attempt-" + name)
+    checkDoorState(d, name, source, basement)
+    d.test.assertFalse(d.call(d.object(name), "getBoolProperty", "locked"))
+    d.test.assertEqual(initial, resources(d))
+    branch = "baldursGate.doors." + ("palaceLockedOneWay" if basement else "northWardUi")
+    d.check(branch, True, sourceId=source, selections=selected, openAfterClose=basement)
+
+
+def palaceAndTrap(d):
+    start(d)
+    planner = QuestRoute(d)
+    pressPalaceSwitches(d, planner)
     travel(d, "AR0108")
     d.check("baldursGate.palace.twoSwitches", currentArea(d) == "AR0108")
-    planner.contact("cityAr0200Door12")
-    dialog = "cityAr0200Door12Dialog"
+    door_name = "cityAr0200Door12"
+    planner.contact(door_name)
+    dialog = door_name + "Dialog"
+    checkDoorState(d, door_name, "AR0200#door12", False)
     if d.condition(dialog, "canUnlock"):
         d.choose(dialog, "unlock")
     d.choose(dialog, "open")
-    d.test.assertTrue(d.call(d.object("cityAr0200Door12"), "getBoolProperty", "open"))
+    checkDoorState(d, door_name, "AR0200#door12", True)
+    d.saveAndReload("city-open-north-ward-door")
+    checkDoorState(d, door_name, "AR0200#door12", True)
     d.choose(dialog, "close")
-    d.check("baldursGate.doors.openAndClose", not d.call(d.object("cityAr0200Door12"), "getBoolProperty", "open"))
+    checkDoorState(d, door_name, "AR0200#door12", False)
+    d.check("baldursGate.doors.openAndClose", True, sourceDoor="AR0200#door12", restoredOpenState=True)
     planner.contact("cityAr0803Container1")
     d.test.assertTrue(d.condition("cityAr0803Container1Dialog", "canDisarm"))
     hp = d.call(d.player, "getHp")
@@ -2366,6 +2423,29 @@ CASES = (
 
 CASES += (
     RouteCase(
+        "baldurs-gate-palace-basement-door",
+        MAP,
+        (MAP,),
+        ("baldursGate.doors.palaceLockedOneWay",),
+        partial(cityDoorUi, basement=True),
+        classes=("Assasin",),
+        race="wandererRace",
+        sources=SOURCES,
+        duration_seconds=900,
+        isolated_gui=True,
+    ),
+    RouteCase(
+        "baldurs-gate-north-ward-door",
+        MAP,
+        (MAP,),
+        ("baldursGate.doors.northWardUi",),
+        partial(cityDoorUi, basement=False),
+        classes=("Warrior",),
+        sources=SOURCES,
+        duration_seconds=600,
+        isolated_gui=True,
+    ),
+    RouteCase(
         "baldurs-gate-temple-utilities",
         MAP,
         (MAP,),
@@ -2566,7 +2646,11 @@ SOURCE_BRANCHES.update(
     {
         "res/maps/baldursGate/script.py:BaldursGateDialog.pressPalaceSwitchOne": ("baldursGate.palace.twoSwitches",),
         "res/maps/baldursGate/script.py:BaldursGateDialog.pressPalaceSwitchTwo": ("baldursGate.palace.twoSwitches",),
-        "res/maps/baldursGate/script.py:BaldursGateDialog.close": ("baldursGate.doors.openAndClose",),
+        "res/maps/baldursGate/script.py:BaldursGateDialog.close": (
+            "baldursGate.doors.openAndClose",
+            "baldursGate.doors.palaceLockedOneWay",
+            "baldursGate.doors.northWardUi",
+        ),
         "res/maps/baldursGate/script.py:BaldursGateDialog.disarm": ("baldursGate.traps.disarmed",),
         "res/maps/baldursGate/script.py:BaldursGateDialog.cityInterlude": (
             "baldursGate.quest.cythandriaDiary.complete",
