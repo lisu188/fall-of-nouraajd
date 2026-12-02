@@ -355,6 +355,109 @@ class CityModel:
 
 class BaldursGateCityContentTest(unittest.TestCase):
 
+    def testNadineFirstRefusalSurvivesAHigherReactionAndEuricNeedsHisMothersQuest(self):
+        model = CityModel(intelligence=6)
+        mother = model.actor("Nadine", "AR0715", sourceCreature="NADINE")
+        son = model.actor("Euric", "AR1306", sourceCreature="EURIC")
+        amulet = model.item("AMUL14")
+        dialog = model.dialog(mother)
+        dialog.talk()
+        self.assertTrue(mother.getBoolProperty("plugin_cityNadineRefusedHelp"))
+        model.player.stats.setNumericProperty("intelligence", 12)
+        self.assertFalse(dialog.acceptNadineEuric())
+        dialog.talk()
+        self.assertFalse(model.game_map.getNumericProperty("plugin_cityNadineJournal"))
+        model.dialog(son).talk()
+        self.assertIn(amulet, model.player.items)
+        self.assertFalse(model.game_map.getBoolProperty("plugin_cityFlag_euricAmuletGiven"))
+        self.assertEqual(0, model.player.getNumericProperty("exp"))
+
+    def testRestoringAnOlderCompletedNadineQuestDoesNotRegrantHerReward(self):
+        model = CityModel()
+        mother = model.actor("Nadine", "AR0715", sourceCreature="NADINE")
+        model.game_map.removeObject(mother)
+        mother.setStringProperty("name", "cityAr0715Actor1")
+        model.game_map.addObject(mother)
+        document = json.loads(json.dumps(DOCUMENT))
+        saved = next(row for row in document["quests"] if row["id"] == "nadineEuric")
+        del saved["classicDialogue"]
+        saved["outcomes"][0]["effects"].pop("departActors")
+        model.clock.setStringProperty("questDefinitions", json.dumps(document))
+        model.resources["cityClock"] = {"properties": {"questDefinitions": json.dumps(DOCUMENT)}}
+        model.game_map.setStringProperty("plugin_cityQuest_nadineEuric", "completed")
+        before = (model.player.getGold(), model.player.getNumericProperty("exp"), tuple(model.player.items))
+        model.clock.applySchedules()
+        model.clock.applySchedules()
+        self.assertTrue(model.game_map.getBoolProperty("plugin_cityNadineQuestRestored"))
+        self.assertEqual(15780, model.game_map.getNumericProperty("plugin_cityNadineJournal"))
+        self.assertIsNone(model.game_map.getObjectByName(mother.getName()))
+        self.assertTrue(mother.getBoolProperty("plugin_cityDeparted"))
+        self.assertEqual(
+            before, (model.player.getGold(), model.player.getNumericProperty("exp"), tuple(model.player.items))
+        )
+
+    def testEuricTakesTheActualCompanionsAmuletOnceAndNadineTransfersHerOwnNecklace(self):
+        model = CityModel(intelligence=12)
+        mother = model.actor("Nadine", "AR0715", sourceCreature="NADINE")
+        son = model.actor("Euric", "AR1306", sourceCreature="EURIC")
+        companion = model.actor("Companion")
+        model.clock.setStringProperty("plugin_cityRoster", json.dumps([companion.getName()]))
+        model.clock.setObjectProperty("plugin_cityCompanion_" + companion.getName(), companion)
+        model.dialog(mother).talk()
+        self.assertEqual(15780, model.game_map.getNumericProperty("plugin_cityNadineJournal"))
+        amulet = next(
+            item for item in model.player.items if item.getStringProperty("plugin_citySourceItem") == "AMUL14"
+        )
+        reward = next(item for item in mother.items if item.getStringProperty("plugin_citySourceItem") == "AMUL01")
+        model.player.removeQuestItem(lambda item: item is amulet)
+        companion.addItem(amulet)
+        dialog = model.dialog(son)
+        self.assertTrue(dialog.canQuestNadineEuricDeliver())
+        dialog.talk()
+        self.assertIn(amulet, son.items)
+        self.assertNotIn(amulet, companion.items)
+        dialog.talk()
+        self.assertEqual(1100, model.player.getNumericProperty("exp"))
+        model.dialog(mother).talk()
+        self.assertIn(reward, model.player.items)
+        self.assertTrue(mother.getBoolProperty("plugin_cityDeparted"))
+        self.assertEqual(1500, model.player.getNumericProperty("exp"))
+
+    def testNadineRewardsOnlyALivingEuricAtAnEligibleReactionAndLeavesOnce(self):
+        for reaction, dead, outcome, award in (
+            (6, False, None, 0),
+            (7, False, "complete", 300),
+            (11, False, "complete", 300),
+            (12, False, "favorable", 400),
+            (11, True, None, 0),
+            (12, True, None, 0),
+        ):
+            with self.subTest(reaction=reaction, dead=dead):
+                model = CityModel(intelligence=10)
+                mother = model.actor("Nadine", "AR0715", sourceCreature="NADINE")
+                son = model.actor("Euric", "AR1306", sourceCreature="EURIC")
+                dialog = model.dialog(mother)
+                self.assertTrue(dialog.acceptNadineEuric())
+                necklace = next(i for i in mother.items if i.getStringProperty("plugin_citySourceItem") == "AMUL01")
+                self.assertTrue(model.dialog(son).questNadineEuricDeliver())
+                if dead:
+                    model.kill(son)
+                model.player.stats.setNumericProperty("intelligence", reaction)
+                dialog = model.dialog(mother)
+                before = model.player.getNumericProperty("exp")
+                visible = [key for key in ("complete", "favorable") if dialog.canQuestOutcome("nadineEuric", key)]
+                self.assertEqual([outcome] if outcome else [], visible)
+                if outcome:
+                    self.assertTrue(dialog.performQuestOutcome("nadineEuric", outcome))
+                    self.assertIn(necklace, model.player.items)
+                    self.assertNotIn(necklace, mother.items)
+                    self.assertTrue(mother.getBoolProperty("plugin_cityDeparted"))
+                    self.assertFalse(dialog.performQuestOutcome("nadineEuric", outcome))
+                else:
+                    self.assertIn(necklace, mother.items)
+                    self.assertFalse(mother.getBoolProperty("plugin_cityDeparted"))
+                self.assertEqual(before + award, model.player.getNumericProperty("exp"))
+
     def testAngelKillSelectorsUseTheSameAuditedAreaCreature(self):
         from tests.gameplay_routes_baldurs_gate import documents, selectorMatches
 
