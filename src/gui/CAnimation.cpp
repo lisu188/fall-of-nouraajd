@@ -43,9 +43,9 @@ void CStaticAnimation::renderObject(std::shared_ptr<CGui> gui, std::shared_ptr<S
         return;
     }
     auto cache = gui->getTextureCache();
-    const auto tile = std::dynamic_pointer_cast<CTile>(currentObject);
-    const int renderRotation = tile && rotation == 0 ? tile->getTerrainRotation() : rotation;
-    const bool prescaleTile = rect && renderRotation == 0 && !useColorMod && tile;
+    const int renderRotation = rotation != 0 ? rotation : terrainRotation;
+    const bool prescaleTile = rect && rotation == 0 && !useColorMod && (terrainRotation == 0 || rect->w == rect->h) &&
+                              std::dynamic_pointer_cast<CTile>(currentObject);
     auto texture = prescaleTile ? cache->getTileTexture(currentObject->getAnimation(), *rect)
                                 : cache->getTexture(currentObject->getAnimation());
     if (!texture) {

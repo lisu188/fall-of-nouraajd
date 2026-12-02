@@ -121,7 +121,8 @@ CMapGraphicsObject::CMapGraphicsObject() {}
 
 std::shared_ptr<CAnimation> CMapGraphicsObject::syncProxyAnimation(std::shared_ptr<CGui> gui,
                                                                    const std::shared_ptr<CGameObject> &object,
-                                                                   std::shared_ptr<CAnimation> &animation) {
+                                                                   std::shared_ptr<CAnimation> &animation,
+                                                                   std::optional<int> terrainRotation) {
     if (!object) {
         return nullptr;
     }
@@ -134,6 +135,12 @@ std::shared_ptr<CAnimation> CMapGraphicsObject::syncProxyAnimation(std::shared_p
     }
     animation->setObject(object);
     animation->setPriority(cached->getPriority());
+    if (terrainRotation.has_value()) {
+        if (auto terrain = std::dynamic_pointer_cast<CStaticAnimation>(animation)) {
+            terrain->setRotation(std::static_pointer_cast<CStaticAnimation>(cached)->getRotation());
+            terrain->setTerrainRotation(*terrainRotation);
+        }
+    }
     return animation;
 }
 
@@ -172,7 +179,8 @@ std::list<std::shared_ptr<CGameGraphicsObject>> CMapGraphicsObject::getProxiedOb
     auto &slot = proxyAnimations[proxyCoords];
 
     std::shared_ptr<CTile> tile = map->getTile(actualCoords.x, actualCoords.y, actualCoords.z);
-    auto tileAnimation = syncProxyAnimation(gui, tile, slot.tile);
+    auto tileAnimation =
+        syncProxyAnimation(gui, tile, slot.tile, tile ? tile->getTerrainRotation(*map, actualCoords) : 0);
     if (tileAnimation) {
         std::weak_ptr<CMapGraphicsObject> weakSelf = ptr<CMapGraphicsObject>();
         return_val.push_back(tileAnimation->withCallback(

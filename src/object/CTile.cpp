@@ -127,17 +127,14 @@ void CTile::setTileType(const std::string &tileType) {
     notifyTerrainChanged();
 }
 
-int CTile::getTerrainRotation() {
-    if (tileType != "grass" && tileType != "ground" && tileType != "desert" &&
-        tileType != "snow" && tileType != "wasteland")
-        return 0;
-    const auto map = getMap();
-    if (!map || !map->getTerrainRotationVariation())
+int CTile::getTerrainRotation(const CMap &map, Coords worldCell) const {
+    if (!map.getTerrainRotationVariation() || (tileType != "grass" && tileType != "ground" && tileType != "desert" &&
+                                               tileType != "snow" && tileType != "wasteland"))
         return 0;
 
-    std::uint32_t hash = static_cast<std::uint32_t>(posx) * 0x9e3779b9u;
-    hash ^= static_cast<std::uint32_t>(posy) * 0x85ebca6bu;
-    hash ^= static_cast<std::uint32_t>(posz) * 0xc2b2ae35u;
+    std::uint32_t hash = static_cast<std::uint32_t>(worldCell.x) * 0x9e3779b9u;
+    hash ^= static_cast<std::uint32_t>(worldCell.y) * 0x85ebca6bu;
+    hash ^= static_cast<std::uint32_t>(worldCell.z) * 0xc2b2ae35u;
     hash ^= hash >> 16;
     hash *= 0x7feb352du;
     hash ^= hash >> 15;
