@@ -2377,6 +2377,7 @@ def load(self, context):
                 return
             clock(self).ensureCitySourceKillXp()
             if claim_once(world(self), "plugin_cityInitialized"):
+                world(self).setBoolProperty("plugin_cityContainerArtworkInstalled", True)
                 world(self).setBoolProperty("plugin_cityFlag_custodyHearing", False)
                 player = hero(self)
                 player.addExp(10000)
@@ -7652,10 +7653,29 @@ def load(self, context):
         def resumeAfterVerifiedLoad(self):
             if not self.ensureCitySourceKillXp():
                 return
+            self.restoreContainerArtwork()
             if self.getBoolProperty("plugin_cityPoisonSourceEnabled"):
                 self.poisonInitializeSource()
             if False:
                 yield None
+
+        def restoreContainerArtwork(self):
+            game_map = world(self)
+            if game_map.getBoolProperty("plugin_cityContainerArtworkInstalled"):
+                return
+            provider = self.getGame().getResourcesProvider()
+            groups = json.loads(provider.load("maps/baldursGate/data/containerArtwork.json"))
+            for animation, areas in groups.items():
+                for area, slots in areas.items():
+                    for slot in slots:
+                        obj = game_map.getObjectByName(f"cityAr{area[2:]}Container{slot}")
+                        if (
+                            isinstance(obj, BaldursGateContainer)
+                            and obj.getStringProperty("sourceContainer") == f"{area}#container{slot}"
+                            and obj.getStringProperty("animation") == "images/misc/chest"
+                        ):
+                            obj.setStringProperty("animation", animation)
+            game_map.setBoolProperty("plugin_cityContainerArtworkInstalled", True)
 
         def poisonRecordDeath(self, actor):
             """Native onDestroy producer must match a prospective actual-instance witness despite registry erasure."""

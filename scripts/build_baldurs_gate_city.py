@@ -19,6 +19,21 @@ POISON_DIALOGUE = ROOT / "tests/fixtures/baldurs_gate_city_poison_dialogue.json"
 POISON_FOLLOWUP = ROOT / "tests/fixtures/baldurs_gate_city_poison_followup.json"
 POISON_TEXT = ROOT / "tests/fixtures/baldurs_gate_city_poison_semantic.json"
 MERCHANT_STOCK_SOURCE = ROOT / "tests/fixtures/baldurs_gate_seven_suns_stock.json"
+CONTAINER_TYPES = ROOT / "tests/fixtures/baldurs_gate_city_container_types.json"
+CONTAINER_ART_INDEX = "data/containerArtwork.json"
+INTERACTION_ART = "maps/baldursGate/images/interactions/"
+CONTAINER_ANIMATIONS = {
+    1: INTERACTION_ART + "clothBag",
+    3: INTERACTION_ART + "woodenDrawers",
+    4: INTERACTION_ART + "gearPile",
+    5: INTERACTION_ART + "woodenTable",
+    6: INTERACTION_ART + "woodenShelves",
+    8: INTERACTION_ART + "nonvisible",
+    9: INTERACTION_ART + "openSpellbook",
+    10: "maps/baldursGate/images/npc/corpse",
+    11: INTERACTION_ART + "woodenBarrel",
+    12: INTERACTION_ART + "shippingCrate",
+}
 try:
     from scripts.build_baldurs_gate_city_dialogs import prepareStores, questDialogRows, storeDialogRows
     from scripts.build_baldurs_gate_city_relocations import buildRelocations
@@ -687,6 +702,9 @@ def layoutAreas(areas):
 def compileCity(source, quests=None):
     quests = quests or json.loads(QUESTS.read_text(encoding="utf-8"))
     source = copy.deepcopy(source)
+    container_types = json.loads(CONTAINER_TYPES.read_text(encoding="utf-8"))["areas"]
+    if source["areas"].keys() != container_types.keys():
+        raise ValueError("City areas differ from the audited container records")
     custody_source = json.loads(CUSTODY_SOURCE.read_text(encoding="utf-8"))
     prepareCustodyActors(source, custody_source)
     departure_rule = source.get("scriptSourceRules", {}).get("LEAVECH7.BCS", {})
@@ -1267,12 +1285,15 @@ def compileCity(source, quests=None):
             )
             if not config[name + "Dialog"]["properties"]["questIds"]:
                 del config[name + "Dialog"]["properties"]["questIds"]
-        for index, container in enumerate(area["containers"], 1):
+        area_types = container_types[area_id]
+        if area_types["sha256"] != area["sha256"] or len(area_types["types"]) != len(area["containers"]):
+            raise ValueError("City container records differ from the artwork audit in " + area_id)
+        for index, (container, kind) in enumerate(zip(area["containers"], area_types["types"]), 1):
             name = identity(area_id + " Container " + str(index))
             difficulty = container["lock_difficulty"]
             props = {
                 "label": container["name"] or "Container",
-                "animation": "images/misc/chest",
+                "animation": "images/misc/chest" if kind == 2 else CONTAINER_ANIMATIONS[kind],
                 "canStep": True,
                 "sourceArea": area_id,
                 "sourceContainer": container.get("sourceId", ""),
@@ -1542,7 +1563,14 @@ def compileCity(source, quests=None):
         usablePosition,
     )
     document["assets"] = sorted(
-        applyCityAppearances(source, config) + applyCityEnvironmentAppearances(source, config),
+        applyCityAppearances(source, config)
+        + applyCityEnvironmentAppearances(source, config)
+        + [
+            {"path": animation.removeprefix("maps/baldursGate/") + ".png", "kind": "file"}
+            for animation in CONTAINER_ANIMATIONS.values()
+            if animation.startswith(INTERACTION_ART)
+        ]
+        + [{"path": CONTAINER_ART_INDEX, "kind": "file"}],
         key=lambda row: row["path"],
     )
     protectCityDefinitions(config)
@@ -1634,7 +1662,16 @@ def main(argv=None):
     args = parser.parse_args(argv)
     source = json.loads(SOURCE.read_text(encoding="utf-8"))
     document, config, geometry = compileCity(source)
+    # Saved objects contain the previous recipe's animation. Group exact source slots for a bounded upgrade.
+    container_art = {}
+    for row in config.values():
+        props = row.get("properties", {})
+        source_id = props.get("sourceContainer")
+        if source_id and props["animation"] in CONTAINER_ANIMATIONS.values():
+            area_id, index = source_id.split("#container")
+            container_art.setdefault(props["animation"], {}).setdefault(area_id, []).append(int(index))
     output = {
+        DESTINATION / CONTAINER_ART_INDEX: container_art,
         DESTINATION / "map.json": document,
         DESTINATION / "config.json": config,
         DESTINATION / "dialog.json": compileDialogs(config, json.loads(QUESTS.read_text(encoding="utf-8"))),
