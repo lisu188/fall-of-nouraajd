@@ -3045,15 +3045,26 @@ class ContentValidatorTest(unittest.TestCase):
         self.assertEqual([], [str(issue) for issue in issues])
 
     def test_builtin_gameplay_type_registration_makes_class_constructible(self):
-        root = self.make_fixture()
-        self.write_builtin_registration_fixture(root, "CBuiltinGameplay")
-        config_path = root / "res/maps/broken/config.json"
-        config = read_json(config_path)
-        config["builtinGameplay"] = {"class": "CBuiltinGameplay"}
-        write_json(config_path, config)
+        for row in (
+            "FN_TYPE(CBuiltinGameplay)",
+            "FN_WRAPPED(CBuiltinGameplay)",
+            "FN_TYPE(CBuiltinGameplay, CGameObject)",
+            "FN_WRAPPED(CBuiltinGameplay, CGameObject)",
+        ):
+            with self.subTest(row=row):
+                root = self.make_fixture()
+                self.write_builtin_registration_fixture(root, "CBuiltinGameplay")
+                table = root / "src/core/CGameplayTypeTable.h"
+                table.write_text(
+                    table.read_text(encoding="utf-8").replace("FN_TYPE(CBuiltinGameplay)", row), encoding="utf-8"
+                )
+                config_path = root / "res/maps/broken/config.json"
+                config = read_json(config_path)
+                config["builtinGameplay"] = {"class": "CBuiltinGameplay"}
+                write_json(config_path, config)
 
-        issues = validate_repo(root)
-        self.assertEqual([], [str(issue) for issue in issues])
+                issues = validate_repo(root)
+                self.assertEqual([], [str(issue) for issue in issues])
 
     def test_unwired_gameplay_type_table_does_not_register_classes(self):
         root = self.make_fixture()
@@ -3158,7 +3169,7 @@ class ContentValidatorTest(unittest.TestCase):
         type_table.write_text(
             textwrap.dedent(f"""
                 #define FN_GAMEPLAY_TYPES(FN_TYPE, FN_WRAPPED)                 \\
-                    FN_TYPE({class_name}, CGameObject)
+                    FN_TYPE({class_name})
             """).lstrip(),
             encoding="utf-8",
         )
