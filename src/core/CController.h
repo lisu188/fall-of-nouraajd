@@ -19,6 +19,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include <cstddef>
 #include <cstdint>
+#include <memory_resource>
 #include <optional>
 #include <stop_token>
 #include <unordered_map>
@@ -29,7 +30,11 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "object/CObject.h"
 
 class CGameFightPanel;
+class CGame;
+class CGameContext;
 class CMap;
+class CMapObject;
+class CNavigationBudget;
 struct CNavigationSearchResult;
 
 class CController : public CGameObject {
@@ -162,9 +167,43 @@ class CPlayerFightController : public CFightController {
 class CTargetController : public CController {
     V_META(CTargetController, CController, V_PROPERTY(CTargetController, std::string, target, getTarget, setTarget))
   public:
+    struct NativeRequest {
+        std::shared_ptr<CCreature> creature;
+        std::shared_ptr<CTargetController> controller;
+        Coords origin;
+        Coords step;
+        std::size_t outputIndex = 0;
+    };
+
+    struct NativeBatch {
+        NativeBatch(std::shared_ptr<CNavigationBudget> budget, std::shared_ptr<CMap> map,
+                    std::shared_ptr<CMapObject> target);
+        bool isCurrent() const;
+
+        std::shared_ptr<CNavigationBudget> allocationBudget;
+        std::shared_ptr<CMap> map;
+        std::shared_ptr<CMapObject> target;
+        std::string targetName;
+        std::pmr::vector<NativeRequest> requests;
+        std::weak_ptr<CGame> game;
+        std::weak_ptr<CGameContext> context;
+        Coords goal;
+        std::uint64_t routingEpoch = 0;
+        std::uint64_t generation = 0;
+        std::uint64_t bindingEpoch = 0;
+        std::int64_t turn = 0;
+        bool hadGame = false;
+        bool completed = false;
+    };
+
     CTargetController();
 
     vstd::task<Coords> controlAsync(std::shared_ptr<CCreature> creature) override;
+
+    static vstd::task<void> controlNativeBatchAsync(std::shared_ptr<NativeBatch> batch);
+
+    static vstd::task<Coords> nativeBatchStepAsync(std::shared_ptr<NativeBatch> batch, std::size_t index,
+                                                   vstd::task_handle<void> completion);
 
     std::string getTarget();
 
