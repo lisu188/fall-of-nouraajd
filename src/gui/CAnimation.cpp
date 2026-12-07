@@ -189,7 +189,7 @@ CAnimation::CAnimation() { setLayout(std::make_shared<CParentLayout>()); }
 
 bool CAnimation::mouseEvent(std::shared_ptr<CGui> gui, SDL_EventType type, int button, int x, int y) {
     auto currentObject = getObject();
-    if (type == SDL_MOUSEBUTTONDOWN && button == SDL_BUTTON_RIGHT) {
+    if (type == SDL_EVENT_MOUSE_BUTTON_DOWN && button == SDL_BUTTON_RIGHT) {
         if (hasCallback) {
             bool handled = callback(gui, type, button, x, y);
             if (handled) {
