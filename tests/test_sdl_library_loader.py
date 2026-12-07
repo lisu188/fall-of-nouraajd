@@ -29,8 +29,8 @@ class SdlLibraryLoaderTest(unittest.TestCase):
 
     def test_active_build_config_precedes_system_library_and_invalidates_resolution(self):
         build_path = Path("active-build")
-        release = str(build_path / "Release" / "SDL2.dll")
-        debug = str(build_path / "Debug" / "SDL2.dll")
+        release = str(build_path / "Release" / "SDL3.dll")
+        debug = str(build_path / "Debug" / "SDL3.dll")
 
         def loadLibrary(name):
             if name in {release, debug, "system-sdl"}:
@@ -48,21 +48,21 @@ class SdlLibraryLoaderTest(unittest.TestCase):
 
     def test_known_linux_soname_avoids_compiler_based_discovery(self):
         def loadLibrary(name):
-            if name == "libSDL2-2.0.so.0":
+            if name == "libSDL3.so.0":
                 return name
             raise OSError(name)
 
         with patch.object(ctypes, "CDLL", side_effect=loadLibrary), patch.object(
             ctypes.util, "find_library", return_value=None
         ) as discover:
-            self.assertEqual("libSDL2-2.0.so.0", game_tests.load_sdl_library())
+            self.assertEqual("libSDL3.so.0", game_tests.load_sdl_library())
         discover.assert_not_called()
 
     def test_failed_resolution_can_be_retried(self):
         with patch.object(ctypes, "CDLL", side_effect=OSError), patch.object(
             ctypes.util, "find_library", return_value=None
         ):
-            with self.assertRaisesRegex(AssertionError, "Could not load SDL2"):
+            with self.assertRaisesRegex(AssertionError, "Could not load SDL3"):
                 game_tests.load_sdl_library()
         with patch.object(ctypes, "CDLL", return_value="available"):
             self.assertEqual("available", game_tests.load_sdl_library())

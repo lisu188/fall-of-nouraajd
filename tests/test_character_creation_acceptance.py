@@ -39,7 +39,7 @@ class CharacterCreationFlowTest(unittest.TestCase):
             patch.object(harness, "load_sdl_library", return_value=sdl),
             patch.object(harness, "focused_sdl_window", return_value=None),
             patch.object(harness, "isOffscreenGameplayChild", return_value=False),
-            patch.dict(os.environ, {"GAME_XVFB_GAMEPLAY_CHILD": "1", "SDL_VIDEODRIVER": "x11"}),
+            patch.dict(os.environ, {"GAME_XVFB_GAMEPLAY_CHILD": "1", "SDL_VIDEO_DRIVER": "x11"}),
         ):
             self.assertEqual((800, 600), harness.push_sdl_window_size_changed_event(800, 600))
             sdl.SDL_SetWindowSize.assert_called_once_with(123, 800, 600)
@@ -50,7 +50,7 @@ class CharacterCreationFlowTest(unittest.TestCase):
                 with self.subTest(child=child, configured=configured, actual=actual):
                     sdl.SDL_GetWindowFromID.reset_mock()
                     sdl.SDL_GetCurrentVideoDriver.return_value = actual
-                    with patch.dict(os.environ, {"GAME_XVFB_GAMEPLAY_CHILD": child, "SDL_VIDEODRIVER": configured}):
+                    with patch.dict(os.environ, {"GAME_XVFB_GAMEPLAY_CHILD": child, "SDL_VIDEO_DRIVER": configured}):
                         with self.assertRaisesRegex(AssertionError, "Expected a focused SDL window"):
                             harness.push_sdl_window_size_changed_event(800, 600)
                     sdl.SDL_GetWindowFromID.assert_not_called()
