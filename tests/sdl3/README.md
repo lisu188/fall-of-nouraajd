@@ -45,3 +45,25 @@ preserves the Python screenshot tuple (RGBA bytes, width, height). SDL3 returns 
 (the current viewport or requested intersection), with tightly packed RGBA rows regardless of source pitch.
 SDL2 retains its previous readback dimensions. Native tests exercise filled and outlined rectangles, nested clips,
 padded rows, RGB-to-RGBA conversion, subregion and viewport capture, and invalid input.
+
+## Experimental desktop build
+
+Phase 8 adds an opt-in desktop build of the actual game and Python extension with shared SDL3 libraries. SDL2 remains
+the default. Android still uses SDL2. Use a fresh build directory and install shared SDL3 (at least 3.2.12),
+SDL3_image and SDL3_ttf development packages, together with the existing C++26 toolchain and Python dependencies.
+Until the companion vstd change is merged, use its exact reviewed test revision in a separate checkout:
+
+```sh
+git clone https://github.com/lisu188/vstd.git /tmp/nouraajd-vstd-sdl3
+git -C /tmp/nouraajd-vstd-sdl3 checkout --detach 9f1ba50388ef8b8b293ccb9e28f9bbeb92b69f19
+cmake -S . -B cmake-build-sdl3-desktop -G Ninja -DCMAKE_BUILD_TYPE=Release -DGAME_USE_SDL3=ON -DGAME_VSTD_SOURCE_DIR=/tmp/nouraajd-vstd-sdl3
+cmake --build cmake-build-sdl3-desktop --target _game --parallel 2
+PYTHONPATH=cmake-build-sdl3-desktop:res python -c "import _game; assert _game.SDL_MAJOR_VERSION == 3; import game"
+```
+
+Set CMAKE_PREFIX_PATH for a nonstandard shared SDL3 SDK installation. On Windows, use the existing supported
+clang-cl toolchain with the vcpkg CMake toolchain in a new build directory. GAME_USE_SDL3 automatically selects
+cmake/vcpkg-sdl3/vcpkg.json (the existing baseline provides SDL3, PNG and HarfBuzz support). Use a dynamic
+vcpkg triplet; SDL2 packaging and Android manifests remain unchanged.
+The experimental desktop CI builds _game, checks dynamic linkage and imports the actual extension. Existing
+native tests and Python ctypes event injection still need an SDL3 port; this build path is not a release qualification.

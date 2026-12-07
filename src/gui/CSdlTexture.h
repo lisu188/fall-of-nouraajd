@@ -20,7 +20,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "gui/CSdlNativeResources.h"
 #include "gui/CSdlSurface.h"
 
-#if defined(GAME_NATIVE_SDL3_RENDER_CONTEXT)
+#if defined(GAME_USE_SDL3) || defined(GAME_NATIVE_SDL3_RENDER_CONTEXT)
 #include <SDL3_image/SDL_image.h>
 #else
 #include <SDL_image.h>

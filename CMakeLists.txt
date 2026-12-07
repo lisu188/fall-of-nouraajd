@@ -18,7 +18,33 @@ if (POLICY CMP0087)
     cmake_policy(SET CMP0087 NEW)
 endif ()
 
+option(GAME_USE_SDL3 "Build the experimental desktop SDL3 backend." OFF)
+if (GAME_USE_SDL3)
+    set(VCPKG_MANIFEST_DIR "${CMAKE_CURRENT_SOURCE_DIR}/cmake/vcpkg-sdl3" CACHE PATH
+        "Separate SDL3 dependency manifest")
+    if (NOT VCPKG_MANIFEST_DIR STREQUAL "${CMAKE_CURRENT_SOURCE_DIR}/cmake/vcpkg-sdl3")
+        message(FATAL_ERROR "Use a fresh build directory for the SDL3 vcpkg manifest.")
+    endif ()
+elseif (VCPKG_MANIFEST_DIR STREQUAL "${CMAKE_CURRENT_SOURCE_DIR}/cmake/vcpkg-sdl3")
+    message(FATAL_ERROR "Use a fresh build directory when returning to the SDL2 manifest.")
+endif ()
+
 project(fall-of-nouraajd)
+
+if (GAME_USE_SDL3 AND ANDROID)
+    message(FATAL_ERROR "SDL3 Android integration is not yet supported; use the existing Android SDL2 build.")
+endif ()
+
+set(GAME_VSTD_SOURCE_DIR "${CMAKE_SOURCE_DIR}/vstd" CACHE PATH "Path to vstd headers")
+if (GAME_USE_SDL3)
+    if (NOT EXISTS "${GAME_VSTD_SOURCE_DIR}/veventloop.h")
+        message(FATAL_ERROR "SDL3 requires an SDL3-compatible vstd checkout (see tests/sdl3/README.md).")
+    endif ()
+    file(STRINGS "${GAME_VSTD_SOURCE_DIR}/veventloop.h" GAME_VSTD_SDL3_SUPPORT REGEX "VSTD_USE_SDL3")
+    if (NOT GAME_VSTD_SDL3_SUPPORT)
+        message(FATAL_ERROR "The pinned vstd submodule still uses SDL2. Set GAME_VSTD_SOURCE_DIR to the SDL3-compatible checkout (see tests/sdl3/README.md).")
+    endif ()
+endif ()
 
 include(cmake/ConfigureBuildPolicy.cmake)
 
@@ -69,18 +95,7 @@ list(REMOVE_DUPLICATES GAME_SRC)
 
 find_package(Python3 COMPONENTS Interpreter Development REQUIRED)
 find_package(pybind11 CONFIG REQUIRED)
-find_package(SDL2 CONFIG QUIET)
-if (NOT SDL2_FOUND AND NOT TARGET SDL2::SDL2)
-    find_package(SDL2 REQUIRED)
-endif ()
-find_package(SDL2_image CONFIG QUIET)
-if (NOT SDL2_image_FOUND AND NOT TARGET SDL2_image::SDL2_image)
-    find_package(SDL2_image REQUIRED)
-endif ()
-find_package(SDL2_ttf CONFIG QUIET)
-if (NOT SDL2_ttf_FOUND AND NOT TARGET SDL2_ttf::SDL2_ttf)
-    find_package(SDL2_ttf REQUIRED)
-endif ()
+include(cmake/ConfigureSDL.cmake)
 
 add_library(simdjson_vendor STATIC ${CMAKE_SOURCE_DIR}/third_party/simdjson/simdjson.cpp)
 target_compile_features(simdjson_vendor PUBLIC cxx_std_26)
@@ -96,18 +111,19 @@ function(configure_cpp_target target_name)
     )
     target_include_directories(${target_name} PRIVATE
         ${CMAKE_SOURCE_DIR}/src
-        ${CMAKE_SOURCE_DIR}/vstd
+        ${GAME_VSTD_SOURCE_DIR}
         ${CMAKE_SOURCE_DIR}/random-dungeon-generator
         ${Python3_INCLUDE_DIRS}
-        ${SDL2_INCLUDE_DIR}
-        ${SDL2_IMAGE_INCLUDE_DIR}
-        ${SDL2_TTF_INCLUDE_DIR}
+        ${GAME_SDL_INCLUDE_DIRS}
     )
     target_compile_definitions(${target_name} PRIVATE
         BOOST_ALLOW_DEPRECATED_HEADERS
         BOOST_BIND_GLOBAL_PLACEHOLDERS
     )
-    if (WIN32)
+    if (GAME_USE_SDL3)
+        target_compile_definitions(${target_name} PRIVATE GAME_USE_SDL3=1 VSTD_USE_SDL3=1 SDL_MAIN_HANDLED)
+        target_link_libraries(${target_name} PRIVATE ${GAME_SDL_LIBS})
+    elseif (WIN32)
         target_compile_definitions(${target_name} PRIVATE SDL_MAIN_HANDLED)
     endif ()
     if (CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
@@ -138,22 +154,7 @@ function(configure_cpp_target target_name)
     endif ()
 endfunction()
 
-set(SDL2_LIBS ${SDL2_LIBRARY})
-set(SDL2_EXECUTABLE_LIBS ${SDL2_LIBRARY})
-if (TARGET SDL2::SDL2)
-    set(SDL2_LIBS SDL2::SDL2)
-    set(SDL2_EXECUTABLE_LIBS SDL2::SDL2)
-endif ()
 
-set(SDL2_IMAGE_LIBS ${SDL2_IMAGE_LIBRARY})
-if (TARGET SDL2_image::SDL2_image)
-    set(SDL2_IMAGE_LIBS SDL2_image::SDL2_image)
-endif ()
-
-set(SDL2_TTF_LIBS ${SDL2_TTF_LIBRARY})
-if (TARGET SDL2_ttf::SDL2_ttf)
-    set(SDL2_TTF_LIBS SDL2_ttf::SDL2_ttf)
-endif ()
 
 set(GAME_CORE_SRC ${GAME_SRC})
 list(FILTER GAME_CORE_SRC EXCLUDE REGEX ".*/src/core/CModuleEntry\\.cpp$")
@@ -165,9 +166,7 @@ set(GAME_MODULE_SRC ${CMAKE_SOURCE_DIR}/src/core/CModuleEntry.cpp)
 set(GAME_CORE_LINK_LIBS
     Python3::Python
     pybind11::headers
-    ${SDL2_LIBS}
-    ${SDL2_IMAGE_LIBS}
-    ${SDL2_TTF_LIBS}
+    ${GAME_SDL_LIBS}
     simdjson_vendor
     ${CMAKE_DL_LIBS}
 )
@@ -795,7 +794,7 @@ function(add_game_unit_test target_name)
     configure_cpp_target(${target_name})
     target_link_libraries(${target_name} PRIVATE
         ${GAME_CORE_LINK_LIBS}
-        ${SDL2_EXECUTABLE_LIBS}
+        ${GAME_SDL_EXECUTABLE_LIBS}
     )
     if (NOT WIN32)
         target_link_libraries(${target_name} PRIVATE game_core)
@@ -937,7 +936,7 @@ add_library(random_map_test_objects OBJECT
     tests/unit/test_generated_names.cpp
 )
 configure_cpp_target(random_map_test_objects)
-target_link_libraries(random_map_test_objects PRIVATE ${GAME_CORE_LINK_LIBS} ${SDL2_EXECUTABLE_LIBS})
+target_link_libraries(random_map_test_objects PRIVATE ${GAME_CORE_LINK_LIBS} ${GAME_SDL_EXECUTABLE_LIBS})
 if (NOT WIN32)
     target_link_libraries(random_map_test_objects PRIVATE game_core)
 endif ()
@@ -957,7 +956,7 @@ endif ()
 configure_cpp_target(performance_guard_tests)
 target_link_libraries(performance_guard_tests PRIVATE
     ${GAME_CORE_LINK_LIBS}
-    ${SDL2_EXECUTABLE_LIBS}
+    ${GAME_SDL_EXECUTABLE_LIBS}
 )
 if (NOT WIN32)
     target_link_libraries(performance_guard_tests PRIVATE game_core)
@@ -1022,7 +1021,7 @@ if (GAME_ENABLE_PCH)
         CONTENT "// Generated precompiled-header anchor.\n")
     add_library(game_test_pch OBJECT "${CMAKE_CURRENT_BINARY_DIR}/game_test_pch.cpp")
     configure_cpp_target(game_test_pch)
-    target_link_libraries(game_test_pch PRIVATE ${GAME_CORE_LINK_LIBS} ${SDL2_EXECUTABLE_LIBS})
+    target_link_libraries(game_test_pch PRIVATE ${GAME_CORE_LINK_LIBS} ${GAME_SDL_EXECUTABLE_LIBS})
     if (NOT WIN32)
         target_link_libraries(game_test_pch PRIVATE game_core)
     endif ()

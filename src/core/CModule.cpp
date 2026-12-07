@@ -241,6 +241,7 @@ void register_python_binding_type_metadata() {
 
 void init_game_module(py::module_ &m) {
     using namespace nouraajd::bindings;
+    m.attr("SDL_MAJOR_VERSION") = SDL_MAJOR_VERSION;
     auto pythonEventCallbacks = std::make_shared<CPythonEventCallbacks>();
     py::module_::import("atexit").attr("register")(
         py::cpp_function([pythonEventCallbacks]() { pythonEventCallbacks->shutdown(); }));

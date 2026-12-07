@@ -31,6 +31,11 @@ PRODUCTION_CONFIG_KEYS = {
     "SDL2_DIR",
     "SDL2_image_DIR",
     "SDL2_ttf_DIR",
+    "SDL3_DIR",
+    "SDL3_image_DIR",
+    "SDL3_ttf_DIR",
+    "GAME_USE_SDL3",
+    "GAME_VSTD_SOURCE_DIR",
 }
 
 
