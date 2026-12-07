@@ -220,8 +220,9 @@ class AndroidPortScaffoldTest(unittest.TestCase):
         self.assertIn('File(repositoryRoot, "res")', gradle)
         self.assertIn('File(repositoryRoot, "quest_state.py")', gradle)
         self.assertIn('into("python/lib/${pythonStdlibDir.name}")', gradle)
-        self.assertIn('include("libpython*.*.so")', gradle)
-        self.assertIn('include("lib*_python.so")', gradle)
+        self.assertIn('include("lib*_python.so", "libpython3.so")', gradle)
+        self.assertIn('exclude("libpython*.so", "lib*_python.so")', gradle)
+        self.assertIn('"-DANDROID_STL=c++_shared"', gradle)
         self.assertIn('from(File(dependencyPrefix, "lib"))', gradle)
         self.assertIn('include("*.so")', gradle)
         self.assertIn('ignoreAssetsPattern = "fall-of-nouraajd-dont-ignore-anything"', gradle)
@@ -271,6 +272,9 @@ class AndroidPortScaffoldTest(unittest.TestCase):
             dependency_libs = project / "dependencies/lib"
             dependency_libs.mkdir(parents=True)
             (dependency_libs / "libpython3.14.so").write_text("vcpkg Python runtime", encoding="utf-8")
+            (dependency_libs / "libpython3.15.so").touch()
+            (dependency_libs / "libcrypto_python.so").write_text("vcpkg Python support", encoding="utf-8")
+            (dependency_libs / "libc++_shared.so").touch()
             for name in ("libSDL3.so", "libSDL3_image.so", "libSDL3_ttf.so"):
                 (dependency_libs / name).write_text(f"release {name}", encoding="utf-8")
             preserved_libraries = {
@@ -324,13 +328,13 @@ class AndroidPortScaffoldTest(unittest.TestCase):
                 "        check(prepareRuntimeAssets.get().destinationDir == assetsSource)\n"
                 '        check(prepareNativeLibraries.get().destinationDir == File(nativeSource, "arm64-v8a"))\n'
                 '        val staged = File(nativeSource, "arm64-v8a")\n'
-                '        for (name in listOf("libSDL3.so", "libSDL3_image.so", "libSDL3_ttf.so")) {\n'
-                '            check(!File(staged, name).exists()) { "Release $name duplicates CMake-selected SDL library" }\n'
+                '        for (name in listOf("libSDL3.so", "libSDL3_image.so", "libSDL3_ttf.so", "libc++_shared.so", "libpython3.14.so", "libpython3.13.so", "libpython3.15.so")) {\n'
+                '            check(!File(staged, name).exists()) { "Unexpected staged library $name" }\n'
                 "        }\n"
                 '        for (name in listOf("libpng16.so", "libfreetype.so", "libSDL3_mixer.so")) {\n'
                 '            check(File(staged, name).readBytes().contentEquals(File(dependencyPrefix, "lib/$name").readBytes()))\n'
                 "        }\n"
-                '        for (name in listOf("libpython3.14.so", "libcrypto_python.so")) {\n'
+                '        for (name in listOf("libpython3.so", "libcrypto_python.so")) {\n'
                 '            check(File(staged, name).readBytes().contentEquals(File(pythonPrefix, "lib/$name").readBytes()))\n'
                 "        }\n"
                 '        println("Python library selection regression passed")\n'
