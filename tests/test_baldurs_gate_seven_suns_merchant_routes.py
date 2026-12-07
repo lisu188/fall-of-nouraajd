@@ -19,6 +19,42 @@ DRIVER = ROOT / "tests/gameplay_branch_driver.py"
 
 class SevenSunsMerchantRoutesTest(unittest.TestCase):
 
+    def testDefeatStockRequiresUniqueTransferAndRetainedWeaponOnTheCorpse(self):
+        lineage = routes.SEVEN_SUNS_MERCHANT_LINEAGES[0]
+        weapon, gem = ({"__handle__": name} for name in ("weapon", "gem"))
+        bags = {"hero": [gem], "corpse": []}
+        gear = {"hero": {}, "corpse": {"hand": weapon}}
+        source = {
+            "outcome": {"gold": 3},
+            "owned": [
+                {"name": "weapon", "resourceId": "weaponType", "undroppable": True},
+                {"name": "gem", "resourceId": "gemType", "undroppable": False},
+            ],
+        }
+        reward = {"defeated": {"name": lineage}, "ownedGold": 3, "items": [{"name": "gem", "typeId": "gemType"}]}
+
+        def call(owner, method, *args):
+            if isinstance(owner, dict):
+                return {"getName": owner["__handle__"], "getTypeId": owner["__handle__"] + "Type"}[method]
+            if method == "getObjectProperty":
+                self.assertEqual(("clock", "plugin_cityCorpse_" + lineage), (owner, *args))
+                return "corpse"
+            if method == "getGold":
+                return 0
+            return {"getItems": bags, "getEquipped": gear}[method][owner]
+
+        driver = SimpleNamespace(test=self, player="hero", object=lambda name: "clock", call=call)
+        with patch.object(routes, "merchantRow", return_value={"stock": source}):
+            routes.sevenSunsLootOwnership(driver, [reward])
+            for owner, item in (("hero", weapon), ("corpse", gem)):
+                bags[owner].append(item)
+                with self.assertRaises(AssertionError):
+                    routes.sevenSunsLootOwnership(driver, [reward])
+                bags[owner].pop()
+            bags["hero"].clear()
+            with self.assertRaises(AssertionError):
+                routes.sevenSunsLootOwnership(driver, [reward])
+
     def testDeathCountMcpDispatchIsClockSpecificReadonlyAndChecksBeforeDescriptors(self):
         import mcp
 
