@@ -23,6 +23,7 @@ class RouteCase:
     sources: tuple[str, ...] = ()
     duration_seconds: float = 200.0
     isolated_gui: bool = False
+    collect_combat_loot: bool = False
 
 
 def testName(case, class_id):
