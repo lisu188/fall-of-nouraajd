@@ -142,6 +142,6 @@ Dependency prefix: ${DEPENDENCY_PREFIX}
 SDL Java sources: ${SDL_JAVA_DIR}
 Gradle properties: ${PROPERTIES_FILE}
 
-Build from ${SCRIPT_DIR} with Gradle 9.5.0 or newer in the 9.5 line:
+Build from ${SCRIPT_DIR} with Gradle 9.6.0 or newer:
   gradle :app:assembleDebug
 EOF
