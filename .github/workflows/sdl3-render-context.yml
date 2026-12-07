@@ -10,6 +10,7 @@ on:
       - 'src/gui/panel/**'
       - 'src/handler/CGuiHandler.cpp'
       - 'src/core/CSdlInput.h'
+      - 'src/core/CMonotonicClock.h'
       - 'src/core/CGlobal.h'
       - 'src/gui/CTextureCache.*'
       - 'src/gui/CTextureUtil.*'

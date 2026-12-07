@@ -16,6 +16,7 @@ You should have received a copy of the GNU General Public License
 along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 #include "CGui.h"
+#include "core/CMonotonicClock.h"
 #include "core/CProvider.h"
 #include "core/CUtil.h"
 #include "gui/CAnimation.h"
@@ -649,7 +650,7 @@ void CGui::notify(const std::string &message) {
         activityHistory.push_back(message);
     while (activityHistory.size() > 200)
         activityHistory.pop_front();
-    notificationTime = SDL_GetTicks();
+    notificationTime = game_clock::nowMilliseconds();
 }
 
 void CGui::notifyAt(const std::shared_ptr<CMapObject> &target, const std::string &message) {
@@ -668,7 +669,7 @@ std::string CGui::getActionFeedback() const {
     auto map = feedbackMap.lock();
     auto game = const_cast<CGui *>(this)->getGame();
     return target && map && game && game->getMap() == map && target->getMap() == map &&
-                   map->getObjectByName(target->getName()) == target && SDL_GetTicks() - notificationTime < 8000
+                   map->getObjectByName(target->getName()) == target && game_clock::elapsedMilliseconds(notificationTime) < 8000
                ? actionFeedback
                : "";
 }
@@ -710,7 +711,7 @@ std::string CGui::getUiHistory() const {
 }
 
 std::string CGui::getRecentNotification() const {
-    return getActionFeedback().empty() && !activityHistory.empty() && SDL_GetTicks() - notificationTime < 8000
+    return getActionFeedback().empty() && !activityHistory.empty() && game_clock::elapsedMilliseconds(notificationTime) < 8000
                ? activityHistory.back()
                : "";
 }
@@ -727,7 +728,7 @@ void CGui::previewObject(const std::shared_ptr<CGameGraphicsObject> &source, con
     if (!source || !object)
         return;
     if (hoverObject.lock() != object || hoverSource.lock() != source)
-        hoverStarted = SDL_GetTicks();
+        hoverStarted = game_clock::nowMilliseconds();
     hoverObject = object;
     hoverSource = source;
     hoverPosition = {x, y};
@@ -738,7 +739,7 @@ void CGui::renderHoverPreview() {
     auto object = hoverObject.lock();
     auto source = hoverSource.lock();
     if (!object || !source || !source->isAttachedToGui(ptr<CGui>()) || !source->isVisible() || hasDragSession() ||
-        SDL_GetTicks() - hoverStarted < static_cast<Uint32>(uiPreferences.value("tooltipDelayMs", 300)))
+        game_clock::elapsedMilliseconds(hoverStarted) < static_cast<game_clock::Tick>(uiPreferences.value("tooltipDelayMs", 300)))
         return;
     for (const auto &child : getChildren()) {
         if (child->isVisible() && child->getModal() && !ownsGraphicsObject(child, source))

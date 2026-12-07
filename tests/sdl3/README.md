@@ -34,3 +34,8 @@ Phase 5 tests the production native input adapter: keyboard remapping, modifiers
 render-coordinate conversion, wheel ticks, foreign window rejection and window-scoped text-input leases. Synthetic events
 with window ID zero retain their existing render-coordinate semantics. Game GUI consumers use the SDL3 event names with
 SDL2 aliases during the transition. The existing vstd event pump and Python ctypes event injection are not yet ported.
+
+Phase 6 moves notification and hover timeouts to a 64-bit monotonic clock independent of SDL's tick width. The clock
+regression exercises the 2^32 millisecond boundary and the exact expiry threshold, and can also be compiled standalone
+without an SDL SDK. The companion vstd SDL3 event-loop PR is https://github.com/lisu188/vstd/pull/44; the game submodule
+pointer and the existing signed int frame callback ABI remain unchanged pending integration validation.
