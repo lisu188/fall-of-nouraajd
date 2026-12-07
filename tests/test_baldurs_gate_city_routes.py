@@ -64,6 +64,32 @@ class BaldursGateCityRoutesTest(unittest.TestCase):
         self.assertEqual("AR0619", path[-1]["to"])
         self.assertIn((202, 97, 3), streets)
         self.assertNotIn((203, 97, 3), streets)  # Fenten is reached from the adjacent empty floor.
+    def testGuiRouteOpensLockedPortalFromAdjacentFloorBeforeCommittingMovement(self):
+        driver = mock.Mock(test=self, turns=0)
+        origin, door = (0, 0, 0), (1, 0, 0)
+        locked = True
+        driver.coords.side_effect = lambda actor=None: door if actor else origin
+        driver.call.side_effect = lambda actor, method, key: locked if key == "locked" else ""
+        driver.condition.side_effect = lambda dialog, method: method == "canForce"
+
+        def choose(dialog, action, *, immediate):
+            nonlocal locked
+            self.assertEqual(("doorDialog", "force", True), (dialog, action, immediate))
+            self.assertEqual(origin, driver.coords())
+            locked = False
+
+        driver.chooseUi.side_effect = choose
+        driver.navigateCoords.side_effect = lambda point, **options: self.assertFalse(locked)
+        with (
+            mock.patch.object(routes, "currentArea", return_value="AR0600"),
+            mock.patch.object(
+                routes, "documents", return_value={"geometry": {"atlas": {"AR0600": {"bounds": (0, 0, 0, 2, 1)}}}}
+            ),
+        ):
+            routes.approachCityObject(driver, "door", movement_cells=({origin, door}, {door}))
+        driver.chooseUi.assert_called_once()
+        driver.navigateCoords.assert_called_once()
+
 
     def testCityTravelTargetAliasesPreservePlannerRoutesAndRejectDisagreement(self):
         geometry = routes.documents()["geometry"]
@@ -2158,7 +2184,10 @@ class BaldursGateCityRoutesTest(unittest.TestCase):
         self.assertEqual(
             {
                 "baldurs-gate-native-inventory",
+                "baldurs-gate-palace-basement-door",
+                "baldurs-gate-north-ward-door",
                 "baldurs-gate-native-failed-theft",
+                "baldurs-gate-ducal-captive-held",
                 "baldurs-gate-native-trading",
                 "baldurs-gate-native-companion-inventory",
                 "baldurs-gate-native-custody",
