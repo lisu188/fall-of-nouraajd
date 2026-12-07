@@ -8,6 +8,10 @@ on:
       - 'src/gui/CGui.cpp'
       - 'src/gui/CTextureCache.*'
       - 'src/gui/CTextureUtil.*'
+      - 'src/gui/CTextManager.*'
+      - 'src/gui/CUiArtwork.h'
+      - 'src/gui/panel/CCreatureView.cpp'
+      - 'res/fonts/**'
       - 'src/core/CSdlStatus.h'
       - 'src/core/CConcepts.h'
       - 'src/core/CUtil.h'
@@ -52,6 +56,20 @@ jobs:
             -DSDLIMAGE_PNG=ON
           cmake --build "$RUNNER_TEMP/sdl3-image-build" --parallel 2
           cmake --install "$RUNNER_TEMP/sdl3-image-build"
+      - name: Build pinned SDL3_ttf
+        run: |
+          sudo apt-get install -y libfreetype6-dev libharfbuzz-dev
+          git init "$RUNNER_TEMP/sdl3-ttf-src"
+          git -C "$RUNNER_TEMP/sdl3-ttf-src" fetch --depth 1 https://github.com/libsdl-org/SDL_ttf.git a1ce3670aec736ecbf0936c43f2f0cc53aa61e5b
+          git -C "$RUNNER_TEMP/sdl3-ttf-src" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/sdl3-ttf-src" rev-parse HEAD)" = "a1ce3670aec736ecbf0936c43f2f0cc53aa61e5b"
+          cmake -S "$RUNNER_TEMP/sdl3-ttf-src" -B "$RUNNER_TEMP/sdl3-ttf-build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/sdl3-install" \
+            -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/sdl3-install" -DBUILD_SHARED_LIBS=OFF \
+            -DSDLTTF_INSTALL=ON -DSDLTTF_VENDORED=OFF -DSDLTTF_SAMPLES=OFF \
+            -DSDLTTF_HARFBUZZ=ON -DSDLTTF_PLUTOSVG=OFF -DSDLTTF_STRICT=ON
+          cmake --build "$RUNNER_TEMP/sdl3-ttf-build" --parallel 2
+          cmake --install "$RUNNER_TEMP/sdl3-ttf-build"
       - name: Configure native SDL3 regression
         run: cmake -S tests/sdl3 -B cmake-build-sdl3-render -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/sdl3-install"
       - name: Build native SDL3 regression
