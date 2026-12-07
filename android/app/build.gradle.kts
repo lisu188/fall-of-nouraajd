@@ -53,15 +53,13 @@ val prepareRuntimeAssets by tasks.registering(Sync::class) {
 val prepareNativeLibraries by tasks.registering(Sync::class) {
     into(generatedJniLibsDir.map { it.dir("arm64-v8a") })
     from(File(pythonPrefix, "lib")) {
-        include("libpython*.*.so")
-        include("lib*_python.so")
+        include("lib*_python.so", "libpython3.so")
     }
     from(File(dependencyPrefix, "lib")) {
         include("*.so")
-        // The embedded interpreter and its headers come from the official CPython prefix.
-        exclude(pythonLibrary.name)
-        // CMake packages these SDL libraries for the selected build variant.
-        exclude("libSDL3.so", "libSDL3_image.so", "libSDL3_ttf.so")
+        // CMake owns the linked interpreter, SDL3 libraries and the NDK C++ runtime.
+        exclude("libpython*.so", "lib*_python.so")
+        exclude("libSDL3.so", "libSDL3_image.so", "libSDL3_ttf.so", "libc++_shared.so")
     }
 }
 
@@ -84,6 +82,7 @@ android {
         externalNativeBuild {
             cmake {
                 arguments += listOf(
+                    "-DANDROID_STL=c++_shared",
                     "-DGAME_ANDROID_PYTHON_INCLUDE_DIR=${pythonIncludeDir.absolutePath}",
                     "-DGAME_ANDROID_PYTHON_LIBRARY=${pythonLibrary.absolutePath}",
                     "-DGAME_ANDROID_DEPENDENCY_PREFIX=${dependencyPrefix.absolutePath}"

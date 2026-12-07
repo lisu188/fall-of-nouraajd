@@ -56,7 +56,7 @@ The build can also be configured manually through Gradle properties or the equiv
 
 Use SDL Java sources from the same SDL3 version as the native SDL3 library in the dependency prefix. Stock SDLActivity loads `SDL3` and then `main`, so a static-only SDL3 dependency prefix is not compatible with this host configuration.
 
-Official CPython Android distributions are supported by the layout above. The application copies the Python standard library into `files/python/lib/pythonX.Y` and packages only the documented `libpython*.*.so` and `lib*_python.so` support libraries as JNI libraries. The Gradle asset ignore pattern is disabled so underscore-prefixed Python modules and directories are not dropped from the APK.
+Official CPython Android distributions are supported by the layout above. The application copies the Python standard library into `files/python/lib/pythonX.Y`. CMake/AGP packages the linked CPython interpreter, SDL3 libraries and NDK shared C++ runtime; Gradle stages only supplemental Python support libraries and other runtime dependencies. Android links the release configuration of imported vcpkg packages for every app variant, so the linked SDL libraries match their staged dependency libraries. The Gradle asset ignore pattern is disabled so underscore-prefixed Python modules and directories are not dropped from the APK.
 
 ## Build
 
@@ -71,7 +71,7 @@ The Gradle build:
 1. stages `res/` at `assets/runtime/`;
 2. adds root `quest_state.py` to the runtime payload;
 3. stages the CPython standard library under `assets/python/lib/pythonX.Y`;
-4. packages the required CPython JNI libraries and ARM64 shared dependencies, including SDL3, from the dependency prefix;
+4. stages supplemental CPython JNI libraries and ARM64 shared dependencies, excluding the libraries packaged automatically by CMake/AGP;
 5. invokes `android/CMakeLists.txt` to produce `libmain.so`.
 
 At first launch `RuntimeAssets` extracts the packaged Python and game payloads into app-private storage. A marker containing the package version and Android's last package update time avoids repeating extraction for an unchanged installation. Replacing the APK refreshes both payloads even when debug builds share the same version code. The `files/user` directory is intentionally not deleted during upgrades and is the writable resource/save root.
@@ -104,6 +104,6 @@ Before touch-layout work starts, verify on a physical ARM64 device running Andro
 - a tap reaches the existing SDL mouse-event path and moves the player;
 - a save is written beneath `files/user/save` and remains loadable after force-stop/relaunch.
 
-Android CI runs the runtime extraction regression, builds the ARM64 debug APK, and uploads it as an artifact. The extraction regression executes the production Java installer against host-side Android API fixtures; it does not boot Android or verify rendering on a device.
+Android CI runs the runtime extraction and APK verifier regressions, builds the ARM64 debug APK, checks all packaged native objects for ARM64 ELF headers and resolvable `DT_NEEDED` entries (using the NDK API 28 system-library metadata), rejects duplicate or legacy SDL libraries, verifies the APK signature, and uploads it as an artifact only if verification succeeds. The release workflow enforces the same gate. To run it locally after assembly: `python3 android/verify-apk.py android/app/build/outputs/apk/debug/app-debug.apk` with `ANDROID_NDK_HOME` set. The extraction regression executes the production Java installer against host-side Android API fixtures; it does not boot Android or verify rendering on a device.
 
 Touch thresholds, long-press/right-click mapping, mobile panel geometry, and pause/resume handling are later slices and are not claimed complete by this MVP bootstrap.

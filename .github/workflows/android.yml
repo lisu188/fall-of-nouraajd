@@ -13,7 +13,12 @@ on:
       - "quest_state.py"
       - "tests/test_android_runtime_assets.py"
       - "tests/test_android_port_scaffold.py"
+      - "tests/test_android_apk_verifier.py"
+      - "vcpkg.json"
+      - ".gitmodules"
       - "vstd"
+      - "random-dungeon-generator"
+      - "third_party/simdjson/**"
   pull_request:
     types:
       - opened
@@ -29,7 +34,12 @@ on:
       - "quest_state.py"
       - "tests/test_android_runtime_assets.py"
       - "tests/test_android_port_scaffold.py"
+      - "tests/test_android_apk_verifier.py"
+      - "vcpkg.json"
+      - ".gitmodules"
       - "vstd"
+      - "random-dungeon-generator"
+      - "third_party/simdjson/**"
   workflow_dispatch:
 
 concurrency:
@@ -74,6 +84,9 @@ jobs:
       - name: Validate Android C++26 toolchain
         run: bash android/check-toolchain.sh
 
+      - name: Test APK dependency verifier
+        run: python3 -m unittest discover -s tests -p test_android_apk_verifier.py -v
+
       - name: Validate Android build scaffold
         run: python3 -m unittest discover -s tests -p test_android_port_scaffold.py -v
 
@@ -92,6 +105,14 @@ jobs:
       - name: Assemble ARM64 debug APK
         working-directory: android
         run: gradle :app:assembleDebug --no-daemon --stacktrace
+
+      - name: Verify ARM64 APK native dependencies and signature
+        shell: bash
+        run: |
+          set -euo pipefail
+          apk="android/app/build/outputs/apk/debug/app-debug.apk"
+          python3 android/verify-apk.py "${apk}"
+          "${ANDROID_HOME}/build-tools/36.0.0/apksigner" verify --verbose "${apk}"
 
       - name: Run Android Lint (advisory until baseline review)
         continue-on-error: true
