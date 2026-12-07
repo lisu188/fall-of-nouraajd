@@ -36,6 +36,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "object/CQuest.h"
 #include <cctype>
 #include <concepts>
+#include <vfunctional.h>
 #include <cstdlib>
 #include <exception>
 #include <utility>

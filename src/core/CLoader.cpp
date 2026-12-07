@@ -33,6 +33,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "core/CTypeRegistration.h"
 #include <pybind11/eval.h>
 #include <rdg.h>
+#include <vhex.h>
 
 #include <algorithm>
 #include <cctype>

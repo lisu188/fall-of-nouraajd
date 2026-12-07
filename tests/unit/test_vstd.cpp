@@ -22,6 +22,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "test_harness.h"
 #include "vcache.h"
 #include "vfunctional.h"
+#include "vhex.h"
 #include "vutil.h"
 
 #include <array>

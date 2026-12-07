@@ -18,6 +18,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "core/CGame.h"
 #include "core/CGameContext.h"
+#include "core/CList.h"
 #include "core/CMap.h"
 #include "core/CProvider.h"
 #include "core/CSaveFormat.h"
@@ -43,6 +44,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include <cstddef>
 #include <cstdlib>
 #include <iostream>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -57,6 +59,70 @@ constexpr int MAP_LOAD_OBJECT_COUNT = 32;
 constexpr int MAP_LOAD_PROPERTY_COUNT = 8;
 constexpr int EFFECT_GRAPH_ACTOR_COUNT = 8;
 constexpr std::size_t EFFECT_GRAPH_BYTES_PER_ACTOR = 8192;
+
+struct CopyTrackedValue {
+    int number = 0;
+    std::shared_ptr<std::size_t> copies;
+
+    CopyTrackedValue(int number = 0, std::shared_ptr<std::size_t> copies = {})
+        : number(number), copies(std::move(copies)) {}
+    CopyTrackedValue(const CopyTrackedValue &other) : number(other.number), copies(other.copies) {
+        if (copies)
+            ++*copies;
+    }
+    CopyTrackedValue(CopyTrackedValue &&) noexcept = default;
+    CopyTrackedValue &operator=(const CopyTrackedValue &other) {
+        number = other.number;
+        copies = other.copies;
+        if (copies)
+            ++*copies;
+        return *this;
+    }
+    CopyTrackedValue &operator=(CopyTrackedValue &&) noexcept = default;
+    bool operator<(const CopyTrackedValue &other) const { return number < other.number; }
+};
+
+using CopyTrackedSet = std::set<CopyTrackedValue>;
+
+class OwnedCollectionProbe : public collection_detail::CSetValues<CopyTrackedValue> {
+    V_META(OwnedCollectionProbe, CGameObject,
+           V_PROPERTY(OwnedCollectionProbe, CopyTrackedSet, values, getValues, setValues))
+};
+
+struct CopyTrackedJson : json {
+    std::size_t &copies;
+    CopyTrackedJson(json value, std::size_t &copies) : json(std::move(value)), copies(copies) {}
+    CopyTrackedJson(const CopyTrackedJson &other) : json(other), copies(other.copies) { ++copies; }
+    CopyTrackedJson(CopyTrackedJson &&) noexcept = default;
+};
+
+struct TrackedJsonMap {
+    std::map<std::string, CopyTrackedJson> values;
+    bool is_object() const { return true; }
+    std::size_t size() const { return values.size(); }
+    std::size_t count(const std::string &key) const { return values.count(key); }
+    const CopyTrackedJson &operator[](const std::string &key) const { return values.at(key); }
+    const auto &items() const { return values; }
+};
+
+void testJsonMapClassificationHasZeroEntryCopies() {
+    constexpr int entries = 32;
+    constexpr int samples = 8;
+    std::size_t copies = 0;
+    TrackedJsonMap object;
+    for (int index = 0; index < entries; ++index) {
+        object.values.emplace(
+            std::to_string(index),
+            CopyTrackedJson(json{{"class", "CGameObject"}, {"properties", {{"values", json::array({1, 2, 3})}}}},
+                            copies));
+    }
+    for (int sample = 0; sample < samples; ++sample) {
+        expect_true(CJsonUtil::isMap(&object), "the classification budget must visit every valid object entry");
+    }
+    expect_true(copies == 0, "JSON map classification must borrow entries with a zero payload-copy budget");
+    std::cout << "[performance] JSON map classification entries=" << entries << " samples=" << samples
+              << " copies=" << copies << " copyBudget=0\n";
+}
 
 class ScalarMetadataTile : public CTile {
   public:
@@ -300,39 +366,118 @@ void testSerializationProgressRecordBudget() {
 }
 
 void testTypedCodecWorkIsBoundedPerOperation() {
-    struct Value {
-        int number;
-    };
     struct Work {
         std::size_t encodes = 0;
         std::size_t decodes = 0;
     };
     constexpr int operation_count = 512;
     auto work = std::make_shared<Work>();
-    CTypes::registerJsonCodec<Value>(
-        [work](const Value &value) -> CSerializationResult<json> {
+    auto copies = std::make_shared<std::size_t>(0);
+    std::size_t decodeCopies = 0;
+    CTypes::registerJsonCodec<CopyTrackedValue>(
+        [work](const CopyTrackedValue &value) -> CSerializationResult<json> {
             ++work->encodes;
             return json(value.number);
         },
-        [work](const std::shared_ptr<CGame> &, const json &document) -> CSerializationResult<Value> {
+        [work, copies](const std::shared_ptr<CGame> &, const json &document) -> CSerializationResult<CopyTrackedValue> {
             ++work->decodes;
-            return Value{document.get<int>()};
+            return CopyTrackedValue{document.get<int>(), copies};
         });
     const auto registered = CTypes::codecCount();
     for (int index = 0; index < operation_count; ++index) {
-        auto encoded = CSerialization::serializeExpected(Value{index});
+        auto encoded = CSerialization::serializeExpected(CopyTrackedValue{index, copies});
         expect_true(encoded.has_value(), "bounded typed codec workload must serialize");
         if (!encoded) {
             continue;
         }
-        auto decoded = CSerialization::deserializeExpected<Value>(nullptr, *encoded);
+        const auto beforeDecode = *copies;
+        auto decoded = CSerialization::deserializeExpected<CopyTrackedValue>(nullptr, *encoded);
+        decodeCopies += *copies - beforeDecode;
         expect_true(decoded && decoded->number == index, "bounded typed codec workload must round-trip");
     }
     std::cout << "Typed JSON codec work: operations=" << operation_count << " encodes=" << work->encodes
-              << " decodes=" << work->decodes << " registry=" << CTypes::codecCount() << '\n';
+              << " decodes=" << work->decodes << " registry=" << CTypes::codecCount()
+              << " decodeCopies=" << decodeCopies << " decodeCopyBudget=0\n";
     expect_true(work->encodes == operation_count && work->decodes == operation_count,
                 "one codec invocation is permitted per encode/decode operation");
     expect_true(CTypes::codecCount() == registered, "codec execution must never mutate registry entries");
+    expect_true(decodeCopies == 0, "owned decoded values must reach the caller without payload copies");
+}
+
+void testOwnedPropertyAndCollectionValuesHaveZeroCopies() {
+    constexpr int entries = 32;
+    auto copies = std::make_shared<std::size_t>(0);
+    auto decodes = std::make_shared<std::size_t>(0);
+    CTypes::registerJsonType<CopyTrackedValue>(
+        [](const CopyTrackedValue &value) { return json{{"number", value.number}}; },
+        [copies, decodes](const std::shared_ptr<CGame> &, const json &document) {
+            ++*decodes;
+            return CopyTrackedValue{document.at("number").get<int>(), copies};
+        });
+    auto object = std::make_shared<CGameObject>();
+    object->setProperty("tracked", CopyTrackedValue{0, copies});
+    CSerializationReadContext context;
+    for (int index = 0; index < entries; ++index) {
+        CSerialization::setProperty(object, "tracked", json{{"number", index}}, context);
+    }
+    const auto propertyCopies = *copies;
+    expect_true(propertyCopies == 0 && *decodes == entries,
+                "decoded custom properties must be stored with one codec call and zero payload copies");
+    expect_true(object->getProperty<CopyTrackedValue>("tracked").number == entries - 1,
+                "the owned custom setter chain must preserve the final decoded value");
+
+    CTypes::register_type_metadata<OwnedCollectionProbe, CGameObject>();
+    auto list = std::make_shared<OwnedCollectionProbe>();
+    CopyTrackedSet values;
+    for (int index = 0; index < entries; ++index)
+        values.emplace(index, copies);
+    *copies = 0;
+    list->setProperty("values", std::move(values));
+    const auto setCopies = *copies;
+    expect_true(setCopies == 0, "owned reflected collections must reach list storage without copying elements");
+    auto snapshot = list->getValues();
+    expect_true(snapshot.size() == entries && *copies == entries,
+                "collection getters must retain independently owned snapshots");
+    *copies = 0;
+    list->setValues(snapshot);
+    const auto borrowedCopies = *copies;
+    expect_true(snapshot.size() == entries && borrowedCopies == entries,
+                "borrowed collection setters must copy the input once without consuming it");
+    snapshot.clear();
+    *copies = 0;
+    list->addValue(CopyTrackedValue{entries, copies});
+    const auto addCopies = *copies;
+    expect_true(addCopies == 0 && list->getValues().size() == entries + 1,
+                "adding an owned value must transfer it while preserving independently cleared snapshots");
+
+    collection_detail::CValues<std::map<int, CopyTrackedValue>> map;
+    std::map<int, CopyTrackedValue> namedValues;
+    for (int index = 0; index < entries; ++index)
+        namedValues.emplace(index, CopyTrackedValue{index, copies});
+    *copies = 0;
+    map.setValues(std::move(namedValues));
+    const auto mapCopies = *copies;
+    auto mapSnapshot = map.getValues();
+    expect_true(mapCopies == 0 && mapSnapshot.size() == entries && mapSnapshot.at(entries - 1).number == entries - 1,
+                "owned map setters must transfer their entries and preserve snapshot values");
+
+    struct CopyOnlyValue {
+        int number;
+        explicit CopyOnlyValue(int number) : number(number) {}
+        CopyOnlyValue(const CopyOnlyValue &) = default;
+        CopyOnlyValue(CopyOnlyValue &&) = delete;
+        bool operator<(const CopyOnlyValue &other) const { return number < other.number; }
+    };
+    collection_detail::CSetValues<CopyOnlyValue> copyOnlyList;
+    const CopyOnlyValue copyOnly{7};
+    copyOnlyList.addValue(copyOnly);
+    const auto copyOnlySnapshot = copyOnlyList.getValues();
+    expect_true(copyOnlySnapshot.size() == 1 && copyOnlySnapshot.begin()->number == 7 && copyOnly.number == 7,
+                "collection insertion must retain support for borrowed copy-only elements");
+
+    std::cout << "[performance] owned serialization entries=" << entries << " propertyCopies=" << propertyCopies
+              << " setCopies=" << setCopies << " mapCopies=" << mapCopies << " addCopies=" << addCopies
+              << " ownedCopyBudget=0 borrowedCopies=" << borrowedCopies << " borrowedCopyBudget=" << entries << '\n';
 }
 
 class EffectSerializationProbe : public CCreature {
@@ -876,8 +1021,10 @@ void testOwnedSaveEnvelopesHaveZeroNestedGraphCopies() {
 } // namespace
 
 void run_serialization_performance_tests() {
+    testJsonMapClassificationHasZeroEntryCopies();
     testSerializationProgressRecordBudget();
     testTypedCodecWorkIsBoundedPerOperation();
+    testOwnedPropertyAndCollectionValuesHaveZeroCopies();
     test_map_load_property_notifications_are_bounded_per_object();
     testMutualEffectGraphSerializationHasBoundedActorDefinitions();
     testScalarPropertyMetadataWorkIsBounded();

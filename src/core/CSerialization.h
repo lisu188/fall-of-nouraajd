@@ -329,6 +329,54 @@ inline CSerializationResult<std::any> CSerializerBase::deserialize(const std::sh
     });
 }
 
+namespace serialization_detail {
+template <fn::JsonCodecValue T, typename Encode, typename Decode>
+    requires fn::JsonEncoderFor<Encode, T> && fn::JsonDecoderFor<Decode, T>
+class CConcreteJsonCodec final : public CSerializerBase {
+  public:
+    CConcreteJsonCodec(Encode encode, Decode decode) : encoder(std::move(encode)), decoder(std::move(decode)) {}
+
+    using CSerializerBase::deserialize;
+    using CSerializerBase::serialize;
+
+    CSerializationResult<json> serialize(const std::any &object, CSerializationWriteContext &context) const final {
+        auto result = serializationResult([&]() -> CSerializationResult<json> {
+            const auto &value = std::any_cast<const T &>(object);
+            if constexpr (std::invocable<Encode &, const T &, CSerializationWriteContext &>) {
+                return std::invoke(encoder, value, context);
+            } else {
+                return std::invoke(encoder, value);
+            }
+        });
+        return result ? std::move(*result) : CSerializationResult<json>(std::unexpected(std::move(result.error())));
+    }
+
+    CSerializationResult<std::any> deserialize(const std::shared_ptr<CGame> &game, const json &object,
+                                               CSerializationReadContext &context) const final {
+        auto call = serializationResult([&]() -> CSerializationResult<T> {
+            if constexpr (std::invocable<Decode &, const std::shared_ptr<CGame> &, const json &,
+                                         CSerializationReadContext &>) {
+                return std::invoke(decoder, game, object, context);
+            } else {
+                return std::invoke(decoder, game, object);
+            }
+        });
+        if (!call) {
+            return std::unexpected(std::move(call.error()));
+        }
+        auto &result = *call;
+        if (!result) {
+            return std::unexpected(std::move(result.error()));
+        }
+        return std::any(std::move(*result));
+    }
+
+  private:
+    mutable Encode encoder;
+    mutable Decode decoder;
+};
+}
+
 template <fn::JsonCodecValue T> class CTypedJsonCodec final : public CSerializerBase {
   public:
     using Encoder = std::function<CSerializationResult<json>(const T &, CSerializationWriteContext &)>;
@@ -612,7 +660,7 @@ class CSerialization {
             completeError(result.error(), context, typeid(T).name());
             return std::unexpected(std::move(result.error()));
         }
-        auto converted = serializationResult([&]() -> T { return vstd::any_cast<T>(*result); });
+        auto converted = serializationResult([&]() -> T { return vstd::any_cast<T>(std::move(*result)); });
         if (!converted) {
             completeError(converted.error(), context, typeid(T).name());
         }

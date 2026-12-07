@@ -23,7 +23,10 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "core/CUtil.h"
 #include <memory>
 #include <optional>
+#include <pybind11/functional.h>
+#include <pybind11/stl.h>
 #include <utility>
+#include <vhex.h>
 
 class CGame;
 class CGameObject;

@@ -992,6 +992,28 @@ add_subdirectory(tests/json)
 list(APPEND GAME_UNIT_TEST_TARGETS json_parse_regression)
 add_dependencies(performance_guard_tests json_parse_regression)
 
+find_package(Boost REQUIRED)
+find_package(Threads REQUIRED)
+foreach(template_test IN ITEMS vmeta_tests vmeta_regressions vmeta_allocations vutil_regressions vfunctional_tests)
+    set(template_target "template_${template_test}")
+    add_executable(${template_target} "${GAME_VSTD_SOURCE_DIR}/tests/${template_test}.cpp")
+    configure_cpp_target(${template_target})
+    target_link_libraries(${template_target} PRIVATE Boost::headers Threads::Threads)
+    if (CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+        target_compile_options(${template_target} PRIVATE /UNDEBUG)
+    else ()
+        target_compile_options(${template_target} PRIVATE -UNDEBUG)
+    endif ()
+    add_test(NAME "for_unit_tests.${template_target}" COMMAND ${template_target})
+    set_tests_properties("for_unit_tests.${template_target}" PROPERTIES
+        LABELS "for_unit_tests;unit;templates"
+        TIMEOUT 60
+    )
+    list(APPEND GAME_UNIT_TEST_TARGETS ${template_target})
+endforeach()
+set_property(TEST for_unit_tests.template_vmeta_allocations APPEND PROPERTY LABELS performance)
+add_dependencies(performance_guard_tests template_vmeta_allocations)
+
 add_custom_target(for_unit_tests DEPENDS ${GAME_UNIT_TEST_TARGETS})
 
 if (GAME_ENABLE_PCH)

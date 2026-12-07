@@ -38,7 +38,8 @@ class CTypes {
     template <fn::JsonCodecValue T, typename Encode, typename Decode>
         requires fn::JsonEncoderFor<Encode, T> && fn::JsonDecoderFor<Decode, T>
     static void registerJsonCodec(Encode encode, Decode decode) {
-        registerCodec(typeid(T), std::make_shared<CTypedJsonCodec<T>>(std::move(encode), std::move(decode)));
+        using Codec = serialization_detail::CConcreteJsonCodec<T, std::decay_t<Encode>, std::decay_t<Decode>>;
+        registerCodec(typeid(T), std::make_shared<Codec>(std::move(encode), std::move(decode)));
     }
 
     template <fn::JsonCodecValue T, typename Encode, typename Decode>
@@ -85,7 +86,7 @@ class CTypes {
     template <typename T> static void register_custom_setter() {
         (*setters())[std::type_index(typeid(T))] = [](std::shared_ptr<CGameObject> object, std::string key,
                                                       std::any value) {
-            object->setProperty(key, vstd::any_cast<T>(value));
+            object->setProperty(std::move(key), vstd::any_cast<T>(std::move(value)));
         };
     }
 
@@ -179,7 +180,7 @@ class CTypes {
             throw std::runtime_error("No custom setter registered for property '" + key + "' of type '" +
                                      std::string(propertyType.name()) + "'");
         }
-        setter->second(object, key, property);
+        setter->second(std::move(object), std::move(key), std::move(property));
     }
 
   private:

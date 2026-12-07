@@ -30,6 +30,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include <optional>
 #include <string>
 #include <deque>
+#include <vlazy.h>
 
 class CTextureCache;
 

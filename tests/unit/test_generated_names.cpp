@@ -20,6 +20,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "core/CSerialization.h"
 #include "object/CGameObject.h"
 #include "test_harness.h"
+#include <vhex.h>
 
 #include <algorithm>
 #include <array>
