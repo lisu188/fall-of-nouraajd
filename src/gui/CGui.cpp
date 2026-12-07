@@ -19,6 +19,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "core/CProvider.h"
 #include "core/CUtil.h"
 #include "gui/CAnimation.h"
+#include "gui/CSdlRuntime.h"
 #include "gui/CLayout.h"
 #include "gui/CTextManager.h"
 #include "gui/CTextureCache.h"
@@ -145,17 +146,9 @@ void fn::sdl::GuiTextureDeleter::operator()(SDL_Texture *texture) const noexcept
 }
 
 CGui::CGui() {
-    // Video lives for the process; repeated initialization can overflow SDL 2's
-    // subsystem reference counter and invalidate windows from earlier sessions.
-    if ((SDL_WasInit(SDL_INIT_VIDEO) & SDL_INIT_VIDEO) == 0) {
-        SDL_SAFE(SDL_Init(SDL_INIT_VIDEO));
-    }
-    SDL_Window *rawWindow = nullptr;
-    SDL_Renderer *rawRenderer = nullptr;
-    SDL_SAFE(SDL_CreateWindowAndRenderer(width, height, SDL_WINDOW_RESIZABLE, &rawWindow, &rawRenderer));
-    SDL_SetWindowMinimumSize(rawWindow, GUI_MIN_WIDTH, GUI_MIN_HEIGHT);
-    window.reset(rawWindow);
-    renderer.reset(rawRenderer);
+    auto resources = fn::sdl::createWindowRenderer(width, height, GUI_MIN_WIDTH, GUI_MIN_HEIGHT);
+    window = std::move(resources.window);
+    renderer = std::move(resources.renderer);
     renderContext.setRenderer(renderer.get());
     loadUiPreferences();
     // TODO: set icon
@@ -581,7 +574,7 @@ void CGui::loadUiPreferences() {
         for (const auto &[key, value] : stored.items())
             uiPreferences[key] = value;
         if (uiPreferences.value("fullscreen", false))
-            SDL_SetWindowFullscreen(window.get(), SDL_WINDOW_FULLSCREEN_DESKTOP);
+            fn::sdl::setDesktopFullscreen(window.get(), true);
     } catch (const std::exception &) {
         vstd::logger::warning("Ignoring invalid interface preferences.");
     }
@@ -610,8 +603,7 @@ bool CGui::applyUiPreferences(const std::string &serialized) {
                 return false;
         }
         if (next.value("fullscreen", false) != uiPreferences.value("fullscreen", false) &&
-            SDL_SetWindowFullscreen(window.get(), next.value("fullscreen", false) ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0) <
-                0)
+            !fn::sdl::setDesktopFullscreen(window.get(), next.value("fullscreen", false)))
             return false;
         // Resource preferences are separate from save data; replace the small settings file only after validation.
         std::error_code error;
