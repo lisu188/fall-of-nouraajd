@@ -473,9 +473,9 @@ void CMinimapGraphicsObject::renderObject(std::shared_ptr<CGui> gui, std::shared
 
 bool CMinimapGraphicsObject::mouseEvent(std::shared_ptr<CGui> gui, SDL_EventType type, int button, int, int) {
     if (!expanded && button == SDL_BUTTON_LEFT) {
-        if (type == SDL_MOUSEBUTTONDOWN)
+        if (type == SDL_EVENT_MOUSE_BUTTON_DOWN)
             expandPressed = true;
-        else if (type == SDL_MOUSEBUTTONUP && expandPressed) {
+        else if (type == SDL_EVENT_MOUSE_BUTTON_UP && expandPressed) {
             expandPressed = false;
             expandMap(gui);
         }
@@ -520,7 +520,7 @@ void CMinimapGraphicsObject::expandMap(std::shared_ptr<CGui> gui) {
 }
 
 bool CMinimapGraphicsObject::keyboardEvent(std::shared_ptr<CGui> gui, SDL_EventType type, SDL_Keycode key) {
-    if (type == SDL_KEYDOWN && key == SDLK_m && !expanded) {
+    if (type == SDL_EVENT_KEY_DOWN && key == SDLK_M && !expanded) {
         expandMap(gui);
         return true;
     }
