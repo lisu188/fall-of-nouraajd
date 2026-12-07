@@ -1670,6 +1670,7 @@ vstd::task<void> CMap::moveOwnedAsync(std::shared_ptr<CMap> map, CMovementPresen
                     if (!current || request.creature->getController() != request.controller ||
                         request.controller->getTarget() != batch->targetName)
                         plannedCoordinates[request.outputIndex] = request.origin;
+                batch->requests.clear();
             }
         }
         if (map->simulationRegionRevision != expectedSimulationRegionRevision) {

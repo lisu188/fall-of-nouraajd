@@ -783,10 +783,23 @@ void testNativePursuitBatchesMapTurnsWithoutReplacingCustomControllers() {
     auto distant = guardedActor("distantBatchActor", 299, target->getName());
     auto missingTarget = guardedActor("missingBatchTarget", 200, "absentTarget");
 
+    std::vector<std::pair<long, long>> referenceCounts;
+    vstd::event_loop<>::instance()->runReady();
+    for (const auto &chaser : chasers)
+        referenceCounts.emplace_back(chaser.use_count(), chaser->getController().use_count());
+    auto expectReleasedRequests = [&] {
+        vstd::event_loop<>::instance()->runReady();
+        for (std::size_t index = 0; index < chasers.size(); ++index)
+            expect_true(chasers[index].use_count() == referenceCounts[index].first &&
+                            chasers[index]->getController().use_count() == referenceCounts[index].second,
+                        "completed shared-target batches must release every actor and controller request owner");
+    };
+
     const auto service = map->getNavigationService();
     const auto before = service->flowStatistics();
     const auto searches = service->searchCount();
     game_async::run(map->moveAsync(), game_async::WaitMode::PostedWork);
+    expectReleasedRequests();
     const auto after = service->flowStatistics();
     for (std::size_t index = 0; index < chasers.size(); ++index)
         expect_true(chasers[index]->getCoords() == scalarSteps[index],
@@ -809,6 +822,7 @@ void testNativePursuitBatchesMapTurnsWithoutReplacingCustomControllers() {
         co_return;
     };
     game_async::run(map->movePresentedAsync(std::move(presentation)), game_async::WaitMode::PostedWork);
+    expectReleasedRequests();
     for (std::size_t index = 0; index < chasers.size(); ++index)
         expect_true(chasers[index]->getCoords() == Coords(scalarSteps[index].x - 1, 0, 0),
                     "a target moving during commit must not cancel the accepted simultaneous pursuit plan");
