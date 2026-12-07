@@ -29,3 +29,8 @@ wrapped and unwrapped rasterization, font and surface lifetime, texture dimensio
 The existing manager retains its texture and font caches, including the 512/24 entry limits and 4096-byte text bound.
 SDL_ttf initialization is process-scoped and idempotent, as is SDL video initialization. Tests explicitly quit it after
 all fonts have been closed. The SDL3_ttf build is pinned to release 3.2.2's exact commit, with HarfBuzz enabled.
+
+Phase 5 tests the production native input adapter: keyboard remapping, modifiers, UTF-8 input, fractional coordinates,
+render-coordinate conversion, wheel ticks, foreign window rejection and window-scoped text-input leases. Synthetic events
+with window ID zero retain their existing render-coordinate semantics. Game GUI consumers use the SDL3 event names with
+SDL2 aliases during the transition. The existing vstd event pump and Python ctypes event injection are not yet ported.
