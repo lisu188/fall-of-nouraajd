@@ -17,6 +17,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
 #include "core/CAsync.h"
+#include "test_sdl_helpers.h"
 #include "core/CController.h"
 #include "core/CGame.h"
 #include "core/CGameContext.h"
@@ -90,18 +91,18 @@ class CountingRenderLayout : public CLayout {
 };
 
 std::shared_ptr<CGui> make_headless_gui() {
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
     return std::make_shared<CGui>();
 }
 
 fn::sdl::TexturePtr make_solid_texture(const std::shared_ptr<CGui> &gui) {
     auto surface = fn::sdl::SurfacePtr(
-        SDL_SAFE(SDL_CreateRGBSurfaceWithFormat(0, SCENE_TILE_SIZE, SCENE_TILE_SIZE, 32, SDL_PIXELFORMAT_RGBA32)));
+        SDL_SAFE(SDL_CreateSurface(SCENE_TILE_SIZE, SCENE_TILE_SIZE, SDL_PIXELFORMAT_RGBA32)));
     if (!surface) {
         return nullptr;
     }
-    SDL_SAFE(SDL_FillRect(surface.get(), nullptr, SDL_MapRGBA(surface->format, 32, 96, 160, 255)));
+    SDL_SAFE(fn::sdl::fillSurface(surface.get(), nullptr, SDL_Color{32, 96, 160, 255}));
     return fn::sdl::TexturePtr(SDL_SAFE(SDL_CreateTextureFromSurface(gui->getRenderer(), surface.get())));
 }
 
@@ -373,7 +374,7 @@ void testTerrainTextureScalingIsReusedAndBounded() {
         return;
     int width = 0;
     int height = 0;
-    SDL_QueryTexture(texture, nullptr, nullptr, &width, &height);
+    fn::sdl::queryTextureSize(texture, width, height);
     expect_true(width == target.w && height == target.h,
                 "eligible software terrain must use a texture at the actual tile size");
     const auto loads = cache->getTextureLoadCountForTesting();
@@ -593,7 +594,7 @@ void test_reward_receipt_draws_only_visible_cached_rows() {
     rewards->setItems(items);
     const auto viewport = CUtil::rect(0, 0, 600, 180);
     rewards->renderRewards(gui, viewport, 0);
-    rewards->mouseWheelEvent(gui, SDL_MOUSEWHEEL, 1, 1, 0, -1000000);
+    rewards->mouseWheelEvent(gui, SDL_EVENT_MOUSE_WHEEL, 1, 1, 0, -1000000);
     textManager->clearCache();
     const auto coldLoads = textManager->getTextureLoadCount();
     rewards->renderRewards(gui, viewport, 0);

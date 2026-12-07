@@ -126,7 +126,7 @@ callbacks = DialogueCallbacks()
 
     std::string history() const { return player->getStringProperty("uiDialogueHistory"); }
 
-    void key(SDL_Keycode value) { panel->keyboardEvent(gui, SDL_KEYDOWN, value); }
+    void key(SDL_Keycode value) { panel->keyboardEvent(gui, SDL_EVENT_KEY_DOWN, value); }
 };
 
 void testEscapeAndUnfocusedEnterNeverCommitAReply() {
@@ -176,7 +176,7 @@ void testQuestContextOnlyShowsRelatedActiveObjectivesAndIsReadOnly() {
     expect_true(harness.panel->getQuestContext() == amulet->getObjective(),
                 "the context must use the authoritative objective of a related active quest");
     const auto history = harness.history();
-    harness.key(SDLK_o);
+    harness.key(SDLK_O);
     expect_true(harness.panel->getTitle() == "Current objective" && harness.panel->getChildren().empty(),
                 "the objective must have a full scrollable reader for enlarged or long text");
     harness.key(SDLK_1);
@@ -198,7 +198,7 @@ void testHistoryIsReadOnlyAndReturnsToTheSameConversation() {
     const auto history = harness.history();
     expect_true(json::parse(history).size() == 1, "opening a conversation must record its first speech once");
     harness.panel->reload();
-    harness.key(SDLK_h);
+    harness.key(SDLK_H);
     expect_true(harness.panel->getTitle() == "Conversation history", "history must use a clear reader title");
     expect_true(harness.panel->getChildren().empty(), "history must not expose executable reply buttons");
     harness.key(SDLK_1);
@@ -301,10 +301,10 @@ void testActionLabelsPrecedeTheAuthoredResponse() {
 void testReaderAndHistoryRequireMatchingMousePresses() {
     DialogueHarness harness;
     const int historyY = 600 - UiTheme::scaled(harness.gui, 40);
-    harness.panel->mouseEvent(harness.gui, SDL_MOUSEBUTTONUP, SDL_BUTTON_LEFT, 100, historyY);
+    harness.panel->mouseEvent(harness.gui, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, 100, historyY);
     expect_true(harness.panel->getTitle() == "The witness", "an unmatched release must not open history");
-    harness.panel->mouseEvent(harness.gui, SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, 100, historyY);
-    harness.panel->mouseEvent(harness.gui, SDL_MOUSEBUTTONUP, SDL_BUTTON_LEFT, 100, historyY);
+    harness.panel->mouseEvent(harness.gui, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, 100, historyY);
+    harness.panel->mouseEvent(harness.gui, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, 100, historyY);
     expect_true(harness.panel->getTitle() == "Conversation history", "a deliberate footer click must open history");
     auto reader = std::make_shared<CGameTextPanel>();
     reader->setGame(harness.game);
@@ -315,14 +315,14 @@ void testReaderAndHistoryRequireMatchingMousePresses() {
     harness.gui->pushChild(reader);
     std::shared_ptr<CGameGraphicsObject> control = reader;
     const int continueY = 600 - UiTheme::scaled(harness.gui, 48);
-    control->mouseEvent(harness.gui, SDL_MOUSEBUTTONUP, SDL_BUTTON_LEFT, 100, continueY);
+    control->mouseEvent(harness.gui, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, 100, continueY);
     expect_true(reader->getGui() != nullptr, "opening input must not dismiss the letter on mouse release");
-    control->mouseEvent(harness.gui, SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, 100, continueY);
-    control->mouseEvent(harness.gui, SDL_MOUSEBUTTONUP, SDL_BUTTON_LEFT, 100, 100);
-    control->mouseEvent(harness.gui, SDL_MOUSEBUTTONUP, SDL_BUTTON_LEFT, 100, continueY);
+    control->mouseEvent(harness.gui, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, 100, continueY);
+    control->mouseEvent(harness.gui, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, 100, 100);
+    control->mouseEvent(harness.gui, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, 100, continueY);
     expect_true(reader->getGui() != nullptr, "releasing outside Continue must cancel its press");
-    control->mouseEvent(harness.gui, SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, 100, continueY);
-    control->mouseEvent(harness.gui, SDL_MOUSEBUTTONUP, SDL_BUTTON_LEFT, 100, continueY);
+    control->mouseEvent(harness.gui, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, 100, continueY);
+    control->mouseEvent(harness.gui, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, 100, continueY);
     expect_true(!reader->getGui(), "a deliberate Continue click must close the letter");
 }
 
@@ -353,14 +353,14 @@ void testQuestionDefaultsToCancelAndSupportsExplicitActions() {
     question->setQuestion("Buy the selected equipment for 50 gold?");
     question->setConfirmLabel("Buy for 50 gold");
     question->setCancelLabel("Keep browsing");
-    question->keyboardEvent(nullptr, SDL_KEYDOWN, SDLK_RETURN);
+    question->keyboardEvent(nullptr, SDL_EVENT_KEY_DOWN, SDLK_RETURN);
     expect_true(!question->awaitAnswer(), "Enter on a newly opened confirmation must use the safe cancel choice");
     question->setQuestion("Buy the selected equipment for 50 gold?");
-    question->keyboardEvent(nullptr, SDL_KEYDOWN, SDLK_RIGHT);
-    question->keyboardEvent(nullptr, SDL_KEYDOWN, SDLK_RETURN);
+    question->keyboardEvent(nullptr, SDL_EVENT_KEY_DOWN, SDLK_RIGHT);
+    question->keyboardEvent(nullptr, SDL_EVENT_KEY_DOWN, SDLK_RETURN);
     expect_true(question->awaitAnswer(), "deliberately selecting the confirm action must return acceptance");
     question->setQuestion("Buy the selected equipment for 50 gold?");
-    question->keyboardEvent(nullptr, SDL_KEYDOWN, SDLK_ESCAPE);
+    question->keyboardEvent(nullptr, SDL_EVENT_KEY_DOWN, SDLK_ESCAPE);
     expect_true(!question->awaitAnswer(), "Escape must never accept a confirmation");
     expect_true(question->getConfirmLabel() == "Buy for 50 gold" && question->getCancelLabel() == "Keep browsing",
                 "confirmation copy must retain the caller's explicit action labels");
@@ -383,18 +383,18 @@ void testLongConfirmationCanBeReviewedWithoutActivatingTheFooter() {
     harness.gui->pushChild(question);
     question->renderQuestion(harness.gui, CUtil::rect(24, 72, 740, 300), 0);
     expect_true(question->getQuestionScrollMaximumForTest() > 0, "a long transaction must provide a scrollable body");
-    question->keyboardEvent(harness.gui, SDL_KEYDOWN, SDLK_PAGEDOWN);
+    question->keyboardEvent(harness.gui, SDL_EVENT_KEY_DOWN, SDLK_PAGEDOWN);
     expect_true(question->getQuestionScrollForTest() > 0 && question->getGui() != nullptr,
                 "Page Down must reveal more of the transaction without committing or closing it");
-    question->keyboardEvent(harness.gui, SDL_KEYDOWN, SDLK_END);
+    question->keyboardEvent(harness.gui, SDL_EVENT_KEY_DOWN, SDLK_END);
     expect_true(question->getQuestionScrollForTest() == question->getQuestionScrollMaximumForTest(),
                 "End must reach the final transaction lines");
-    question->mouseWheelEvent(harness.gui, SDL_MOUSEWHEEL, 0, 0, 0, 1);
+    question->mouseWheelEvent(harness.gui, SDL_EVENT_MOUSE_WHEEL, 0, 0, 0, 1);
     expect_true(question->getQuestionScrollForTest() < question->getQuestionScrollMaximumForTest(),
                 "mouse wheel must move back through a long confirmation");
-    question->keyboardEvent(harness.gui, SDL_KEYDOWN, SDLK_HOME);
+    question->keyboardEvent(harness.gui, SDL_EVENT_KEY_DOWN, SDLK_HOME);
     expect_true(question->getQuestionScrollForTest() == 0, "Home must return to the transaction heading");
-    question->keyboardEvent(harness.gui, SDL_KEYDOWN, SDLK_RETURN);
+    question->keyboardEvent(harness.gui, SDL_EVENT_KEY_DOWN, SDLK_RETURN);
     expect_true(!question->awaitAnswer(), "scrolling must preserve the initial safe cancel selection");
 }
 
@@ -481,10 +481,10 @@ void testEnlargedTextKeepsHeadersBodiesAndActionsSeparate() {
 int main() {
     const char *preferences = "ui-dialogue-preferences.json";
     std::remove(preferences);
-    SDL_setenv("GAME_UI_PREFERENCES_PATH", preferences, 1);
-    SDL_setenv("SDL_VIDEODRIVER", "dummy", 1);
-    SDL_setenv("SDL_RENDER_DRIVER", "software", 1);
-    SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
+    SDL_setenv_unsafe("GAME_UI_PREFERENCES_PATH", preferences, 1);
+    SDL_setenv_unsafe("SDL_VIDEO_DRIVER", "dummy", 1);
+    SDL_setenv_unsafe("SDL_RENDER_DRIVER", "software", 1);
+    SDL_setenv_unsafe("SDL_AUDIO_DRIVER", "dummy", 1);
     pybind11::scoped_interpreter interpreter{};
     type_registration::registerGuiTypes();
     type_registration::registerGuiPanelTypes();

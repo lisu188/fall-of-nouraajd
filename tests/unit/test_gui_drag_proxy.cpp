@@ -39,7 +39,7 @@ class DropTargetRecorder : public MouseEventRecorder {
   public:
     bool mouseEvent(std::shared_ptr<CGui> gui, SDL_EventType type, int button, int x, int y) override {
         MouseEventRecorder::mouseEvent(gui, type, button, x, y);
-        if (type == SDL_MOUSEBUTTONUP && button == SDL_BUTTON_LEFT && gui && gui->hasDragSession()) {
+        if (type == SDL_EVENT_MOUSE_BUTTON_UP && button == SDL_BUTTON_LEFT && gui && gui->hasDragSession()) {
             gui->acceptDragSession(this->ptr<CGameGraphicsObject>());
         }
         return true;
@@ -128,7 +128,7 @@ std::shared_ptr<CGame> create_gui_game(const std::shared_ptr<CGui> &gui) {
 }
 
 void test_gui_drag_session_serializes_proxy_child_and_removes_it_after_drop_or_cancel() {
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
 
     auto gui = std::make_shared<CGui>();
@@ -202,7 +202,7 @@ bool drag_active_after_offset(const std::shared_ptr<CGui> &gui, const std::share
 }
 
 void test_gui_drag_movement_threshold_is_deterministic_chebyshev_boundary() {
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
 
     auto gui = std::make_shared<CGui>();
@@ -248,7 +248,7 @@ void test_gui_drag_movement_threshold_is_deterministic_chebyshev_boundary() {
 }
 
 void test_gui_drag_active_latches_and_survives_below_threshold_return() {
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
 
     auto gui = std::make_shared<CGui>();
