@@ -105,7 +105,6 @@ class RecoveryWorkflowTest(unittest.TestCase):
             self.assertRegex(source["sha256"], r"^[0-9a-f]{64}$")
         self.assertEqual(len(names), 5)
 
-
     def testOriginalRefsRestoreCatalogObjectsAndRejectMovedPins(self):
         with tempfile.TemporaryDirectory() as temporary:
             origin = Path(temporary) / "origin"

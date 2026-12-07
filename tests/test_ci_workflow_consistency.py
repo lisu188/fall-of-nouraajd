@@ -42,7 +42,6 @@ class CIWorkflowConsistencyTest(unittest.TestCase):
                 self.assertIn("github.event.pull_request.number", workflow)
                 self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", workflow)
 
-
     def testFastValidationPrecedesFullDiscovery(self):
         workflow = (WORKFLOWS / "build.yml").read_text(encoding="utf-8")
         self.assertLess(

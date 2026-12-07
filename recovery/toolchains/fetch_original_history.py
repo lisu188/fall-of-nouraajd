@@ -40,7 +40,9 @@ def verifyOriginalObjects(repo, catalog):
     observed = result.stdout.splitlines()
     if observed != expected:
         missing = sorted(set(expected) - set(observed))
-        raise ValueError(f"Original recovery objects unavailable or wrong type ({len(missing)}): {', '.join(missing[:8])}")
+        raise ValueError(
+            f"Original recovery objects unavailable or wrong type ({len(missing)}): {', '.join(missing[:8])}"
+        )
     return len(objects)
 
 
