@@ -36,11 +36,12 @@ class AndroidPortScaffoldTest(unittest.TestCase):
         self.assertEqual(1, entry.count("PYBIND11_MODULE(_game, m)"))
         self.assertIn("game_android_python", cmake)
         self.assertIn("pybind11::headers", cmake)
-        self.assertIn("${SDL2_ANDROID_LIBS}", cmake)
-        self.assertIn("${SDL2_ANDROID_MAIN_LIBS}", cmake)
-        self.assertIn("SDL2::SDL2main", cmake)
-        self.assertIn("${SDL2_IMAGE_ANDROID_LIBS}", cmake)
-        self.assertIn("${SDL2_TTF_ANDROID_LIBS}", cmake)
+        self.assertIn("${SDL3_ANDROID_LIBS}", cmake)
+        self.assertIn("SDL3::SDL3-shared", cmake)
+        self.assertIn("SDL3_image::SDL3_image-shared", cmake)
+        self.assertIn("SDL3_ttf::SDL3_ttf-shared", cmake)
+        android_main = (ROOT / "src/platform/android/CAndroidMain.cpp").read_text(encoding="utf-8")
+        self.assertIn("#include <SDL3/SDL_main.h>", android_main)
 
     def testAndroidCmakeFindsTargetPackagesOutsideTheSysroot(self):
         cmake = shutil.which("cmake")
@@ -61,15 +62,19 @@ class AndroidPortScaffoldTest(unittest.TestCase):
             python_library.touch()
             packages = {
                 "pybind11": ("pybind11::headers",),
-                "SDL2": ("SDL2::SDL2", "SDL2::SDL2main"),
-                "SDL2_image": ("SDL2_image::SDL2_image",),
-                "SDL2_ttf": ("SDL2_ttf::SDL2_ttf",),
+                "SDL3": ("SDL3::SDL3-shared",),
+                "SDL3_image": ("SDL3_image::SDL3_image-shared",),
+                "SDL3_ttf": ("SDL3_ttf::SDL3_ttf-shared",),
             }
             for package, targets in packages.items():
                 package_dir = prefix / "share" / package
                 package_dir.mkdir(parents=True)
                 (package_dir / f"{package}Config.cmake").write_text(
                     "".join(f"add_library({target} INTERFACE IMPORTED)\n" for target in targets), encoding="utf-8"
+                )
+                (package_dir / f"{package}ConfigVersion.cmake").write_text(
+                    "set(PACKAGE_VERSION 3.4.18)\nset(PACKAGE_VERSION_COMPATIBLE TRUE)\n",
+                    encoding="utf-8",
                 )
             host_package = host_prefix / "share/HostOnly"
             host_package.mkdir(parents=True)
@@ -265,12 +270,12 @@ class AndroidPortScaffoldTest(unittest.TestCase):
                     (prefix / "lib" / f"libpython{version}.so").mkdir()
             dependency_libs = project / "dependencies/lib"
             dependency_libs.mkdir(parents=True)
-            for name in ("libSDL2.so", "libSDL2_image.so", "libSDL2_ttf.so"):
+            for name in ("libSDL3.so", "libSDL3_image.so", "libSDL3_ttf.so"):
                 (dependency_libs / name).write_text(f"release {name}", encoding="utf-8")
             preserved_libraries = {
                 "libpng16.so": "image dependency",
                 "libfreetype.so": "font dependency",
-                "libSDL2_mixer.so": "other runtime dependency",
+                "libSDL3_mixer.so": "other runtime dependency",
             }
             for name, content in preserved_libraries.items():
                 (dependency_libs / name).write_text(content, encoding="utf-8")
@@ -317,10 +322,10 @@ class AndroidPortScaffoldTest(unittest.TestCase):
                 "        check(prepareRuntimeAssets.get().destinationDir == assetsSource)\n"
                 '        check(prepareNativeLibraries.get().destinationDir == File(nativeSource, "arm64-v8a"))\n'
                 '        val staged = File(nativeSource, "arm64-v8a")\n'
-                '        for (name in listOf("libSDL2.so", "libSDL2_image.so", "libSDL2_ttf.so")) {\n'
+                '        for (name in listOf("libSDL3.so", "libSDL3_image.so", "libSDL3_ttf.so")) {\n'
                 '            check(!File(staged, name).exists()) { "Release $name duplicates CMake-selected SDL library" }\n'
                 "        }\n"
-                '        for (name in listOf("libpng16.so", "libfreetype.so", "libSDL2_mixer.so")) {\n'
+                '        for (name in listOf("libpng16.so", "libfreetype.so", "libSDL3_mixer.so")) {\n'
                 '            check(File(staged, name).readBytes().contentEquals(File(dependencyPrefix, "lib/$name").readBytes()))\n'
                 "        }\n"
                 '        for (name in listOf("libpython3.14.so", "libcrypto_python.so")) {\n'
@@ -524,12 +529,12 @@ class AndroidPortScaffoldTest(unittest.TestCase):
             "boost-filesystem",
             "boost-pool",
             "pybind11",
-            "sdl2",
-            "sdl2-image",
-            "sdl2-ttf",
+            "sdl3",
+            "sdl3-image",
+            "sdl3-ttf",
         ):
             self.assertIn(dependency, bootstrap)
-        self.assertIn("lib/libSDL2.so", bootstrap)
+        self.assertIn("lib/libSDL3.so", bootstrap)
         self.assertIn("set(VCPKG_LIBRARY_LINKAGE dynamic)", triplet)
         self.assertIn("set(VCPKG_CMAKE_SYSTEM_NAME Android)", triplet)
         self.assertIn("set(VCPKG_CMAKE_SYSTEM_VERSION 28)", triplet)

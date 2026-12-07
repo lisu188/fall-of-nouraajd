@@ -39,8 +39,8 @@ The script pins the Android runtime inputs used by this branch:
 - Python 3.14.7 official aarch64 Android embeddable package, verified against Python.org's published SHA-256;
 - the exact vcpkg registry commit from the manifest's `builtin-baseline`, with release `2026.05.25` as the fallback
   for manifests without a baseline; `GAME_ANDROID_VCPKG_REF` explicitly overrides the checkout;
-- project triplet `triplets/arm64-android-dynamic.cmake`, which keeps API 28 but builds shared libraries so stock SDLActivity can load `libSDL2.so` before `libmain.so`;
-- SDL Android Java sources taken directly from the exact SDL2 source tree built by that vcpkg invocation.
+- project triplet `triplets/arm64-android-dynamic.cmake`, which keeps API 28 but builds shared libraries so stock SDLActivity can load `libSDL3.so` before `libmain.so`;
+- SDL Android Java sources taken directly from the exact SDL3 source tree built by that vcpkg invocation.
 
 The script writes the resulting absolute paths to ignored `android/gradle.properties`.
 
@@ -51,10 +51,10 @@ The build can also be configured manually through Gradle properties or the equiv
 | Gradle property | Environment variable | Required layout |
 | --- | --- | --- |
 | `gameAndroidPythonPrefix` | `GAME_ANDROID_PYTHON_PREFIX` | CPython Android release/build `prefix` directory containing `include/python3.*`, `lib/libpython3.*.so`, and `lib/python3.*` |
-| `gameAndroidDependencyPrefix` | `GAME_ANDROID_DEPENDENCY_PREFIX` | Dynamic ARM64 Android dependency prefix containing CMake packages and shared libraries for the repository's existing `pybind11`, SDL2, SDL2main, SDL2_image, and SDL2_ttf dependencies |
-| `gameAndroidSdlJavaDir` | `GAME_ANDROID_SDL_JAVA_DIR` | SDL2 Android Java source root containing `org/libsdl/app/SDLActivity.java` |
+| `gameAndroidDependencyPrefix` | `GAME_ANDROID_DEPENDENCY_PREFIX` | Dynamic ARM64 Android dependency prefix containing CMake packages and shared libraries for the repository's existing `pybind11`, SDL3, SDL3_image, and SDL3_ttf dependencies |
+| `gameAndroidSdlJavaDir` | `GAME_ANDROID_SDL_JAVA_DIR` | SDL3 Android Java source root containing `org/libsdl/app/SDLActivity.java` |
 
-Use SDL Java sources from the same SDL2 version as the native SDL2 library in the dependency prefix. Stock SDLActivity loads `SDL2` and then `main`, so a static-only SDL2 dependency prefix is not compatible with this host configuration.
+Use SDL Java sources from the same SDL3 version as the native SDL3 library in the dependency prefix. Stock SDLActivity loads `SDL3` and then `main`, so a static-only SDL3 dependency prefix is not compatible with this host configuration.
 
 Official CPython Android distributions are supported by the layout above. The application copies the Python standard library into `files/python/lib/pythonX.Y` and packages only the documented `libpython*.*.so` and `lib*_python.so` support libraries as JNI libraries. The Gradle asset ignore pattern is disabled so underscore-prefixed Python modules and directories are not dropped from the APK.
 
@@ -71,7 +71,7 @@ The Gradle build:
 1. stages `res/` at `assets/runtime/`;
 2. adds root `quest_state.py` to the runtime payload;
 3. stages the CPython standard library under `assets/python/lib/pythonX.Y`;
-4. packages the required CPython JNI libraries and ARM64 shared dependencies, including SDL2, from the dependency prefix;
+4. packages the required CPython JNI libraries and ARM64 shared dependencies, including SDL3, from the dependency prefix;
 5. invokes `android/CMakeLists.txt` to produce `libmain.so`.
 
 At first launch `RuntimeAssets` extracts the packaged Python and game payloads into app-private storage. A marker containing the package version and Android's last package update time avoids repeating extraction for an unchanged installation. Replacing the APK refreshes both payloads even when debug builds share the same version code. The `files/user` directory is intentionally not deleted during upgrades and is the writable resource/save root.
@@ -95,7 +95,7 @@ Gameplay object factories are registered directly from C++ code in `libmain.so` 
 Before touch-layout work starts, verify on a physical ARM64 device running Android 9 / API 28 or newer:
 
 - APK installs and launches without linker errors;
-- SDLActivity loads the packaged SDL2 and main shared libraries without a Java/native SDL version mismatch;
+- SDLActivity loads the packaged SDL3 and main shared libraries without a Java/native SDL version mismatch;
 - runtime extraction completes once and survives restart;
 - `_game` imports successfully;
 - `game.new()` reaches the existing start menu;
