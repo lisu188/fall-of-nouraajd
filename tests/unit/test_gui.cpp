@@ -17,6 +17,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
 #include "core/CGame.h"
+#include "test_sdl_helpers.h"
 #include "core/CGameContext.h"
 #include "core/CJsonUtil.h"
 #include "core/CLoader.h"
@@ -176,7 +177,7 @@ static_assert(!CanRunGuiTask<GuiNonDefaultResult>);
 template <typename T, auto Destroy>
 concept HasSdlResourceDeleter = requires { typename fn::sdl::ResourceDeleter<T, Destroy>; };
 
-static_assert(HasSdlResourceDeleter<SDL_Surface, SDL_FreeSurface>);
+static_assert(HasSdlResourceDeleter<SDL_Surface, SDL_DestroySurface>);
 static_assert(!HasSdlResourceDeleter<SDL_Surface, SDL_DestroyTexture>);
 static_assert(!HasSdlResourceDeleter<SDL_Surface, SDL_LockSurface>);
 static_assert(std::is_empty_v<fn::sdl::SurfaceDeleter>);
@@ -605,7 +606,7 @@ class MouseEventRecorder : public CGameGraphicsObject {
     int motion_count = 0;
     int wheel_count = 0;
     int cancel_count = 0;
-    SDL_EventType last_type = SDL_FIRSTEVENT;
+    SDL_EventType last_type = SDL_EVENT_FIRST;
     int last_button = 0;
     int last_x = 0;
     int last_y = 0;
@@ -823,7 +824,7 @@ class DropTargetRecorder : public MouseEventRecorder {
   public:
     bool mouseEvent(std::shared_ptr<CGui> gui, SDL_EventType type, int button, int x, int y) override {
         MouseEventRecorder::mouseEvent(gui, type, button, x, y);
-        if (type == SDL_MOUSEBUTTONUP && button == SDL_BUTTON_LEFT && gui && gui->hasDragSession()) {
+        if (type == SDL_EVENT_MOUSE_BUTTON_UP && button == SDL_BUTTON_LEFT && gui && gui->hasDragSession()) {
             gui->acceptDragSession(this->ptr<CGameGraphicsObject>());
         }
         return true;
@@ -907,7 +908,7 @@ void testNonblockingDialogReturnsExactAttachedPanelWithoutPumping() {
         expect_true(factories == index + 1 && callbacks == 0,
                     "each nonblocking open must perform one factory and no queued callback work");
         if (panel) {
-            panel->keyboardEvent(gui, SDL_KEYDOWN, SDLK_ESCAPE);
+            panel->keyboardEvent(gui, SDL_EVENT_KEY_DOWN, SDLK_ESCAPE);
         }
         expect_true(gui->getChildren().empty(), "native escape must detach each returned panel");
     }
@@ -1033,7 +1034,7 @@ void testWorkerStartedModalConstructsAndCleansUpOnlyOnMainThread() {
 }
 
 void testCancellingModalTaskClosesItsPanelWithoutShuttingDownTheSession() {
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
     auto loop = vstd::event_loop<>::instance();
     auto gui = std::make_shared<CGui>();
@@ -1070,7 +1071,7 @@ void testCancellingModalTaskClosesItsPanelWithoutShuttingDownTheSession() {
 }
 
 void testConcurrentTextModalsShareInputUntilTheLastLeaseAndPreserveExternalInput() {
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
     auto loop = vstd::event_loop<>::instance();
     auto gui = std::make_shared<CGui>();
@@ -1080,39 +1081,41 @@ void testConcurrentTextModalsShareInputUntilTheLastLeaseAndPreserveExternalInput
     game->getObjectHandler()->registerConfig("campaignBrowserPanel",
                                              std::make_shared<json>(json{{"class", "CGameCampaignBrowserPanel"}}));
     auto otherHandler = std::make_shared<CGuiHandler>(game);
-    const bool originalInput = SDL_IsTextInputActive() == SDL_TRUE;
+    auto *inputWindow = gui->getWindow();
+    const bool originalInput = SDL_TextInputActive(inputWindow);
     struct RestoreTextInput {
+        SDL_Window *window;
         bool active;
         ~RestoreTextInput() {
             if (active) {
-                SDL_StartTextInput();
+                SDL_StartTextInput(window);
             } else {
-                SDL_StopTextInput();
+                SDL_StopTextInput(window);
             }
         }
-    } restore{originalInput};
+    } restore{inputWindow, originalInput};
     const auto children = gui->getChildren().size();
     for (const bool externalInput : {false, true}) {
         if (externalInput) {
-            SDL_StartTextInput();
+            SDL_StartTextInput(inputWindow);
         } else {
-            SDL_StopTextInput();
+            SDL_StopTextInput(inputWindow);
         }
         auto first = game->getContext()->spawnTask(game->getGuiHandler()->showTextInputAsync("First", "First input"));
         auto second = game->getContext()->spawnTask(otherHandler->showTextInputAsync("Second", "Second input"));
-        expect_true(!first.finished() && !second.finished() && SDL_IsTextInputActive() == SDL_TRUE,
+        expect_true(!first.finished() && !second.finished() && SDL_TextInputActive(inputWindow),
                     "overlapping text modals must keep SDL input active across different GUI handlers");
         first.requestStop();
         for (int iteration = 0; iteration < 16 && !first.finished(); ++iteration) {
             loop->runReady();
         }
-        expect_true(first.finished() && !second.finished() && SDL_IsTextInputActive() == SDL_TRUE,
+        expect_true(first.finished() && !second.finished() && SDL_TextInputActive(inputWindow),
                     "cancelling the first text modal must not stop input needed by the remaining modal");
         second.requestStop();
         for (int iteration = 0; iteration < 16 && !second.finished(); ++iteration) {
             loop->runReady();
         }
-        expect_true(second.finished() && (SDL_IsTextInputActive() == SDL_TRUE) == externalInput,
+        expect_true(second.finished() && (SDL_TextInputActive(inputWindow)) == externalInput,
                     "the final text modal must restore input ownership without stopping externally active input");
         expect_true(gui->getChildren().size() == children, "cancelled text modals must release their panels");
     }
@@ -1348,42 +1351,42 @@ void test_layout_minimum_size_floors_percentage_panels() {
 }
 
 void test_repeated_gui_creation_preserves_live_window_and_renderer() {
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
 
     auto survivor = std::make_shared<CGui>();
-    auto window = SDL_RenderGetWindow(survivor->getRenderer());
+    auto window = SDL_GetRenderWindow(survivor->getRenderer());
     expect_true(window != nullptr, "surviving GUI should own a window");
     if (!window) {
         return;
     }
     const auto windowId = SDL_GetWindowID(window);
-    // Cross SDL 2's eight-bit subsystem reference-count boundary while retaining
+    // Create many GUI instances while retaining
     // a window whose renderer must remain usable after later GUI construction.
     for (int index = 0; index < 270; ++index) {
         auto transient = std::make_shared<CGui>();
         expect_true(SDL_GetWindowFromID(windowId) == window, "later GUI construction must preserve live windows");
     }
-    expect_true(SDL_SetRenderDrawColor(survivor->getRenderer(), 17, 34, 51, 255) == 0,
+    expect_true(SDL_SetRenderDrawColor(survivor->getRenderer(), 17, 34, 51, 255),
                 "the surviving renderer should still accept draw commands");
-    expect_true(SDL_RenderClear(survivor->getRenderer()) == 0, "the surviving renderer should clear its surface");
+    expect_true(SDL_RenderClear(survivor->getRenderer()), "the surviving renderer should clear its surface");
     Uint32 pixel = 0;
     SDL_Rect sample{0, 0, 1, 1};
     expect_true(
-        SDL_RenderReadPixels(survivor->getRenderer(), &sample, SDL_PIXELFORMAT_ARGB8888, &pixel, sizeof(pixel)) == 0,
+        readTestPixels(survivor->getRenderer(), &sample, SDL_PIXELFORMAT_ARGB8888, &pixel, sizeof(pixel)),
         "the surviving renderer should support pixel readback");
     expect_true((pixel & 0x00ffffffu) == 0x00112233u, "the surviving surface should contain the rendered color");
 }
 
 void test_gui_window_is_resizable_and_guard_paths_fail_closed() {
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
 
     auto gui = std::make_shared<CGui>();
-    SDL_Window *window = SDL_RenderGetWindow(gui->getRenderer());
+    SDL_Window *window = SDL_GetRenderWindow(gui->getRenderer());
     expect_true(window != nullptr, "GUI renderer should expose its SDL window");
     if (window) {
-        const Uint32 flags = SDL_GetWindowFlags(window);
+        const auto flags = SDL_GetWindowFlags(window);
         expect_true((flags & SDL_WINDOW_RESIZABLE) != 0, "GUI window should be created resizable");
 
         int minimum_width = 0;
@@ -1420,7 +1423,7 @@ void test_gui_window_is_resizable_and_guard_paths_fail_closed() {
     captured_source->setParent(nullptr);
 
     SDL_Event captured_motion{};
-    captured_motion.type = SDL_MOUSEMOTION;
+    captured_motion.type = SDL_EVENT_MOUSE_MOTION;
     captured_motion.motion.x = 30;
     captured_motion.motion.y = 40;
     captured_motion.motion.xrel = 1;
@@ -1442,7 +1445,7 @@ void test_gui_window_is_resizable_and_guard_paths_fail_closed() {
 
     gui->startDragSession(source, payload, 6, 20, 30);
     SDL_Event release{};
-    release.type = SDL_MOUSEBUTTONUP;
+    release.type = SDL_EVENT_MOUSE_BUTTON_UP;
     release.button.button = SDL_BUTTON_LEFT;
     release.button.x = 900;
     release.button.y = 900;
@@ -1453,8 +1456,7 @@ void test_gui_window_is_resizable_and_guard_paths_fail_closed() {
         const int previous_width = gui->getWidth();
         const int previous_height = gui->getHeight();
         SDL_Event wrong_window_resize{};
-        wrong_window_resize.type = SDL_WINDOWEVENT;
-        wrong_window_resize.window.event = SDL_WINDOWEVENT_SIZE_CHANGED;
+        wrong_window_resize.type = SDL_EVENT_WINDOW_RESIZED;
         wrong_window_resize.window.windowID = SDL_GetWindowID(window) + 1;
         wrong_window_resize.window.data1 = 800;
         wrong_window_resize.window.data2 = 600;
@@ -1465,7 +1467,7 @@ void test_gui_window_is_resizable_and_guard_paths_fail_closed() {
 }
 
 DragListHarness create_drag_list_harness() {
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
 
     DragListHarness harness;
@@ -1504,12 +1506,12 @@ DragListHarness create_drag_list_harness() {
 void test_widget_ignores_unarmed_non_left_clicks() {
     auto widget = std::make_shared<CWidget>();
 
-    expect_true(!widget->mouseEvent(nullptr, SDL_MOUSEBUTTONDOWN, SDL_BUTTON_RIGHT, 0, 0),
+    expect_true(!widget->mouseEvent(nullptr, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_RIGHT, 0, 0),
                 "plain widget should ignore right clicks when no click callback is armed");
 }
 
 void test_list_view_refreshes_from_generic_property_notifications() {
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
 
     auto gui = std::make_shared<CGui>();
@@ -1531,7 +1533,7 @@ void test_list_view_refreshes_from_generic_property_notifications() {
 }
 
 void test_list_view_coalesces_property_refreshes_per_event_loop_tick() {
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
 
     auto gui = std::make_shared<CGui>();
@@ -1558,7 +1560,7 @@ void test_list_view_coalesces_property_refreshes_per_event_loop_tick() {
 }
 
 void test_list_view_skips_queued_property_refresh_after_detach() {
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
 
     auto gui = std::make_shared<CGui>();
@@ -1580,7 +1582,7 @@ void test_list_view_skips_queued_property_refresh_after_detach() {
 }
 
 void test_list_view_refresh_event_compatibility() {
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
 
     auto gui = std::make_shared<CGui>();
@@ -1602,7 +1604,7 @@ void test_list_view_refresh_event_compatibility() {
 }
 
 void test_list_view_property_subscriptions_follow_resolved_target_and_null() {
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
 
     auto gui = std::make_shared<CGui>();
@@ -1654,7 +1656,7 @@ void test_list_view_property_subscriptions_follow_resolved_target_and_null() {
 }
 
 void test_list_view_refresh_property_collision_fails_closed() {
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
 
     auto gui = std::make_shared<CGui>();
@@ -1696,7 +1698,7 @@ void test_list_view_refresh_property_collision_fails_closed() {
 }
 
 void test_quest_panel_rebuilds_text_only_when_quest_data_changes() {
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
 
     auto gui = std::make_shared<CGui>();
@@ -1745,7 +1747,7 @@ void test_quest_panel_rebuilds_text_only_when_quest_data_changes() {
 }
 
 void test_quest_journal_navigation_reaches_history_beyond_texture_limit() {
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
     auto gui = std::make_shared<CGui>();
     auto game = create_gui_game(gui);
@@ -1781,40 +1783,41 @@ void test_quest_journal_navigation_reaches_history_beyond_texture_limit() {
                 "the initial viewport should show history before the distant completed objective");
 
     SDL_Event key{};
-    key.type = SDL_KEYDOWN;
-    key.key.keysym.sym = SDLK_END;
+    key.type = SDL_EVENT_KEY_DOWN;
+    key.key.key = SDLK_END;
     gui->event(&key);
     expect_true(panel->getScrollOffset() > 0 && panel->getScrollOffset() == panel->getScrollMaximum(),
                 "End should reach the bottom of a long journal through normal GUI input");
     expect_true(panel->getViewportText(gui).find("FINAL COMPLETED OBJECTIVE") != std::string::npos,
                 "the final completed objective must remain reachable beyond 4096 bytes of history");
     const int bottom = panel->getScrollOffset();
-    key.key.keysym.sym = SDLK_PAGEUP;
+    key.key.key = SDLK_PAGEUP;
     gui->event(&key);
     expect_true(panel->getScrollOffset() < bottom && panel->getScrollOffset() > 0,
                 "Page Up should move through intermediate journal history");
-    key.key.keysym.sym = SDLK_PAGEDOWN;
+    key.key.key = SDLK_PAGEDOWN;
     gui->event(&key);
     expect_true(panel->getScrollOffset() == bottom, "Page Down should return to the final page");
-    key.key.keysym.sym = SDLK_HOME;
+    key.key.key = SDLK_HOME;
     gui->event(&key);
     expect_true(panel->getViewportText(gui) == firstPage && panel->getScrollOffset() == 0,
                 "Home should restore the initial viewport exactly");
 
     SDL_Event wheel{};
-    wheel.type = SDL_MOUSEWHEEL;
+    wheel.type = SDL_EVENT_MOUSE_WHEEL;
     wheel.wheel.y = -1;
+        wheel.wheel.integer_y = -1;
     gui->event(&wheel);
     expect_true(panel->getScrollOffset() > 0, "mouse-wheel scrolling should navigate the journal");
-    key.key.keysym.sym = SDLK_HOME;
+    key.key.key = SDLK_HOME;
     gui->event(&key);
-    key.key.keysym.sym = SDLK_DOWN;
+    key.key.key = SDLK_DOWN;
     gui->event(&key);
     expect_true(panel->getScrollOffset() > 0, "Down should move by a line");
-    key.key.keysym.sym = SDLK_UP;
+    key.key.key = SDLK_UP;
     gui->event(&key);
     expect_true(panel->getScrollOffset() == 0, "Up should restore the previous line");
-    key.key.keysym.sym = SDLK_END;
+    key.key.key = SDLK_END;
     gui->event(&key);
     expect_true(panel->paragraph_measure_count == firstMeasures, "scrolling must reuse all measured paragraph heights");
     panel->getLayout()->setRuntimeW(400);
@@ -1832,7 +1835,7 @@ void test_quest_journal_navigation_reaches_history_beyond_texture_limit() {
     player->setCompletedQuests({});
     panel->showActive(gui);
     panel->refreshFromQuestsChanged();
-    key.key.keysym.sym = SDLK_HOME;
+    key.key.key = SDLK_HOME;
     gui->event(&key);
     auto containsCompleteStars = [](const std::string &text) {
         for (std::size_t i = 0; i < text.size(); ++i) {
@@ -1845,7 +1848,7 @@ void test_quest_journal_navigation_reaches_history_beyond_texture_limit() {
         }
         return true;
     };
-    key.key.keysym.sym = SDLK_PAGEDOWN;
+    key.key.key = SDLK_PAGEDOWN;
     for (int page = 0; page < 100; ++page) {
         expect_true(containsCompleteStars(panel->getViewportText(gui)),
                     "journal texture chunks must never split UTF-8 codepoints");
@@ -1854,7 +1857,7 @@ void test_quest_journal_navigation_reaches_history_beyond_texture_limit() {
         }
         gui->event(&key);
     }
-    key.key.keysym.sym = SDLK_END;
+    key.key.key = SDLK_END;
     gui->event(&key);
     expect_true(panel->getViewportText(gui).find("UNICODE JOURNAL END") != std::string::npos,
                 "a single long Unicode paragraph must remain readable to its end");
@@ -1892,14 +1895,14 @@ void test_populated_list_releases_owning_view_and_ignores_expired_callbacks() {
     harness.panel.reset();
     expect_true(weakList.expired(), "item callbacks must not retain a closed populated list view");
     if (retainedAnimation) {
-        expect_true(retainedAnimation->mouseEvent(harness.gui, SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, 0, 0),
+        expect_true(retainedAnimation->mouseEvent(harness.gui, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, 0, 0),
                     "a retained item callback should safely consume input after its owner expires");
     }
     expect_true(!harness.gui->hasDragSession(), "an expired item callback must not start a drag");
 }
 
 void test_quest_panel_resubscribes_when_quest_source_changes() {
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
 
     auto gui = std::make_shared<CGui>();
@@ -1956,7 +1959,7 @@ void test_quest_panel_rebuilds_when_quest_state_properties_change() {
     // from map object/turn state — the quest set membership never changes in those
     // transitions. The journal cache must invalidate through the map's propertyChanged
     // / turnPassed / objectChanged channels, not only through quest membership.
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
 
     auto gui = std::make_shared<CGui>();
@@ -2030,7 +2033,7 @@ std::shared_ptr<CStats> player_stats() {
 // coalesced rebuild per affected view — never a rebuild of an unaffected view, never
 // a rebuild from an idle rendered frame.
 void test_reactive_list_views_refresh_counts_match_model_changes_exactly() {
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
 
     auto gui = std::make_shared<CGui>();
@@ -2158,7 +2161,7 @@ void test_reactive_list_views_refresh_counts_match_model_changes_exactly() {
 // each map-channel invalidation on its own counts exactly one rebuild, and reads
 // without a pending invalidation always serve the cache (the render path is a read).
 void test_quest_panel_refresh_count_coalesces_rapid_invalidations() {
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
 
     auto gui = std::make_shared<CGui>();
@@ -2242,7 +2245,7 @@ struct MinimapHarness {
 };
 
 MinimapHarness make_minimap_harness() {
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
 
     MinimapHarness harness;
@@ -2364,8 +2367,8 @@ void testMinimapFreshTraversalPreservesTerrainUpdates() {
         minimap->renderObject(harness.gui, rect, 0);
         Uint32 pixel = 0;
         const SDL_Rect sample{80, 80, 1, 1};
-        expect_true(SDL_RenderReadPixels(harness.gui->getRenderer(), &sample, SDL_PIXELFORMAT_ARGB8888, &pixel,
-                                         sizeof(pixel)) == 0,
+        expect_true(readTestPixels(harness.gui->getRenderer(), &sample, SDL_PIXELFORMAT_ARGB8888, &pixel,
+                                         sizeof(pixel)),
                     "fresh minimap regression must read an actual terrain pixel from the isolated renderer");
         return pixel & 0x00ffffffu;
     };
@@ -2505,8 +2508,8 @@ void testSharedMinimapTilesInvalidateEveryRetainingMap() {
         view->renderObject(harness.gui, rect, 0);
         Uint32 pixel = 0;
         const SDL_Rect sample{x, 80, 1, 1};
-        expect_true(SDL_RenderReadPixels(harness.gui->getRenderer(), &sample, SDL_PIXELFORMAT_ARGB8888, &pixel,
-                                         sizeof(pixel)) == 0,
+        expect_true(readTestPixels(harness.gui->getRenderer(), &sample, SDL_PIXELFORMAT_ARGB8888, &pixel,
+                                         sizeof(pixel)),
                     "shared terrain regression must read actual isolated-renderer pixels");
         return pixel & 0x00ffffffu;
     };
@@ -2695,8 +2698,8 @@ void testSharedMinimapMarkersUseFreshElevationAndDerivedBounds() {
         auto markerPixels = [&](MinimapHarness &harness, const std::shared_ptr<CMinimapGraphicsObject> &view) {
             view->renderObject(harness.gui, rect, 0);
             std::vector<Uint32> pixels(128 * 128);
-            expect_true(SDL_RenderReadPixels(harness.gui->getRenderer(), rect.get(), SDL_PIXELFORMAT_ARGB8888,
-                                             pixels.data(), 128 * sizeof(Uint32)) == 0,
+            expect_true(readTestPixels(harness.gui->getRenderer(), rect.get(), SDL_PIXELFORMAT_ARGB8888,
+                                             pixels.data(), 128 * sizeof(Uint32)),
                         "shared marker regression must read actual isolated-renderer pixels");
             std::size_t count = 0;
             int minX = 128;
@@ -2844,8 +2847,8 @@ void testCollapsedMinimapPreservesOrderedRasterWinner() {
     minimap->renderObject(harness.gui, CUtil::rect(0, 0, 128, 128), 0);
     Uint32 pixel = 0;
     const SDL_Rect shared_pixel{57, 66, 1, 1};
-    expect_true(SDL_RenderReadPixels(harness.gui->getRenderer(), &shared_pixel, SDL_PIXELFORMAT_ARGB8888, &pixel,
-                                     sizeof(pixel)) == 0,
+    expect_true(readTestPixels(harness.gui->getRenderer(), &shared_pixel, SDL_PIXELFORMAT_ARGB8888, &pixel,
+                                     sizeof(pixel)),
                 "collapsed native terrain overlap must support actual isolated-renderer pixel readback");
     const Uint32 expected = ordered_last == grass ? 0x002d6f37u : 0x001d5694u;
     const Uint32 unordered = unordered_last == grass ? 0x002d6f37u : 0x001d5694u;
@@ -2893,8 +2896,8 @@ void testMinimapReplacementIdentityRefreshesCollapsedRaster() {
         minimap->renderObject(harness.gui, rect, 0);
         Uint32 pixel = 0;
         const SDL_Rect shared_pixel{57, 66, 1, 1};
-        expect_true(SDL_RenderReadPixels(harness.gui->getRenderer(), &shared_pixel, SDL_PIXELFORMAT_ARGB8888, &pixel,
-                                         sizeof(pixel)) == 0,
+        expect_true(readTestPixels(harness.gui->getRenderer(), &shared_pixel, SDL_PIXELFORMAT_ARGB8888, &pixel,
+                                         sizeof(pixel)),
                     "replacement collision regression must read its actual isolated renderer pixel");
         return pixel & 0x00ffffffu;
     };
@@ -2984,7 +2987,7 @@ void testMinimapTextureReparentsAcrossLiveAndExpiredGuiOwners() {
 }
 
 void testRetainedPopulatedTextureCachesFailClosedAfterGuiExpiry() {
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
     auto gui = std::make_shared<CGui>();
     auto cache = std::make_shared<CTextureCache>(gui);
@@ -2992,18 +2995,9 @@ void testRetainedPopulatedTextureCachesFailClosedAfterGuiExpiry() {
     auto retained_manager = std::make_shared<CTextManager>(gui);
     expect_true(cache->getTexture("images/panel") != nullptr,
                 "retained image-cache regression must populate a real texture");
-    const auto quality = SDL_GetHint(SDL_HINT_RENDER_SCALE_QUALITY);
-    const bool hadQuality = quality != nullptr;
-    const std::string oldQuality = quality ? quality : "";
-    SDL_SetHintWithPriority(SDL_HINT_RENDER_SCALE_QUALITY, "0", SDL_HINT_OVERRIDE);
     expect_true(cache->getTileTexture("images/tiles/grass", SDL_Rect{0, 0, 32, 32}) != nullptr &&
                     cache->getTileTextureEntryCountForTesting() == 1,
                 "retained tile-cache regression must populate a scaled terrain texture");
-    if (hadQuality) {
-        SDL_SetHintWithPriority(SDL_HINT_RENDER_SCALE_QUALITY, oldQuality.c_str(), SDL_HINT_OVERRIDE);
-    } else {
-        SDL_ResetHint(SDL_HINT_RENDER_SCALE_QUALITY);
-    }
     expect_true(manager->getTextureSize("cached before GUI expiry").first > 0,
                 "retained text-cache regression must populate a real texture");
     expect_true(retained_manager->getTextureSize("destroyed after GUI expiry").first > 0,
@@ -3045,7 +3039,7 @@ void testRetainedGuiReleasesSdlOwnersAtShutdownBeforeLateTextureAndWorkerCleanup
         SDL_CreateTexture(harness.gui->getRenderer(), SDL_PIXELFORMAT_RGBA8888, SDL_TEXTUREACCESS_STATIC, 2, 2),
         fn::sdl::GuiTextureDeleter{harness.gui});
     expect_true(texture != nullptr, "a directly retained texture must belong to the GUI renderer");
-    auto window = SDL_RenderGetWindow(harness.gui->getRenderer());
+    auto window = SDL_GetRenderWindow(harness.gui->getRenderer());
     expect_true(window != nullptr, "the retained GUI must initially own a real isolated SDL window");
     const auto windowId = window ? SDL_GetWindowID(window) : 0;
 
@@ -3088,7 +3082,7 @@ struct MinimapClickHarness {
 };
 
 MinimapClickHarness make_minimap_click_harness() {
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
 
     MinimapClickHarness harness;
@@ -3110,7 +3104,7 @@ void test_minimap_consumes_inside_pointer_events_and_preserves_outside_and_wheel
     {
         auto harness = make_minimap_click_harness();
         SDL_Event down{};
-        down.type = SDL_MOUSEBUTTONDOWN;
+        down.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
         down.button.button = SDL_BUTTON_LEFT;
         down.button.x = 30;
         down.button.y = 30;
@@ -3123,7 +3117,7 @@ void test_minimap_consumes_inside_pointer_events_and_preserves_outside_and_wheel
     {
         auto harness = make_minimap_click_harness();
         SDL_Event down{};
-        down.type = SDL_MOUSEBUTTONDOWN;
+        down.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
         down.button.button = SDL_BUTTON_RIGHT;
         down.button.x = 30;
         down.button.y = 30;
@@ -3136,7 +3130,7 @@ void test_minimap_consumes_inside_pointer_events_and_preserves_outside_and_wheel
     {
         auto harness = make_minimap_click_harness();
         SDL_Event motion{};
-        motion.type = SDL_MOUSEMOTION;
+        motion.type = SDL_EVENT_MOUSE_MOTION;
         motion.motion.x = 30;
         motion.motion.y = 30;
         motion.motion.xrel = 2;
@@ -3152,7 +3146,7 @@ void test_minimap_consumes_inside_pointer_events_and_preserves_outside_and_wheel
     {
         auto harness = make_minimap_click_harness();
         SDL_Event down{};
-        down.type = SDL_MOUSEBUTTONDOWN;
+        down.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
         down.button.button = SDL_BUTTON_LEFT;
         down.button.x = 61;
         down.button.y = 30;
@@ -3166,16 +3160,17 @@ void test_minimap_consumes_inside_pointer_events_and_preserves_outside_and_wheel
     {
         auto harness = make_minimap_click_harness();
         SDL_Event wheel{};
-        wheel.type = SDL_MOUSEWHEEL;
+        wheel.type = SDL_EVENT_MOUSE_WHEEL;
         wheel.wheel.x = 0;
+        wheel.wheel.integer_x = 0;
         wheel.wheel.y = 1;
-#if SDL_VERSION_ATLEAST(2, 26, 0)
-        wheel.wheel.mouseX = 30;
-        wheel.wheel.mouseY = 30;
+        wheel.wheel.integer_y = 1;
+        wheel.wheel.mouse_x = 30;
+        wheel.wheel.mouse_y = 30;
         expect_true(harness.gui->event(&wheel), "wheel over the minimap should be handled by the map layer");
         expect_true(harness.map->wheel_count == 1,
                     "wheel over the minimap should fall through to the underlying map layer (no wheel override)");
-#endif
+
     }
 
     // 6. A hidden minimap must consume nothing: a visible script that fails to resolve makes isVisible() false,
@@ -3184,7 +3179,7 @@ void test_minimap_consumes_inside_pointer_events_and_preserves_outside_and_wheel
         auto harness = make_minimap_click_harness();
         harness.minimap->setVisible(std::make_shared<CScript>());
         SDL_Event down{};
-        down.type = SDL_MOUSEBUTTONDOWN;
+        down.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
         down.button.button = SDL_BUTTON_LEFT;
         down.button.x = 30;
         down.button.y = 30;
@@ -3203,13 +3198,13 @@ void test_minimap_consumes_inside_pointer_events_and_preserves_outside_and_wheel
         harness.gui->pushChild(modalPanel); // highest priority
 
         SDL_Event down{};
-        down.type = SDL_MOUSEBUTTONDOWN;
+        down.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
         down.button.button = SDL_BUTTON_LEFT;
         down.button.x = 30; // inside the minimap rect, outside the modal panel rect
         down.button.y = 30;
         expect_true(harness.gui->event(&down), "modal panel should consume the click");
         expect_true(modalPanel->button_count == 1, "a modal panel should take precedence over the minimap overlay");
-        expect_true(harness.minimap->mouseEvent(nullptr, SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, 0, 0),
+        expect_true(harness.minimap->mouseEvent(nullptr, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, 0, 0),
                     "minimap mouseEvent should still report handled for in-bounds dispatch");
         expect_true(harness.map->button_count == 0,
                     "a modal panel should also stop the click before the underlying map layer");
@@ -3228,7 +3223,7 @@ void register_inventory_slots(const std::shared_ptr<CGame> &game) {
 }
 
 void test_inventory_repeated_select_inspects_without_using_item() {
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
 
     auto game = std::make_shared<CGame>();
@@ -3288,7 +3283,7 @@ struct InventoryRightClickHarness {
 };
 
 InventoryRightClickHarness make_inventory_right_click_harness() {
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
 
     InventoryRightClickHarness harness;
@@ -3622,18 +3617,18 @@ void test_fight_panel_enemy_selection_uses_exact_instance() {
 void testListCallbacksKeepMissingAndFailurePolicies() {
     auto harness = create_drag_list_harness();
     harness.source->setDragStart("throwingDecision");
-    harness.source->mouseEvent(harness.gui, SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, 25, 25);
+    harness.source->mouseEvent(harness.gui, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, 25, 25);
     expect_true(harness.panel->decisionFailures == 1 && harness.panel->source_clicks == 1 &&
                     !harness.gui->hasDragSession(),
                 "a failing drag-start must reject the drag and preserve its ordinary click fallback");
 
     harness.source->setDragEnabled(false);
     harness.source->setCallback("throwingAction");
-    expect_true(harness.source->mouseEvent(harness.gui, SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, 25, 25) &&
+    expect_true(harness.source->mouseEvent(harness.gui, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, 25, 25) &&
                     harness.panel->actionFailures == 1,
                 "a failing ordinary callback must be contained while its input stays consumed");
     harness.source->setCallback("");
-    harness.source->mouseEvent(harness.gui, SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, 25, 25);
+    harness.source->mouseEvent(harness.gui, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, 25, 25);
     expect_true(harness.panel->actionFailures == 1, "an absent ordinary callback must not invoke a reflected action");
 
     harness.source->setDragEnabled(true);
@@ -3643,9 +3638,9 @@ void testListCallbacksKeepMissingAndFailurePolicies() {
     harness.target->setDrop("targetDrop");
     const auto dropOnTarget = [&] {
         harness.gui->clearDragSession();
-        harness.source->mouseEvent(harness.gui, SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, 25, 25);
+        harness.source->mouseEvent(harness.gui, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, 25, 25);
         harness.gui->updateDragSession(125, 25);
-        return harness.target->mouseEvent(harness.gui, SDL_MOUSEBUTTONUP, SDL_BUTTON_LEFT, 25, 25);
+        return harness.target->mouseEvent(harness.gui, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, 25, 25);
     };
     expect_true(dropOnTarget() && harness.panel->drops == 1 && harness.panel->drag_validations == 0 &&
                     harness.panel->drag_cancels == 0,
@@ -3664,9 +3659,9 @@ void testListCallbacksKeepMissingAndFailurePolicies() {
 
     harness.gui->clearDragSession();
     harness.source->setDragCancel("throwingAction");
-    harness.source->mouseEvent(harness.gui, SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, 25, 25);
+    harness.source->mouseEvent(harness.gui, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, 25, 25);
     harness.gui->updateDragSession(180, 25);
-    expect_true(harness.source->mouseEvent(harness.gui, SDL_MOUSEBUTTONUP, SDL_BUTTON_LEFT, 180, 25) &&
+    expect_true(harness.source->mouseEvent(harness.gui, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, 180, 25) &&
                     harness.panel->actionFailures == 3,
                 "a failing cancellation callback must be contained while the release stays consumed");
     harness.gui->clearDragSession();
@@ -3709,13 +3704,13 @@ void testListSelectionAndRightClickFailuresUseFalse() {
     if (!animation) {
         return;
     }
-    expect_true(!animation->mouseEvent(harness.gui, SDL_MOUSEBUTTONDOWN, SDL_BUTTON_RIGHT, 0, 0),
+    expect_true(!animation->mouseEvent(harness.gui, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_RIGHT, 0, 0),
                 "an absent right-click callback must leave unlabelled-item input unhandled");
     harness.source->setRightClickCallback("throwingDecision");
-    expect_true(!animation->mouseEvent(harness.gui, SDL_MOUSEBUTTONDOWN, SDL_BUTTON_RIGHT, 0, 0),
+    expect_true(!animation->mouseEvent(harness.gui, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_RIGHT, 0, 0),
                 "a failing right-click callback must leave unlabelled-item input unhandled");
     harness.source->setRightClickCallback("sourceDragStart");
-    expect_true(animation->mouseEvent(harness.gui, SDL_MOUSEBUTTONDOWN, SDL_BUTTON_RIGHT, 0, 0),
+    expect_true(animation->mouseEvent(harness.gui, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_RIGHT, 0, 0),
                 "a successful right-click callback must preserve its handled result");
 }
 
@@ -3726,7 +3721,7 @@ void test_list_view_drag_callbacks_validate_and_drop_without_click_fallback() {
     harness.target->setDragValidate("targetDragValidate");
     harness.target->setDrop("targetDrop");
 
-    expect_true(harness.source->mouseEvent(harness.gui, SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, 25, 25),
+    expect_true(harness.source->mouseEvent(harness.gui, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, 25, 25),
                 "source drag start should consume the click");
     expect_true(harness.gui->hasDragSession(), "source drag start should create a GUI drag session");
     expect_true(harness.panel->drag_starts == 1, "source drag-start callback should run once");
@@ -3736,7 +3731,7 @@ void test_list_view_drag_callbacks_validate_and_drop_without_click_fallback() {
                 "drag-start callback should receive the source object");
 
     harness.gui->updateDragSession(125, 25);
-    expect_true(harness.target->mouseEvent(harness.gui, SDL_MOUSEBUTTONUP, SDL_BUTTON_LEFT, 25, 25),
+    expect_true(harness.target->mouseEvent(harness.gui, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, 25, 25),
                 "target drop should consume the release");
     expect_true(harness.panel->drag_validations == 1, "target drag-validate callback should run once");
     expect_true(harness.panel->drops == 1, "target drop callback should run once");
@@ -3755,16 +3750,16 @@ void test_list_view_drag_callbacks_cancel_and_preserve_unmoved_clicks() {
     harness.source->setDragStart("sourceDragStart");
     harness.source->setDragCancel("sourceDragCancel");
 
-    harness.source->mouseEvent(harness.gui, SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, 25, 25);
+    harness.source->mouseEvent(harness.gui, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, 25, 25);
     expect_true(harness.gui->hasDragSession(), "drag-start callback should create a drag session");
-    harness.source->mouseEvent(harness.gui, SDL_MOUSEBUTTONUP, SDL_BUTTON_LEFT, 25, 25);
+    harness.source->mouseEvent(harness.gui, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, 25, 25);
     expect_true(harness.panel->source_clicks == 1, "unmoved source release should preserve normal click behavior");
     expect_true(harness.panel->drag_cancels == 0, "unmoved click should not be reported as drag cancel");
     harness.gui->clearDragSession();
 
-    harness.source->mouseEvent(harness.gui, SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, 25, 25);
+    harness.source->mouseEvent(harness.gui, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, 25, 25);
     harness.gui->updateDragSession(180, 25);
-    harness.source->mouseEvent(harness.gui, SDL_MOUSEBUTTONUP, SDL_BUTTON_LEFT, 180, 25);
+    harness.source->mouseEvent(harness.gui, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, 180, 25);
     expect_true(harness.panel->drag_cancels == 1, "moved release without a target should call drag-cancel");
     expect_true(harness.panel->source_clicks == 1, "canceled drag should not add another click callback");
     expect_true(harness.panel->last_source_index == 0, "drag-cancel should receive the source index");
@@ -3779,12 +3774,12 @@ void test_list_view_captured_release_just_outside_source_cancels_instead_of_drop
     harness.source->setDragValidate("targetDragValidate");
     harness.source->setDrop("targetDrop");
 
-    harness.source->mouseEvent(harness.gui, SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, 25, 25);
+    harness.source->mouseEvent(harness.gui, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, 25, 25);
     expect_true(harness.gui->hasPointerCapture(), "source drag should capture the pointer");
     harness.gui->updateDragSession(-1, 25);
 
     SDL_Event release{};
-    release.type = SDL_MOUSEBUTTONUP;
+    release.type = SDL_EVENT_MOUSE_BUTTON_UP;
     release.button.button = SDL_BUTTON_LEFT;
     release.button.x = -1;
     release.button.y = 25;
@@ -3801,7 +3796,7 @@ void test_list_view_captured_release_just_outside_source_cancels_instead_of_drop
 void test_list_view_legacy_click_callback_still_fires_without_drag_callbacks() {
     auto harness = create_drag_list_harness();
 
-    expect_true(harness.source->mouseEvent(harness.gui, SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, 25, 25),
+    expect_true(harness.source->mouseEvent(harness.gui, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, 25, 25),
                 "legacy source click should be consumed");
     expect_true(harness.panel->source_clicks == 1, "legacy source click should still call the click callback");
     expect_true(harness.panel->drag_starts == 0, "legacy source click should not call drag-start");
@@ -3817,7 +3812,7 @@ void test_list_view_non_draggable_does_click_only_press_motion_release() {
 
     // Mouse-down on a non-draggable command list must run the click callback and never
     // start a drag session or capture the pointer.
-    expect_true(harness.source->mouseEvent(harness.gui, SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, 25, 25),
+    expect_true(harness.source->mouseEvent(harness.gui, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, 25, 25),
                 "non-draggable list should consume the left click");
     expect_true(harness.panel->source_clicks == 1, "non-draggable list should fire the click callback once on press");
     expect_true(harness.panel->drag_starts == 0, "non-draggable list should never call drag-start");
@@ -3828,7 +3823,7 @@ void test_list_view_non_draggable_does_click_only_press_motion_release() {
     // not retroactively spawn a session/proxy.
     harness.gui->updateDragSession(180, 25);
     expect_true(!harness.gui->hasDragSession(), "motion without a session must not create one");
-    expect_true(harness.source->mouseEvent(harness.gui, SDL_MOUSEBUTTONUP, SDL_BUTTON_LEFT, 180, 25),
+    expect_true(harness.source->mouseEvent(harness.gui, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, 180, 25),
                 "non-draggable list should consume the release");
     expect_true(harness.panel->source_clicks == 1, "motion/release must not suppress or duplicate the click callback");
     expect_true(harness.panel->drag_cancels == 0, "non-draggable list release must not report a drag cancel");
@@ -3837,7 +3832,7 @@ void test_list_view_non_draggable_does_click_only_press_motion_release() {
 }
 
 void test_fight_repeated_action_selection_requires_explicit_execution() {
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
 
     auto game = std::make_shared<CGame>();
@@ -3878,7 +3873,7 @@ void test_list_view_draggable_default_still_drags_after_non_draggable_change() {
     auto harness = create_drag_list_harness();
     // Default (unset dragEnabled) preserves legacy draggable behavior: a populated item
     // still starts the generic drag session on press (inventory/equipment regression).
-    expect_true(harness.source->mouseEvent(harness.gui, SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, 25, 25),
+    expect_true(harness.source->mouseEvent(harness.gui, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, 25, 25),
                 "default draggable list should consume the click");
     expect_true(harness.gui->hasDragSession(), "default draggable list should still create the existing drag session");
     expect_true(harness.panel->source_clicks == 1, "default draggable list should still fire the click callback");
@@ -3887,7 +3882,7 @@ void test_list_view_draggable_default_still_drags_after_non_draggable_change() {
 
     // Explicitly enabling drag keeps the same behavior.
     harness.source->setDragEnabled(true);
-    expect_true(harness.source->mouseEvent(harness.gui, SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, 25, 25),
+    expect_true(harness.source->mouseEvent(harness.gui, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, 25, 25),
                 "explicitly draggable list should consume the click");
     expect_true(harness.gui->hasDragSession(), "explicitly draggable list should still create a drag session");
     harness.gui->clearDragSession();
@@ -3900,7 +3895,7 @@ void test_list_view_non_draggable_panel_removal_during_input_leaves_no_session_o
 
     // Press on the non-draggable list (no session/capture is created), then remove the
     // owning panel mid-interaction. Nothing dangling should remain.
-    harness.source->mouseEvent(harness.gui, SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, 25, 25);
+    harness.source->mouseEvent(harness.gui, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, 25, 25);
     expect_true(!harness.gui->hasDragSession(), "non-draggable press should not create a session before removal");
     expect_true(!harness.gui->hasPointerCapture(), "non-draggable press should not capture the pointer before removal");
 
@@ -3919,7 +3914,7 @@ void test_list_view_below_threshold_motion_stays_a_click_no_proxy_no_drop() {
     harness.source->setDragCancel("sourceDragCancel");
 
     // Press starts a candidate drag session (drag-start deferred the click).
-    expect_true(harness.source->mouseEvent(harness.gui, SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, 25, 25),
+    expect_true(harness.source->mouseEvent(harness.gui, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, 25, 25),
                 "source press should be consumed");
     expect_true(harness.gui->hasDragSession(), "press should create a candidate drag session");
     expect_true(harness.gui->getDragSession() && !harness.gui->getDragSession()->dragActive,
@@ -3933,7 +3928,7 @@ void test_list_view_below_threshold_motion_stays_a_click_no_proxy_no_drop() {
 
     // Release below threshold: this is a click. The click callback fires exactly once,
     // and no drag-cancel is reported.
-    expect_true(harness.source->mouseEvent(harness.gui, SDL_MOUSEBUTTONUP, SDL_BUTTON_LEFT, 29, 29),
+    expect_true(harness.source->mouseEvent(harness.gui, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, 29, 29),
                 "below-threshold release should be consumed");
     expect_true(harness.panel->source_clicks == 1, "below-threshold release must fire the click callback exactly once");
     expect_true(harness.panel->drag_cancels == 0, "below-threshold click must not report a drag cancel");
@@ -3947,9 +3942,9 @@ void test_list_view_exact_boundary_is_a_click_above_boundary_is_a_drag() {
         harness.source->setDragStart("sourceDragStart");
         harness.source->setDragCancel("sourceDragCancel");
 
-        harness.source->mouseEvent(harness.gui, SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, 25, 25);
+        harness.source->mouseEvent(harness.gui, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, 25, 25);
         harness.gui->updateDragSession(29, 29); // dx = dy = 4 (exact boundary)
-        harness.source->mouseEvent(harness.gui, SDL_MOUSEBUTTONUP, SDL_BUTTON_LEFT, 29, 29);
+        harness.source->mouseEvent(harness.gui, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, 29, 29);
         expect_true(harness.panel->source_clicks == 1, "exact-boundary motion must stay a click and fire once");
         expect_true(harness.panel->drag_cancels == 0, "exact-boundary click must not report a drag cancel");
     }
@@ -3961,11 +3956,11 @@ void test_list_view_exact_boundary_is_a_click_above_boundary_is_a_drag() {
         harness.source->setDragStart("sourceDragStart");
         harness.source->setDragCancel("sourceDragCancel");
 
-        harness.source->mouseEvent(harness.gui, SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, 25, 25);
+        harness.source->mouseEvent(harness.gui, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, 25, 25);
         harness.gui->updateDragSession(30, 25); // dx = 5 (above boundary)
         expect_true(harness.gui->getDragSession() && harness.gui->getDragSession()->dragActive,
                     "above-boundary motion must promote the session to an active drag");
-        harness.source->mouseEvent(harness.gui, SDL_MOUSEBUTTONUP, SDL_BUTTON_LEFT, 30, 25);
+        harness.source->mouseEvent(harness.gui, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, 30, 25);
         expect_true(harness.panel->drag_cancels == 1, "above-boundary release without a target must call drag-cancel");
         expect_true(harness.panel->source_clicks == 0, "an active drag must not fire the click callback");
     }
@@ -3978,7 +3973,7 @@ void test_list_view_negative_and_diagonal_motion_follow_the_rule() {
         harness.source->setDragStart("sourceDragStart");
         harness.source->setDragCancel("sourceDragCancel");
         // Start away from the edge so a negative offset stays inside the widget.
-        harness.source->mouseEvent(harness.gui, SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, 40, 40);
+        harness.source->mouseEvent(harness.gui, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, 40, 40);
         harness.gui->updateDragSession(35, 40); // dx = -5
         expect_true(harness.gui->getDragSession() && harness.gui->getDragSession()->dragActive,
                     "negative-axis motion above threshold must become a drag");
@@ -3989,7 +3984,7 @@ void test_list_view_negative_and_diagonal_motion_follow_the_rule() {
         auto harness = create_drag_list_harness();
         harness.source->setDragStart("sourceDragStart");
         harness.source->setDragCancel("sourceDragCancel");
-        harness.source->mouseEvent(harness.gui, SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, 20, 20);
+        harness.source->mouseEvent(harness.gui, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, 20, 20);
         harness.gui->updateDragSession(24, 24); // diagonal 4/4
         expect_true(harness.gui->getDragSession() && !harness.gui->getDragSession()->dragActive,
                     "diagonal 4/4 motion must stay a click");
@@ -4008,9 +4003,9 @@ void test_list_view_above_threshold_drop_is_accepted_below_threshold_is_not() {
         harness.target->setDragValidate("targetDragValidate");
         harness.target->setDrop("targetDrop");
 
-        harness.source->mouseEvent(harness.gui, SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, 25, 25);
+        harness.source->mouseEvent(harness.gui, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, 25, 25);
         harness.gui->updateDragSession(125, 25); // well past the threshold, over the target
-        expect_true(harness.target->mouseEvent(harness.gui, SDL_MOUSEBUTTONUP, SDL_BUTTON_LEFT, 25, 25),
+        expect_true(harness.target->mouseEvent(harness.gui, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, 25, 25),
                     "above-threshold drop should be consumed by the target");
         expect_true(harness.panel->drops == 1, "above-threshold motion onto a target must drop exactly once");
         expect_true(harness.panel->drag_cancels == 0, "an accepted drop must not cancel the source drag");
@@ -4025,9 +4020,9 @@ void test_list_view_above_threshold_drop_is_accepted_below_threshold_is_not() {
         harness.target->setDragValidate("targetDragValidate");
         harness.target->setDrop("targetDrop");
 
-        harness.source->mouseEvent(harness.gui, SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, 25, 25);
+        harness.source->mouseEvent(harness.gui, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, 25, 25);
         harness.gui->updateDragSession(27, 25); // dx = 2, below threshold
-        expect_true(harness.target->mouseEvent(harness.gui, SDL_MOUSEBUTTONUP, SDL_BUTTON_LEFT, 25, 25),
+        expect_true(harness.target->mouseEvent(harness.gui, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, 25, 25),
                     "below-threshold release should still be consumed");
         expect_true(harness.panel->drops == 0, "below-threshold motion must not perform a drop");
         expect_true(harness.panel->drag_validations == 0, "below-threshold motion must not validate a drop target");
@@ -4046,11 +4041,11 @@ void test_list_view_moved_drop_without_target_callbacks_cancels_instead_of_click
     harness.source->setDragCancel("sourceDragCancel");
     // The target list intentionally has no dragValidate/drop callbacks.
 
-    harness.source->mouseEvent(harness.gui, SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, 25, 25);
+    harness.source->mouseEvent(harness.gui, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, 25, 25);
     expect_true(harness.gui->hasDragSession(), "source drag start should create a GUI drag session");
     harness.gui->updateDragSession(125, 25); // above threshold, over the target list
 
-    expect_true(harness.target->mouseEvent(harness.gui, SDL_MOUSEBUTTONUP, SDL_BUTTON_LEFT, 25, 25),
+    expect_true(harness.target->mouseEvent(harness.gui, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, 25, 25),
                 "a moved release over a drop-incapable list should still be consumed");
     expect_true(harness.panel->target_clicks == 0,
                 "a moved drop must never invoke the target's ordinary click callback");
@@ -4078,7 +4073,7 @@ struct InventoryDragDropHarness {
 // live GUI uses, so the tests exercise payload resolution, validation, and drop
 // dispatch end to end.
 InventoryDragDropHarness create_inventory_drag_drop_harness() {
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
 
     InventoryDragDropHarness harness;
@@ -4161,7 +4156,7 @@ void test_inventory_drag_drop_equips_exact_dragged_item_and_unequips_it_back() {
 
     // Press on the first inventory cell; the session payload is the exact item shown
     // in that cell (grouping order is not asserted, identity is read from the session).
-    harness.inventory->mouseEvent(harness.gui, SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, 25, 25);
+    harness.inventory->mouseEvent(harness.gui, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, 25, 25);
     expect_true(harness.gui->hasDragSession(), "inventory press on an owned item should start a drag session");
     auto payload = vstd::cast<CItem>(harness.gui->getDragSession() ? harness.gui->getDragSession()->payload : nullptr);
     expect_true(payload && (CGameObject::sameInstance(payload, sword) || CGameObject::sameInstance(payload, spare)),
@@ -4176,7 +4171,7 @@ void test_inventory_drag_drop_equips_exact_dragged_item_and_unequips_it_back() {
     harness.panel->inventoryCallback(harness.gui, 0, other);
 
     harness.gui->updateDragSession(225, 25); // above threshold, over equipped slot "0"
-    expect_true(harness.equipped->mouseEvent(harness.gui, SDL_MOUSEBUTTONUP, SDL_BUTTON_LEFT, 25, 25),
+    expect_true(harness.equipped->mouseEvent(harness.gui, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, 25, 25),
                 "drop on a compatible equipment slot should be consumed");
     expect_true(CGameObject::sameInstance(harness.player->getItemAtSlot("0"), payload),
                 "the exact dragged item must be the one equipped in the compatible slot");
@@ -4193,12 +4188,12 @@ void test_inventory_drag_drop_equips_exact_dragged_item_and_unequips_it_back() {
     // must be unequipped and returned to the inventory once.
     harness.gui->clearDragSession();
     harness.gui->releasePointerCapture();
-    harness.equipped->mouseEvent(harness.gui, SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, 25, 25);
+    harness.equipped->mouseEvent(harness.gui, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, 25, 25);
     expect_true(harness.gui->hasDragSession() && harness.gui->getDragSession() &&
                     CGameObject::sameInstance(harness.gui->getDragSession()->payload, payload),
                 "dragging the equipped slot should carry the exact equipped item as payload");
     harness.gui->updateDragSession(25, 25); // above threshold, over the inventory list
-    expect_true(harness.inventory->mouseEvent(harness.gui, SDL_MOUSEBUTTONUP, SDL_BUTTON_LEFT, 25, 25),
+    expect_true(harness.inventory->mouseEvent(harness.gui, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, 25, 25),
                 "drop of an equipped item on the inventory list should be consumed");
     expect_true(harness.player->getItemAtSlot("0") == nullptr,
                 "dropping an equipped item on the inventory must unequip its slot");
@@ -4210,11 +4205,11 @@ void test_inventory_drag_drop_incompatible_slot_rejects_without_ownership_change
     auto harness = create_inventory_drag_drop_harness();
     auto sword = make_inventory_weapon(harness, "incompatibleDropSword");
 
-    harness.inventory->mouseEvent(harness.gui, SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, 25, 25);
+    harness.inventory->mouseEvent(harness.gui, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, 25, 25);
     expect_true(harness.gui->hasDragSession(), "inventory press should start the drag session");
     harness.gui->updateDragSession(275, 25); // above threshold, over equipped slot "1" (helmet-only)
 
-    harness.equipped->mouseEvent(harness.gui, SDL_MOUSEBUTTONUP, SDL_BUTTON_LEFT, 75, 25);
+    harness.equipped->mouseEvent(harness.gui, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, 75, 25);
     expect_true(harness.player->hasInInventory(sword),
                 "a weapon dropped on an incompatible slot must stay in the inventory");
     expect_true(harness.player->getItemAtSlot("1") == nullptr, "an incompatible slot must stay empty after the drop");
@@ -4230,14 +4225,14 @@ void test_inventory_drag_drop_quest_item_is_protected() {
     relic->addTag(CTag::Quest);
 
     // A quest item never authorizes a drag start.
-    harness.inventory->mouseEvent(harness.gui, SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, 25, 25);
+    harness.inventory->mouseEvent(harness.gui, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, 25, 25);
     expect_true(!harness.gui->hasDragSession(), "a quest item must never start an inventory drag session");
 
     // Even a forced session carrying a quest payload must be rejected by the drop
     // validation, leaving ownership unchanged.
     harness.gui->startDragSession(harness.inventory, relic, 0, 25, 25, true);
     harness.gui->updateDragSession(225, 25);
-    harness.equipped->mouseEvent(harness.gui, SDL_MOUSEBUTTONUP, SDL_BUTTON_LEFT, 25, 25);
+    harness.equipped->mouseEvent(harness.gui, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, 25, 25);
     expect_true(harness.player->hasInInventory(relic),
                 "a quest item must stay in the inventory after any drop attempt");
     expect_true(harness.player->getItemAtSlot("0") == nullptr, "a quest item must never be equipped through a drop");
@@ -4249,11 +4244,11 @@ void test_inventory_drag_drop_same_list_release_is_a_no_op() {
     auto harness = create_inventory_drag_drop_harness();
     auto sword = make_inventory_weapon(harness, "sameListDropSword");
 
-    harness.inventory->mouseEvent(harness.gui, SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, 25, 25);
+    harness.inventory->mouseEvent(harness.gui, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, 25, 25);
     expect_true(harness.gui->hasDragSession(), "inventory press should start the drag session");
     harness.gui->updateDragSession(75, 25); // above threshold, still over the inventory list
 
-    harness.inventory->mouseEvent(harness.gui, SDL_MOUSEBUTTONUP, SDL_BUTTON_LEFT, 75, 25);
+    harness.inventory->mouseEvent(harness.gui, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, 75, 25);
     expect_true(harness.player->hasInInventory(sword), "a same-list drop must leave the item in the inventory");
     expect_true(harness.player->getItemAtSlot("0") == nullptr && harness.player->getItemAtSlot("1") == nullptr,
                 "a same-list drop must not equip anything");
@@ -4265,13 +4260,13 @@ void test_inventory_drag_drop_cancel_outside_targets_keeps_ownership() {
     auto harness = create_inventory_drag_drop_harness();
     auto sword = make_inventory_weapon(harness, "cancelPathDragSword");
 
-    harness.inventory->mouseEvent(harness.gui, SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, 25, 25);
+    harness.inventory->mouseEvent(harness.gui, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, 25, 25);
     expect_true(harness.gui->hasDragSession(), "inventory press should start the drag session");
     harness.gui->updateDragSession(350, 75); // above threshold, outside both lists
 
     // Release through the full GUI pipeline so cancel, capture, and session cleanup run.
     SDL_Event release{};
-    release.type = SDL_MOUSEBUTTONUP;
+    release.type = SDL_EVENT_MOUSE_BUTTON_UP;
     release.button.button = SDL_BUTTON_LEFT;
     release.button.x = 350;
     release.button.y = 75;
@@ -4292,7 +4287,7 @@ void test_list_view_below_threshold_candidate_panel_removal_leaves_no_session() 
     auto harness = create_drag_list_harness();
     harness.source->setDragStart("sourceDragStart");
 
-    harness.source->mouseEvent(harness.gui, SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, 25, 25);
+    harness.source->mouseEvent(harness.gui, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, 25, 25);
     harness.gui->updateDragSession(26, 26); // below threshold: still a candidate
     expect_true(harness.gui->hasDragSession() && !harness.gui->getDragSession()->dragActive,
                 "press + jitter should leave a candidate session before removal");
@@ -4307,7 +4302,7 @@ void test_list_view_active_drag_panel_removal_leaves_no_session() {
     auto harness = create_drag_list_harness();
     harness.source->setDragStart("sourceDragStart");
 
-    harness.source->mouseEvent(harness.gui, SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, 25, 25);
+    harness.source->mouseEvent(harness.gui, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, 25, 25);
     harness.gui->updateDragSession(120, 25); // above threshold: active drag
     expect_true(harness.gui->hasDragSession() && harness.gui->getDragSession()->dragActive,
                 "press + threshold-crossing motion should leave an active drag session");
@@ -4318,7 +4313,7 @@ void test_list_view_active_drag_panel_removal_leaves_no_session() {
 }
 
 void test_panel_event_callbacks_stop_after_close() {
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
 
     auto gui = std::make_shared<CGui>();
@@ -4344,7 +4339,7 @@ void test_panel_event_callbacks_stop_after_close() {
         });
 
     SDL_Event event{};
-    event.type = SDL_MOUSEBUTTONDOWN;
+    event.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
     event.button.button = SDL_BUTTON_LEFT;
     gui->event(&event);
 
@@ -4354,7 +4349,7 @@ void test_panel_event_callbacks_stop_after_close() {
 }
 
 void test_loader_gui_sessions_shutdown_stale_callbacks() {
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
 
     auto firstGame = create_loader_gui_game();
@@ -4386,7 +4381,7 @@ void test_loader_gui_sessions_shutdown_stale_callbacks() {
     secondGui->pushChild(std::make_shared<CountingRenderObject>(secondRenderCount));
 
     SDL_Event event{};
-    event.type = SDL_MOUSEBUTTONDOWN;
+    event.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
     event.button.button = SDL_BUTTON_LEFT;
     event.button.x = 35;
     event.button.y = 55;
@@ -4428,7 +4423,7 @@ void test_loader_gui_sessions_shutdown_stale_callbacks() {
                 "direct GUI shutdown should leave the game GUI pointer intact for stale callback coverage");
 
     SDL_Event staleEvent{};
-    staleEvent.type = SDL_MOUSEBUTTONDOWN;
+    staleEvent.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
     staleEvent.button.button = SDL_BUTTON_LEFT;
     staleEvent.button.x = 35;
     staleEvent.button.y = 55;
@@ -4440,14 +4435,14 @@ void test_loader_gui_sessions_shutdown_stale_callbacks() {
 }
 
 void test_gui_routes_mouse_motion_to_target_child() {
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
 
     auto gui = std::make_shared<CGui>();
     auto recorder = attach_mouse_recorder(gui);
 
     SDL_Event event{};
-    event.type = SDL_MOUSEMOTION;
+    event.type = SDL_EVENT_MOUSE_MOTION;
     event.motion.x = 35;
     event.motion.y = 55;
     event.motion.xrel = 4;
@@ -4455,7 +4450,7 @@ void test_gui_routes_mouse_motion_to_target_child() {
 
     expect_true(gui->event(&event), "mouse motion over a child should be consumed by that child");
     expect_true(recorder->motion_count == 1, "mouse motion should be routed to the child handler");
-    expect_true(recorder->last_type == SDL_MOUSEMOTION, "mouse motion handler should receive the SDL event type");
+    expect_true(recorder->last_type == SDL_EVENT_MOUSE_MOTION, "mouse motion handler should receive the SDL event type");
     expect_true(recorder->last_x == 25 && recorder->last_y == 35,
                 "mouse motion coordinates should be relative to the child layout");
     expect_true(recorder->last_xrel == 4 && recorder->last_yrel == -3,
@@ -4463,72 +4458,69 @@ void test_gui_routes_mouse_motion_to_target_child() {
 }
 
 void test_gui_routes_mouse_button_up_without_drag_to_target_child() {
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
 
     auto gui = std::make_shared<CGui>();
     auto recorder = attach_mouse_recorder(gui);
 
     SDL_Event event{};
-    event.type = SDL_MOUSEBUTTONUP;
+    event.type = SDL_EVENT_MOUSE_BUTTON_UP;
     event.button.button = SDL_BUTTON_LEFT;
     event.button.x = 35;
     event.button.y = 55;
 
     expect_true(gui->event(&event), "mouse button up without a drag should use normal hit testing");
     expect_true(recorder->button_count == 1, "mouse button up should be routed to the target child");
-    expect_true(recorder->last_type == SDL_MOUSEBUTTONUP, "mouse button handler should receive the SDL event type");
+    expect_true(recorder->last_type == SDL_EVENT_MOUSE_BUTTON_UP, "mouse button handler should receive the SDL event type");
     expect_true(recorder->last_button == SDL_BUTTON_LEFT, "mouse button handler should receive the SDL button");
     expect_true(recorder->last_x == 25 && recorder->last_y == 35,
                 "mouse button coordinates should be relative to the child layout");
 }
 
 void test_gui_routes_mouse_wheel_to_target_child() {
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
 
     auto gui = std::make_shared<CGui>();
     auto recorder = attach_mouse_recorder(gui);
 
     SDL_Event event{};
-    event.type = SDL_MOUSEWHEEL;
+    event.type = SDL_EVENT_MOUSE_WHEEL;
     event.wheel.x = -1;
+        event.wheel.integer_x = -1;
     event.wheel.y = 2;
-#if SDL_VERSION_ATLEAST(2, 26, 0)
-    event.wheel.mouseX = 40;
-    event.wheel.mouseY = 70;
-#else
-    recorder->setModal(true);
-#endif
+        event.wheel.integer_y = 2;
+    event.wheel.mouse_x = 40;
+    event.wheel.mouse_y = 70;
+
 
     expect_true(gui->event(&event), "mouse wheel over a child should be consumed by that child");
     expect_true(recorder->wheel_count == 1, "mouse wheel should be routed to the child handler");
-    expect_true(recorder->last_type == SDL_MOUSEWHEEL, "mouse wheel handler should receive the SDL event type");
+    expect_true(recorder->last_type == SDL_EVENT_MOUSE_WHEEL, "mouse wheel handler should receive the SDL event type");
     expect_true(recorder->last_wheel_x == -1 && recorder->last_wheel_y == 2, "mouse wheel deltas should be preserved");
-#if SDL_VERSION_ATLEAST(2, 26, 0)
     expect_true(recorder->last_x == 30 && recorder->last_y == 50,
                 "mouse wheel coordinates should be relative to the child layout");
-#endif
+
 }
 
 void test_gui_routes_window_leave_as_mouse_cancel() {
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
 
     auto gui = std::make_shared<CGui>();
     auto recorder = attach_mouse_recorder(gui);
 
     SDL_Event event{};
-    event.type = SDL_WINDOWEVENT;
-    event.window.event = SDL_WINDOWEVENT_LEAVE;
+    event.type = SDL_EVENT_WINDOW_MOUSE_LEAVE;
 
     expect_true(gui->event(&event), "window leave should be consumed by a child cancel handler");
     expect_true(recorder->cancel_count == 1, "window leave should be routed as mouse cancellation");
-    expect_true(recorder->last_type == SDL_WINDOWEVENT, "mouse cancel handler should receive the SDL event type");
+    expect_true(recorder->last_type == SDL_EVENT_WINDOW_MOUSE_LEAVE, "mouse cancel handler should receive the SDL event type");
 }
 
 void test_gui_pointer_capture_routes_drag_release_and_clears_session() {
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
 
     auto gui = std::make_shared<CGui>();
@@ -4540,7 +4532,7 @@ void test_gui_pointer_capture_routes_drag_release_and_clears_session() {
     gui->capturePointer(source);
 
     SDL_Event motion{};
-    motion.type = SDL_MOUSEMOTION;
+    motion.type = SDL_EVENT_MOUSE_MOTION;
     motion.motion.x = 220;
     motion.motion.y = 55;
     motion.motion.xrel = 200;
@@ -4553,7 +4545,7 @@ void test_gui_pointer_capture_routes_drag_release_and_clears_session() {
     expect_true(gui->hasPointerCapture(), "pointer capture should remain active during captured motion");
 
     SDL_Event button_up{};
-    button_up.type = SDL_MOUSEBUTTONUP;
+    button_up.type = SDL_EVENT_MOUSE_BUTTON_UP;
     button_up.button.button = SDL_BUTTON_LEFT;
     button_up.button.x = 220;
     button_up.button.y = 55;
@@ -4566,7 +4558,7 @@ void test_gui_pointer_capture_routes_drag_release_and_clears_session() {
 }
 
 void test_gui_pointer_capture_does_not_duplicate_same_source_release() {
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
 
     auto gui = std::make_shared<CGui>();
@@ -4576,7 +4568,7 @@ void test_gui_pointer_capture_does_not_duplicate_same_source_release() {
     gui->capturePointer(source);
 
     SDL_Event motion{};
-    motion.type = SDL_MOUSEMOTION;
+    motion.type = SDL_EVENT_MOUSE_MOTION;
     motion.motion.x = 36;
     motion.motion.y = 56;
     motion.motion.xrel = 1;
@@ -4585,7 +4577,7 @@ void test_gui_pointer_capture_does_not_duplicate_same_source_release() {
     expect_true(gui->event(&motion), "same-source jitter motion should be captured");
 
     SDL_Event button_up{};
-    button_up.type = SDL_MOUSEBUTTONUP;
+    button_up.type = SDL_EVENT_MOUSE_BUTTON_UP;
     button_up.button.button = SDL_BUTTON_LEFT;
     button_up.button.x = 36;
     button_up.button.y = 56;
@@ -4597,7 +4589,7 @@ void test_gui_pointer_capture_does_not_duplicate_same_source_release() {
 }
 
 void test_gui_pointer_capture_clears_when_captured_widget_is_removed() {
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
 
     auto gui = std::make_shared<CGui>();
@@ -4612,7 +4604,7 @@ void test_gui_pointer_capture_clears_when_captured_widget_is_removed() {
 }
 
 void test_render_traversal_stops_after_detach() {
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
 
     auto gui = std::make_shared<CGui>();
@@ -4636,15 +4628,8 @@ void test_texture_cache_without_gui_fails_closed() {
 struct NearestTileTextureFixture {
     std::shared_ptr<CGui> gui;
     std::shared_ptr<CGame> game;
-    std::string oldQuality;
-    bool hadQuality = false;
-
     NearestTileTextureFixture() {
-        const auto quality = SDL_GetHint(SDL_HINT_RENDER_SCALE_QUALITY);
-        hadQuality = quality != nullptr;
-        oldQuality = quality ? quality : "";
-        SDL_SetHintWithPriority(SDL_HINT_RENDER_SCALE_QUALITY, "0", SDL_HINT_OVERRIDE);
-        SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+        SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
         SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
         gui = std::make_shared<CGui>();
         game = create_gui_game(gui);
@@ -4652,25 +4637,20 @@ struct NearestTileTextureFixture {
 
     ~NearestTileTextureFixture() {
         game->getContext()->shutdown();
-        if (hadQuality) {
-            SDL_SetHintWithPriority(SDL_HINT_RENDER_SCALE_QUALITY, oldQuality.c_str(), SDL_HINT_OVERRIDE);
-        } else {
-            SDL_ResetHint(SDL_HINT_RENDER_SCALE_QUALITY);
-        }
     }
 };
 
 void clearTilePixels(const std::shared_ptr<CGui> &gui) {
     auto renderer = gui->getRenderer();
     SDL_SetRenderDrawColor(renderer, 59, 71, 83, 255);
-    expect_true(SDL_RenderClear(renderer) == 0, "tile parity must clear a known nonblack background");
+    expect_true(SDL_RenderClear(renderer), "tile parity must clear a known nonblack background");
 }
 
 std::vector<Uint32> readTilePixels(const std::shared_ptr<CGui> &gui) {
     const SDL_Rect sample{0, 0, 96, 96};
     std::vector<Uint32> pixels(sample.w * sample.h);
-    expect_true(SDL_RenderReadPixels(gui->getRenderer(), &sample, SDL_PIXELFORMAT_ARGB8888, pixels.data(),
-                                     sample.w * sizeof(Uint32)) == 0,
+    expect_true(readTestPixels(gui->getRenderer(), &sample, SDL_PIXELFORMAT_ARGB8888, pixels.data(),
+                                     sample.w * sizeof(Uint32)),
                 "tile parity must read all pixels from the isolated software renderer");
     return pixels;
 }
@@ -4688,7 +4668,7 @@ void testTileTextureCacheReusesOneVariantAndRejectsUnsafeCopies() {
     SDL_Rect target{11, 17, 50, 50};
     auto scaled = cache->getTileTexture("images/tiles/grass", target);
     int width = 0, height = 0;
-    expect_true(scaled && SDL_QueryTexture(scaled, nullptr, nullptr, &width, &height) == 0 && width == 50 &&
+    expect_true(scaled && fn::sdl::queryTextureSize(scaled, width, height) && width == 50 &&
                     height == 50,
                 "the first eligible tile must retain only its target-size texture");
     expect_true(cache->getTextureLoadCountForTesting() == 1 && cache->getTileTextureBuildCountForTesting() == 1,
@@ -4707,12 +4687,12 @@ void testTileTextureCacheReusesOneVariantAndRejectsUnsafeCopies() {
     }
     expect_true(cache->getTileTextureBuildCountForTesting() == 4, "each changed zoom extent must rebuild exactly once");
     auto original = cache->getTexture("images/tiles/grass");
-    expect_true(original && SDL_QueryTexture(original, nullptr, nullptr, &width, &height) == 0 && width == 1024,
+    expect_true(original && fn::sdl::queryTextureSize(original, width, height) && width == 1024,
                 "fallback requests must retain the original terrain resolution");
-    SDL_SetTextureScaleMode(original, SDL_ScaleModeLinear);
+    SDL_SetTextureScaleMode(original, SDL_SCALEMODE_LINEAR);
     expect_true(cache->getTileTexture("images/tiles/grass", target) == original,
-                "an original texture's scale mode must override a later nearest global hint");
-    SDL_SetTextureScaleMode(original, SDL_ScaleModeNearest);
+                "an original texture's linear scale mode must bypass prescaling");
+    SDL_SetTextureScaleMode(original, SDL_SCALEMODE_NEAREST);
     SDL_SetTextureColorMod(original, 128, 192, 64);
     expect_true(cache->getTileTexture("images/tiles/grass", target) == original,
                 "a directly modified original texture must preserve its renderer state");
@@ -4720,18 +4700,18 @@ void testTileTextureCacheReusesOneVariantAndRejectsUnsafeCopies() {
     expect_true(cache->getTileTexture("images/tiles/grass", SDL_Rect{-7, -9, 50, 50}) == original,
                 "partially offscreen destinations must use the original scaling and clipping path");
     const SDL_Rect clip{9, 13, 61, 53};
-    SDL_RenderSetClipRect(renderer, &clip);
+    SDL_SetRenderClipRect(renderer, &clip);
     expect_true(cache->getTileTexture("images/tiles/grass", target) == original,
                 "a clip cutting through a tile must use the original texture");
-    SDL_RenderSetClipRect(renderer, nullptr);
-    SDL_RenderSetScale(renderer, 2, 2);
+    SDL_SetRenderClipRect(renderer, nullptr);
+    SDL_SetRenderScale(renderer, 2, 2);
     expect_true(cache->getTileTexture("images/tiles/grass", target) == original,
                 "renderer scaling must bypass tile prescaling");
-    SDL_RenderSetScale(renderer, 1, 1);
-    SDL_SetHintWithPriority(SDL_HINT_RENDER_SCALE_QUALITY, "linear", SDL_HINT_OVERRIDE);
+    SDL_SetRenderScale(renderer, 1, 1);
+    SDL_SetTextureScaleMode(original, SDL_SCALEMODE_LINEAR);
     expect_true(cache->getTileTexture("images/tiles/grass", target) == original,
-                "non-nearest quality must bypass tile prescaling");
-    SDL_SetHintWithPriority(SDL_HINT_RENDER_SCALE_QUALITY, "0", SDL_HINT_OVERRIDE);
+                "non-nearest texture filtering must bypass tile prescaling");
+    SDL_SetTextureScaleMode(original, SDL_SCALEMODE_NEAREST);
     for (const SDL_Rect unsafe : {SDL_Rect{0, 0, 0, 50}, SDL_Rect{0, 0, 513, 50}, SDL_Rect{0, 0, 50, -1}}) {
         expect_true(cache->getTileTexture("images/tiles/grass", unsafe) == original,
                     "invalid or oversized extents must bypass tile prescaling");
@@ -4739,7 +4719,7 @@ void testTileTextureCacheReusesOneVariantAndRejectsUnsafeCopies() {
 
     const auto beforeRejection = cache->getTextureLoadCountForTesting();
     auto partialAlpha = cache->getTileTexture("images/tiles/swamp", target);
-    expect_true(partialAlpha && SDL_QueryTexture(partialAlpha, nullptr, nullptr, &width, &height) == 0 && width == 1024,
+    expect_true(partialAlpha && fn::sdl::queryTextureSize(partialAlpha, width, height) && width == 1024,
                 "partial-alpha terrain must retain the original renderer blend path");
     for (int extent : {32, 50, 64, 50}) {
         expect_true(cache->getTileTexture("images/tiles/swamp", SDL_Rect{11, 17, extent, extent}) == partialAlpha,
@@ -4769,13 +4749,13 @@ void testTileTexturePixelsMatchOriginalAcrossZoomClippingAndCameraOffsets() {
             continue;
         }
         for (const SDL_Rect viewport : {SDL_Rect{0, 0, 96, 96}, SDL_Rect{7, 9, 88, 87}}) {
-            SDL_RenderSetViewport(renderer, &viewport);
+            SDL_SetRenderViewport(renderer, &viewport);
             for (int extent : {32, 50, 64}) {
                 for (const SDL_Point position : {SDL_Point{11, 17}, SDL_Point{-7, -9}, SDL_Point{79, 81}}) {
                     const SDL_Rect target{position.x, position.y, extent, extent};
                     for (bool clipped : {false, true}) {
                         const SDL_Rect clip{9, 13, 61, 53};
-                        SDL_RenderSetClipRect(renderer, clipped ? &clip : nullptr);
+                        SDL_SetRenderClipRect(renderer, clipped ? &clip : nullptr);
                         auto tile = cache->getTileTexture(path, target);
                         expect_true(tile != nullptr, "every tile parity case must retain a valid texture");
                         if (tile) {
@@ -4788,12 +4768,12 @@ void testTileTexturePixelsMatchOriginalAcrossZoomClippingAndCameraOffsets() {
             }
         }
     }
-    SDL_RenderSetClipRect(renderer, nullptr);
-    SDL_RenderSetViewport(renderer, nullptr);
+    SDL_SetRenderClipRect(renderer, nullptr);
+    SDL_SetRenderViewport(renderer, nullptr);
 }
 
 fn::sdl::SurfacePtr makeTileAlphaPattern(bool partialAlpha) {
-    auto surface = fn::sdl::SurfacePtr(SDL_CreateRGBSurfaceWithFormat(0, 257, 257, 32, SDL_PIXELFORMAT_RGBA32));
+    auto surface = fn::sdl::SurfacePtr(SDL_CreateSurface(257, 257, SDL_PIXELFORMAT_RGBA32));
     if (!surface) {
         return nullptr;
     }
@@ -4941,10 +4921,10 @@ void testTerrainProxyRendersWorldCellOrientation() {
 }
 
 void testShippedSpriteTexturesLoadAndRenderWithinSizeLimit() {
-    SDL_SetHintWithPriority(SDL_HINT_VIDEODRIVER, "dummy", SDL_HINT_OVERRIDE);
+    SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "dummy", SDL_HINT_OVERRIDE);
     SDL_SetHintWithPriority(SDL_HINT_RENDER_DRIVER, "software", SDL_HINT_OVERRIDE);
     if ((SDL_WasInit(SDL_INIT_VIDEO) & SDL_INIT_VIDEO) == 0) {
-        expect_true(SDL_Init(SDL_INIT_VIDEO) == 0, "sprite texture regression must initialize isolated SDL video");
+        expect_true(SDL_Init(SDL_INIT_VIDEO), "sprite texture regression must initialize isolated SDL video");
     }
     const auto driver = SDL_GetCurrentVideoDriver();
     const bool isolated = driver && std::string(driver) == "dummy";
@@ -4957,9 +4937,7 @@ void testShippedSpriteTexturesLoadAndRenderWithinSizeLimit() {
     auto game = create_gui_game(gui);
     auto cache = gui->getTextureCache();
     auto renderer = gui->getRenderer();
-    SDL_RendererInfo renderer_info{};
-    expect_true(SDL_GetRendererInfo(renderer, &renderer_info) == 0 &&
-                    (renderer_info.flags & SDL_RENDERER_SOFTWARE) != 0,
+    expect_true(isSoftwareRenderer(renderer),
                 "sprite texture regression must render in software");
     const SDL_Rect target{0, 0, 64, 64};
     constexpr Uint32 background = 0x00ff00ff;
@@ -4971,16 +4949,16 @@ void testShippedSpriteTexturesLoadAndRenderWithinSizeLimit() {
             continue;
         }
         int width = 0, height = 0;
-        expect_true(SDL_QueryTexture(texture, nullptr, nullptr, &width, &height) == 0,
+        expect_true(fn::sdl::queryTextureSize(texture, width, height),
                     (prefix + "loaded texture dimensions must be queryable").c_str());
         expect_true(width == 512 && height == 512, (prefix + "shipped sprite texture must be 512 by 512").c_str());
         SDL_SetRenderDrawColor(renderer, 255, 0, 255, 255);
-        expect_true(SDL_RenderClear(renderer) == 0, "sprite texture regression must clear its software target");
+        expect_true(SDL_RenderClear(renderer), "sprite texture regression must clear its software target");
         expect_true(gui->getRenderContext().copy(texture, nullptr, target),
                     (prefix + "shipped sprite must render successfully").c_str());
         std::vector<Uint32> pixels(target.w * target.h);
-        const bool read = SDL_RenderReadPixels(renderer, &target, SDL_PIXELFORMAT_ARGB8888, pixels.data(),
-                                               target.w * sizeof(Uint32)) == 0;
+        const bool read = readTestPixels(renderer, &target, SDL_PIXELFORMAT_ARGB8888, pixels.data(),
+                                               target.w * sizeof(Uint32));
         expect_true(read, (prefix + "rendered sprite must support pixel readback").c_str());
         if (!read) {
             continue;
@@ -4997,7 +4975,7 @@ void testShippedSpriteTexturesLoadAndRenderWithinSizeLimit() {
 }
 
 void test_render_context_rejects_null_texture_and_copies_valid_texture() {
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
 
     auto gui = std::make_shared<CGui>();
@@ -5011,12 +4989,12 @@ void test_render_context_rejects_null_texture_and_copies_valid_texture() {
     expect_true(normalized.x == 7 && normalized.y == 8 && normalized.w == 3 && normalized.h == 4,
                 "render context should normalize negative target extents");
 
-    auto surface = fn::sdl::SurfacePtr(SDL_SAFE(SDL_CreateRGBSurfaceWithFormat(0, 2, 2, 32, SDL_PIXELFORMAT_RGBA32)));
+    auto surface = fn::sdl::SurfacePtr(SDL_SAFE(SDL_CreateSurface(2, 2, SDL_PIXELFORMAT_RGBA32)));
     expect_true(surface != nullptr, "render context smoke test should create an SDL surface");
     if (!surface) {
         return;
     }
-    SDL_SAFE(SDL_FillRect(surface.get(), nullptr, SDL_MapRGBA(surface->format, 255, 0, 0, 255)));
+    SDL_SAFE(fn::sdl::fillSurface(surface.get(), nullptr, SDL_Color{255, 0, 0, 255}));
     auto texture = fn::sdl::TexturePtr(SDL_SAFE(SDL_CreateTextureFromSurface(gui->getRenderer(), surface.get())));
     expect_true(texture != nullptr, "render context smoke test should create an SDL texture");
     if (!texture) {
@@ -5035,7 +5013,7 @@ void test_render_context_rejects_null_texture_and_copies_valid_texture() {
 }
 
 void test_render_context_copy_ex_rotates_and_tracks_stats() {
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
 
     auto gui = std::make_shared<CGui>();
@@ -5047,12 +5025,12 @@ void test_render_context_copy_ex_rotates_and_tracks_stats() {
     expect_true(!renderContext.copyEx(nullptr, nullptr, &target, 90.0, nullptr, SDL_FLIP_NONE),
                 "render context copyEx should reject null textures");
 
-    auto surface = fn::sdl::SurfacePtr(SDL_SAFE(SDL_CreateRGBSurfaceWithFormat(0, 2, 2, 32, SDL_PIXELFORMAT_RGBA32)));
+    auto surface = fn::sdl::SurfacePtr(SDL_SAFE(SDL_CreateSurface(2, 2, SDL_PIXELFORMAT_RGBA32)));
     expect_true(surface != nullptr, "render context copyEx smoke test should create an SDL surface");
     if (!surface) {
         return;
     }
-    SDL_SAFE(SDL_FillRect(surface.get(), nullptr, SDL_MapRGBA(surface->format, 0, 255, 0, 255)));
+    SDL_SAFE(fn::sdl::fillSurface(surface.get(), nullptr, SDL_Color{0, 255, 0, 255}));
     auto texture = fn::sdl::TexturePtr(SDL_SAFE(SDL_CreateTextureFromSurface(gui->getRenderer(), surface.get())));
     expect_true(texture != nullptr, "render context copyEx smoke test should create an SDL texture");
     if (!texture) {
@@ -5073,10 +5051,10 @@ void test_render_context_copy_ex_rotates_and_tracks_stats() {
 }
 
 void testEmptyTextMetricsDoNotLoadTexturesOrEvictValidEntries() {
-    SDL_SetHintWithPriority(SDL_HINT_VIDEODRIVER, "dummy", SDL_HINT_OVERRIDE);
+    SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "dummy", SDL_HINT_OVERRIDE);
     SDL_SetHintWithPriority(SDL_HINT_RENDER_DRIVER, "software", SDL_HINT_OVERRIDE);
     if ((SDL_WasInit(SDL_INIT_VIDEO) & SDL_INIT_VIDEO) == 0)
-        expect_true(SDL_Init(SDL_INIT_VIDEO) == 0, "empty text fixture must initialize isolated SDL video");
+        expect_true(SDL_Init(SDL_INIT_VIDEO), "empty text fixture must initialize isolated SDL video");
     const auto driver = SDL_GetCurrentVideoDriver();
     const bool isolated = driver && std::string(driver) == "dummy";
     expect_true(isolated, "empty text fixture must use the dummy video driver");
@@ -5084,9 +5062,7 @@ void testEmptyTextMetricsDoNotLoadTexturesOrEvictValidEntries() {
         return;
     auto gui = std::make_shared<CGui>();
     auto renderer = gui->getRenderer();
-    SDL_RendererInfo rendererInfo{};
-    const bool software = renderer && SDL_GetRendererInfo(renderer, &rendererInfo) == 0 &&
-                          (rendererInfo.flags & SDL_RENDERER_SOFTWARE) != 0;
+    const bool software = isSoftwareRenderer(renderer);
     expect_true(software, "empty text fixture must have a real software renderer");
     if (!software)
         return;
@@ -5169,7 +5145,7 @@ void testRenderContextRestoresClipAndRejectsInvalidCopies() {
     SDL_Rect target{0, 0, 4, 4};
     expect_true(!detached.copy(nullptr, nullptr, target) && detached.getStats().skippedCopies == 1,
                 "a detached render context must skip copies before calling SDL");
-    auto surface = fn::sdl::SurfacePtr(SDL_CreateRGBSurfaceWithFormat(0, 2, 2, 32, SDL_PIXELFORMAT_RGBA32));
+    auto surface = fn::sdl::SurfacePtr(SDL_CreateSurface(2, 2, SDL_PIXELFORMAT_RGBA32));
     expect_true(surface != nullptr, "copy validation needs a real source surface");
     if (!surface) {
         return;
@@ -5182,12 +5158,12 @@ void testRenderContextRestoresClipAndRejectsInvalidCopies() {
     }
     const SDL_Rect previousClip{3, 4, 10, 11};
     const SDL_Rect temporaryClip{1, 2, 5, 6};
-    SDL_RenderSetClipRect(gui->getRenderer(), &previousClip);
+    SDL_SetRenderClipRect(gui->getRenderer(), &previousClip);
     expect_true(context.copyEx(texture.get(), nullptr, target, 0, nullptr, SDL_FLIP_NONE, &temporaryClip),
                 "a clipped copyEx must accept its renderer's texture");
     SDL_Rect restored{};
-    SDL_RenderGetClipRect(gui->getRenderer(), &restored);
-    expect_true(SDL_RenderIsClipEnabled(gui->getRenderer()) && restored.x == previousClip.x &&
+    SDL_GetRenderClipRect(gui->getRenderer(), &restored);
+    expect_true(SDL_RenderClipEnabled(gui->getRenderer()) && restored.x == previousClip.x &&
                     restored.y == previousClip.y && restored.w == previousClip.w && restored.h == previousClip.h,
                 "a temporary copy clip must restore the caller's enabled clip rectangle");
     expect_true(!context.copy(texture.get(), nullptr, static_cast<const SDL_Rect *>(nullptr)),
@@ -5200,24 +5176,28 @@ void testRenderContextRestoresClipAndRejectsInvalidCopies() {
     expect_true(stats.attemptedCopies == 4 && stats.successfulCopies == 1 && stats.skippedCopies == 2 &&
                     stats.failedCopies == 1,
                 "copy statistics must distinguish invalid arguments from SDL failures");
-    SDL_RenderSetClipRect(gui->getRenderer(), nullptr);
+    SDL_SetRenderClipRect(gui->getRenderer(), nullptr);
 }
 
 void testTextureMaskPreservesPixelsAcrossSurfaceFormats() {
     auto gui = std::make_shared<CGui>();
     expect_true(!CTextureUtil::calculateAlpha(gui->getRenderer(), nullptr), "missing alpha surfaces must be rejected");
-    for (Uint32 format :
+    for (SDL_PixelFormat format :
          {SDL_PIXELFORMAT_INDEX8, SDL_PIXELFORMAT_RGB565, SDL_PIXELFORMAT_RGB24, SDL_PIXELFORMAT_RGBA32}) {
-        auto surface = fn::sdl::SurfacePtr(SDL_CreateRGBSurfaceWithFormat(0, 3, 3, SDL_BITSPERPIXEL(format), format));
+        auto surface = fn::sdl::SurfacePtr(SDL_CreateSurface(3, 3, format));
         expect_true(surface != nullptr, "each supported byte depth must create a real surface");
         if (!surface) {
             continue;
         }
-        if (surface->format->palette) {
+        if (format == SDL_PIXELFORMAT_INDEX8) {
+            auto *palette = SDL_CreateSurfacePalette(surface.get());
+            expect_true(palette != nullptr, "indexed surface must have a palette");
+            if (!palette)
+                continue;
             const SDL_Color colors[] = {{0, 0, 0, 255}, {255, 255, 255, 255}, {255, 0, 0, 255}};
-            SDL_SetPaletteColors(surface->format->palette, colors, 0, 3);
+            expect_true(SDL_SetPaletteColors(palette, colors, 0, 3), "set indexed surface palette");
         }
-        SDL_FillRect(surface.get(), nullptr, SDL_MapRGB(surface->format, 255, 255, 255));
+        fn::sdl::fillSurface(surface.get(), nullptr, {255, 255, 255, 255});
         CTextureUtil::setPixelColor(surface.get(), 1, 1, {255, 0, 0, 255});
         auto texture = CTextureUtil::calculateAlpha(gui->getRenderer(), std::move(surface));
         expect_true(texture != nullptr, "mask conversion must preserve every supported surface format");
@@ -5230,8 +5210,8 @@ void testTextureMaskPreservesPixelsAcrossSurfaceFormats() {
         SDL_Rect target{0, 0, 3, 3};
         expect_true(gui->getRenderContext().copy(texture.get(), nullptr, target), "masked texture must render");
         Uint32 pixels[9]{};
-        expect_true(SDL_RenderReadPixels(gui->getRenderer(), &target, SDL_PIXELFORMAT_ARGB8888, pixels,
-                                         3 * sizeof(Uint32)) == 0,
+        expect_true(readTestPixels(gui->getRenderer(), &target, SDL_PIXELFORMAT_ARGB8888, pixels,
+                                         3 * sizeof(Uint32)),
                     "masked texture must support pixel readback");
         expect_true((pixels[0] & 0x00ffffff) == 0x0000ff && (pixels[4] & 0x00ffffff) == 0xff0000,
                     "the connected corner mask must be transparent while the red center remains visible");
@@ -5244,22 +5224,22 @@ void testPinnedTooltipConsumesInputAndDismissesExplicitly() {
     tooltip->setText("inspect item");
     parent->addChild(tooltip);
     expect_true(tooltip->getText() == "inspect item", "tooltip content must remain available to the renderer");
-    expect_true(tooltip->keyboardEvent(nullptr, SDL_KEYDOWN, SDLK_a), "tooltips must consume keyboard input");
+    expect_true(tooltip->keyboardEvent(nullptr, SDL_EVENT_KEY_DOWN, SDLK_A), "tooltips must consume keyboard input");
     tooltip->renderObject(nullptr, nullptr, 0);
-    tooltip->mouseEvent(nullptr, SDL_MOUSEBUTTONUP, SDL_BUTTON_RIGHT, 0, 0);
-    tooltip->mouseEvent(nullptr, SDL_MOUSEBUTTONUP, SDL_BUTTON_LEFT, 0, 0);
+    tooltip->mouseEvent(nullptr, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_RIGHT, 0, 0);
+    tooltip->mouseEvent(nullptr, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, 0, 0);
     expect_true(tooltip->getParent() == parent, "the opening gesture release must leave inspection pinned");
-    expect_true(tooltip->mouseEvent(nullptr, SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, 0, 0),
+    expect_true(tooltip->mouseEvent(nullptr, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, 0, 0),
                 "an explicit dismissal click must be consumed");
     expect_true(!tooltip->getParent(), "an explicit click must dismiss pinned inspection");
-    tooltip->mouseEvent(nullptr, SDL_MOUSEBUTTONUP, SDL_BUTTON_RIGHT, 0, 0);
+    tooltip->mouseEvent(nullptr, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_RIGHT, 0, 0);
     parent->addChild(tooltip);
-    expect_true(tooltip->keyboardEvent(nullptr, SDL_KEYDOWN, SDLK_ESCAPE), "Escape dismissal must consume its input");
+    expect_true(tooltip->keyboardEvent(nullptr, SDL_EVENT_KEY_DOWN, SDLK_ESCAPE), "Escape dismissal must consume its input");
     expect_true(!tooltip->getParent(), "Escape must dismiss pinned inspection without an item action");
 }
 
 void test_widget_reflective_callbacks_fail_closed_on_bad_config() {
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
 
     auto gui = std::make_shared<CGui>();
@@ -5275,8 +5255,8 @@ void test_widget_reflective_callbacks_fail_closed_on_bad_config() {
     auto rect = std::make_shared<SDL_Rect>(SDL_Rect{0, 0, 100, 80});
 
     auto left_click = [&](const std::shared_ptr<CWidget> &w) {
-        w->mouseEvent(gui, SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, 1, 1);
-        w->mouseEvent(gui, SDL_MOUSEBUTTONUP, SDL_BUTTON_LEFT, 1, 1);
+        w->mouseEvent(gui, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, 1, 1);
+        w->mouseEvent(gui, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, 1, 1);
     };
 
     // Missing reflective method: render must no-op without crashing.
@@ -5433,7 +5413,7 @@ void test_dialog_panel_current_options_preserve_numeric_display_order() {
 }
 
 void test_dialog_option_callback_closes_and_releases_its_panel() {
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
     auto gui = std::make_shared<CGui>();
     auto game = create_gui_game(gui);
@@ -5491,7 +5471,7 @@ void test_panel_opt_in_resize_handle_drag_resizes_within_bounds() {
     expect_true(!panel->beginResize(195, 145), "a non-resizable panel must not start a resize drag");
     expect_true(!panel->isResizing(), "a non-resizable panel must never enter the resizing state");
     // A left press on the corner is still consumed (modal) but changes no size.
-    expect_true(panel->mouseEvent(nullptr, SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, 195, 145),
+    expect_true(panel->mouseEvent(nullptr, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, 195, 145),
                 "a modal panel still consumes clicks even when resizing is disabled");
     expect_rect(layout->getRect(panel), 0, 0, 200, 150,
                 "a non-resizable panel must keep its size after a corner click");
@@ -5539,7 +5519,7 @@ void test_panel_opt_in_resize_handle_drag_resizes_within_bounds() {
 // over the child still ends the resize, and a resize whose pointer capture ends externally is
 // dropped by the next motion instead of resizing with no button held.
 void test_panel_resize_handle_press_beats_covering_child_and_release_ends_capture() {
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
 
     auto gui = std::make_shared<CGui>();
@@ -5557,7 +5537,7 @@ void test_panel_resize_handle_press_beats_covering_child_and_release_ends_captur
 
     // Press on the handle must start the resize instead of being consumed by the covering child.
     SDL_Event down{};
-    down.type = SDL_MOUSEBUTTONDOWN;
+    down.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
     down.button.button = SDL_BUTTON_LEFT;
     down.button.x = 195;
     down.button.y = 145;
@@ -5568,7 +5548,7 @@ void test_panel_resize_handle_press_beats_covering_child_and_release_ends_captur
 
     // Captured motion resizes the panel (grab offset was 5,5 so (255,195) => 260x200).
     SDL_Event motion{};
-    motion.type = SDL_MOUSEMOTION;
+    motion.type = SDL_EVENT_MOUSE_MOTION;
     motion.motion.x = 255;
     motion.motion.y = 195;
     gui->event(&motion);
@@ -5577,7 +5557,7 @@ void test_panel_resize_handle_press_beats_covering_child_and_release_ends_captur
 
     // Releasing inside the panel over the covering child must still end the resize and the capture.
     SDL_Event up{};
-    up.type = SDL_MOUSEBUTTONUP;
+    up.type = SDL_EVENT_MOUSE_BUTTON_UP;
     up.button.button = SDL_BUTTON_LEFT;
     up.button.x = 100;
     up.button.y = 100;
@@ -5606,7 +5586,7 @@ void test_panel_resize_handle_press_beats_covering_child_and_release_ends_captur
 // claimed handle press doing nothing, leaving an opted-in subclass panel impossible to resize by
 // real input (caught end-to-end by the xvfb panel resize suite).
 void test_panel_resize_handle_press_resizes_subclass_panel_with_mouse_override() {
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
 
     auto gui = std::make_shared<CGui>();
@@ -5619,7 +5599,7 @@ void test_panel_resize_handle_press_resizes_subclass_panel_with_mouse_override()
     gui->pushChild(panel);
 
     SDL_Event down{};
-    down.type = SDL_MOUSEBUTTONDOWN;
+    down.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
     down.button.button = SDL_BUTTON_LEFT;
     down.button.x = 195;
     down.button.y = 145;
@@ -5628,14 +5608,14 @@ void test_panel_resize_handle_press_resizes_subclass_panel_with_mouse_override()
     expect_true(gui->isPointerCapturedBy(panel), "a handle press should capture the pointer for the subclass panel");
 
     SDL_Event motion{};
-    motion.type = SDL_MOUSEMOTION;
+    motion.type = SDL_EVENT_MOUSE_MOTION;
     motion.motion.x = 255;
     motion.motion.y = 195;
     gui->event(&motion);
     expect_rect(layout->getRect(panel), 0, 0, 260, 200, "captured motion should resize the subclass panel");
 
     SDL_Event up{};
-    up.type = SDL_MOUSEBUTTONUP;
+    up.type = SDL_EVENT_MOUSE_BUTTON_UP;
     up.button.button = SDL_BUTTON_LEFT;
     up.button.x = 100;
     up.button.y = 100;
@@ -5681,7 +5661,7 @@ void test_panel_resize_centered_layout_keeps_origin_pinned() {
 // identity gets it re-applied when it joins the GUI. Serialized layout values stay untouched, other
 // identities are unaffected, non-resizable panels never apply, and identity-less panels never record.
 void test_panel_session_geometry_restores_reopened_panel_same_identity_only() {
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
 
     auto gui = std::make_shared<CGui>();
@@ -5754,7 +5734,7 @@ void test_panel_session_geometry_restores_reopened_panel_same_identity_only() {
 // (window scaling rewrites the gui layout's runtime size) between the resize and the reopen, the
 // restored panel must land fully inside the new bounds instead of keeping an out-of-range rectangle.
 void test_panel_session_geometry_reapply_clamps_to_new_parent_bounds() {
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
 
     auto gui = std::make_shared<CGui>();
@@ -5814,7 +5794,7 @@ void test_panel_session_geometry_reapply_clamps_to_new_parent_bounds() {
 // A fresh CGui starts empty, so user-adjusted geometry can never leak across sessions (and, being a
 // plain non-reflective member, it can never be serialized to disk at all).
 void test_panel_session_geometry_clears_at_session_shutdown() {
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
 
     auto gui = std::make_shared<CGui>();
@@ -5857,19 +5837,19 @@ void test_campaign_panel_dismisses_via_action_and_keys_but_never_escape() {
     expect_true(panel->getActionLabel() == "BEGIN", "campaign panel keeps its action label");
     expect_true(!panel->isDismissed(), "campaign panel starts undismissed");
 
-    panel->keyboardEvent(nullptr, SDL_KEYDOWN, SDLK_ESCAPE);
+    panel->keyboardEvent(nullptr, SDL_EVENT_KEY_DOWN, SDLK_ESCAPE);
     expect_true(!panel->isDismissed(), "escape must not dismiss the campaign screen");
-    panel->keyboardEvent(nullptr, SDL_KEYDOWN, SDLK_a);
+    panel->keyboardEvent(nullptr, SDL_EVENT_KEY_DOWN, SDLK_A);
     expect_true(!panel->isDismissed(), "unrelated keys must not dismiss the campaign screen");
-    panel->keyboardEvent(nullptr, SDL_KEYUP, SDLK_SPACE);
+    panel->keyboardEvent(nullptr, SDL_EVENT_KEY_UP, SDLK_SPACE);
     expect_true(!panel->isDismissed(), "key releases must not dismiss the campaign screen");
 
-    panel->keyboardEvent(nullptr, SDL_KEYDOWN, SDLK_SPACE);
+    panel->keyboardEvent(nullptr, SDL_EVENT_KEY_DOWN, SDLK_SPACE);
     expect_true(panel->isDismissed(), "space dismisses the campaign screen");
     expect_true(panel->awaitDismissal(), "awaitDismissal reports the action dismissal without blocking");
 
     auto enterPanel = std::make_shared<CGameCampaignPanel>();
-    enterPanel->keyboardEvent(nullptr, SDL_KEYDOWN, SDLK_RETURN);
+    enterPanel->keyboardEvent(nullptr, SDL_EVENT_KEY_DOWN, SDLK_RETURN);
     expect_true(enterPanel->isDismissed(), "enter dismisses the campaign screen");
 
     auto clickPanel = std::make_shared<CGameCampaignPanel>();
@@ -5898,9 +5878,9 @@ void test_campaign_browser_selects_by_stable_id_and_cancels_via_escape() {
     expect_true(cancelled->awaitChoice().empty(), "CANCEL resolves to the empty id even when highlighted");
 
     auto escaped = std::make_shared<CGameCampaignBrowserPanel>();
-    escaped->keyboardEvent(nullptr, SDL_KEYDOWN, SDLK_a);
+    escaped->keyboardEvent(nullptr, SDL_EVENT_KEY_DOWN, SDLK_A);
     expect_true(!escaped->hasChoice(), "unrelated keys leave the browser open");
-    escaped->keyboardEvent(nullptr, SDL_KEYDOWN, SDLK_ESCAPE);
+    escaped->keyboardEvent(nullptr, SDL_EVENT_KEY_DOWN, SDLK_ESCAPE);
     expect_true(escaped->hasChoice() && escaped->awaitChoice().empty(), "escape cancels the browser with the empty id");
 }
 

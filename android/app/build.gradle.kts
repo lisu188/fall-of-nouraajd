@@ -61,7 +61,7 @@ val prepareNativeLibraries by tasks.registering(Sync::class) {
         // The embedded interpreter and its headers come from the official CPython prefix.
         exclude(pythonLibrary.name)
         // CMake packages these SDL libraries for the selected build variant.
-        exclude("libSDL2.so", "libSDL2_image.so", "libSDL2_ttf.so")
+        exclude("libSDL3.so", "libSDL3_image.so", "libSDL3_ttf.so")
     }
 }
 

@@ -5,6 +5,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 */
 #pragma once
 #include "core/CUtil.h"
+#include "gui/CSdlDraw.h"
 
 #include "gui/CGui.h"
 #include <algorithm>
@@ -34,13 +35,13 @@ inline void fill(SDL_Renderer *renderer, const SDL_Rect &rect, SDL_Color color) 
     if (!renderer || rect.w <= 0 || rect.h <= 0)
         return;
     SDL_SetRenderDrawColor(renderer, color.r, color.g, color.b, color.a);
-    SDL_RenderFillRect(renderer, &rect);
+    fn::sdl::fillRect(renderer, &rect);
 }
 
 inline void stroke(SDL_Renderer *renderer, const SDL_Rect &rect, SDL_Color color) {
     if (!renderer || rect.w <= 0 || rect.h <= 0)
         return;
     SDL_SetRenderDrawColor(renderer, color.r, color.g, color.b, color.a);
-    SDL_RenderDrawRect(renderer, &rect);
+    fn::sdl::drawRect(renderer, &rect);
 }
 } // namespace UiTheme

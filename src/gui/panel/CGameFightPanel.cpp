@@ -243,7 +243,7 @@ vstd::task<std::shared_ptr<CInteraction>> CGameFightPanel::selectInteractionAsyn
                     self->cancel();
                     return true;
                 }
-                if (SDL_HasEvent(SDL_QUIT) || vstd::event_loop<>::instance()->quitRequested()) {
+                if (SDL_HasEvent(SDL_EVENT_QUIT) || vstd::event_loop<>::instance()->quitRequested()) {
                     self->cancel();
                     return true;
                 }
@@ -498,11 +498,11 @@ bool CGameFightPanel::mouseWheelEvent(std::shared_ptr<CGui> gui, SDL_EventType t
 }
 
 bool CGameFightPanel::keyboardEvent(std::shared_ptr<CGui> gui, SDL_EventType type, SDL_Keycode key) {
-    if (type == SDL_KEYDOWN && key == SDLK_l) {
+    if (type == SDL_EVENT_KEY_DOWN && key == SDLK_L) {
         showCombatLog(gui);
         return true;
     }
-    if (type == SDL_KEYDOWN && (key == SDLK_PAGEUP || key == SDLK_PAGEDOWN)) {
+    if (type == SDL_EVENT_KEY_DOWN && (key == SDLK_PAGEUP || key == SDLK_PAGEDOWN)) {
         detailsOffset = std::clamp(detailsOffset + (key == SDLK_PAGEUP ? -1 : 1) * std::max(1, detailsViewport.h - 24),
                                    0, detailsMaximum);
         return true;

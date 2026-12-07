@@ -18,6 +18,8 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "CTextManager.h"
 #include "core/CProvider.h"
 #include "core/CUtil.h"
+#include "gui/CSdlText.h"
+#include "gui/CSdlTextureSize.h"
 
 #include <algorithm>
 #include <cmath>
@@ -76,18 +78,14 @@ fn::sdl::TexturePtr CTextManager::loadTexture(const std::string &text, int width
     if (!font || !gui || !gui->getRenderer()) {
         return nullptr;
     }
-    // in some sdl versions blended wrapped automatically treats 0 as not wrapper,
-    // other versions fail on width=0
-    auto surface = fn::sdl::SurfacePtr(SDL_SAFE(width ? TTF_RenderUTF8_Blended_Wrapped(font, text.c_str(), color, width)
-                                                      : TTF_RenderUTF8_Blended(font, text.c_str(), color)));
-    if (!surface) {
-        return nullptr;
-    }
-    return fn::sdl::TexturePtr(SDL_SAFE(SDL_CreateTextureFromSurface(gui->getRenderer(), surface.get())));
+    auto texture = fn::sdl::createTextTexture(gui->getRenderer(), font, text, color, width);
+    if (!texture)
+        vstd::logger::error(SDL_GetError());
+    return texture;
 }
 
 CTextManager::CTextManager(const std::shared_ptr<CGui> &_gui) {
-    SDL_SAFE(TTF_Init());
+    SDL_SAFE(fn::sdl::ensureFontInitialized());
     this->_gui = _gui;
 }
 
@@ -108,7 +106,7 @@ TTF_Font *CTextManager::getFont(const std::string &role, int size) {
         resolved = resourcesProvider->getPath("fonts/ampersand.ttf");
     if (resolved.empty())
         return nullptr;
-    auto [it, _] = fonts.emplace(key, fn::sdl::FontPtr(TTF_OpenFont(resolved.c_str(), size)));
+    auto [it, _] = fonts.emplace(key, fn::sdl::openFont(resolved.c_str(), size));
     return it->second.get();
 }
 
@@ -137,7 +135,7 @@ std::size_t CTextManager::getCachedFontCount() const { return fonts.size(); }
 std::pair<int, int> CTextManager::measureText(const std::string &text, int width, const std::string &role) {
     int w = 0, h = 0;
     if (auto texture = getTexture(text, width, role))
-        SDL_QueryTexture(texture, nullptr, nullptr, &w, &h);
+        fn::sdl::queryTextureSize(texture, w, h);
     return {w, h};
 }
 
@@ -150,7 +148,8 @@ void CTextManager::drawTextStyled(const std::string &text, const std::shared_ptr
     if (!texture)
         return;
     SDL_Rect target{rect->x, rect->y + offsetY, 0, 0};
-    SDL_QueryTexture(texture, nullptr, nullptr, &target.w, &target.h);
+    if (!SDL_SAFE(fn::sdl::queryTextureSize(texture, target.w, target.h)))
+        return;
     if (centered) {
         target.x += std::max(0, (rect->w - target.w) / 2);
         target.y += std::max(0, (rect->h - target.h) / 2);
@@ -164,13 +163,15 @@ int CTextManager::countLines(const std::string &text, int w) {
     if (!wrappedTexture) {
         return 1;
     }
-    SDL_SAFE(SDL_QueryTexture(wrappedTexture, nullptr, nullptr, &wrapped.w, &wrapped.h));
+    if (!SDL_SAFE(fn::sdl::queryTextureSize(wrappedTexture, wrapped.w, wrapped.h)))
+        return 1;
     SDL_Rect notWrapped;
     SDL_Texture *notWrappedTexture = getTexture(text);
     if (!notWrappedTexture) {
         return 1;
     }
-    SDL_SAFE(SDL_QueryTexture(notWrappedTexture, nullptr, nullptr, &notWrapped.w, &notWrapped.h));
+    if (!SDL_SAFE(fn::sdl::queryTextureSize(notWrappedTexture, notWrapped.w, notWrapped.h)))
+        return 1;
     if (wrapped.h <= 0 || notWrapped.h <= 0) {
         return 1;
     }
@@ -187,7 +188,8 @@ void CTextManager::drawText(const std::string &text, int x, int y, int w) {
         if (!pTexture || !_gui.lock()) {
             return;
         }
-        SDL_SAFE(SDL_QueryTexture(pTexture, nullptr, nullptr, &actual.w, &actual.h));
+        if (!SDL_SAFE(fn::sdl::queryTextureSize(pTexture, actual.w, actual.h)))
+            return;
         _gui.lock()->getRenderContext().copy(pTexture, nullptr, &actual);
     }
 }
@@ -199,7 +201,8 @@ void CTextManager::drawTextCentered(const std::string &text, int x, int y, int w
         if (!pTexture || !_gui.lock()) {
             return;
         }
-        SDL_SAFE(SDL_QueryTexture(pTexture, nullptr, nullptr, &actual.w, &actual.h));
+        if (!SDL_SAFE(fn::sdl::queryTextureSize(pTexture, actual.w, actual.h)))
+            return;
         auto centered = CUtil::boxInBox(CUtil::rect(x, y, w, h), CUtil::rect(0, 0, actual.w, actual.h));
         SDL_Rect clip = {x, y, std::max(0, w), std::max(0, h)};
         _gui.lock()->getRenderContext().copy(pTexture, nullptr, centered.get(), &clip);
@@ -227,7 +230,8 @@ void CTextManager::drawTextScrolled(const std::string &text, const std::shared_p
         if (!pTexture) {
             return;
         }
-        SDL_SAFE(SDL_QueryTexture(pTexture, nullptr, nullptr, &actual.w, &actual.h));
+        if (!SDL_SAFE(fn::sdl::queryTextureSize(pTexture, actual.w, actual.h)))
+            return;
         _gui.lock()->getRenderContext().copy(pTexture, nullptr, &actual, &clip);
     }
 }
@@ -235,7 +239,7 @@ void CTextManager::drawTextScrolled(const std::string &text, const std::shared_p
 std::pair<int, int> CTextManager::getWrappedTextureSize(const std::string &text, int width) {
     int w = 0, h = 0;
     if (auto texture = getTexture(text, width)) {
-        SDL_SAFE(SDL_QueryTexture(texture, nullptr, nullptr, &w, &h));
+        SDL_SAFE(fn::sdl::queryTextureSize(texture, w, h));
     }
     return {w, h};
 }
@@ -255,7 +259,7 @@ std::pair<int, int> CTextManager::getTextureSize(std::string text) {
         if (!pTexture) {
             return std::make_pair(0, 0);
         }
-        SDL_SAFE(SDL_QueryTexture(pTexture, nullptr, nullptr, &w, &h));
+        SDL_SAFE(fn::sdl::queryTextureSize(pTexture, w, h));
     }
     return std::make_pair(w, h);
 }

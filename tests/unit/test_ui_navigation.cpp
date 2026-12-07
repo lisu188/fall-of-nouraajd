@@ -37,10 +37,10 @@ std::shared_ptr<CLayout> fixedLayout(int x, int y, int width, int height) {
     return layout;
 }
 
-bool keyEvent(const std::shared_ptr<CGui> &gui, SDL_Keycode key, SDL_EventType type = SDL_KEYDOWN) {
+bool keyEvent(const std::shared_ptr<CGui> &gui, SDL_Keycode key, SDL_EventType type = SDL_EVENT_KEY_DOWN) {
     SDL_Event event{};
     event.type = type;
-    event.key.keysym.sym = key;
+    event.key.key = key;
     return gui->event(&event);
 }
 
@@ -55,8 +55,8 @@ void mouseEvent(const std::shared_ptr<CGui> &gui, SDL_EventType type, int x, int
 
 void clickWidget(const std::shared_ptr<CGui> &gui, const std::shared_ptr<CGameGraphicsObject> &widget) {
     auto rect = widget->getLayout()->getRect(widget);
-    mouseEvent(gui, SDL_MOUSEBUTTONDOWN, rect->x + rect->w / 2, rect->y + rect->h / 2);
-    mouseEvent(gui, SDL_MOUSEBUTTONUP, rect->x + rect->w / 2, rect->y + rect->h / 2);
+    mouseEvent(gui, SDL_EVENT_MOUSE_BUTTON_DOWN, rect->x + rect->w / 2, rect->y + rect->h / 2);
+    mouseEvent(gui, SDL_EVENT_MOUSE_BUTTON_UP, rect->x + rect->w / 2, rect->y + rect->h / 2);
 }
 
 std::shared_ptr<CWidget> findAction(const std::shared_ptr<CGameGraphicsObject> &root, const std::string &action) {
@@ -194,11 +194,11 @@ void testSearchTextDoesNotTriggerPanelHotkeys() {
     for (char letter : std::string("iron")) {
         keyEvent(h.gui, static_cast<SDL_Keycode>(letter));
         SDL_Event event{};
-        event.type = SDL_TEXTINPUT;
-        event.text.text[0] = letter;
-        event.text.text[1] = '\0';
+        event.type = SDL_EVENT_TEXT_INPUT;
+        const char text[] = {letter, '\0'};
+        event.text.text = text;
         h.gui->event(&event);
-        keyEvent(h.gui, static_cast<SDL_Keycode>(letter), SDL_KEYUP);
+        keyEvent(h.gui, static_cast<SDL_Keycode>(letter), SDL_EVENT_KEY_UP);
     }
     expect_true(panel->isAttachedToGui(h.gui), "typing inventory's I shortcut into search must not close its panel");
     expect_true(visibleRowLabels(h, list) == std::set<std::string>{"Iron blade"},
@@ -346,15 +346,15 @@ void testResponsivePageNavigationRequiresAMatchingHeaderClick() {
     auto renderShell = [&]() { panel->renderShell(h.gui, panel->getLayout()->getRect(panel)); };
     renderShell();
     expect_true(first->isVisible() && !second->isVisible(), "a narrow panel must start on its first group");
-    mouseEvent(h.gui, SDL_MOUSEBUTTONUP, 850, 160);
+    mouseEvent(h.gui, SDL_EVENT_MOUSE_BUTTON_UP, 850, 160);
     renderShell();
     expect_true(first->isVisible(), "an unmatched release over the page header must not change the active group");
-    mouseEvent(h.gui, SDL_MOUSEBUTTONDOWN, 1150, 160);
-    mouseEvent(h.gui, SDL_MOUSEBUTTONUP, 1150, 160);
+    mouseEvent(h.gui, SDL_EVENT_MOUSE_BUTTON_DOWN, 1150, 160);
+    mouseEvent(h.gui, SDL_EVENT_MOUSE_BUTTON_UP, 1150, 160);
     renderShell();
     expect_true(first->isVisible(), "a click outside the panel's horizontal bounds must not change its group");
-    mouseEvent(h.gui, SDL_MOUSEBUTTONDOWN, 850, 160);
-    mouseEvent(h.gui, SDL_MOUSEBUTTONUP, 850, 160);
+    mouseEvent(h.gui, SDL_EVENT_MOUSE_BUTTON_DOWN, 850, 160);
+    mouseEvent(h.gui, SDL_EVENT_MOUSE_BUTTON_UP, 850, 160);
     renderShell();
     expect_true(!first->isVisible() && second->isVisible(), "a matched next-header click must reveal the next group");
 }
@@ -442,12 +442,12 @@ void testRowPagerFitsEnlargedTextIndependentlyOfUiScale() {
 } // namespace
 
 int main() {
-    SDL_setenv("SDL_VIDEODRIVER", "dummy", 1);
-    SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
-    SDL_setenv("SDL_RENDER_DRIVER", "software", 1);
+    SDL_setenv_unsafe("SDL_VIDEO_DRIVER", "dummy", 1);
+    SDL_setenv_unsafe("SDL_AUDIO_DRIVER", "dummy", 1);
+    SDL_setenv_unsafe("SDL_RENDER_DRIVER", "software", 1);
     const char *preferencesPath = "ui-navigation-test-preferences.json";
     std::remove(preferencesPath);
-    SDL_setenv("GAME_UI_PREFERENCES_PATH", preferencesPath, 1);
+    SDL_setenv_unsafe("GAME_UI_PREFERENCES_PATH", preferencesPath, 1);
     pybind11::scoped_interpreter guard{};
     type_registration::registerCoreTypes();
     type_registration::registerObjectTypes();

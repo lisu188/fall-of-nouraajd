@@ -98,8 +98,8 @@ class NavigationMcpWalkthroughTest(unittest.TestCase):
             self.skipTest("The current _game extension is required for navigation MCP walkthroughs")
         environment = patch.dict(
             os.environ,
-            SDL_VIDEODRIVER="dummy",
-            SDL_AUDIODRIVER="dummy",
+            SDL_VIDEO_DRIVER="dummy",
+            SDL_AUDIO_DRIVER="dummy",
             SDL_RENDER_DRIVER="software",
             LIBGL_ALWAYS_SOFTWARE="1",
         )

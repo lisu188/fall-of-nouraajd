@@ -24,7 +24,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 #include "object/CTile.h"
 #include "test_harness.h"
 
-#include <SDL.h>
+#include <SDL3/SDL.h>
 #include <pybind11/embed.h>
 #include <cmath>
 #include <cstdio>

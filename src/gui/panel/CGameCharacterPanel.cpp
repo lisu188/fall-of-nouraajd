@@ -289,7 +289,7 @@ bool CGameCharacterPanel::mouseWheelEvent(std::shared_ptr<CGui> gui, SDL_EventTy
 }
 
 bool CGameCharacterPanel::keyboardEvent(std::shared_ptr<CGui> gui, SDL_EventType type, SDL_Keycode key) {
-    if (type == SDL_KEYDOWN && (key == SDLK_PAGEUP || key == SDLK_PAGEDOWN)) {
+    if (type == SDL_EVENT_KEY_DOWN && (key == SDLK_PAGEUP || key == SDLK_PAGEDOWN)) {
         sheetOffset = std::clamp(sheetOffset + (key == SDLK_PAGEUP ? -1 : 1) * std::max(1, sheetViewport.h - 24), 0,
                                  sheetMaximum);
         abilityOffset = std::clamp(abilityOffset + (key == SDLK_PAGEUP ? -1 : 1) * std::max(1, abilityViewport.h - 24),

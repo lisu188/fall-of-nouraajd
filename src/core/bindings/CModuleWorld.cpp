@@ -27,6 +27,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "core/CPythonOverrides.h"
 #include "gui/CAnimation.h"
 #include "gui/CGui.h"
+#include "gui/CSdlReadback.h"
 #include "gui/CLayout.h"
 #include "gui/object/CMapGraphicsObject.h"
 #include "gui/object/CMinimapGraphicsObject.h"
@@ -45,19 +46,9 @@ py::tuple read_gui_pixels(CGui &gui) {
         throw std::runtime_error("CGui has no SDL renderer");
     }
 
-    int width = 0;
-    int height = 0;
-    if (SDL_GetRendererOutputSize(renderer, &width, &height) != 0) {
-        throw std::runtime_error(std::string("SDL_GetRendererOutputSize failed: ") + SDL_GetError());
-    }
-
-    const int pitch = width * 4;
-    std::vector<unsigned char> pixels(static_cast<size_t>(pitch) * static_cast<size_t>(height));
-    if (SDL_RenderReadPixels(renderer, nullptr, SDL_PIXELFORMAT_RGBA32, pixels.data(), pitch) != 0) {
-        throw std::runtime_error(std::string("SDL_RenderReadPixels failed: ") + SDL_GetError());
-    }
-
-    return py::make_tuple(py::bytes(reinterpret_cast<const char *>(pixels.data()), pixels.size()), width, height);
+    const auto pixels = fn::sdl::readRendererRgba(renderer);
+    return py::make_tuple(py::bytes(reinterpret_cast<const char *>(pixels.bytes.data()), pixels.bytes.size()),
+                          pixels.width, pixels.height);
 }
 
 py::list map_get_objects(const std::shared_ptr<CMap> &map) {
