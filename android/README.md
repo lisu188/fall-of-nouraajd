@@ -18,7 +18,7 @@ and calls `game.new()`.
 
 API 28 matches the API floor used by vcpkg's current tested `arm64-android` triplet. Lower Android versions are not claimed by this MVP until the dependency triplet is explicitly rebuilt/tested for a lower API level.
 
-The Gradle wrapper is not committed yet. AGP 9.5.1 requires Gradle 9.6.0 or newer.
+The Gradle wrapper is not committed yet. AGP 9.5 requires Gradle 9.6.0 or newer.
 
 ## Preferred dependency bootstrap
 

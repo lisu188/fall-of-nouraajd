@@ -998,7 +998,10 @@ def main() -> int:
                 jobs=args.jobs,
             )
             results.append(result)
-            print(json.dumps({key: result[key] for key in ("sourceCommit", "sourceTree", "status")}), flush=True)
+            summary = {key: result[key] for key in ("sourceCommit", "sourceTree", "status")}
+            if "reason" in result:
+                summary["reason"] = result["reason"]
+            print(json.dumps(summary), flush=True)
             writeJson(args.output_dir / f"summary-{args.shard_index}.json", {"schemaVersion": 1, "results": results})
         return 0 if results and all(result["status"] == "success" for result in results) else 1
     except (OSError, ValueError, KeyError) as error:
