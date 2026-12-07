@@ -6,6 +6,8 @@ on:
       - 'src/gui/CRenderContext.*'
       - 'src/gui/CSdl*.h'
       - 'src/gui/CGui.cpp'
+      - 'src/gui/CTextureCache.*'
+      - 'src/gui/CTextureUtil.*'
       - 'src/core/CSdlStatus.h'
       - 'src/core/CConcepts.h'
       - 'src/core/CUtil.h'
@@ -35,6 +37,21 @@ jobs:
             -DSDL_UNIX_CONSOLE_BUILD=ON
           cmake --build "$RUNNER_TEMP/sdl3-build" --parallel 2
           cmake --install "$RUNNER_TEMP/sdl3-build"
+      - name: Build pinned SDL3_image
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libpng-dev
+          curl --fail --location --retry 3 https://github.com/libsdl-org/SDL_image/releases/download/release-3.4.8/SDL3_image-3.4.8.tar.gz -o "$RUNNER_TEMP/SDL3_image.tar.gz"
+          echo "e8223b424bc7541cf84ffff5cf7e4f24ec3711c60462cb1bd6dc1d7bd7f25477  $RUNNER_TEMP/SDL3_image.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/SDL3_image.tar.gz" -C "$RUNNER_TEMP"
+          cmake -S "$RUNNER_TEMP/SDL3_image-3.4.8" -B "$RUNNER_TEMP/sdl3-image-build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/sdl3-install" \
+            -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/sdl3-install" -DBUILD_SHARED_LIBS=OFF \
+            -DSDLIMAGE_INSTALL=ON -DSDLIMAGE_VENDORED=OFF -DSDLIMAGE_SAMPLES=OFF -DSDLIMAGE_TESTS=OFF \
+            -DSDLIMAGE_AVIF=OFF -DSDLIMAGE_JXL=OFF -DSDLIMAGE_TIF=OFF -DSDLIMAGE_WEBP=OFF \
+            -DSDLIMAGE_PNG=ON
+          cmake --build "$RUNNER_TEMP/sdl3-image-build" --parallel 2
+          cmake --install "$RUNNER_TEMP/sdl3-image-build"
       - name: Configure native SDL3 regression
         run: cmake -S tests/sdl3 -B cmake-build-sdl3-render -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/sdl3-install"
       - name: Build native SDL3 regression
