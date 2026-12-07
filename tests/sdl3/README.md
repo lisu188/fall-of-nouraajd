@@ -15,3 +15,6 @@ Set `CMAKE_PREFIX_PATH` or `SDL3_DIR` if SDL3 is installed in a nonstandard pref
 The test uses the software renderer and a surface, not a desktop window. It exercises texture subrects, clipping and clip restoration, rotated/flipped copies, negative destination sizes, invalid requests, failure accounting, and pixel output. The SDL3-only target uses SDL logging rather than the engine's vstd logger.
 
 Next: migrate SDL initialization and result handling, resource ownership, texture loading and font rendering, event/coordinate mapping, timing, and platform-specific dependencies. Switch the full game to SDL3 only after native, Python, packaging and UI regression checks pass.
+
+The runtime regression now also exercises the shared checked-call implementation, repeated video initialization,
+window/renderer RAII, minimum window size, surface ownership and rejection of invalid window dimensions.
