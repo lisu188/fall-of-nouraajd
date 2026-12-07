@@ -107,10 +107,10 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Set up Gradle 9.5.0
+      - name: Set up Gradle 9.6.0
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c
         with:
-          gradle-version: "9.5.0"
+          gradle-version: "9.6.0"
 
       - name: Verify preinstalled Android toolchain
         shell: bash
