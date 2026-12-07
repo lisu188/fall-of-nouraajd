@@ -127,7 +127,7 @@ void testSevenSunsStockPreparedFourLineagesUseRealWeaponAndConcretePossessions()
 }
 
 void testSevenSunsStockPreparedRejectsControllerActionAndInitialMetadataChanges() {
-    for (int mode = 0; mode < 8; ++mode) {
+    for (int mode = 0; mode < 9; ++mode) {
         SevenSunsMerchantFixture f;
         auto prepared = CSevenSunsMerchantStock::prepare(f.game, SevenSunsMerchantFixture::Names[0], "AR0601", [] {});
         if (mode == 0)
@@ -146,6 +146,8 @@ void testSevenSunsStockPreparedRejectsControllerActionAndInitialMetadataChanges(
             prepared.actor->setHp(1);
         if (mode == 7)
             prepared.owned[0]->setStringProperty("plugin_cityCharges", "[0,0,0]");
+        if (mode == 8)
+            prepared.actor->setNumericProperty("sourceKillXp", 7);
         bool rejected = false;
         try {
             CSevenSunsMerchantStock::validatePrepared(prepared, f.game, SevenSunsMerchantFixture::Names[0], "AR0601",
@@ -165,6 +167,7 @@ void testSevenSunsStockSettledValidationAllowsActualMutableHealthInventoryAndEqu
     const auto receipt = prepared.receipt;
     actor->setHp(1);
     actor->setGold(actor->getGold() + 19);
+    actor->setNumericProperty("sourceKillXp", 7);
     for (const auto &item : actor->getItems()) {
         actor->removeItem(item);
         f.player->addItem(item);
@@ -189,7 +192,7 @@ void testSevenSunsStockSettledValidationAllowsActualMutableHealthInventoryAndEqu
 }
 
 void testSevenSunsStockMatchingActorAndClockForgeryCannotPassFiniteReplay() {
-    for (int mode = 0; mode < 16; ++mode) {
+    for (int mode = 0; mode < 17; ++mode) {
         SevenSunsMerchantFixture f;
         auto flow = f.beginMerchant();
         SevenSunsMerchantFixture::finish(*flow, {1, 5, 11, 12});
@@ -232,6 +235,10 @@ void testSevenSunsStockMatchingActorAndClockForgeryCannotPassFiniteReplay() {
             stock.erase("weaponBaseFingerprint");
         if (mode == 15)
             stock["outcome"]["code"] = "RNDMAG01";
+        if (mode == 16) {
+            stock["native"]["killXp"] = 7;
+            actor->setNumericProperty("sourceKillXp", 7);
+        }
         actor->setStringProperty("plugin_citySevenSunsStock", "city-json:" + stock.dump());
         if (mode < 4) {
             // CJson.dump erases integral double spelling. Test the typed native boundary before encoding.
