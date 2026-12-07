@@ -307,7 +307,7 @@ class BaldursGateCityEnvironmentAssetTest(unittest.TestCase):
             from PIL import Image
         except ImportError as error:
             self.skipTest("Existing development Pillow dependency is unavailable: " + str(error))
-        native = (ROOT / "src/gui/CTextureCache.cpp").read_text(encoding="utf-8")
+        native = (ROOT / "src/gui/CTextureUtil.cpp").read_text(encoding="utf-8")
         limit = re.search(r"constexpr int MAX_ALPHA_MASK_PIXELS = ([\d']+);", native)
         self.assertIsNotNone(limit)
         pixel_budget = int(limit.group(1).replace("'", ""))
