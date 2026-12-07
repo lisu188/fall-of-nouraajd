@@ -43,7 +43,10 @@ void CStaticAnimation::renderObject(std::shared_ptr<CGui> gui, std::shared_ptr<S
         return;
     }
     auto cache = gui->getTextureCache();
-    const bool prescaleTile = rect && rotation == 0 && !useColorMod && std::dynamic_pointer_cast<CTile>(currentObject);
+    const bool isTile = dynamic_cast<CTile *>(currentObject.get()) != nullptr;
+    const int renderRotation = isTile && rotation == 0 ? terrainRotation : rotation;
+    const bool prescaleTile = isTile && rect && rotation == 0 && !useColorMod &&
+                              (terrainRotation == 0 || (rect->w == rect->h && terrainRotation % 90 == 0));
     auto texture = prescaleTile ? cache->getTileTexture(currentObject->getAnimation(), *rect)
                                 : cache->getTexture(currentObject->getAnimation());
     if (!texture) {
@@ -54,10 +57,10 @@ void CStaticAnimation::renderObject(std::shared_ptr<CGui> gui, std::shared_ptr<S
         SDL_SetTextureColorMod(texture, colorR, colorG, colorB);
         SDL_SetTextureAlphaMod(texture, colorA);
     }
-    if (rotation == 0) {
+    if (renderRotation == 0) {
         gui->getRenderContext().copy(texture, nullptr, rect.get());
     } else {
-        gui->getRenderContext().copyEx(texture, nullptr, rect.get(), rotation, nullptr, SDL_FLIP_NONE);
+        gui->getRenderContext().copyEx(texture, nullptr, rect.get(), renderRotation, nullptr, SDL_FLIP_NONE);
     }
     if (useColorMod) {
         SDL_SetTextureColorMod(texture, 255, 255, 255);

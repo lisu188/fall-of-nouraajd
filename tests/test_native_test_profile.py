@@ -159,6 +159,7 @@ ADDITIONAL_CASES = {
         "testMapMoveDiscardsReplacedControllerPlan",
         "testMapMoveSnapshotsActorsBeforeInlinePlans",
         "testCancelledAsyncCombatRestoresPlayerOrigin",
+        "testTerrainRotationVariationIsDeterministicAndMapScoped",
         "testStaticTerrainNativeLookupSnapshotAndCanonicalOverlay",
         "testStaticTerrainStrictAdmissionAndLegacyMapCompatibility",
         "testStaticTerrainRealSaveReloadPreservesMaterializedMutation",

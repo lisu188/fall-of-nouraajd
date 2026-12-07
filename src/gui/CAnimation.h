@@ -63,6 +63,7 @@ class CStaticAnimation : public CAnimation {
 
   private:
     int rotation = 0;
+    int terrainRotation = 0;
     bool useColorMod = false;
     Uint8 colorR = 255;
     Uint8 colorG = 255;
@@ -73,6 +74,8 @@ class CStaticAnimation : public CAnimation {
     int getRotation() const;
 
     void setRotation(int rotation);
+
+    void setTerrainRotation(int degrees) { terrainRotation = degrees; }
 
     void setColorMod(Uint8 r, Uint8 g, Uint8 b, Uint8 a = 255);
 

@@ -148,7 +148,8 @@ class CMapGraphicsObject : public CProxyTargetGraphicsObject {
 
     std::shared_ptr<CAnimation> syncProxyAnimation(std::shared_ptr<CGui> gui,
                                                    const std::shared_ptr<CGameObject> &object,
-                                                   std::shared_ptr<CAnimation> &animation);
+                                                   std::shared_ptr<CAnimation> &animation,
+                                                   std::optional<int> terrainRotation = std::nullopt);
 
     void showCoordinates(std::shared_ptr<CGui> &gui, std::list<std::shared_ptr<CGameGraphicsObject>> &return_val,
                          const Coords &actualCoords) const;
