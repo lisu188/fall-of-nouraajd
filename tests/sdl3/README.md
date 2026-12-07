@@ -1,0 +1,17 @@
+# SDL3 migration: render context
+
+This standalone test builds the production `CRenderContext.cpp` directly against native SDL3 (3.2 or newer). The main game, Python extension, SDL2 dependencies, and existing tests remain unchanged in their dependency selection. Never link the SDL2 and SDL3 variants into the same process.
+
+With the SDL3 development package available:
+
+```sh
+cmake -S tests/sdl3 -B cmake-build-sdl3-render -DCMAKE_BUILD_TYPE=Release
+cmake --build cmake-build-sdl3-render --config Release
+ctest --test-dir cmake-build-sdl3-render -C Release --output-on-failure
+```
+
+Set `CMAKE_PREFIX_PATH` or `SDL3_DIR` if SDL3 is installed in a nonstandard prefix.
+
+The test uses the software renderer and a surface, not a desktop window. It exercises texture subrects, clipping and clip restoration, rotated/flipped copies, negative destination sizes, invalid requests, failure accounting, and pixel output. The SDL3-only target uses SDL logging rather than the engine's vstd logger.
+
+Next: migrate SDL initialization and result handling, resource ownership, texture loading and font rendering, event/coordinate mapping, timing, and platform-specific dependencies. Switch the full game to SDL3 only after native, Python, packaging and UI regression checks pass.
