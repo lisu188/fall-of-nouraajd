@@ -7,6 +7,8 @@ import subprocess
 ARCHIVE_REFS = (
     ("refs/pull/1697/head", "refs/recovery/complete-367", "8ef5551f4b17f1ef56b45c28c853a98450ae3d1b"),
     ("refs/pull/1698/head", "refs/recovery/old-main", "03a3d552579f53e07c0d6af1b399945d2ca1c5a5"),
+    ("refs/pull/212/head", "refs/recovery/original-map", "8965c542530e1e58bb2917bf8d6b756735f57561"),
+    ("refs/pull/213/head", "refs/recovery/original-game", "108bdcbeda04cefeba5e1895f91df023cea8487f"),
 )
 
 
