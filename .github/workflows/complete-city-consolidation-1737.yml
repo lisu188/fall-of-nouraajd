@@ -1,0 +1,213 @@
+name: Complete city consolidation 1737
+on:
+  push:
+    branches:
+      - codex/validate-city-consolidation-1737-20261207
+permissions:
+  contents: write
+jobs:
+  reconcile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      INTEGRATION_MAIN: 22b6245e185a9217fa668e75d67a14e51bd36c0d
+      INTEGRATION_HEAD: 7d36df6397020bf5dbbad9c2394759b54c9414c1
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405
+        with:
+          python-version: "3.12"
+      - name: Regenerate and independently verify the integrated city
+        shell: bash
+        run: |
+          set -euo pipefail
+          git fetch origin main codex/finish-city-consolidation-1715-1723-20261207
+          test "$(git rev-parse origin/main)" = "$INTEGRATION_MAIN"
+          test "$(git rev-parse origin/codex/finish-city-consolidation-1715-1723-20261207)" = "$INTEGRATION_HEAD"
+          git switch --detach "$INTEGRATION_HEAD"
+          python -m pip install -q pillow
+          python -m compileall -q scripts tests res/maps/baldursGate/script.py
+          python scripts/build_baldurs_gate_city.py
+          python scripts/build_baldurs_gate_city_ledger.py
+          python - <<'PY'
+          import json
+          import os
+          import re
+          import subprocess
+          from copy import deepcopy
+          from pathlib import Path
+          
+          BASE = "f615a893d09f5bd3c90efcc27be074881dbac4cb"
+          MAIN = os.environ["INTEGRATION_MAIN"]
+          HEAD = os.environ["INTEGRATION_HEAD"]
+          REFS = {
+              1715: "473ac903de47ca2efb9fa1f05a75cdce0c21f61c",
+              1716: "8cc221637dbc0034ea7eea2a095fb1d3a54821e3",
+              1717: "9585d0ba7065dbb7756e83a50bf4144b053d1344",
+              1720: "4bb1d82429f51ec81fe991639fe750c87a1d74ec",
+              1722: "5d3cc8e9402963d3bb7f2307f82a493dca57e727",
+              1723: "8321bc68395b7d702007ede95370aa307dfbf24b",
+          }
+          ROOT = Path(".")
+          MISSING = object()
+          
+          def read(ref, path):
+              return json.loads(subprocess.check_output(["git", "show", f"{ref}:{path}"]))
+          
+          def load(path):
+              return json.loads(Path(path).read_text(encoding="utf-8"))
+          
+          def merge(base, current, other, path=""):
+              if other == base or other == current:
+                  return current
+              if current == base:
+                  return other
+              if all(isinstance(value, dict) for value in (base, current, other)):
+                  result = {}
+                  for key in dict.fromkeys([*current, *other, *base]):
+                      value = merge(base.get(key, MISSING), current.get(key, MISSING), other.get(key, MISSING), path + "/" + key)
+                      if value is not MISSING:
+                          result[key] = value
+                  return result
+              raise AssertionError(f"Unexpected overlapping generated changes: {path}")
+          
+          def assert_equal(expected, actual, label):
+              if expected == actual:
+                  print(label + ": exact structural match", flush=True)
+                  return
+              if isinstance(expected, dict) and isinstance(actual, dict):
+                  differences = [k for k in set(expected) | set(actual) if expected.get(k, MISSING) != actual.get(k, MISSING)]
+                  print(label + " mismatching keys:", sorted(differences)[:40], flush=True)
+                  for key in sorted(differences)[:10]:
+                      if isinstance(expected.get(key), dict) and isinstance(actual.get(key), dict):
+                          print(key, "fields:", [k for k in set(expected[key]) | set(actual[key]) if expected[key].get(k, MISSING) != actual[key].get(k, MISSING)][:20], flush=True)
+              raise AssertionError(label + " does not preserve independent source changes")
+          
+          config_path = "res/maps/baldursGate/config.json"
+          map_path = "res/maps/baldursGate/map.json"
+          dialog_path = "res/maps/baldursGate/dialog.json"
+          geometry_path = "tests/fixtures/baldurs_gate_city_geometry.json"
+          quest_path = "tests/fixtures/baldurs_gate_city_quests.json"
+          ledger_path = "tests/fixtures/baldurs_gate_city_ledger.json"
+          base_quests = read(BASE, quest_path)
+          main_quests = read(MAIN, quest_path)
+          nadine_quests = read(REFS[1723], quest_path)
+          expected_quests = deepcopy(main_quests)
+          old_quest = next(q for q in base_quests["quests"] if q["id"] == "nadineEuric")
+          new_quest = next(q for q in nadine_quests["quests"] if q["id"] == "nadineEuric")
+          assert next(q for q in main_quests["quests"] if q["id"] == "nadineEuric") == old_quest
+          expected_quests["quests"] = [new_quest if q["id"] == "nadineEuric" else q for q in expected_quests["quests"]]
+          assert_equal(expected_quests, load(quest_path), "Quest definitions")
+          base = read(BASE, config_path)
+          current = read(MAIN, config_path)
+          expected = current
+          for number in (1715, 1717, 1720, 1722):
+              expected = merge(base, expected, read(REFS[number], config_path), "config")
+          expected["cityClock"]["properties"]["questDefinitions"] = "city-json:" + json.dumps(expected_quests, separators=(",", ":"))
+          assert_equal(expected, load(config_path), "City configuration")
+          
+          base = read(BASE, map_path)
+          expected = read(MAIN, map_path)
+          assets = {row["path"]: row for row in expected["assets"]}
+          for number in (1717, 1722):
+              for row in read(REFS[number], map_path)["assets"]:
+                  if row["path"] in assets:
+                      assert assets[row["path"]] == row
+                  assets[row["path"]] = row
+          expected["assets"] = sorted(assets.values(), key=lambda row: row["path"])
+          assert len(expected["assets"]) == 84
+          palace = read(REFS[1720], map_path)
+          for index, layer in enumerate(palace["layers"]):
+              if layer.get("type") == "objectgroup":
+                  additions = [obj for obj in layer["objects"] if obj["name"] == "cityAr0111Actor4"]
+                  if additions:
+                      assert len(additions) == 1
+                      assert expected["layers"][index]["objects"] == base["layers"][index]["objects"]
+                      expected["layers"][index]["objects"].extend(additions)
+          expected["nextobjectid"] += 1
+          nadine_map = read(REFS[1723], map_path)
+          for field in ("properties", "propertytypes"):
+              expected[field] = merge(base[field], expected[field], nadine_map[field], field)
+          assert_equal(expected, load(map_path), "City map and declared assets")
+          assert_equal(read(MAIN, geometry_path), load(geometry_path), "City geometry")
+          assert_equal(read(REFS[1722], "res/maps/baldursGate/data/containerArtwork.json"), load("res/maps/baldursGate/data/containerArtwork.json"), "Container migration index")
+          
+          expected = read(MAIN, dialog_path)
+          options = expected["cityStartDialog"]["properties"]["states"][0]["properties"]["options"]
+          palace_options = read(REFS[1720], dialog_path)["cityStartDialog"]["properties"]["states"][0]["properties"]["options"]
+          additions = [deepcopy(row) for row in palace_options if row["properties"].get("action") in ("historyCloakwoodWorkersHeld", "historyCloakwoodWorkersFreed")]
+          assert len(additions) == 2
+          for row in additions:
+              row["properties"]["number"] = max(o["properties"]["number"] for o in options) + 1
+              options.append(row)
+          assert_equal(expected, load(dialog_path), "City dialogs")
+          
+          def rows(ledger):
+              return {entry["id"]: entry for entry in ledger["entries"]}
+          
+          base = rows(read(BASE, ledger_path))
+          expected = rows(read(MAIN, ledger_path))
+          for number in (1715, 1716, 1717, 1720, 1722, 1723):
+              expected = merge(base, expected, rows(read(REFS[number], ledger_path)), "ledger")
+          ledger = load(ledger_path)
+          assert_equal(expected, rows(ledger), "Interaction ledger rows")
+          assert len(expected) == 7928, len(expected)
+          assert ledger["counts"]["entries"] == 7928
+          assert not ledger["acceptanceReady"] and not ledger["originalParityEstablished"]
+          print("All 7,928 independently reconciled ledger obligations preserved", flush=True)
+          
+          from tests import gameplay_branch_catalog as catalog
+          from tests import test_baldurs_gate_city_appearances as app
+          
+          document = read(MAIN, map_path)
+          config = read(MAIN, config_path)
+          geometry = read(MAIN, geometry_path)
+          dialogs = read(MAIN, dialog_path)
+          document.pop("assets", None)
+          app.normalizeFloorMaterials(document, config, geometry)
+          app.normalizeEnvironmentAnimations(config)
+          app.normalizeItemAnimations(config)
+          for row in app.sourceActors(config).values():
+              row["properties"].pop("animation", None)
+          assert app.digest({"map": document, "config": config, "geometry": geometry, "dialogs": dialogs}) == app.GAMEPLAY_SHA256_WITH_SEVEN_SUNS
+          print("Verified prior main gameplay fingerprint before refreshing merged fingerprints", flush=True)
+          
+          cls = app.BaldursGateCityAppearanceTest
+          cls.setUpClass()
+          current = app.withoutAppearance(cls.document, cls.config, cls.geometry, cls.dialogs)
+          fingerprints = {
+              "GAMEPLAY_SHA256": app.digest(current),
+              "GAMEPLAY_SHA256_BEFORE_ITEM_NAMES": app.digest(app.withoutItemNameRestoration(current)),
+              "GAMEPLAY_SHA256_WITHOUT_DUCAL_CAPTIVE": app.digest(app.withoutDucalCaptive(current)),
+              "GAMEPLAY_SHA256_BEFORE_HARBOR_DELIVERY": app.digest(app.withoutHarborDelivery(current)),
+          }
+          path = ROOT / "tests/test_baldurs_gate_city_appearances.py"
+          source = path.read_text(encoding="utf-8")
+          for name, value in fingerprints.items():
+              source, count = re.subn(rf'(?m)^{name} = "[0-9a-f]{{64}}"$', f'{name} = "{value}"', source)
+              assert count == 1, name
+          path.write_text(source, encoding="utf-8")
+          path = ROOT / "tests/gameplay_branch_catalog.py"
+          source = path.read_text(encoding="utf-8")
+          source, count = re.subn(r'(?m)^REVIEWED_GAMEPLAY_DIGEST = "[0-9a-f]{64}"$', f'REVIEWED_GAMEPLAY_DIGEST = "{catalog.sourceReviewDigest()}"', source)
+          assert count == 1
+          path.write_text(source, encoding="utf-8")
+          print("Updated independently verified gameplay fingerprints", flush=True)
+          PY
+          python scripts/build_baldurs_gate_city.py --check
+          python scripts/build_baldurs_gate_city_ledger.py --check
+          git diff --check
+          python -m unittest discover -s tests -p 'test_baldurs_gate_*.py'
+          python -m unittest tests.test_gameplay_branch_catalog tests.test_gameplay_branch_driver tests.test_gameplay_branch_journals tests.test_quest_journal tests.test_ui_dialogue tests.test_city_native_loading.CityNativeLoadingSourceTest
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -u
+          git diff --cached --check
+          git commit -m "Regenerate and validate the consolidated city resources"
+          git fetch origin main codex/finish-city-consolidation-1715-1723-20261207
+          test "$(git rev-parse origin/main)" = "$INTEGRATION_MAIN"
+          test "$(git rev-parse origin/codex/finish-city-consolidation-1715-1723-20261207)" = "$INTEGRATION_HEAD"
+          git push origin HEAD:refs/heads/codex/finish-city-consolidation-1715-1723-20261207
+          git rev-parse HEAD
