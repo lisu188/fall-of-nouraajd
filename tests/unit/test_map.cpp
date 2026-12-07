@@ -87,8 +87,8 @@ void testNewSessionClearsQuitLatch() {
     auto closing_game = CGameLoader::loadGame();
     auto loop = vstd::event_loop<>::instance();
     SDL_Event quit{};
-    quit.type = SDL_QUIT;
-    expect_true(SDL_PushEvent(&quit) == 1, "quit-latch fixture queues a real SDL quit event");
+    quit.type = SDL_EVENT_QUIT;
+    expect_true(SDL_PushEvent(&quit), "quit-latch fixture queues a real SDL quit event");
     loop->runReady();
     expect_true(loop->quitRequested(), "the closing session retains its observed SDL quit request");
     bool old_callback = false;
@@ -1227,6 +1227,87 @@ std::shared_ptr<CMap> loadNativeStaticTerrainDocument(const std::shared_ptr<CGam
     return map;
 }
 
+void testTerrainRotationVariationIsDeterministicAndMapScoped() {
+    auto game = CGameLoader::loadGame();
+    auto document = makeNativeStaticTerrainDocument(game);
+    document["properties"].erase("staticTerrainData");
+    auto &layer = document["layers"][0];
+    layer["width"] = 8;
+    layer["height"] = 8;
+    layer["properties"]["xBound"] = 7;
+    layer["properties"]["yBound"] = 7;
+    layer["properties"]["default"] = "GrassTile";
+    layer["data"] = json::array();
+    for (int i = 0; i < 64; ++i)
+        layer["data"][i] = 0;
+    document["tilesets"] = json::array({{{"tileproperties", json::object()}}});
+    document["tilesets"][0]["tileproperties"]["1"] = {{"type", "GroundTile"}};
+    document["tilesets"][0]["tileproperties"]["2"] = {{"type", "MountainTile"}};
+    layer["data"][1] = 2;
+    layer["data"][2] = 3;
+
+    const auto legacy = loadNativeStaticTerrainDocument(game, document);
+    const Coords sample(3, 1, 0);
+    expect_true(!legacy->getTerrainRotationVariation() &&
+                    legacy->getTile(sample)->getTerrainRotation(*legacy, sample) == 0,
+                "legacy maps must remain unrotated");
+
+    document["properties"]["terrainRotationVariation"] = true;
+    const auto map = loadNativeStaticTerrainDocument(game, document);
+    expect_true(map->getTerrainRotationVariation(), "the authored map opt-in must enable terrain rotations");
+    std::vector<std::shared_ptr<CTile>> tiles;
+    for (int y = 0; y < 8; ++y)
+        for (int x = 0; x < 8; ++x)
+            tiles.push_back(map->getTile(x, y, 0));
+
+    const auto revision = map->getNavigationRevision();
+    const auto epoch = map->getRoutingEpoch();
+    const auto rng = vstd::rng();
+    std::vector<int> rotations;
+    std::set<int> grassRotations;
+    for (const auto &tile : tiles) {
+        const auto rotation = tile->getTerrainRotation(*map, tile->getCoords());
+        rotations.push_back(rotation);
+        if (tile->getTileType() == "grass")
+            grassRotations.insert(rotation);
+    }
+    expect_true(grassRotations == std::set<int>{0, 90, 180, 270},
+                "implicit grass cells must use all four quarter turns");
+    expect_true(tiles[1]->getTileType() == "ground" && tiles[1]->canStep() && tiles[1]->getMovementCost() == 1 &&
+                    rotations[1] != 0 && tiles[2]->getTileType() == "mountain" && !tiles[2]->canStep() &&
+                    rotations[2] == 0,
+                "authored ground must rotate and mountain must remain unrotated without changing collision");
+    expect_true(rotations[11] != 0, "the ownership regression must exercise a nonzero orientation");
+    for (std::size_t i = 0; i < tiles.size(); ++i)
+        expect_true(tiles[i]->getTerrainRotation(*map, tiles[i]->getCoords()) == rotations[i],
+                    "repeated tile queries must not change orientation");
+    expect_true(map->getNavigationRevision() == revision && map->getRoutingEpoch() == epoch && vstd::rng() == rng,
+                "visual orientation must not invalidate navigation or consume gameplay RNG");
+
+    const auto reloaded = loadNativeStaticTerrainDocument(game, document);
+    for (int y = 7; y >= 0; --y)
+        for (int x = 7; x >= 0; --x)
+            expect_true(reloaded->getTile(x, y, 0)->getTerrainRotation(*reloaded, Coords(x, y, 0)) ==
+                            rotations[y * 8 + x],
+                        "reloading in a different materialization order must retain terrain orientation");
+    legacy->setTiles({tiles[11]});
+    expect_true(legacy->getTile(sample) == map->getTile(sample) &&
+                    tiles[11]->getTerrainRotation(*legacy, sample) == 0 &&
+                    tiles[11]->getTerrainRotation(*map, sample) == rotations[11],
+                "one tile retained by two maps must follow the map being displayed");
+    for (const auto *type : {"grass", "ground", "desert", "snow", "wasteland", "road", "beach", "mountain", "lava",
+                             "water", "swamp", "custom"}) {
+        const std::string kind(type);
+        CTile tile;
+        tile.setTileType(kind);
+        const bool varies =
+            kind == "grass" || kind == "ground" || kind == "desert" || kind == "snow" || kind == "wasteland";
+        expect_true(tile.getTerrainRotation(*map, sample) == (varies ? rotations[11] : 0),
+                    "only opted-in terrain types may rotate");
+    }
+    game->getContext()->shutdown();
+}
+
 void testStaticTerrainNativeLookupSnapshotAndCanonicalOverlay() {
     auto game = CGameLoader::loadGame();
     auto map = loadNativeStaticTerrainDocument(game, makeNativeStaticTerrainDocument(game));
@@ -1488,7 +1569,8 @@ void testStaticTerrainStrictAdmissionAndLegacyMapCompatibility() {
 
 void testStaticTerrainRealSaveReloadPreservesMaterializedMutation() {
     auto game = CGameLoader::loadGame();
-    const auto document = makeNativeStaticTerrainDocument(game);
+    auto document = makeNativeStaticTerrainDocument(game);
+    document["properties"]["terrainRotationVariation"] = true;
     const auto items = std::filesystem::path(game->getResourcesProvider()->getPath("config/items.json"));
     expect_true(!items.empty(), "static terrain persistence fixture needs packaged resource roots");
     if (items.empty())
@@ -1515,6 +1597,9 @@ void testStaticTerrainRealSaveReloadPreservesMaterializedMutation() {
     tile->setMovementCost(7);
     tile->setStringProperty("staticMutationMarker", "saved");
     map->getPlayer()->setGold(37);
+    const Coords groundCell(1, 1, 0);
+    const int rotation = map->getTile(groundCell)->getTerrainRotation(*map, groundCell);
+    expect_true(rotation != 0, "save fixture must exercise a visible quarter turn");
     const auto count = map->getTiles().size();
     const auto slot = "native-static-terrain-" + nonce;
     const bool saved = CMapLoader::saveWithResult(map, slot);
@@ -1532,6 +1617,8 @@ void testStaticTerrainRealSaveReloadPreservesMaterializedMutation() {
     expect_true(loaded, "verified native restore must load the same authored raster descriptor");
     bool intact = false;
     if (loaded) {
+        expect_true(restored->getTile(groundCell)->getTerrainRotation(*restored, groundCell) == rotation,
+                    "a new game session must restore authored orientation from map metadata");
         auto actual = restored->getTile(1, 2, 0);
         intact = actual && actual != tile && actual->getGame() == restored_game && actual->getMap() == restored &&
                  actual->getCoords() == Coords(1, 2, 0) && actual->canStep() && actual->getMovementCost() == 7 &&
@@ -5044,6 +5131,8 @@ int main(int argc, char **argv) {
     nativeTestProfile().run("test_map_tiles_bounds_wrapping_and_object_cache",
                             test_map_tiles_bounds_wrapping_and_object_cache);
     nativeTestProfile().run("test_tile_movement_cost_deserialization", test_tile_movement_cost_deserialization);
+    nativeTestProfile().run("testTerrainRotationVariationIsDeterministicAndMapScoped",
+                            testTerrainRotationVariationIsDeterministicAndMapScoped);
     nativeTestProfile().run("testStaticTerrainNativeLookupSnapshotAndCanonicalOverlay",
                             testStaticTerrainNativeLookupSnapshotAndCanonicalOverlay);
     nativeTestProfile().run("testStaticTerrainStrictAdmissionAndLegacyMapCompatibility",

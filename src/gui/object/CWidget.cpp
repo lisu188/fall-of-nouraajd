@@ -50,7 +50,7 @@ bool CWidget::mouseEvent(std::shared_ptr<CGui> gui, SDL_EventType type, int butt
         return false;
     }
 
-    if (type == SDL_MOUSEBUTTONDOWN) {
+    if (type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
         clickPressed = clickable;
         if (clickable && gui) {
             gui->focusWidget(ptr<CGameGraphicsObject>());
@@ -58,7 +58,7 @@ bool CWidget::mouseEvent(std::shared_ptr<CGui> gui, SDL_EventType type, int butt
         return clickPressed;
     }
 
-    if (type == SDL_MOUSEBUTTONUP && clickPressed) {
+    if (type == SDL_EVENT_MOUSE_BUTTON_UP && clickPressed) {
         clickPressed = false;
         auto rect = getLayout()->getRect(this->ptr<CGameGraphicsObject>());
         auto releasedInside = x >= 0 && y >= 0 && x < rect->w && y < rect->h;
@@ -90,7 +90,7 @@ bool CWidget::keyboardEvent(std::shared_ptr<CGui> gui, SDL_EventType type, SDL_K
     if (!gui || !gui->isFocused(this)) {
         return false;
     }
-    if (type == SDL_KEYDOWN && (key == SDLK_RETURN || key == SDLK_KP_ENTER || key == SDLK_SPACE)) {
+    if (type == SDL_EVENT_KEY_DOWN && (key == SDLK_RETURN || key == SDLK_KP_ENTER || key == SDLK_SPACE)) {
         return activate(gui);
     }
     return false;
@@ -117,7 +117,7 @@ void CButton::renderObject(std::shared_ptr<CGui> gui, std::shared_ptr<SDL_Rect> 
     }
     int mouseX = 0;
     int mouseY = 0;
-    const auto buttons = SDL_GetMouseState(&mouseX, &mouseY);
+    const auto buttons = fn::sdl::mouseState(gui->getRenderer(), mouseX, mouseY);
     const bool hovered = CUtil::isIn(rect, mouseX, mouseY);
     auto surface = getSelected() || (hovered && getEnabled()) ? UiTheme::Selection : UiTheme::Panel;
     if (hovered && getEnabled() && (buttons & SDL_BUTTON_LMASK)) {
@@ -130,9 +130,9 @@ void CButton::renderObject(std::shared_ptr<CGui> gui, std::shared_ptr<SDL_Rect> 
 }
 
 bool CButton::mouseEvent(std::shared_ptr<CGui> sharedPtr, SDL_EventType type, int button, int x, int y) {
-    if (type == SDL_MOUSEBUTTONDOWN && button == SDL_BUTTON_LEFT) {
+    if (type == SDL_EVENT_MOUSE_BUTTON_DOWN && button == SDL_BUTTON_LEFT) {
         setModal(true);
-    } else if (type == SDL_MOUSEBUTTONUP && button == SDL_BUTTON_LEFT) {
+    } else if (type == SDL_EVENT_MOUSE_BUTTON_UP && button == SDL_BUTTON_LEFT) {
         setModal(false);
     }
     return CTextWidget::mouseEvent(sharedPtr, type, button, x, y);

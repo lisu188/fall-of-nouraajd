@@ -16,6 +16,7 @@ You should have received a copy of the GNU General Public License
 along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 #include "CGameTextPanel.h"
+#include "gui/CSdlDraw.h"
 #include "gui/CGui.h"
 #include "gui/CLayout.h"
 #include "gui/CTextManager.h"
@@ -99,7 +100,7 @@ void CGameTextPanel::renderObject(std::shared_ptr<CGui> gui, std::shared_ptr<SDL
     continueRect = closeable ? button : nullptr;
     if (closeable) {
         CUtil::setRenderDrawColor(gui->getRenderer(), UiTheme::Selection);
-        SDL_RenderFillRect(gui->getRenderer(), button.get());
+        fn::sdl::fillRect(gui->getRenderer(), button.get());
     } else {
         continuePressed = false;
     }
@@ -110,16 +111,16 @@ void CGameTextPanel::renderObject(std::shared_ptr<CGui> gui, std::shared_ptr<SDL
 }
 
 bool CGameTextPanel::event(std::shared_ptr<CGui> gui, SDL_Event *event) {
-    if (event && event->type == SDL_KEYDOWN && event->key.repeat &&
-        (event->key.keysym.sym == SDLK_RETURN || event->key.keysym.sym == SDLK_SPACE ||
-         event->key.keysym.sym == SDLK_ESCAPE)) {
+    if (event && event->type == SDL_EVENT_KEY_DOWN && event->key.repeat &&
+        (fn::sdl::keyCode(event->key) == SDLK_RETURN || fn::sdl::keyCode(event->key) == SDLK_SPACE ||
+         fn::sdl::keyCode(event->key) == SDLK_ESCAPE)) {
         return true;
     }
     return CGamePanel::event(gui, event);
 }
 
 bool CGameTextPanel::keyboardEvent(std::shared_ptr<CGui> gui, SDL_EventType type, SDL_Keycode key) {
-    if (type != SDL_KEYDOWN) {
+    if (type != SDL_EVENT_KEY_DOWN) {
         return true;
     }
     switch (key) {
@@ -172,11 +173,11 @@ bool CGameTextPanel::mouseEvent(std::shared_ptr<CGui> gui, SDL_EventType type, i
         const bool inside = continueRect && x >= continueRect->x - rect->x &&
                             x < continueRect->x - rect->x + continueRect->w && y >= continueRect->y - rect->y &&
                             y < continueRect->y - rect->y + continueRect->h;
-        if (type == SDL_MOUSEBUTTONDOWN) {
+        if (type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
             continuePressed = inside;
             if (inside)
                 return true;
-        } else if (type == SDL_MOUSEBUTTONUP) {
+        } else if (type == SDL_EVENT_MOUSE_BUTTON_UP) {
             const bool activate = continuePressed && inside;
             continuePressed = false;
             if (activate) {

@@ -17,6 +17,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
 #include "core/CAsync.h"
+#include "gui/CSdlSurface.h"
 #include "core/CJsonUtil.h"
 #include "core/CGame.h"
 #include "core/CGameContext.h"
@@ -709,19 +710,18 @@ void test_json_parse_dump_and_type_helpers() {
 }
 
 void test_sdl_raii_alias_owns_surface() {
-    auto surface = fn::sdl::SurfacePtr(SDL_CreateRGBSurfaceWithFormat(0, 2, 2, 32, SDL_PIXELFORMAT_RGBA32));
+    auto surface = fn::sdl::SurfacePtr(SDL_CreateSurface(2, 2, SDL_PIXELFORMAT_RGBA32));
     expect_true(surface != nullptr, "SurfacePtr should own SDL surfaces created by SDL");
     if (!surface) {
         return;
     }
 
-    auto color = SDL_MapRGBA(surface->format, 1, 2, 3, 4);
-    SDL_FillRect(surface.get(), nullptr, color);
+    expect_true(fn::sdl::fillSurface(surface.get(), nullptr, {1, 2, 3, 4}), "fill owned surface");
     Uint8 r = 0;
     Uint8 g = 0;
     Uint8 b = 0;
     Uint8 a = 0;
-    SDL_GetRGBA(color, surface->format, &r, &g, &b, &a);
+    expect_true(SDL_ReadSurfacePixel(surface.get(), 0, 0, &r, &g, &b, &a), "read owned surface");
     expect_true(r == 1 && g == 2 && b == 3 && a == 4, "SurfacePtr should provide raw non-owning access via get");
 }
 
@@ -729,7 +729,7 @@ void testCoreConceptContracts() {
     int animationCalls = 0;
     auto animation = std::make_shared<CAnimation>();
     animation->withCallback(core_concept_contracts::LvalueAnimation{&animationCalls});
-    expect_true(animation->mouseEvent(nullptr, SDL_MOUSEBUTTONUP, SDL_BUTTON_LEFT, 0, 0) && animationCalls == 1,
+    expect_true(animation->mouseEvent(nullptr, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, 0, 0) && animationCalls == 1,
                 "animation callbacks must invoke their stored lvalue target");
 
     int triggerCalls = 0;
@@ -748,6 +748,11 @@ void testCoreConceptContracts() {
     int statusCalls = 0;
     expect_true(sdl_safe([&] { return ++statusCalls; }) == 1 && statusCalls == 1,
                 "SDL status callbacks must retain their integer result and run once");
+    int boolCalls = 0;
+    expect_true(sdl_safe([&] { return ++boolCalls == 1; }) && boolCalls == 1,
+                "SDL3 status callbacks must preserve true and run once");
+    expect_true(!sdl_safe([&] { return ++boolCalls == 1; }) && boolCalls == 2,
+                "SDL3 status callbacks must preserve false and run once");
     int voidCalls = 0;
     sdl_safe([&] { ++voidCalls; });
     expect_true(voidCalls == 1, "SDL void callbacks must run once");
@@ -1831,7 +1836,7 @@ void testFramePumpBoundsRepostedWorkAndServicesInputAndTimers() {
         };
         auto frame = loop->connectFrameCallback([&](int) { ++frames; });
         auto input = loop->connectEventCallback([&](SDL_Event *event) {
-            if (event->type == SDL_KEYDOWN && event->key.keysym.sym == SDLK_RIGHT) {
+            if (event->type == SDL_EVENT_KEY_DOWN && event->key.key == SDLK_RIGHT) {
                 ++input_events;
                 return true;
             }
@@ -1839,9 +1844,9 @@ void testFramePumpBoundsRepostedWorkAndServicesInputAndTimers() {
         });
         auto timer = loop->scheduleAfter(0, [&] { ++due_timers; });
         SDL_Event event{};
-        event.type = SDL_KEYDOWN;
-        event.key.keysym.sym = SDLK_RIGHT;
-        expect_true(SDL_PushEvent(&event) == 1, "the frame-pump input fixture should queue a key event");
+        event.type = SDL_EVENT_KEY_DOWN;
+        event.key.key = SDLK_RIGHT;
+        expect_true(SDL_PushEvent(&event), "the frame-pump input fixture should queue a key event");
         loop->invoke(heartbeat);
         game_async::FramePumpBudget budget{8, std::nullopt};
         if (time_limited) {
@@ -1894,8 +1899,8 @@ void testFramePumpStopsBeforeRenderingAfterQuit() {
     int frames = 0;
     auto frame = loop->connectFrameCallback([&](int) { ++frames; });
     SDL_Event event{};
-    event.type = SDL_QUIT;
-    expect_true(SDL_PushEvent(&event) == 1, "the frame-pump quit fixture should queue a quit event");
+    event.type = SDL_EVENT_QUIT;
+    expect_true(SDL_PushEvent(&event), "the frame-pump quit fixture should queue a quit event");
     expect_true(!game_async::runFrame(*loop, {1024, std::nullopt}) && loop->quitRequested() && frames == 0,
                 "quit must stop the frame pump before rendering");
     int posted_after_quit = 0;
@@ -1924,7 +1929,7 @@ void testFramePumpNestedFramesWaitKeepsItsOwnBudget() {
         }
     });
     auto input = loop->connectEventCallback([&](SDL_Event *event) {
-        if (event->type == SDL_KEYDOWN && event->key.keysym.sym == SDLK_RETURN) {
+        if (event->type == SDL_EVENT_KEY_DOWN && event->key.key == SDLK_RETURN) {
             ++input_events;
             return true;
         }
@@ -1933,9 +1938,9 @@ void testFramePumpNestedFramesWaitKeepsItsOwnBudget() {
     loop->invoke([&] {
         modal_active = true;
         SDL_Event event{};
-        event.type = SDL_KEYDOWN;
-        event.key.keysym.sym = SDLK_RETURN;
-        expect_true(SDL_PushEvent(&event) == 1, "the nested wait fixture should queue modal input");
+        event.type = SDL_EVENT_KEY_DOWN;
+        event.key.key = SDLK_RETURN;
+        expect_true(SDL_PushEvent(&event), "the nested wait fixture should queue modal input");
         game_async::run(framePumpPostedChain(loop, 128, completed), game_async::WaitMode::Frames);
         vstd::task_group group;
         bool delay_resumed = false;
@@ -1972,8 +1977,8 @@ void testFramePumpLegacyWaitDrainsReadyWorkAndStopsOnQuit() {
 
     const auto frames_before_quit = frames;
     SDL_Event event{};
-    event.type = SDL_QUIT;
-    expect_true(SDL_PushEvent(&event) == 1, "the legacy wait quit fixture should queue a quit event");
+    event.type = SDL_EVENT_QUIT;
+    expect_true(SDL_PushEvent(&event), "the legacy wait quit fixture should queue a quit event");
     int predicate_calls = 0;
     vstd::wait_until([&] { return ++predicate_calls == 16; });
     expect_true(loop->quitRequested() && frames == frames_before_quit && predicate_calls < 16,

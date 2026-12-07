@@ -228,7 +228,7 @@ class GameplayBranchDriver:
 
     def requireIsolatedGui(self):
         self.test.assertTrue(self.case.isolated_gui, "Only declared isolated GUI routes may open native panels")
-        video = os.environ.get("SDL_VIDEODRIVER")
+        video = os.environ.get("SDL_VIDEO_DRIVER")
         if video == "x11":
             self.test.assertEqual("posix", os.name, "Xvfb routes require POSIX")
             self.test.assertEqual(
@@ -239,7 +239,7 @@ class GameplayBranchDriver:
         else:
             self.test.assertIn(video, {"dummy", "offscreen"}, "Native GUI routes must never open a desktop display")
         self.test.assertEqual("software", os.environ.get("SDL_RENDER_DRIVER"), "Isolated routes use software rendering")
-        self.test.assertEqual("dummy", os.environ.get("SDL_AUDIODRIVER"), "Isolated routes use dummy audio")
+        self.test.assertEqual("dummy", os.environ.get("SDL_AUDIO_DRIVER"), "Isolated routes use dummy audio")
 
     def enableIsolatedGui(self):
         self.requireIsolatedGui()
@@ -272,6 +272,7 @@ class GameplayBranchDriver:
         cancel_choice=False,
         cancel_after_dialogue_choices=False,
         forbidden_choice_ids=(),
+        immediate=False,
     ):
         """Use authored dialog keys and the real nested native reader/choice; never inject a selection result."""
         gui = self.enableIsolatedGui()
@@ -284,7 +285,18 @@ class GameplayBranchDriver:
             self.test.assertIsInstance(forbidden_choice_ids, (tuple, list))
             self.test.assertLessEqual(len(forbidden_choice_ids), 256)
             self.test.assertTrue(all(isinstance(value, str) and value for value in forbidden_choice_ids))
-        if cancel_choice:
+        if immediate:
+            self.test.assertFalse(
+                cancel_choice
+                or cancel_after_dialogue_choices
+                or forbidden_choice_ids
+                or reader_lines
+                or selected_id is not None
+                or reader_title is not None
+                or dialogue_choices is not None,
+                "An immediate reply cannot also expect a nested interaction",
+            )
+        elif cancel_choice:
             self.test.assertIsNone(selected_id, "Cancellation cannot confirm an inventory row")
             self.test.assertIsNone(reader_title, "Cancellation requires the actual native chooser")
             self.test.assertIsNone(dialogue_choices, "Cancellation cannot replace a dialogue sequence")
@@ -343,7 +355,12 @@ class GameplayBranchDriver:
         self.call(panel, "keyboardEvent", gui, 768, 13)
         self.pump()
         witness = {"dialog": dialog_id, "action": action, "option": option["number"], "state": "ENTRY"}
-        if cancel_choice:
+        if immediate:
+            self.test.assertEqual(panel, self.nativePanel("CGameDialogPanel"))
+            for nested_type in ("CGameCampaignPanel", "CGameCampaignBrowserPanel"):
+                self.test.assertIsNone(self.nativePanel(nested_type, required=False), "Unexpected nested interaction")
+            witness["kind"] = "nativeImmediateReply"
+        elif cancel_choice:
             nested = self.nativePanel("CGameCampaignBrowserPanel")
             witness.update(self._cancelUiChoice(gui, nested, forbidden_choice_ids))
         elif dialogue_choices is not None:
@@ -425,6 +442,7 @@ class GameplayBranchDriver:
             replay=method
             in {
                 "move",
+                "startMapTurn",
                 "setTarget",
                 "useItem",
                 "useAction",
@@ -963,6 +981,25 @@ class GameplayBranchDriver:
         )
         return True
 
+    def _moveWithCombatLoot(self, gui):
+        self.requireIsolatedGui()
+        loop = self.engine("event_loop.instance")
+        turn = self.call(gui, "startMapTurn")
+        try:
+            for _ in range(600):
+                if self.call(turn, "poll"):
+                    return
+                self.call(loop, "run")
+                loot = self.nativePanel("CGameLootPanel", required=False)
+                if loot is not None:
+                    self.test.assertEqual(self.player, self.call(loot, "getObjectProperty", "creature"))
+                    self.test.assertTrue(self.call(loot, "keyboardEvent", gui, 768, 13))
+                    self.test.assertIsNone(self.call(loot, "getParent"))
+                    self.record({"nativeLootCollected": True}, replay=True)
+            self.test.fail("Combat turn did not finish within 600 display frames")
+        finally:
+            self.harness._mcp_tool(self.session, "engine_release_handles", {"handles": [turn["__handle__"]]})
+
     def tick(self):
         if self.turns >= 20000:
             self.test.fail(("Route turn budget exhausted", self.snapshot()))
@@ -977,7 +1014,11 @@ class GameplayBranchDriver:
         if recovery:
             recovery()
         beforeAmbientCaveTurn(self)
-        self.call(self.game_map, "move")
+        gui = self.call(self.game, "getGui") if self.case.collect_combat_loot else None
+        if gui is None:
+            self.call(self.game_map, "move")
+        else:
+            self._moveWithCombatLoot(gui)
         self.pump()
         self._captureHuntMovement(origin, self.coords())
         self.turns += 1
@@ -1058,7 +1099,7 @@ class GameplayBranchDriver:
                 self.call(controller, "setTarget", self.player, self._coordinateHandle(target))
         self.test.fail(("Native route budget exhausted", target, budget, self.snapshot()))
 
-    def navigateTo(self, name, adjacent=False, *, after_tick=None):
+    def navigateTo(self, name, adjacent=False, *, after_tick=None, can_depart=None):
         target = self.object(name)
         initial = self.coords(target)
         moving_npc = self.call(target, "getBoolProperty", "npc") is True
@@ -1120,6 +1161,7 @@ class GameplayBranchDriver:
                             for coords in neighbors
                             if coords[2] == departure_origin[2]
                             and sum(abs(a - b) for a, b in zip(departure_origin, coords)) == 1
+                            and (can_depart is None or can_depart(tuple(coords)))
                             and self.canStep(tuple(coords))
                         ),
                         None,

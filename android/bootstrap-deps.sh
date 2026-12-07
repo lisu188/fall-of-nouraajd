@@ -104,20 +104,20 @@ VCPKG_INSTALL_ROOT="${DEPS_ROOT}/vcpkg_installed"
     --disable-metrics
 
 DEPENDENCY_PREFIX="${VCPKG_INSTALL_ROOT}/${VCPKG_TRIPLET}"
-if [[ ! -f "${DEPENDENCY_PREFIX}/lib/libSDL2.so" || ! -d "${DEPENDENCY_PREFIX}/share/sdl2" ]]; then
-    echo "Dynamic vcpkg Android SDL2 installation is missing: ${DEPENDENCY_PREFIX}" >&2
+if [[ ! -f "${DEPENDENCY_PREFIX}/lib/libSDL3.so" || ! -d "${DEPENDENCY_PREFIX}/share/sdl3" ]]; then
+    echo "Dynamic vcpkg Android SDL3 installation is missing: ${DEPENDENCY_PREFIX}" >&2
     exit 8
 fi
-for dependency in boost-algorithm boost-filesystem boost-pool pybind11 sdl2 sdl2-image sdl2-ttf; do
+for dependency in boost-algorithm boost-filesystem boost-pool pybind11 sdl3 sdl3-image sdl3-ttf; do
     if ! grep -Fq "${dependency}" "${VCPKG_INSTALL_ROOT}/vcpkg/status"; then
         echo "vcpkg manifest dependency was not installed for Android: ${dependency}" >&2
         exit 9
     fi
 done
 
-mapfile -t SDL_JAVA_DIRS < <(find "${VCPKG_ROOT}/buildtrees/sdl2/src" -type f -path "*/android-project/app/src/main/java/org/libsdl/app/SDLActivity.java" -print | sed 's#/org/libsdl/app/SDLActivity.java$##')
+mapfile -t SDL_JAVA_DIRS < <(find "${VCPKG_ROOT}/buildtrees/sdl3/src" -type f -path "*/android-project/app/src/main/java/org/libsdl/app/SDLActivity.java" -print | sed 's#/org/libsdl/app/SDLActivity.java$##')
 if [[ ${#SDL_JAVA_DIRS[@]} -eq 0 ]]; then
-    echo "Could not locate SDLActivity.java in the SDL2 source tree built by vcpkg." >&2
+    echo "Could not locate SDLActivity.java in the SDL3 source tree built by vcpkg." >&2
     exit 10
 fi
 SDL_JAVA_DIR="${SDL_JAVA_DIRS[0]}"

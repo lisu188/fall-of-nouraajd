@@ -46,7 +46,7 @@ void CTooltip::renderObject(std::shared_ptr<CGui> gui, std::shared_ptr<SDL_Rect>
 }
 
 bool CTooltip::mouseEvent(std::shared_ptr<CGui> gui, SDL_EventType type, int button, int x, int y) {
-    if (type == SDL_MOUSEBUTTONDOWN && (button == SDL_BUTTON_LEFT || button == SDL_BUTTON_RIGHT)) {
+    if (type == SDL_EVENT_MOUSE_BUTTON_DOWN && (button == SDL_BUTTON_LEFT || button == SDL_BUTTON_RIGHT)) {
         if (auto parent = getParent()) {
             parent->removeChild(this->ptr<CTooltip>());
         }
@@ -55,7 +55,7 @@ bool CTooltip::mouseEvent(std::shared_ptr<CGui> gui, SDL_EventType type, int but
 }
 
 bool CTooltip::keyboardEvent(std::shared_ptr<CGui> gui, SDL_EventType type, SDL_Keycode key) {
-    if (type == SDL_KEYDOWN) {
+    if (type == SDL_EVENT_KEY_DOWN) {
         if (key == SDLK_ESCAPE)
             removeParent();
         else if (key == SDLK_DOWN || key == SDLK_PAGEDOWN)

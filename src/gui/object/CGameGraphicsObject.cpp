@@ -25,18 +25,6 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include <utility>
 
-namespace {
-std::pair<int, int> getMouseWheelPosition(const SDL_MouseWheelEvent &wheel) {
-#if SDL_VERSION_ATLEAST(2, 26, 0)
-    return {wheel.mouseX, wheel.mouseY};
-#else
-    int x = 0;
-    int y = 0;
-    SDL_GetMouseState(&x, &y);
-    return {x, y};
-#endif
-}
-} // namespace
 
 void CGameGraphicsObject::renderObject(std::shared_ptr<CGui> reneder, std::shared_ptr<SDL_Rect> rect, int frameTime) {}
 
@@ -86,28 +74,29 @@ bool CGameGraphicsObject::event(std::shared_ptr<CGui> gui, SDL_Event *event) {
                 return false;
             }
         }
-        if (event->type == SDL_KEYDOWN || event->type == SDL_KEYUP) {
-            return this->keyboardEvent(gui, (SDL_EventType)event->type, event->key.keysym.sym);
-        } else if (event->type == SDL_MOUSEBUTTONDOWN || event->type == SDL_MOUSEBUTTONUP) {
+        if (event->type == SDL_EVENT_KEY_DOWN || event->type == SDL_EVENT_KEY_UP) {
+            return this->keyboardEvent(gui, (SDL_EventType)event->type, fn::sdl::keyCode(event->key));
+        } else if (event->type == SDL_EVENT_MOUSE_BUTTON_DOWN || event->type == SDL_EVENT_MOUSE_BUTTON_UP) {
             std::shared_ptr<SDL_Rect> transPos = getRect();
-            if (CUtil::isIn(transPos, event->button.x, event->button.y) || modal) {
+            if (CUtil::isIn(transPos, fn::sdl::pixelCoordinate(event->button.x), fn::sdl::pixelCoordinate(event->button.y)) || modal) {
                 return this->mouseEvent(gui, (SDL_EventType)event->type, event->button.button,
-                                        event->button.x - transPos->x, event->button.y - transPos->y);
+                                        fn::sdl::pixelCoordinate(event->button.x) - transPos->x, fn::sdl::pixelCoordinate(event->button.y) - transPos->y);
             }
-        } else if (event->type == SDL_MOUSEMOTION) {
+        } else if (event->type == SDL_EVENT_MOUSE_MOTION) {
             std::shared_ptr<SDL_Rect> transPos = getRect();
-            if (CUtil::isIn(transPos, event->motion.x, event->motion.y) || modal) {
-                return this->mouseMotionEvent(gui, (SDL_EventType)event->type, event->motion.x - transPos->x,
-                                              event->motion.y - transPos->y, event->motion.xrel, event->motion.yrel);
+            if (CUtil::isIn(transPos, fn::sdl::pixelCoordinate(event->motion.x), fn::sdl::pixelCoordinate(event->motion.y)) || modal) {
+                return this->mouseMotionEvent(gui, (SDL_EventType)event->type, fn::sdl::pixelCoordinate(event->motion.x) - transPos->x,
+                                              fn::sdl::pixelCoordinate(event->motion.y) - transPos->y, fn::sdl::motionDelta(event->motion.xrel), fn::sdl::motionDelta(event->motion.yrel));
             }
-        } else if (event->type == SDL_MOUSEWHEEL) {
-            auto [x, y] = getMouseWheelPosition(event->wheel);
+        } else if (event->type == SDL_EVENT_MOUSE_WHEEL) {
+            auto [x, y] = fn::sdl::wheelPosition(event->wheel, gui->getRenderer());
+            const auto steps = fn::sdl::wheelSteps(event->wheel);
             std::shared_ptr<SDL_Rect> transPos = getRect();
             if (CUtil::isIn(transPos, x, y) || modal) {
                 return this->mouseWheelEvent(gui, (SDL_EventType)event->type, x - transPos->x, y - transPos->y,
-                                             event->wheel.x, event->wheel.y);
+                                             steps.x, steps.y);
             }
-        } else if (event->type == SDL_WINDOWEVENT && event->window.event == SDL_WINDOWEVENT_LEAVE) {
+        } else if (fn::sdl::windowMouseLeave(*event)) {
             return this->mouseCancelEvent(gui, (SDL_EventType)event->type);
         }
         // TODO: check if we are not consuming too many events

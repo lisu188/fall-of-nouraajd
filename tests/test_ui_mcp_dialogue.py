@@ -60,8 +60,8 @@ class DialogueMcpWalkthroughTest(unittest.TestCase):
             self.skipTest("The current _game extension is required for dialogue MCP walkthroughs")
         self.environment = patch.dict(
             os.environ,
-            SDL_VIDEODRIVER="dummy",
-            SDL_AUDIODRIVER="dummy",
+            SDL_VIDEO_DRIVER="dummy",
+            SDL_AUDIO_DRIVER="dummy",
             SDL_RENDER_DRIVER="software",
             LIBGL_ALWAYS_SOFTWARE="1",
             GAME_UI_PREFERENCES_PATH=str(harness.build_dir / "dialogue-mcp-preferences.json"),

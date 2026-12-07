@@ -103,8 +103,8 @@ def main(argv=None):
     parser.add_argument("--reputation", type=int)
     args = parser.parse_args(argv)
     for key, value in {
-        "SDL_VIDEODRIVER": "dummy",
-        "SDL_AUDIODRIVER": "dummy",
+        "SDL_VIDEO_DRIVER": "dummy",
+        "SDL_AUDIO_DRIVER": "dummy",
         "SDL_RENDER_DRIVER": "software",
         "LIBGL_ALWAYS_SOFTWARE": "1",
     }.items():

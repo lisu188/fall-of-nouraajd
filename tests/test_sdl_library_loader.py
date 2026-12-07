@@ -2,9 +2,10 @@ import ctypes
 import ctypes.util
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import test as game_tests
+import sdl_runtime
 
 
 class SdlLibraryLoaderTest(unittest.TestCase):
@@ -29,8 +30,8 @@ class SdlLibraryLoaderTest(unittest.TestCase):
 
     def test_active_build_config_precedes_system_library_and_invalidates_resolution(self):
         build_path = Path("active-build")
-        release = str(build_path / "Release" / "SDL2.dll")
-        debug = str(build_path / "Debug" / "SDL2.dll")
+        release = str(build_path / "Release" / "SDL3.dll")
+        debug = str(build_path / "Debug" / "SDL3.dll")
 
         def loadLibrary(name):
             if name in {release, debug, "system-sdl"}:
@@ -48,24 +49,55 @@ class SdlLibraryLoaderTest(unittest.TestCase):
 
     def test_known_linux_soname_avoids_compiler_based_discovery(self):
         def loadLibrary(name):
-            if name == "libSDL2-2.0.so.0":
+            if name == "libSDL3.so.0":
                 return name
             raise OSError(name)
 
         with patch.object(ctypes, "CDLL", side_effect=loadLibrary), patch.object(
             ctypes.util, "find_library", return_value=None
         ) as discover:
-            self.assertEqual("libSDL2-2.0.so.0", game_tests.load_sdl_library())
+            self.assertEqual("libSDL3.so.0", game_tests.load_sdl_library())
         discover.assert_not_called()
 
     def test_failed_resolution_can_be_retried(self):
         with patch.object(ctypes, "CDLL", side_effect=OSError), patch.object(
             ctypes.util, "find_library", return_value=None
         ):
-            with self.assertRaisesRegex(AssertionError, "Could not load SDL2"):
+            with self.assertRaisesRegex(AssertionError, "Could not load SDL3"):
                 game_tests.load_sdl_library()
         with patch.object(ctypes, "CDLL", return_value="available"):
             self.assertEqual("available", game_tests.load_sdl_library())
+
+
+class SdlEventAbiTest(unittest.TestCase):
+    def test_native_event_layout(self):
+        self.assertEqual(128, ctypes.sizeof(sdl_runtime.Event))
+        self.assertEqual(8, sdl_runtime.CommonEvent.timestamp.offset)
+        self.assertEqual(28, sdl_runtime.KeyboardEvent.key.offset)
+        self.assertEqual(36, sdl_runtime.KeyboardEvent.down.offset)
+        self.assertEqual(28, sdl_runtime.MouseButtonEvent.x.offset)
+        self.assertEqual(28, sdl_runtime.MouseMotionEvent.x.offset)
+        self.assertEqual(20, sdl_runtime.WindowEvent.data1.offset)
+        self.assertEqual(24 if ctypes.sizeof(ctypes.c_void_p) == 8 else 20,
+                         sdl_runtime.TextInputEvent.text.offset)
+
+    def test_text_event_buffer_retained_until_consumed(self):
+        sdl = Mock()
+        sdl.SDL_PushEvent.return_value = True
+        sdl.SDL_HasEvent.return_value = True
+        self.addCleanup(sdl_runtime._pending_text.clear)
+        sdl_runtime.queue_text(sdl, "Zażółć", 42)
+        event, encoded = sdl_runtime._pending_text[-1]
+        self.assertEqual(0x303, event.text.type)
+        self.assertEqual(42, event.text.windowID)
+        self.assertEqual("Zażółć".encode("utf-8"), encoded)
+        self.assertEqual(encoded, event.text.text)
+        self.assertIs(ctypes.c_bool, sdl.SDL_PushEvent.restype)
+        sdl_runtime.release_consumed_text(sdl)
+        self.assertTrue(sdl_runtime._pending_text)
+        sdl.SDL_HasEvent.return_value = False
+        sdl_runtime.release_consumed_text(sdl)
+        self.assertFalse(sdl_runtime._pending_text)
 
 
 if __name__ == "__main__":

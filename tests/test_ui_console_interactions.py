@@ -58,30 +58,23 @@ def press(key):
 
 def typeText(value):
     expected = (console.consoleState + value)[:1024]
-    class TextInput(ctypes.Structure):
-        _fields_ = [('type', ctypes.c_uint32), ('timestamp', ctypes.c_uint32),
-                    ('windowID', ctypes.c_uint32), ('text', ctypes.c_char * 32)]
-    class Event(ctypes.Union):
-        _fields_ = [('text', TextInput), ('padding', ctypes.c_uint8 * 56)]
+    from sdl_runtime import queue_text, release_consumed_text
     sdl = harness.load_sdl_library()
-    sdl.SDL_PushEvent.argtypes = [ctypes.POINTER(Event)]
-    sdl.SDL_PushEvent.restype = ctypes.c_int
     sdl.SDL_HasEvent.argtypes = [ctypes.c_uint32]
-    sdl.SDL_HasEvent.restype = ctypes.c_int
-    sdl.SDL_IsTextInputActive.restype = ctypes.c_int
+    sdl.SDL_HasEvent.restype = ctypes.c_bool
+    sdl.SDL_TextInputActive.argtypes = [ctypes.c_void_p]
+    sdl.SDL_TextInputActive.restype = ctypes.c_bool
     for start in range(0, len(value), 31):
-        event = Event()
-        event.text.type = 0x303
-        event.text.text = value[start:start + 31].encode('ascii')
-        check.assertEqual(1, sdl.SDL_PushEvent(ctypes.byref(event)))
+        queue_text(sdl, value[start:start + 31])
     ready = harness.pump_event_loop_until(
         lambda: console.consoleState == expected and not sdl.SDL_HasEvent(0x303), timeout=2.0
     )
     check.assertTrue(
         ready,
         f'console={console.consoleState!r}; expected={expected!r}; '
-        f'modal={console.getBoolProperty("modal")}; textActive={sdl.SDL_IsTextInputActive()}',
+        f'modal={console.getBoolProperty("modal")}; textActive={sdl.SDL_TextInputActive(harness.focused_sdl_window())}',
     )
+    release_consumed_text(sdl)
 
 def snapshot():
     coords = player.getCoords()
@@ -103,8 +96,8 @@ class ConsoleUiInteractionTest(unittest.TestCase):
             environment["GAME_BUILD_DIR"] = str((ROOT / environment["GAME_BUILD_DIR"]).resolve())
         with tempfile.TemporaryDirectory(prefix="nouraajd-console-ui-") as temporary:
             environment.update(
-                SDL_VIDEODRIVER="x11" if os.name == "posix" else "dummy",
-                SDL_AUDIODRIVER="dummy",
+                SDL_VIDEO_DRIVER="x11" if os.name == "posix" else "dummy",
+                SDL_AUDIO_DRIVER="dummy",
                 SDL_RENDER_DRIVER="software",
                 LIBGL_ALWAYS_SOFTWARE="1",
                 GAME_ENABLE_PYTHON_CONSOLE="1" if enabled else "0",

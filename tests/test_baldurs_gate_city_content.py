@@ -354,6 +354,95 @@ class CityModel:
 
 
 class BaldursGateCityContentTest(unittest.TestCase):
+    def testFentenStartingShellsAreOptionalWriteOnceAndRollBackOnFailedDelivery(self):
+        model = CityModel()
+        start = model.createObject("BaldursGateStart")
+        start.setStringProperty("name", "cityStart")
+        model.game_map.addObject(start)
+        dialog = model.dialog(start)
+        self.assertFalse(model.player.getItems())
+        add = model.player.addItem
+        model.player.addItem = lambda item: None if model.player.getItems() else add(item)
+        self.assertFalse(dialog.historyBringAnkhegShells())
+        self.assertFalse(model.player.getItems())
+        self.assertTrue(dialog.canBringAnkhegShells())
+        model.player.addItem = add
+        self.assertTrue(dialog.historyBringAnkhegShells())
+        self.assertFalse(dialog.historyBringAnkhegShells())
+        self.assertTrue(dialog.finishHistoryChoices())
+        self.assertFalse(dialog.canBringAnkhegShells())
+        self.assertEqual(2, len(model.player.getItems()))
+        self.assertEqual(
+            {"ankhegShell1", "ankhegShell2"},
+            {shell.getStringProperty("plugin_cityStartingPossession") for shell in model.player.getItems()},
+        )
+        self.assertEqual(
+            "notStarted", model.game_map.getStringProperty("plugin_cityQuest_fentenShells") or "notStarted"
+        )
+
+    def testFentenUsesFirstReactionBeforeCheckingThePartyShells(self):
+        for reaction, expected in ((6, "departed"), (7, "ordinary"), (11, "ordinary"), (12, "favorable")):
+            with self.subTest(reaction=reaction):
+                model = CityModel(intelligence=reaction)
+                actor = model.actor("Fenten", "AR0619", sourceCreature="FENTEN", sourceDialogue="FENTEN")
+                shell = model.item("MISC12")
+                dialog = model.dialog(actor)
+                gold = model.player.getGold()
+                dialog.talk()
+                self.assertEqual(expected, actor.getStringProperty("plugin_cityFentenGreeting"))
+                self.assertIn(shell, model.player.getItems())
+                self.assertEqual(gold, model.player.getGold())
+                if reaction < 7:
+                    self.assertTrue(actor.getBoolProperty("plugin_cityDeparted"))
+                    self.assertIsNone(model.game_map.getObjectByName(actor.getName()))
+                    model.clock.applySchedules()
+                    self.assertIsNone(model.game_map.getObjectByName(actor.getName()))
+                else:
+                    self.assertEqual("active", model.game_map.getStringProperty("plugin_cityQuest_fentenShells"))
+                    self.assertFalse(dialog.acceptFentenShells())
+
+    def testFentenBuysAllActualPartyShellsForOnePaymentAndAcceptsLaterLots(self):
+        model = CityModel(intelligence=11)
+        actor = model.actor("Fenten", "AR0619", sourceCreature="FENTEN", sourceDialogue="FENTEN")
+        follower = model.actor("Follower", "AR0619")
+        model.clock.setObjectProperty("plugin_cityCompanion_" + follower.getName(), follower)
+        model.clock.setStringProperty("plugin_cityRoster", json.dumps([follower.getName()]))
+        dialog = model.dialog(actor)
+        self.assertTrue(dialog.acceptFentenShells())  # Includes the previously supported quest-menu entry.
+        shells = [model.item("MISC12"), model.item("MISC12"), model.item("MISC12", follower)]
+        other = model.item("MISC55", follower)
+        gold = model.player.getGold()
+        dialog.talk()
+        self.assertEqual(gold + 250, model.player.getGold())
+        self.assertEqual(set(shells), set(actor.getItems()))
+        self.assertEqual([other], follower.getItems())
+        self.assertEqual([], model.player.getItems())
+        self.assertFalse(dialog.questFentenShellsComplete())
+        dialog.talk()
+        self.assertEqual(gold + 250, model.player.getGold())
+        later = model.item("MISC12", follower)
+        self.assertTrue(dialog.canQuestFentenShellsComplete())
+        self.assertTrue(dialog.questFentenShellsComplete())
+        self.assertIn(later, actor.getItems())
+        self.assertEqual(gold + 500, model.player.getGold())
+
+    def testFentenRestoresShellsToTheirOwnersIfRemovalFailsMidSale(self):
+        model = CityModel(intelligence=12)
+        actor = model.actor("Fenten", "AR0619", sourceCreature="FENTEN", sourceDialogue="FENTEN")
+        dialog = model.dialog(actor)
+        self.assertTrue(dialog.acceptFentenShells())
+        first, second = model.item("MISC12"), model.item("MISC12")
+        remove = model.player.removeQuestItem
+        model.player.removeQuestItem = lambda predicate: None if predicate(second) else remove(predicate)
+        gold = model.player.getGold()
+        self.assertFalse(dialog.questFentenShellsComplete())
+        self.assertEqual({first, second}, set(model.player.getItems()))
+        self.assertEqual([], actor.getItems())
+        self.assertEqual(gold, model.player.getGold())
+        model.player.removeQuestItem = remove
+        self.assertTrue(dialog.questFentenShellsComplete())
+        self.assertEqual({first, second}, set(actor.getItems()))
+        self.assertEqual(gold + 250, model.player.getGold())
 
     def testAngelKillSelectorsUseTheSameAuditedAreaCreature(self):
         from tests.gameplay_routes_baldurs_gate import documents, selectorMatches
@@ -2653,6 +2742,182 @@ class BaldursGateCityContentTest(unittest.TestCase):
         with patch.object(owner, "SCRIPT", source), patch.object(owner, "CityModel", return_value=model):
             with self.assertRaisesRegex(AssertionError, "next"):
                 self.testResourceCallbacksUseOnlyNativeAllowedBuiltins()
+
+    def eltanDeliveryModel(self, carry=True):
+        model = CityModel()
+        model.game_map.setNumericProperty("plugin_cityPhase", 7)
+        config = json.loads((ROOT / "res/maps/baldursGate/config.json").read_text(encoding="utf-8"))
+        names = ("cityAr0702Actor1", "cityAr0608ScriptActorDeltan2", "cityAr0608ScriptActorRashad")
+        actors = []
+        for name in names:
+            model.resources[name] = config[name]
+            actor = model.createObject(name)
+            model.game_map.addObject(actor)
+            model.clock.initializeActor(actor)
+            actors.append(actor)
+        harbor, duke, rashad = actors
+        body = next(item for item in duke.items if item.getStringProperty("plugin_citySourceItem") == "MISC55")
+        self.assertTrue(model.dialog(harbor).acceptRescueEltan())
+        if carry:
+            model.kill(rashad)
+            self.assertTrue(model.dialog(duke).questRescueEltanCarry())
+            self.assertIn(body, model.player.items)
+            self.assertNotIn(body, duke.items)
+        return model, harbor, duke, rashad
+
+    def testEltanDeliveryConsumesActualCarriedBodyBeforeJournalYieldAndPaysOnce(self):
+        model, harbor, _duke, _rashad = self.eltanDeliveryModel()
+        body = next(item for item in model.player.items if item.getStringProperty("plugin_citySourceItem") == "MISC55")
+        before = model.player.getNumericProperty("exp"), model.player.getGold(), list(harbor.items)
+        dialog = model.dialog(harbor)
+        flow = dialog.performQuestOutcomeFlow("rescueEltan", "complete")
+        self.addCleanup(flow.close)
+        self.assertEqual("gui.checkQuests", next(flow)["operation"])
+        self.assertNotIn(body, model.player.items)
+        self.assertNotIn(body, harbor.items, "HARBOR source destroys the taken portable body")
+        self.assertEqual(before[2], harbor.items)
+        self.assertEqual(
+            (before[0] + 2500, before[1]), (model.player.getNumericProperty("exp"), model.player.getGold())
+        )
+        self.assertTrue(model.game_map.getBoolProperty("plugin_cityFlag_eltanSafe"))
+        self.assertFalse(dialog.questRescueEltanComplete())
+        model.player.checkQuests()
+        with self.assertRaises(StopIteration) as finished:
+            flow.send(None)
+        self.assertIs(True, finished.exception.value)
+        self.assertFalse(dialog.questRescueEltanComplete())
+        self.assertEqual(before[0] + 2500, model.player.getNumericProperty("exp"))
+        self.assertEqual(
+            1, sum(quest.getTypeId() == "cityRescueEltanQuest" for quest in model.player.getCompletedQuests())
+        )
+
+    def testEltanDeliveryRejectsAbsentOrUnremovedInputWithoutConsumingOrRewarding(self):
+        model, harbor, duke, rashad = self.eltanDeliveryModel(carry=False)
+        dialog = model.dialog(harbor)
+        before = model.player.getNumericProperty("exp"), model.player.getGold(), list(harbor.items), list(duke.items)
+        self.assertFalse(model.dialog(duke).questRescueEltanCarry())
+        self.assertFalse(dialog.questRescueEltanComplete())
+        self.assertEqual(
+            before, (model.player.getNumericProperty("exp"), model.player.getGold(), harbor.items, duke.items)
+        )
+        self.assertFalse(model.game_map.getBoolProperty("plugin_cityFlag_eltanSafe"))
+        model.kill(rashad)
+        self.assertTrue(model.dialog(duke).questRescueEltanCarry())
+        body = next(item for item in model.player.items if item.getStringProperty("plugin_citySourceItem") == "MISC55")
+        dialog = model.dialog(harbor)
+        before = model.player.getNumericProperty("exp"), model.player.getGold(), list(harbor.items)
+        with patch.object(model.player, "removeQuestItem", return_value=None):
+            self.assertFalse(dialog.questRescueEltanComplete())
+        self.assertIn(body, model.player.items)
+        self.assertNotIn(body, harbor.items)
+        self.assertEqual(before, (model.player.getNumericProperty("exp"), model.player.getGold(), harbor.items))
+        self.assertEqual("active", model.game_map.getStringProperty("plugin_cityQuest_rescueEltan"))
+        self.assertFalse(model.game_map.getBoolProperty("plugin_cityFlag_eltanSafe"))
+        self.assertTrue(dialog.questRescueEltanComplete())
+        self.assertEqual(before[0] + 2500, model.player.getNumericProperty("exp"))
+
+    def testEltanDeliveryValueStateRoundTripRetainsEmptyBodyBagsAndNoReplay(self):
+        model, harbor, _duke, _rashad = self.eltanDeliveryModel()
+        self.assertTrue(model.dialog(harbor).questRescueEltanComplete())
+
+        def bag(owner):
+            return [
+                {"name": item.getName(), "typeId": item.getTypeId(), "properties": item.properties}
+                for item in owner.items
+            ]
+
+        saved = json.loads(
+            json.dumps(
+                {
+                    "bags": [bag(model.player), bag(harbor)],
+                    "xp": model.player.getNumericProperty("exp"),
+                    "gold": model.player.getGold(),
+                    "stage": model.game_map.getStringProperty("plugin_cityQuest_rescueEltan"),
+                    "safe": model.game_map.getBoolProperty("plugin_cityFlag_eltanSafe"),
+                }
+            )
+        )
+        restored, recipient, _duke, _rashad = self.eltanDeliveryModel(carry=False)
+        for owner, rows in zip((restored.player, recipient), saved["bags"]):
+            owner.items = []
+            for row in rows:
+                item = restored.createObject(row["typeId"])
+                item.properties.update(row["properties"])
+                item.name = row["name"]  # Restore the model value field; this is not a native codec.
+                owner.addItem(item)
+        restored.player.setNumericProperty("exp", saved["xp"])
+        restored.player.setNumericProperty("gold", saved["gold"])
+        restored.game_map.setStringProperty("plugin_cityQuest_rescueEltan", saved["stage"])
+        restored.game_map.setBoolProperty("plugin_cityFlag_eltanSafe", saved["safe"])
+        self.assertFalse(restored.dialog(recipient).questRescueEltanComplete())
+        self.assertEqual(saved["xp"], restored.player.getNumericProperty("exp"))
+        self.assertEqual(saved["bags"], [bag(restored.player), bag(recipient)])
+        self.assertFalse(
+            any(
+                item.getStringProperty("plugin_citySourceItem") == "MISC55"
+                for owner in (restored.player, recipient)
+                for item in owner.items
+            )
+        )
+
+    def testEltanDeliveryConsumesInputFromRetainedLegacyQuestDefinitions(self):
+        model, harbor, _duke, _rashad = self.eltanDeliveryModel()
+        retained = json.loads(json.dumps(DOCUMENT))
+        quest = next(row for row in retained["quests"] if row["id"] == "rescueEltan")
+        effect = next(row for row in quest["outcomes"] if row["id"] == "complete")["effects"]
+        effect["takeItems"][0].pop("consume", None)
+        model.clock.setStringProperty("questDefinitions", "city-json:" + json.dumps(retained))
+        retained_text = model.clock.getStringProperty("questDefinitions")
+        before = model.player.getNumericProperty("exp"), model.player.getGold(), list(harbor.items)
+        self.assertTrue(model.dialog(harbor).questRescueEltanComplete())
+        self.assertFalse(
+            any(
+                item.getStringProperty("plugin_citySourceItem") == "MISC55"
+                for owner in (model.player, harbor)
+                for item in owner.items
+            )
+        )
+        self.assertEqual(before[2], harbor.items)
+        self.assertEqual(
+            (before[0] + 2500, before[1]), (model.player.getNumericProperty("exp"), model.player.getGold())
+        )
+        self.assertEqual(retained_text, model.clock.getStringProperty("questDefinitions"))
+        self.assertFalse(model.dialog(harbor).questRescueEltanComplete())
+        self.assertEqual(before[0] + 2500, model.player.getNumericProperty("exp"))
+
+    def testOldCompletedEltanDeliverySnapshotIsNotRepaidOrRetroactivelyPurged(self):
+        model, harbor, _duke, _rashad = self.eltanDeliveryModel()
+        body = next(item for item in model.player.items if item.getStringProperty("plugin_citySourceItem") == "MISC55")
+        # Model the old completed save's ownership; this is not a native codec or story-progression witness.
+        model.player.removeQuestItem(lambda item: item is body)
+        harbor.addItem(body)
+        saved = json.loads(json.dumps({"stage": "completed", "safe": True, "xp": 2500}))
+        model.game_map.setStringProperty("plugin_cityQuest_rescueEltan", saved["stage"])
+        model.game_map.setBoolProperty("plugin_cityFlag_eltanSafe", saved["safe"])
+        model.player.setNumericProperty("exp", saved["xp"])
+        before = (
+            model.player.getGold(),
+            model.player.getNumericProperty("exp"),
+            list(model.player.items),
+            list(harbor.items),
+        )
+        self.assertFalse(model.dialog(harbor).questRescueEltanComplete())
+        self.assertEqual(
+            before, (model.player.getGold(), model.player.getNumericProperty("exp"), model.player.items, harbor.items)
+        )
+        self.assertIn(body, harbor.items)
+
+    def testConsumedEltanInputDoesNotChangeDefaultQuestItemTransfers(self):
+        model = CityModel(intelligence=12)
+        quinn = model.actor("Quinn", "AR0157")
+        model.clock.initializeActor(quinn)
+        dialog = model.dialog(quinn)
+        self.assertTrue(dialog.acceptQuinnDagger())
+        dagger = model.item("DAGG06")
+        self.assertTrue(dialog.questQuinnDaggerComplete())
+        self.assertNotIn(dagger, model.player.items)
+        self.assertIn(dagger, quinn.items)
+        self.assertEqual(950, model.player.getNumericProperty("exp"))
 
     def interludeFixture(self):
         model = CityModel()

@@ -164,7 +164,7 @@ void CSideBar::flipPanel(std::shared_ptr<CGui> gui, std::string panel) {
 }
 
 bool CSideBar::keyboardEvent(std::shared_ptr<CGui> sharedPtr, SDL_EventType type, SDL_Keycode i) {
-    if (type == SDL_KEYDOWN) {
+    if (type == SDL_EVENT_KEY_DOWN) {
         if (i == SDLK_ESCAPE) {
             clickPause(sharedPtr);
             return true;
