@@ -28,6 +28,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include <algorithm>
 #include <map>
+#include <vfunctional.h>
 
 CListView::collection_pointer CGameTradePanel::inventoryCollection(std::shared_ptr<CGui> gui) {
     auto player = gui && gui->getGame() && gui->getGame()->getMap() ? gui->getGame()->getMap()->getPlayer() : nullptr;
@@ -263,7 +264,7 @@ int CGameTradePanel::getTotalSellCost() {
     if (!market) {
         return 0;
     }
-    return vstd::functional::sum<int>(selectedInventory, [this](auto item) {
+    return vstd::functional::sum<int>(selectedInventory, [this](const auto &item) {
         auto locked = item.lock();
         return locked ? market->getBuyCost(locked) : 0;
     });
@@ -273,7 +274,7 @@ int CGameTradePanel::getTotalBuyCost() {
     if (!market) {
         return 0;
     }
-    return vstd::functional::sum<int>(selectedMarket, [this](auto item) {
+    return vstd::functional::sum<int>(selectedMarket, [this](const auto &item) {
         auto locked = item.lock();
         return locked ? market->getSellCost(locked) : 0;
     });

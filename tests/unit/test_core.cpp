@@ -52,6 +52,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "object/CTrigger.h"
 #include "handler/CEventHandler.h"
 #include "test_harness.h"
+#include <vhex.h>
 #include "native_crash_diagnostics.h"
 #include "stat_composition_fixture.h"
 #include "core_concept_contracts.h"
@@ -3363,7 +3364,7 @@ void testTypedJsonCodecCallableContracts() {
             ++plainCalls;
             return json(-1);
         }
-        CSerializationResult<json> operator()(const CodecContractValue &value, CSerializationWriteContext &) const {
+        CSerializationResult<json> operator()(const CodecContractValue &value, CSerializationWriteContext &) & {
             ++contextCalls;
             return json(value.number);
         }
@@ -3376,7 +3377,7 @@ void testTypedJsonCodecCallableContracts() {
             return {-1};
         }
         CSerializationResult<CodecContractValue> operator()(const std::shared_ptr<CGame> &, const json &value,
-                                                            CSerializationReadContext &) const {
+                                                            CSerializationReadContext &) & {
             ++contextCalls;
             return CodecContractValue{value.get<int>()};
         }
@@ -3394,6 +3395,15 @@ void testTypedJsonCodecCallableContracts() {
     expect_true(plainCalls == 0 && contextCalls == 2,
                 "context-aware codec overloads retain priority over context-free overloads");
 
+    CTypes::registerJsonCodec<CodecContractValue>(Encoder{plainCalls, contextCalls}, Decoder{plainCalls, contextCalls});
+    auto registeredContextual = CTypes::findCodec(typeid(CodecContractValue));
+    auto registeredEncoded = registeredContextual->serialize(std::any(CodecContractValue{19}));
+    auto registeredDecoded = registeredContextual->deserialize(nullptr, json(27));
+    expect_true(registeredEncoded && registeredEncoded->get<int>() == 19 && registeredDecoded &&
+                    std::any_cast<CodecContractValue>(*registeredDecoded).number == 27 && plainCalls == 0 &&
+                    contextCalls == 4,
+                "registered codecs preserve mutable lvalue callbacks and contextual overload priority");
+
     CTypedJsonCodec<CodecContractValue> member(
         &CodecContractValue::encode,
         [](const std::shared_ptr<CGame> &, const json &value) { return CodecContractValue{value.get<int>()}; });
@@ -3402,6 +3412,48 @@ void testTypedJsonCodecCallableContracts() {
     expect_true(memberEncoded && memberEncoded->get<int>() == 29 && memberDecoded &&
                     std::any_cast<CodecContractValue>(*memberDecoded).number == 31,
                 "typed codecs invoke member functions and preserve raw value return conversions");
+
+    CTypes::registerJsonCodec<CodecContractValue>(
+        &CodecContractValue::encode,
+        [](const std::shared_ptr<CGame> &, const json &value) { return CodecContractValue{value.get<int>()}; });
+    auto registeredMember = CTypes::findCodec(typeid(CodecContractValue));
+    auto registeredMemberEncoded = registeredMember->serialize(std::any(CodecContractValue{37}));
+    auto registeredMemberDecoded = registeredMember->deserialize(nullptr, json(41));
+    expect_true(registeredMemberEncoded && registeredMemberEncoded->get<int>() == 37 && registeredMemberDecoded &&
+                    std::any_cast<CodecContractValue>(*registeredMemberDecoded).number == 41,
+                "registered codecs invoke member functions and normalize raw encoder and decoder results");
+
+    const auto constEncoder = [](const CodecContractValue &value) { return json(value.number); };
+    const auto constDecoder = [](const std::shared_ptr<CGame> &, const json &value) {
+        return CodecContractValue{value.get<int>()};
+    };
+    CTypes::registerJsonCodec<CodecContractValue, decltype(constEncoder), decltype(constDecoder)>(constEncoder,
+                                                                                                  constDecoder);
+    auto constRegistered = CTypes::findCodec(typeid(CodecContractValue));
+    auto constEncoded = constRegistered->serialize(std::any(CodecContractValue{53}));
+    auto constDecoded = constRegistered->deserialize(nullptr, json(59));
+    expect_true(constEncoded && constEncoded->get<int>() == 53 && constDecoded &&
+                    std::any_cast<CodecContractValue>(*constDecoded).number == 59,
+                "explicit const callable parameters retain owned decayed storage");
+
+    auto mutableEncoder = [calls = 0](const CodecContractValue &value) mutable { return json(value.number + ++calls); };
+    auto mutableDecoder = [calls = 0](const std::shared_ptr<CGame> &, const json &value) mutable {
+        return CodecContractValue{value.get<int>() + ++calls};
+    };
+    const CTypedJsonCodec<CodecContractValue> mutableLegacy(mutableEncoder, mutableDecoder);
+    CTypes::registerJsonCodec<CodecContractValue, decltype(mutableEncoder) &, decltype(mutableDecoder) &>(
+        mutableEncoder, mutableDecoder);
+    auto mutableRegistered = CTypes::findCodec(typeid(CodecContractValue));
+    const CSerializerBase *mutableCodecs[] = {&mutableLegacy, mutableRegistered.get()};
+    for (const auto *codec : mutableCodecs) {
+        for (int invocation = 1; invocation <= 2; ++invocation) {
+            auto statefulEncoded = codec->serialize(std::any(CodecContractValue{43}));
+            auto statefulDecoded = codec->deserialize(nullptr, json(47));
+            expect_true(statefulEncoded && statefulEncoded->get<int>() == 43 + invocation && statefulDecoded &&
+                            std::any_cast<CodecContractValue>(*statefulDecoded).number == 47 + invocation,
+                        "const codec handles retain mutable callable state across operations");
+        }
+    }
 }
 
 void testSerializationConstReads() {
@@ -3543,7 +3595,24 @@ void testTypedJsonCodecsOwnResultsAndPreserveErrors() {
     expect_true(following_operation && *following_operation,
                 "a failed graph operation must not retain a dangling graph context in the next operation");
 
-    // Replace the stack-observing test codec before its captured local variable leaves scope.
+    CTypes::registerJsonCodec<Value>([](const Value &) -> json { throw std::runtime_error("encoder failure"); },
+                                     [](const std::shared_ptr<CGame> &, const json &) -> Value {
+                                         throw CSerializationException({CSerializationErrorCode::InvalidInput,
+                                                                        "decoder-source", "number", "Value",
+                                                                        "decoder failure"});
+                                     });
+    auto throwingEncode = CSerialization::serializeExpected(Value{7}, "encoder-source");
+    auto throwingDecode = CSerialization::deserializeExpected<Value>(nullptr, document, "fallback-source");
+    expect_true(!throwingEncode && throwingEncode.error().code == CSerializationErrorCode::CodecFailure &&
+                    throwingEncode.error().source == "encoder-source" &&
+                    throwingEncode.error().message == "encoder failure",
+                "registered encoders translate thrown standard exceptions into codec diagnostics");
+    expect_true(!throwingDecode && throwingDecode.error().code == CSerializationErrorCode::InvalidInput &&
+                    throwingDecode.error().source == "decoder-source" &&
+                    throwingDecode.error().propertyPath == "number" && throwingDecode.error().objectType == "Value" &&
+                    throwingDecode.error().message == "decoder failure",
+                "registered decoders preserve diagnostics from thrown serialization exceptions");
+
     CTypes::registerJsonCodec<Value>(
         [](const Value &value) -> CSerializationResult<json> { return json(value.number); },
         [](const std::shared_ptr<CGame> &, const json &value) -> CSerializationResult<Value> {

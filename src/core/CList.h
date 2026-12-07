@@ -24,7 +24,7 @@ template <typename Values>
     requires(fn::SetLike<Values> || fn::MapLike<Values>)
 class CValues : public CGameObject {
   public:
-    void setValues(Values _values) { values = _values; }
+    void setValues(Values _values) { values = std::move(_values); }
 
     Values getValues() { return values; }
 
@@ -34,7 +34,7 @@ class CValues : public CGameObject {
 
 template <typename Value> class CSetValues : public CValues<std::set<Value>> {
   public:
-    void addValue(Value val) { this->values.insert(val); }
+    void addValue(Value val) { this->values.insert(std::move_if_noexcept(val)); }
 };
 }
 

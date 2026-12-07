@@ -20,6 +20,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "core/CGlobal.h"
 #include <exception>
 #include <string>
+#include <vthreadpool.h>
 
 namespace game_async {
 // LLVM186728 hypothesis: keep a named catch outside coroutine frames; not a proved cause of our crash.

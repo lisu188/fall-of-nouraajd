@@ -21,6 +21,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include <atomic>
 #include <mutex>
 #include <span>
+#include <vlazy.h>
 
 #include "core/CGameContext.h"
 #include "core/CGlobal.h"

@@ -26,6 +26,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include <exception>
 #include <set>
 #include <vector>
+#include <vlazy.h>
 
 namespace game_detail {
 GAME_CORE_EXPORT void requireCurrentDefeatConstruction();
@@ -114,9 +115,9 @@ class CGameObject : public vstd::stringable, public std::enable_shared_from_this
             auto setterMetadata = this->meta();
             game_detail::requireCurrentDefeatConstruction();
             if (registered) {
-                setterMetadata->set_property<CGameObject, T>(name, object, property);
+                setterMetadata->set_property<CGameObject, T>(name, object, std::move(property));
             } else {
-                setterMetadata->set_dynamic_property<CGameObject, T>(name, object, property);
+                setterMetadata->set_dynamic_property<CGameObject, T>(name, object, std::move(property));
             }
             game_detail::requireCurrentDefeatConstruction();
         } catch (...) {

@@ -102,7 +102,7 @@ template <fn::JsonMapPointer T> bool isMap(T object) {
     if (object == nullptr || !object->is_object()) {
         return false;
     }
-    for (auto [key, value] : object->items()) {
+    for (const auto &[key, value] : object->items()) {
         (void)key; // to silence compiler
         if (!value.is_object() || !isObject(&value)) {
             return false;

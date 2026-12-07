@@ -19,9 +19,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include <Python.h>
 
-#include <pybind11/functional.h>
 #include <pybind11/pybind11.h>
-#include <pybind11/stl.h>
 
 #include <SDL3/SDL.h>
 #include <SDL3_image/SDL_image.h>
@@ -65,7 +63,14 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include <unordered_set>
 #include <utility>
 #include <vector>
-#include <vstd.h>
+#include <vassert.h>
+#include <vcast.h>
+#include <veventloop.h>
+#include <vlogger.h>
+#include <vmeta.h>
+#include <vstring.h>
+#include <vtask.h>
+#include <vutil.h>
 
 #include "core/CJson.h"
 #include "core/CPythonDiagnostics.h"

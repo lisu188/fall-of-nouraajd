@@ -39,6 +39,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
+#include <vhex.h>
 
 std::shared_ptr<const CSerializerBase> CSerialization::serializer(std::type_index type) {
     return CTypes::findCodec(type);
@@ -1068,19 +1069,20 @@ void CSerialization::setOtherProperty(std::type_index deserializedId, const std:
     CSerializationConstructionGuard::callback([&] {
         const auto resultType = std::type_index(result.type());
         if (CTypes::is_pointer_type(resultType)) {
-            object->setProperty(key, vstd::any_cast<std::shared_ptr<CGameObject>>(result));
+            object->setProperty(key, vstd::any_cast<std::shared_ptr<CGameObject>>(std::move(result)));
         } else if (CTypes::is_array_type(resultType)) {
             if (context.isStrict() && key == "objects") {
                 if (auto map = std::dynamic_pointer_cast<CMap>(object)) {
-                    map->setObjectsChecked(vstd::any_cast<std::set<std::shared_ptr<CMapObject>>>(result));
+                    map->setObjectsChecked(vstd::any_cast<std::set<std::shared_ptr<CMapObject>>>(std::move(result)));
                     return;
                 }
             }
-            object->setProperty(key, vstd::any_cast<std::set<std::shared_ptr<CGameObject>>>(result));
+            object->setProperty(key, vstd::any_cast<std::set<std::shared_ptr<CGameObject>>>(std::move(result)));
         } else if (CTypes::is_map_type(resultType)) {
-            object->setProperty(key, vstd::any_cast<std::map<std::string, std::shared_ptr<CGameObject>>>(result));
+            object->setProperty(key,
+                                vstd::any_cast<std::map<std::string, std::shared_ptr<CGameObject>>>(std::move(result)));
         } else {
-            CTypes::set_custom_property(object, key, result);
+            CTypes::set_custom_property(object, key, std::move(result));
         }
     });
 }
