@@ -381,15 +381,21 @@ void expectExact(Fixture &fixture, Coords start, std::int64_t turn = 0) {
 void testBatchMatchesScalarWorkAndRepairsWithStableHeapHandles() {
     Fixture fixture(48, 32, Coords(47, 31, 0));
     CNavigationFlow scalar(fixture.service->budget());
-    const std::array starts{ZERO, Coords(1, 0, 0), Coords(0, 1, 0), Coords(7, 9, 0), Coords(31, 16, 0),
-                            Coords(19, 30, 0), Coords(47, 0, 0), Coords(47, 31, 0)};
+    const std::array starts{ZERO,
+                            Coords(1, 0, 0),
+                            Coords(0, 1, 0),
+                            Coords(7, 9, 0),
+                            Coords(31, 16, 0),
+                            Coords(19, 30, 0),
+                            Coords(47, 0, 0),
+                            Coords(47, 31, 0)};
     std::array<CNavigationFlowResult, starts.size()> results;
     auto compare = [&](std::int64_t turn) {
         const auto snapshot = fixture.service->snapshot(fixture.map);
         std::array<CNavigationFlowResult, starts.size()> expected;
         for (std::size_t i = 0; i < starts.size(); ++i)
-            expected[i] = scalar.nextStep(snapshot, fixture.map, fixture.target, starts[i], fixture.target->getCoords(),
-                                          turn);
+            expected[i] =
+                scalar.nextStep(snapshot, fixture.map, fixture.target, starts[i], fixture.target->getCoords(), turn);
         fixture.flow->nextSteps(snapshot, fixture.map, fixture.target, starts, fixture.target->getCoords(), turn,
                                 results);
         for (std::size_t i = 0; i < starts.size(); ++i) {
@@ -492,8 +498,8 @@ void testBatchDynamicProvidersRetainPerStartRevalidation() {
         fixture.flow->nextSteps(snapshot, fixture.map, fixture.target, starts, fixture.target->getCoords(), turn,
                                 results);
         for (std::size_t i = 0; i < starts.size(); ++i) {
-            expected[i] = scalar.nextStep(snapshot, fixture.map, fixture.target, starts[i], fixture.target->getCoords(),
-                                          turn);
+            expected[i] =
+                scalar.nextStep(snapshot, fixture.map, fixture.target, starts[i], fixture.target->getCoords(), turn);
             expect_true(results[i].status == expected[i].status && results[i].step == expected[i].step &&
                             results[i].cost == expected[i].cost,
                         "dynamic batch results must match scalar evaluation for each start");
@@ -519,13 +525,13 @@ void testBatchRevalidatesDynamicMutationBetweenStarts() {
     DynamicFixture scalar(12, 2, Coords(11, 1, 0));
     const auto scalarSnapshot = scalar.service->snapshot(scalar.map);
     scalar.terrain->calls = 0;
-    const auto first = scalar.flow->nextStep(scalarSnapshot, scalar.map, scalar.target, ZERO,
-                                            scalar.target->getCoords(), 0);
+    const auto first =
+        scalar.flow->nextStep(scalarSnapshot, scalar.map, scalar.target, ZERO, scalar.target->getCoords(), 0);
     const auto firstReads = scalar.terrain->calls.load();
     scalar.terrain->cost = 4;
     const Coords secondStart(1, 0, 0);
-    const auto second = scalar.flow->nextStep(scalarSnapshot, scalar.map, scalar.target, secondStart,
-                                             scalar.target->getCoords(), 0);
+    const auto second =
+        scalar.flow->nextStep(scalarSnapshot, scalar.map, scalar.target, secondStart, scalar.target->getCoords(), 0);
     DynamicFixture batch(12, 2, Coords(11, 1, 0));
     const auto snapshot = batch.service->snapshot(batch.map);
     batch.terrain->calls = 0;
@@ -537,9 +543,10 @@ void testBatchRevalidatesDynamicMutationBetweenStarts() {
     const std::array starts{ZERO, secondStart};
     std::array<CNavigationFlowResult, starts.size()> results;
     batch.flow->nextSteps(snapshot, batch.map, batch.target, starts, batch.target->getCoords(), 0, results);
-    expect_true(firstReads > 0 && first.cost == 12 && second.cost == 44 &&
-                    results[0].status == first.status && results[0].step == first.step && results[0].cost == first.cost &&
-                    results[1].status == second.status && results[1].step == second.step && results[1].cost == second.cost,
+    expect_true(firstReads > 0 && first.cost == 12 && second.cost == 44 && results[0].status == first.status &&
+                    results[0].step == first.step && results[0].cost == first.cost &&
+                    results[1].status == second.status && results[1].step == second.step &&
+                    results[1].cost == second.cost,
                 "a custom provider mutation between starts must be revalidated in scalar input order");
     expect_true(batch.flow->statistics().dynamicCellRevalidations > 0 && snapshot->isCurrent(),
                 "between-start provider changes without an epoch must still trigger explicit cell revalidation");

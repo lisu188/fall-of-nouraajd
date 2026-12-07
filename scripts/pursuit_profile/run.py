@@ -10,7 +10,6 @@ import shutil
 import statistics
 import subprocess
 
-
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE_FILES = (
     "src/core/CNavigationFlow.cpp",
@@ -30,10 +29,28 @@ SCENARIOS = (
     "dynamic_provider",
 )
 FIELDS = (
-    "scenario", "chasers", "mode", "turns", "milliseconds", "requests", "complete", "unreachable", "deferred",
-    "checksum", "expansions", "rebuilds", "repairs", "cache_hits", "budget_peak", "dynamic_samples",
-    "revalidations", "cell_probes",
-    "node_lookups", "solver_cell_lookups", "heap_comparisons", "batch_requests",
+    "scenario",
+    "chasers",
+    "mode",
+    "turns",
+    "milliseconds",
+    "requests",
+    "complete",
+    "unreachable",
+    "deferred",
+    "checksum",
+    "expansions",
+    "rebuilds",
+    "repairs",
+    "cache_hits",
+    "budget_peak",
+    "dynamic_samples",
+    "revalidations",
+    "cell_probes",
+    "node_lookups",
+    "solver_cell_lookups",
+    "heap_comparisons",
+    "batch_requests",
 )
 
 
@@ -100,10 +117,15 @@ def compileVersion(label, ref, output, compiler, sanitize):
     command = [compiler, *flags, "-I", str(adapter), "-I", str(source / "src")]
     if has_batch:
         command.append("-DPURSUIT_HAS_BATCH=1")
-    command.extend([
-        str(source / "src/core/CNavigationFlow.cpp"), str(budget),
-        str(output / "profile.cpp"), "-o", str(executable),
-    ])
+    command.extend(
+        [
+            str(source / "src/core/CNavigationFlow.cpp"),
+            str(budget),
+            str(output / "profile.cpp"),
+            "-o",
+            str(executable),
+        ]
+    )
     subprocess.run(command, check=True)
     return {"executable": str(executable), "ref": ref, "hashes": hashes, "command": command, "batch": has_batch}
 
@@ -159,7 +181,9 @@ def main():
         "compiler": runCommand([compiler, "--version"]),
         "platform": platform.platform(),
         "cpu_affinity": affinity,
-        "sanitizer_environment": {key: os.environ.get(key) for key in ("ASAN_OPTIONS", "UBSAN_OPTIONS", "LSAN_OPTIONS")},
+        "sanitizer_environment": {
+            key: os.environ.get(key) for key in ("ASAN_OPTIONS", "UBSAN_OPTIONS", "LSAN_OPTIONS")
+        },
         "cpu_info": Path("/proc/cpuinfo").read_text() if Path("/proc/cpuinfo").exists() else platform.processor(),
         "harness_sha256": hashlib.sha256((output / "profile.cpp").read_bytes()).hexdigest(),
         "arguments": vars(args) | {"output": str(output)},
@@ -201,11 +225,24 @@ def main():
     for scenario in args.scenarios:
         for chasers in args.chasers:
             for version, mode in configurations:
-                selected = [r for r in rows if r["scenario"] == scenario and int(r["chasers"]) == chasers
-                            and r["version"] == version and r["mode"] == mode]
+                selected = [
+                    r
+                    for r in rows
+                    if r["scenario"] == scenario
+                    and int(r["chasers"]) == chasers
+                    and r["version"] == version
+                    and r["mode"] == mode
+                ]
                 times = [float(r["milliseconds"]) for r in selected]
-                summary = {"scenario": scenario, "chasers": chasers, "version": version, "mode": mode,
-                           "median_ms": statistics.median(times), "min_ms": min(times), "max_ms": max(times)}
+                summary = {
+                    "scenario": scenario,
+                    "chasers": chasers,
+                    "version": version,
+                    "mode": mode,
+                    "median_ms": statistics.median(times),
+                    "min_ms": min(times),
+                    "max_ms": max(times),
+                }
                 summary.update({"turns": selected[0]["turns"]})
                 summary.update({name: selected[0][name] for name in FIELDS[5:]})
                 summaries.append(summary)

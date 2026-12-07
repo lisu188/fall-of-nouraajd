@@ -686,10 +686,9 @@ CNavigationFlowResult CNavigationService::nextStep(const std::shared_ptr<CMap> &
     }
     return data->flow.nextStep(graph, map, target, start, goal, turn);
 }
-void CNavigationService::nextSteps(const std::shared_ptr<CMap> &map,
-                                    const std::shared_ptr<CMapObject> &target, std::span<const Coords> starts,
-                                    Coords goal, std::int64_t turn, std::span<CNavigationFlowResult> results,
-                                    std::stop_token stop) {
+void CNavigationService::nextSteps(const std::shared_ptr<CMap> &map, const std::shared_ptr<CMapObject> &target,
+                                   std::span<const Coords> starts, Coords goal, std::int64_t turn,
+                                   std::span<CNavigationFlowResult> results, std::stop_token stop) {
     if (starts.size() != results.size())
         throw std::invalid_argument("Navigation batch result size does not match starts");
     if (starts.empty())

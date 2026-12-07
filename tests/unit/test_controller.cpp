@@ -800,8 +800,7 @@ void testNativePursuitBatchesMapTurnsWithoutReplacingCustomControllers() {
     for (std::size_t index = 0; index < chasers.size(); ++index)
         expect_true(chasers[index]->getCoords() == Coords(scalarSteps[index].x - 1, 0, 0),
                     "a target moving during commit must not cancel the accepted simultaneous pursuit plan");
-    expect_true(movedTarget && custom->calls == 2 &&
-                    service->flowStatistics().batchRequests == after.batchRequests + 1,
+    expect_true(movedTarget && custom->calls == 2 && service->flowStatistics().batchRequests == after.batchRequests + 1,
                 "each later map phase must retain one native batch and the custom controller call");
     std::cout << "Native pursuit batch: actors=" << chasers.size()
               << " batches=" << after.batchRequests - before.batchRequests
@@ -810,8 +809,8 @@ void testNativePursuitBatchesMapTurnsWithoutReplacingCustomControllers() {
         CNavigationAllocator<CTargetController::NativeBatch>(service->budget()), service->budget(), map, target);
     const auto origin = chasers.front()->getCoords();
     retained->requests.push_back({chasers.front(),
-                                  std::static_pointer_cast<CTargetController>(chasers.front()->getController()),
-                                  origin, origin, 0});
+                                  std::static_pointer_cast<CTargetController>(chasers.front()->getController()), origin,
+                                  origin, 0});
     game_async::run(CTargetController::controlNativeBatchAsync(retained), game_async::WaitMode::PostedWork);
     expect_true(retained->completed && retained->isCurrent(),
                 "the shutdown fixture must first complete a current native pursuit batch");

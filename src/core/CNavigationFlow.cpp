@@ -198,9 +198,7 @@ struct FlowField {
         return found ? found : addNode(coords);
     }
 
-    static Distance key(NodeHandle entry) {
-        return std::min(entry->second.g, entry->second.rhs);
-    }
+    static Distance key(NodeHandle entry) { return std::min(entry->second.g, entry->second.rhs); }
 
     bool before(NodeHandle left, NodeHandle right) {
         ++heapComparisons;
@@ -283,8 +281,8 @@ struct FlowField {
                 const auto destination = cell(successor);
                 if (!destination.walkable)
                     return;
-                const auto candidate = found->second.g.preceding(
-                    snapshot->stepCost(coords, successor, destination.cost));
+                const auto candidate =
+                    found->second.g.preceding(snapshot->stepCost(coords, successor, destination.cost));
                 if (candidate < node.rhs) {
                     node.rhs = candidate;
                     node.next = successor;
@@ -616,10 +614,9 @@ CNavigationFlowResult CNavigationFlow::nextStep(const std::shared_ptr<CNavigatio
     return result;
 }
 
-void CNavigationFlow::nextSteps(const std::shared_ptr<CNavigationSnapshot> &snapshot,
-                                 const std::shared_ptr<CMap> &map, const std::shared_ptr<CMapObject> &target,
-                                 std::span<const Coords> starts, Coords goal, std::int64_t turn,
-                                 std::span<CNavigationFlowResult> results, std::stop_token stop) {
+void CNavigationFlow::nextSteps(const std::shared_ptr<CNavigationSnapshot> &snapshot, const std::shared_ptr<CMap> &map,
+                                const std::shared_ptr<CMapObject> &target, std::span<const Coords> starts, Coords goal,
+                                std::int64_t turn, std::span<CNavigationFlowResult> results, std::stop_token stop) {
     if (starts.size() != results.size())
         throw std::invalid_argument("Navigation start and result counts must match");
     for (std::size_t i = 0; i < starts.size(); ++i)
@@ -629,7 +626,8 @@ void CNavigationFlow::nextSteps(const std::shared_ptr<CNavigationSnapshot> &snap
     bool normalizable = false;
     const auto cancelAll = [&]() {
         for (std::size_t i = 0; i < starts.size(); ++i)
-            results[i] = {CNavigationFlowStatus::Cancelled, normalizable ? snapshot->normalize(starts[i]) : starts[i], 0};
+            results[i] = {CNavigationFlowStatus::Cancelled, normalizable ? snapshot->normalize(starts[i]) : starts[i],
+                          0};
     };
     if (impl->stopped.load(std::memory_order_acquire) || stop.stop_requested() || !snapshot || !map || !target ||
         snapshot->budget() != allocationBudget ||
@@ -768,6 +766,6 @@ CNavigationFlowStatistics CNavigationFlow::statistics() const {
         counters.fieldsCreated.load(),  counters.fieldRebuilds.load(),      counters.incrementalRepairs.load(),
         counters.expandedNodes.load(),  counters.cacheHits.load(),          counters.deferredRequests.load(),
         counters.resourceLimits.load(), counters.dynamicCellSamples.load(), counters.dynamicCellRevalidations.load(),
-        counters.nodeLookups.load(), counters.cellLookups.load(), counters.heapComparisons.load(),
+        counters.nodeLookups.load(),    counters.cellLookups.load(),        counters.heapComparisons.load(),
         counters.batchRequests.load()};
 }

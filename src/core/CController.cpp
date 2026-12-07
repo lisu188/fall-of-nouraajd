@@ -174,7 +174,7 @@ void performance_guard::clearTargetFlowCache() { CNavigationService::clearFlows(
 CTargetController::CTargetController() {}
 
 CTargetController::NativeBatch::NativeBatch(std::shared_ptr<CNavigationBudget> budget, std::shared_ptr<CMap> map,
-                                          std::shared_ptr<CMapObject> target)
+                                            std::shared_ptr<CMapObject> target)
     : allocationBudget(std::move(budget)), map(std::move(map)), target(std::move(target)),
       targetName(this->target ? this->target->getName() : std::string{}), requests(allocationBudget.get()) {}
 
@@ -228,7 +228,7 @@ vstd::task<void> CTargetController::controlNativeBatchAsync(std::shared_ptr<Nati
         batch->routingEpoch = batch->map->getRoutingEpoch();
         batch->turn = batch->map->getTurn();
         work = std::allocate_shared<NativePursuitWork>(CNavigationAllocator<NativePursuitWork>(batch->allocationBudget),
-                                                      batch);
+                                                       batch);
         const auto count = batch->requests.size();
         work->contexts.reserve(count);
         work->indices.reserve(count);
@@ -262,7 +262,7 @@ vstd::task<void> CTargetController::controlNativeBatchAsync(std::shared_ptr<Nati
         try {
             if (!stop.stop_requested() && work->current())
                 batch->map->getNavigationService()->nextSteps(batch->map, batch->target, work->starts, batch->goal,
-                                                               batch->turn, work->results, stop);
+                                                              batch->turn, work->results, stop);
         } catch (const std::exception &) {
             if (!stop.stop_requested() && work->current())
                 throw;
@@ -299,7 +299,7 @@ vstd::task<void> CTargetController::controlNativeBatchAsync(std::shared_ptr<Nati
 }
 
 vstd::task<Coords> CTargetController::nativeBatchStepAsync(std::shared_ptr<NativeBatch> batch, std::size_t index,
-                                                         vstd::task_handle<void> completion) {
+                                                           vstd::task_handle<void> completion) {
     const auto stop = co_await vstd::thisTaskStopToken();
     std::stop_callback cancel(stop, [completion] { completion.requestStop(); });
     co_await completion;

@@ -1498,7 +1498,8 @@ vstd::task<void> CMap::moveOwnedAsync(std::shared_ptr<CMap> map, CMovementPresen
         const auto expectedGeneration = transitionContext ? transitionContext->captureTransitionGeneration()
                                                           : CGameContext::TransitionGeneration{0};
         const auto expectedSimulationRegionRevision = map->simulationRegionRevision;
-        auto canApplyDeferredMoveWork = [map, transitionContext, expectedGeneration, expectedSimulationRegionRevision]() {
+        auto canApplyDeferredMoveWork = [map, transitionContext, expectedGeneration,
+                                         expectedSimulationRegionRevision]() {
             if (map->simulationRegionRevision != expectedSimulationRegionRevision) {
                 return false;
             }
@@ -1509,7 +1510,7 @@ vstd::task<void> CMap::moveOwnedAsync(std::shared_ptr<CMap> map, CMovementPresen
             return !game || game->getMap() == map;
         };
         auto finishInterruptedRegionTurn = [map, transitionContext, expectedGeneration,
-                                           expectedSimulationRegionRevision]() {
+                                            expectedSimulationRegionRevision]() {
             map->moving = false;
             auto owner = map->getGame();
             if (map->simulationRegionRevision != expectedSimulationRegionRevision &&
@@ -1608,8 +1609,8 @@ vstd::task<void> CMap::moveOwnedAsync(std::shared_ptr<CMap> map, CMovementPresen
                         }
                         pending.emplace_back();
                         try {
-                            (*found)->requests.push_back({creature, nativeController, origin, origin,
-                                                           plannedCreatures.size() - 1});
+                            (*found)->requests.push_back(
+                                {creature, nativeController, origin, origin, plannedCreatures.size() - 1});
                         } catch (...) {
                             pending.pop_back();
                             throw;
@@ -1633,9 +1634,9 @@ vstd::task<void> CMap::moveOwnedAsync(std::shared_ptr<CMap> map, CMovementPresen
                 if (batch->requests.empty())
                     continue;
                 auto plan = CTargetController::controlNativeBatchAsync(batch);
-                const auto completion =
-                    transitionContext ? transitionContext->spawnTask(std::move(plan))
-                                      : standalone_plans.spawn(std::move(plan), vstd::loopScheduler(loop));
+                const auto completion = transitionContext
+                                            ? transitionContext->spawnTask(std::move(plan))
+                                            : standalone_plans.spawn(std::move(plan), vstd::loopScheduler(loop));
                 for (std::size_t index = 0; index < batch->requests.size(); ++index) {
                     auto result = CTargetController::nativeBatchStepAsync(batch, index, completion);
                     pending[batch->requests[index].outputIndex] =

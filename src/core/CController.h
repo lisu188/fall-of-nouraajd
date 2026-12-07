@@ -203,7 +203,7 @@ class CTargetController : public CController {
     static vstd::task<void> controlNativeBatchAsync(std::shared_ptr<NativeBatch> batch);
 
     static vstd::task<Coords> nativeBatchStepAsync(std::shared_ptr<NativeBatch> batch, std::size_t index,
-                                                vstd::task_handle<void> completion);
+                                                   vstd::task_handle<void> completion);
 
     std::string getTarget();
 

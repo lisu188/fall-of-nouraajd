@@ -60,7 +60,8 @@
         "-o",
         "/workspace/scratch/adb6135807ac/pursuit-profile-sanitizers-guarded/after/profile"
       ],
-      "batch": true
+      "batch": true,
+      "verified_source_commit": "de84fa6858acb71ac6ccdb18097757385b95ebec"
     }
   },
   "compiler": "g++ (Debian 14.2.0-19) 14.2.0\nCopyright (C) 2024 Free Software Foundation, Inc.\nThis is free software; see the source for copying conditions.  There is NO\nwarranty; not even for MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.",
@@ -95,5 +96,7 @@
     ],
     "baseline_only": false,
     "sanitize": true
-  }
+  },
+  "harness_source_commit": "de84fa6858acb71ac6ccdb18097757385b95ebec",
+  "source_identity_note": "These sanitizer results were recorded on the measured source at the verified commit, before later formatting. The formatted release executables were separately proven byte-identical; sanitizer binaries were not rebuilt for formatting."
 }

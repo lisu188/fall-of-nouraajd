@@ -281,8 +281,7 @@ void run(const std::string &scenario, int chasers, bool batch) {
             }
     }
     if (scenario == "directed_connectors") {
-        map->edges = {{{1, 1, 0}, {62, 62, 0}, 7}, {{62, 62, 0}, {1, 1, 0}, 100},
-                      {{10, 4, 0}, {50, 50, 0}, 3}};
+        map->edges = {{{1, 1, 0}, {62, 62, 0}, 7}, {{62, 62, 0}, {1, 1, 0}, 100}, {{10, 4, 0}, {50, 50, 0}, 3}};
     }
     if (scenario == "dynamic_provider")
         map->persistent = false;
@@ -304,8 +303,10 @@ void run(const std::string &scenario, int chasers, bool batch) {
     }
     const auto before = flow.statistics();
     const auto beforeProbes = map->cellProbes;
-    const int turns = scenario == "cold_field" ? 1 : scenario == "warm_stationary" ? 64 :
-                      scenario == "dynamic_provider" ? 3 : 12;
+    const int turns = scenario == "cold_field"         ? 1
+                      : scenario == "warm_stationary"  ? 64
+                      : scenario == "dynamic_provider" ? 3
+                                                       : 12;
     double milliseconds = 0;
     std::uint64_t checksum = 1469598103934665603ULL;
     std::size_t complete = 0;
@@ -335,17 +336,16 @@ void run(const std::string &scenario, int chasers, bool batch) {
     const auto after = flow.statistics();
     require(budget->used() <= budget->limit() && budget->peak() <= budget->limit(), "budget exceeded");
     std::cout << scenario << ',' << chasers << ',' << (batch ? "batch" : "scalar") << ',' << turns << ','
-              << std::setprecision(12)
-              << milliseconds << ',' << chasers * turns << ',' << complete << ',' << unreachable << ','
-              << after.deferredRequests - before.deferredRequests << ',' << checksum << ','
+              << std::setprecision(12) << milliseconds << ',' << chasers * turns << ',' << complete << ','
+              << unreachable << ',' << after.deferredRequests - before.deferredRequests << ',' << checksum << ','
               << after.expandedNodes - before.expandedNodes << ',' << after.fieldRebuilds - before.fieldRebuilds << ','
-              << after.incrementalRepairs - before.incrementalRepairs << ',' << after.cacheHits - before.cacheHits << ','
-              << budget->peak() << ',' << after.dynamicCellSamples - before.dynamicCellSamples << ','
+              << after.incrementalRepairs - before.incrementalRepairs << ',' << after.cacheHits - before.cacheHits
+              << ',' << budget->peak() << ',' << after.dynamicCellSamples - before.dynamicCellSamples << ','
               << after.dynamicCellRevalidations - before.dynamicCellRevalidations << ','
               << map->cellProbes - beforeProbes;
 #ifdef PURSUIT_HAS_BATCH
-    std::cout << ',' << after.nodeLookups - before.nodeLookups << ',' << after.cellLookups - before.cellLookups
-              << ',' << after.heapComparisons - before.heapComparisons << ',' << after.batchRequests - before.batchRequests;
+    std::cout << ',' << after.nodeLookups - before.nodeLookups << ',' << after.cellLookups - before.cellLookups << ','
+              << after.heapComparisons - before.heapComparisons << ',' << after.batchRequests - before.batchRequests;
 #else
     std::cout << ",unavailable,unavailable,unavailable,unavailable";
 #endif
@@ -357,8 +357,8 @@ int main(int argc, char **argv) {
         require(argc == 4, "usage: profile scenario chasers scalar|batch");
         const std::string scenario = argv[1];
         require(scenario == "cold_field" || scenario == "warm_stationary" || scenario == "moving_goal" ||
-                    scenario == "moving_chasers" || scenario == "weighted_maze" ||
-                    scenario == "terrain_edit" || scenario == "directed_connectors" || scenario == "dynamic_provider",
+                    scenario == "moving_chasers" || scenario == "weighted_maze" || scenario == "terrain_edit" ||
+                    scenario == "directed_connectors" || scenario == "dynamic_provider",
                 "unknown scenario");
         const int chasers = std::stoi(argv[2]);
         require(chasers > 0 && chasers <= 512, "chasers outside 1..512");

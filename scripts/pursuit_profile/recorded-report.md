@@ -8,7 +8,7 @@ This is 1.65× and 1.72× respectively for the measured solver workload. It is n
 
 - Production `CNavigationFlow.cpp` and its public header were compiled unchanged on both sides.
 - Baseline revision: `36e2873cb035b8cbd29e6b28dc804d14222f2030`.
-- After implementation: the final source in this change, identified by SHA256 below.
+- Measured after revision: [`de84fa6858acb71ac6ccdb18097757385b95ebec`](https://github.com/lisu188/fall-of-nouraajd/commit/de84fa6858acb71ac6ccdb18097757385b95ebec).
 - GCC 14.2.0; AMD EPYC 9V74; Linux x86-64; execution pinned to available CPU 0.
 - Both versions: `-std=c++20 -O3 -DNDEBUG -march=native -pthread`; no LTO.
 - 64 × 64 maps; 1, 32, 128 and 512 chasers; eight scenarios; before scalar, after scalar and after batch.
@@ -23,20 +23,46 @@ This is 1.65× and 1.72× respectively for the measured solver workload. It is n
 | Source | SHA256 |
 | --- | --- |
 | Before `CNavigationFlow.cpp` | `5300d0bdfa06a32d42df476e3a7024724d3a4925480d4450bb1342ef18c52a1b` |
-| After `CNavigationFlow.cpp` | `8abe7c7b1cc398e5aae64740cfd06463f4e399fe333cbc7e2bd321d976460903` |
-| After `CNavigationFlow.h` | `0540e4569d1c69a5ba01958ff63cd48c5a33234fad2be18dd5f7152fa97806b2` |
-| Benchmark fixture | `362a73044e8a55b203d99b03382cce0e7950c15aede9799c4e8b79b1e3c3cef8` |
+| Measured after `CNavigationFlow.cpp` | `8abe7c7b1cc398e5aae64740cfd06463f4e399fe333cbc7e2bd321d976460903` |
+| Measured after `CNavigationFlow.h` | `0540e4569d1c69a5ba01958ff63cd48c5a33234fad2be18dd5f7152fa97806b2` |
+| Measured benchmark fixture | `362a73044e8a55b203d99b03382cce0e7950c15aede9799c4e8b79b1e3c3cef8` |
 
-All five copied production source/header hashes matched the final working tree before publication. Earlier development
-runs are excluded. [recorded-metadata.json](recorded-metadata.json) retains exact compiler commands, flags, CPU information
-and all source hashes.
+All five measured after source/header hashes, the fixture and the runner match the named measured commit. Earlier
+development runs are excluded. Later formatting changed source hashes but produced byte-identical optimized executables,
+as documented below. [recorded-metadata.json](recorded-metadata.json) retains exact compiler commands, flags, CPU
+information, measured source hashes and the formatting equivalence evidence.
 
 ```sh
 python3 scripts/pursuit_profile/run.py --samples 7 --warmups 1 --output /workspace/scratch/adb6135807ac/pursuit-profile-release-guarded
 ```
 
-Use a new nonexistent output directory when reproducing. To select a fixed after revision, pass `--after COMMIT` matching
-the source hashes above. The full method is documented in [README.md](README.md).
+Use a new nonexistent output directory when reproducing. To reproduce the measured source and fixture hashes exactly,
+check out `de84fa6858acb71ac6ccdb18097757385b95ebec` and pass `--after de84fa6858acb71ac6ccdb18097757385b95ebec`. The current formatted runner and fixture produce the same optimized executables.
+The full method is documented in [README.md](README.md).
+
+## Formatting equivalence
+
+After the seven-round measurement, the changed C++ files and benchmark fixture were formatted, and the Python runner
+was formatted. Both release executables were rebuilt from those formatted files using the original compiler and flags.
+A direct comparison of the **complete executable files** found both byte-for-byte identical to their measured versions:
+
+| Executable | Bytes | SHA256, identical before and after formatting |
+| --- | ---: | --- |
+| Baseline scalar | 146,648 | `fa04238f99b598782e4208fdbead704e90cd5c2f9c3690b0015f09abc60c321d` |
+| Optimized scalar/batch | 139,440 | `62fb75605a3cba04ea217cf04579fb715de1bbc33bc96156f539bcca2446b53f` |
+
+The formatted production flow source has SHA256 `d4ba5a71a25e8301cf8728f2d1a896b727a92ba9905d41b57969c13e3768092e`;
+the formatted fixture has SHA256 `b99cfef8eaed5314852c90a768bbc7214913de1369108bdf34f436e990807652`. All formatted source/header hashes, compiler commands and
+complete executable hashes are recorded in the metadata's `formatting_equivalence` section.
+
+A focused rebuild and smoke run then passed all eight scenarios with 32 chasers in all three configurations:
+**24 cases and 12,288 completed requests**, with zero deferred or unreachable results. Independent Dijkstra checks passed;
+all exact result checksums and every recorded work counter matched the original measurements. Smoke timing values are
+excluded from the tables. The original seven-round raw data and summaries remain unchanged.
+
+```sh
+python3 scripts/pursuit_profile/run.py --samples 1 --warmups 0 --chasers 32 --output /tmp/nouraajd-pursuit-format-smoke
+```
 
 ## Complete median matrix
 
@@ -142,7 +168,8 @@ production source has no such counters; no invented baseline count is used. Adap
 
 ## Address and undefined-behavior checks
 
-Both exact production sources were also built with `-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined`.
+Both exact measured production sources, before later formatting, were also built with
+`-O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined`.
 All eight scenarios with 32 chasers passed for before scalar, after scalar and after batch (24 configurations), including
 all oracle/checksum assertions. Sanitized timings are excluded from the performance comparison.
 
