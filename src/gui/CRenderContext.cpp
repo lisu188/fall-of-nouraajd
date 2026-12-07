@@ -16,6 +16,7 @@ You should have received a copy of the GNU General Public License
 along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 #include "gui/CRenderContext.h"
+#include "gui/CSdlDraw.h"
 
 namespace {
 void logRenderError(const char *operation, const char *message, const char *detail = nullptr) {
@@ -30,52 +31,20 @@ void logRenderError(const char *operation, const char *message, const char *deta
 #endif
 }
 
-bool clipEnabled(SDL_Renderer *renderer) {
-#if SDL_MAJOR_VERSION >= 3
-    return SDL_RenderClipEnabled(renderer);
-#else
-    return SDL_RenderIsClipEnabled(renderer) == SDL_TRUE;
-#endif
-}
-
-bool getClipRect(SDL_Renderer *renderer, SDL_Rect *rect) {
-#if SDL_MAJOR_VERSION >= 3
-    return SDL_GetRenderClipRect(renderer, rect);
-#else
-    SDL_RenderGetClipRect(renderer, rect);
-    return true;
-#endif
-}
-
-bool setClipRect(SDL_Renderer *renderer, const SDL_Rect *rect) {
-#if SDL_MAJOR_VERSION >= 3
-    return SDL_SetRenderClipRect(renderer, rect);
-#else
-    return SDL_RenderSetClipRect(renderer, rect) == 0;
-#endif
-}
-
-#if SDL_MAJOR_VERSION >= 3
-SDL_FRect toFloatRect(const SDL_Rect &rect) {
-    return {static_cast<float>(rect.x), static_cast<float>(rect.y), static_cast<float>(rect.w),
-            static_cast<float>(rect.h)};
-}
-#endif
-
 class RenderClipGuard {
   public:
     RenderClipGuard(SDL_Renderer *renderer, const SDL_Rect *clip) : renderer(renderer), enabled(clip != nullptr) {
         if (!renderer || !clip) {
             return;
         }
-        previousClipEnabled = clipEnabled(renderer);
-        if (previousClipEnabled && !getClipRect(renderer, &previousClip)) {
+        previousClipEnabled = fn::sdl::clipEnabled(renderer);
+        if (previousClipEnabled && !fn::sdl::getClipRect(renderer, &previousClip)) {
             ready = false;
             logRenderError("CRenderContext", "failed to get render clip", SDL_GetError());
             return;
         }
         const auto normalizedClip = CRenderContext::normalizeTargetRect(*clip);
-        ready = setClipRect(renderer, &normalizedClip);
+        ready = fn::sdl::setClipRect(renderer, &normalizedClip);
         if (!ready) {
             logRenderError("CRenderContext", "failed to set render clip", SDL_GetError());
         }
@@ -86,10 +55,10 @@ class RenderClipGuard {
             return;
         }
         if (previousClipEnabled) {
-            if (!setClipRect(renderer, &previousClip)) {
+            if (!fn::sdl::setClipRect(renderer, &previousClip)) {
                 logRenderError("CRenderContext", "failed to restore render clip", SDL_GetError());
             }
-        } else if (!setClipRect(renderer, nullptr)) {
+        } else if (!fn::sdl::setClipRect(renderer, nullptr)) {
             logRenderError("CRenderContext", "failed to clear render clip", SDL_GetError());
         }
     }
@@ -123,8 +92,8 @@ bool CRenderContext::copy(SDL_Texture *texture, const SDL_Rect *sourceRect, cons
         return false;
     }
 #if SDL_MAJOR_VERSION >= 3
-    const auto target = toFloatRect(normalizedTarget);
-    const auto source = sourceRect ? toFloatRect(*sourceRect) : SDL_FRect{};
+    const auto target = fn::sdl::toFloatRect(normalizedTarget);
+    const auto source = sourceRect ? fn::sdl::toFloatRect(*sourceRect) : SDL_FRect{};
     return finishCopy(SDL_RenderTexture(renderer, texture, sourceRect ? &source : nullptr, &target),
                       "CRenderContext::copy");
 #else
@@ -150,8 +119,8 @@ bool CRenderContext::copyEx(SDL_Texture *texture, const SDL_Rect *sourceRect, co
         return false;
     }
 #if SDL_MAJOR_VERSION >= 3
-    const auto target = toFloatRect(normalizedTarget);
-    const auto source = sourceRect ? toFloatRect(*sourceRect) : SDL_FRect{};
+    const auto target = fn::sdl::toFloatRect(normalizedTarget);
+    const auto source = sourceRect ? fn::sdl::toFloatRect(*sourceRect) : SDL_FRect{};
     const auto pivot = center ? SDL_FPoint{static_cast<float>(center->x), static_cast<float>(center->y)} : SDL_FPoint{};
     return finishCopy(SDL_RenderTextureRotated(renderer, texture, sourceRect ? &source : nullptr, &target, angle,
                                                 center ? &pivot : nullptr, flip),

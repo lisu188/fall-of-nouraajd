@@ -16,6 +16,7 @@ You should have received a copy of the GNU General Public License
 along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 #include "CGameTextPanel.h"
+#include "gui/CSdlDraw.h"
 #include "gui/CGui.h"
 #include "gui/CLayout.h"
 #include "gui/CTextManager.h"
@@ -99,7 +100,7 @@ void CGameTextPanel::renderObject(std::shared_ptr<CGui> gui, std::shared_ptr<SDL
     continueRect = closeable ? button : nullptr;
     if (closeable) {
         CUtil::setRenderDrawColor(gui->getRenderer(), UiTheme::Selection);
-        SDL_RenderFillRect(gui->getRenderer(), button.get());
+        fn::sdl::fillRect(gui->getRenderer(), button.get());
     } else {
         continuePressed = false;
     }

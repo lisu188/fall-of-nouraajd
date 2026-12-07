@@ -39,3 +39,9 @@ Phase 6 moves notification and hover timeouts to a 64-bit monotonic clock indepe
 regression exercises the 2^32 millisecond boundary and the exact expiry threshold, and can also be compiled standalone
 without an SDL SDK. The companion vstd SDL3 event-loop PR is https://github.com/lisu188/vstd/pull/44; the game submodule
 pointer and the existing signed int frame callback ABI remain unchanged pending integration validation.
+
+Phase 7 shares native integer-rectangle adapters for drawing and clipping, ports minimap and path-dump surfaces, and
+preserves the Python screenshot tuple (RGBA bytes, width, height). SDL3 returns the actual readback surface size
+(the current viewport or requested intersection), with tightly packed RGBA rows regardless of source pitch.
+SDL2 retains its previous readback dimensions. Native tests exercise filled and outlined rectangles, nested clips,
+padded rows, RGB-to-RGBA conversion, subregion and viewport capture, and invalid input.

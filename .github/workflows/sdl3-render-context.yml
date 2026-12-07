@@ -5,6 +5,11 @@ on:
     paths:
       - 'src/gui/CRenderContext.*'
       - 'src/gui/CSdl*.h'
+      - 'src/gui/CUiTheme.h'
+      - 'src/gui/CAnimation.cpp'
+      - 'src/core/CPathFinder.cpp'
+      - 'src/core/CUtil.cpp'
+      - 'src/core/bindings/CModuleWorld.cpp'
       - 'src/gui/CGui.*'
       - 'src/gui/object/**'
       - 'src/gui/panel/**'

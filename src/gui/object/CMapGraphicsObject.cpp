@@ -8,6 +8,7 @@
 #include "gui/CAnimation.h"
 #include "gui/CGuiTasks.h"
 #include "gui/CLayout.h"
+#include "gui/CSdlDraw.h"
 #include "gui/object/CProxyGraphicsObject.h"
 #include "gui/panel/CGameInventoryPanel.h"
 #include "handler/CEventHandler.h"
@@ -797,15 +798,17 @@ void CMapGraphicsObject::render(std::shared_ptr<CGui> gui, int frameTime) {
     if (!renderer || !getLayout())
         return;
     SDL_Rect previous{};
-    const bool clipped = SDL_RenderIsClipEnabled(renderer);
-    SDL_RenderGetClipRect(renderer, &previous);
+    const bool clipped = fn::sdl::clipEnabled(renderer);
+    if (clipped && !fn::sdl::getClipRect(renderer, &previous))
+        return;
     auto viewport = *getLayout()->getRect(ptr<CGameGraphicsObject>());
     if (clipped)
-        SDL_IntersectRect(&previous, &viewport, &viewport);
-    SDL_RenderSetClipRect(renderer, &viewport);
+        fn::sdl::intersectRects(previous, viewport, viewport);
+    if (!fn::sdl::setClipRect(renderer, &viewport))
+        return;
     ScopeExit restore([gui, renderer, clipped, previous] {
         if (gui->getRenderer() == renderer)
-            SDL_RenderSetClipRect(renderer, clipped ? &previous : nullptr);
+            fn::sdl::setClipRect(renderer, clipped ? &previous : nullptr);
     });
     CGameGraphicsObject::render(std::move(gui), frameTime);
 }

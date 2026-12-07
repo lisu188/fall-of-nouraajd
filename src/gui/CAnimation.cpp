@@ -17,6 +17,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
 #include "CAnimation.h"
+#include "gui/CSdlDraw.h"
 #include "CLayout.h"
 #include "CTextManager.h"
 #include "CTooltip.h"
@@ -226,10 +227,10 @@ void CSelectionBox::renderObject(std::shared_ptr<CGui> gui, std::shared_ptr<SDL_
     SDL_Rect tmp2 = {rect->x, rect->y, rect->w, thickness};
     SDL_Rect tmp3 = {rect->x, rect->y + rect->h - thickness, rect->w, thickness};
     SDL_Rect tmp4 = {rect->x + rect->w - thickness, rect->y, thickness, rect->h};
-    SDL_RenderFillRect(gui->getRenderer(), &tmp);
-    SDL_RenderFillRect(gui->getRenderer(), &tmp2);
-    SDL_RenderFillRect(gui->getRenderer(), &tmp3);
-    SDL_RenderFillRect(gui->getRenderer(), &tmp4);
+    fn::sdl::fillRect(gui->getRenderer(), &tmp);
+    fn::sdl::fillRect(gui->getRenderer(), &tmp2);
+    fn::sdl::fillRect(gui->getRenderer(), &tmp3);
+    fn::sdl::fillRect(gui->getRenderer(), &tmp4);
 }
 
 bool CSelectionBox::mouseEvent(std::shared_ptr<CGui> gui, SDL_EventType type, int button, int x, int y) {

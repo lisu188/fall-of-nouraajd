@@ -18,6 +18,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #pragma once
 
 #include "gui/CSdlNativeResources.h"
+#include "gui/CSdlSurface.h"
 
 #if defined(GAME_NATIVE_SDL3_RENDER_CONTEXT)
 #include <SDL3_image/SDL_image.h>
@@ -30,13 +31,6 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 namespace fn::sdl {
 inline constexpr int maxTileTextureExtent = 512;
-
-template <typename Result> constexpr bool succeeded(Result result) {
-    if constexpr (std::same_as<Result, bool>)
-        return result;
-    else
-        return result == 0;
-}
 
 inline bool containsTextureRect(const SDL_Rect &bounds, const SDL_Rect &target) {
     return target.x >= bounds.x && target.y >= bounds.y &&
@@ -115,22 +109,6 @@ inline bool texturePrescaleCompatible(SDL_Texture *texture) {
 
 inline SurfacePtr loadImage(const char *path) {
     return SurfacePtr(IMG_Load(path));
-}
-
-inline SurfacePtr createRgbaSurface(int width, int height) {
-#if SDL_MAJOR_VERSION >= 3
-    return SurfacePtr(SDL_CreateSurface(width, height, SDL_PIXELFORMAT_RGBA32));
-#else
-    return SurfacePtr(SDL_CreateRGBSurfaceWithFormat(0, width, height, 32, SDL_PIXELFORMAT_RGBA32));
-#endif
-}
-
-inline SurfacePtr convertRgbaSurface(SDL_Surface *surface) {
-#if SDL_MAJOR_VERSION >= 3
-    return SurfacePtr(SDL_ConvertSurface(surface, SDL_PIXELFORMAT_RGBA32));
-#else
-    return SurfacePtr(SDL_ConvertSurfaceFormat(surface, SDL_PIXELFORMAT_RGBA32, 0));
-#endif
 }
 
 inline bool blitNearest(SDL_Surface *source, SDL_Surface *target) {

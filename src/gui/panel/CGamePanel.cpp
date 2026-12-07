@@ -16,6 +16,7 @@ You should have received a copy of the GNU General Public License
 along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 #include "CGamePanel.h"
+#include "gui/CSdlDraw.h"
 #include "gui/panel/CGameCharacterPanel.h"
 #include "core/CUtil.h"
 #include "gui/CGui.h"
@@ -223,7 +224,7 @@ void CGamePanel::renderObject(std::shared_ptr<CGui> gui, std::shared_ptr<SDL_Rec
     int handle = std::clamp(resizeHandleSize, 1, std::min(rect->w, rect->h));
     SDL_Rect handleRect{rect->x + rect->w - handle, rect->y + rect->h - handle, handle, handle};
     CUtil::setRenderDrawColor(renderer, UiTheme::Accent);
-    SDL_RenderFillRect(renderer, &handleRect);
+    fn::sdl::fillRect(renderer, &handleRect);
 }
 
 bool CGamePanel::isResizable() { return resizable; }
