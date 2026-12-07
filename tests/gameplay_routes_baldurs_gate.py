@@ -1203,9 +1203,19 @@ class QuestRoute:
             before = resources(self.d)
             standing = self.d.number("plugin_cityStanding")
             action = "quest" + upperFirst(key) + upperFirst(outcome["id"])
+            delivery_before = (
+                eltanBodyHoldings(self.d, name) if key == "rescueEltan" and outcome["id"] == "complete" else None
+            )
+
             if key == "alatosTheft" and outcome["id"] == "complete":
                 self.alatos_betrayal = captureAlatosBetrayal(self.d, self, outcome)
             self.d.choose(name + "Dialog", action)
+            if delivery_before is not None:
+                self.d.test.assertEqual(
+                    (delivery_before[0] - 1, delivery_before[1]),
+                    eltanBodyHoldings(self.d, name),
+                    "Eltan delivery must consume one actual body without stocking it at the harbor",
+                )
             effects = outcome.get("effects", {})
             self.d.test.assertEqual(before[0] + effects.get("gold", 0), self.d.gold())
             self.d.test.assertEqual(before[1] + effects.get("xp", 0), resources(self.d)[1])
@@ -1220,6 +1230,17 @@ class QuestRoute:
             self.pending_outcomes.remove(goal)
             if not already_pending:
                 self.pending.remove(key)
+
+
+def eltanBodyHoldings(d, harbor_name):
+    return tuple(
+        sum(
+            max(1, d.call(item, "getNumericProperty", "plugin_cityQuantity"))
+            for item in d.call(owner, "getItems")
+            if d.call(item, "getStringProperty", "plugin_citySourceItem") == "MISC55"
+        )
+        for owner in (d.player, d.object(harbor_name))
+    )
 
 
 def questRoute(d, key, outcome_key, *, item_first=False):
@@ -1248,7 +1269,13 @@ def questRoute(d, key, outcome_key, *, item_first=False):
         betrayal = finishAlatosBetrayal(d, planner.alatos_betrayal)
     prefix = "baldursGate.quest." + key + "." + outcome_key
     before = resources(d)
+    delivery_after = eltanBodyHoldings(d, name) if key == "rescueEltan" and outcome_key == "complete" else None
     d.saveAndReload("city-quest-" + key + "-" + outcome_key)
+    if delivery_after is not None:
+        d.test.assertEqual(
+            delivery_after, eltanBodyHoldings(d, name), "Reload must preserve consumed Eltan body ownership"
+        )
+
     if betrayal:
         d.test.assertIsNone(d.object(betrayal["resarOpponent"], required=False))
         owned = alatosOwnedItems(d, d.player)
@@ -3461,6 +3488,14 @@ def merchantRevealForFloor(d, area):
     merchantAwaitReplacement(d, eligible[0], trace)
 
 
+def merchantResultOwner(d, lineage, reveals):
+    clock = d.object("cityClock")
+    key = "plugin_citySevenSunsMerchantNew_" + lineage
+    replacement = d.call(clock, "getObjectProperty", key) if key in d.properties(clock) else None
+    d.test.assertEqual(reveals, replacement is not None, "The retained replacement must match the dialogue outcome")
+    return replacement or d.object(lineage)
+
+
 def sevenSunsMerchantRoute(d, *, lineage, entry, path):
     start(d)
     QuestRoute(d).contact(lineage)
@@ -3494,7 +3529,8 @@ def sevenSunsMerchantRoute(d, *, lineage, entry, path):
     for edge in row["edges"]:
         d.check(SEVEN_SUNS_MERCHANT_PREFIX + "edge." + str(edge), True, actualEdges=row["edges"])
     trace = merchantTraceCursor(d)
-    if path[-1] in (12, 17, 21, 22, 23):
+    reveals = path[-1] in (12, 17, 21, 22, 23)
+    if reveals:
         d.test.assertEqual(1, sevenSunsGlobal(d, "Doppleganger"))
         d.test.assertEqual(1, sevenSunsGlobal(d, "Laola"))
         inactive = {
@@ -3525,12 +3561,12 @@ def sevenSunsMerchantRoute(d, *, lineage, entry, path):
         d.check(SEVEN_SUNS_MERCHANT_PREFIX + "nonReveal", True, actualEdges=row["edges"])
         d.check(SEVEN_SUNS_MERCHANT_PREFIX + "coordinatorTrace", True, nativeRecords=records)
     stable_row = merchantRow(d, lineage)
-    retained = d.call(d.object("cityClock"), "getObjectProperty", "plugin_citySevenSunsMerchantNew_" + lineage)
-    registered = sevenSunsOwned(d, retained or d.object(lineage))
+    owner = merchantResultOwner(d, lineage, reveals)
+    d.test.assertEqual(new if reveals else actor, owner)
+    registered = sevenSunsOwned(d, owner)
     d.saveAndReload("city-merchant-after-source-result")
     d.test.assertEqual(stable_row, merchantRow(d, lineage))
-    retained = d.call(d.object("cityClock"), "getObjectProperty", "plugin_citySevenSunsMerchantNew_" + lineage)
-    d.test.assertEqual(registered, sevenSunsOwned(d, retained or d.object(lineage)))
+    d.test.assertEqual(registered, sevenSunsOwned(d, merchantResultOwner(d, lineage, reveals)))
     d.test.assertEqual(protected, merchantProtectedControls(d))
     d.check(SEVEN_SUNS_MERCHANT_PREFIX + "saveReload", True, actualRow=stable_row)
 
@@ -3579,6 +3615,8 @@ def merchantCounterRoute(d):
 
 
 def merchantScheduleRoute(d):
+    from tests.gameplay_branch_driver import readNewNativeTrace
+
     start(d)
     lineage = SEVEN_SUNS_MERCHANT_LINEAGES[0]
     QuestRoute(d).contact(lineage)
@@ -3589,21 +3627,32 @@ def merchantScheduleRoute(d):
     protected, plot = merchantProtectedControls(d), sevenSunsNoPlotCredit(d)
     merchantConversation(d, lineage, (1, 5, 11, 12))
     trace = merchantTraceCursor(d)
+    before_first_replacement = trace["sequence"]
     merchantAwaitReplacement(d, lineage, trace)
     for name in SEVEN_SUNS_MERCHANT_LINEAGES[:2]:
         merchantReplacement(d, name, *snapshots[name])
     for name in SEVEN_SUNS_MERCHANT_LINEAGES[2:]:
         d.test.assertEqual(snapshots[name][0], d.object(name)["__handle__"])
     travel(d, "AR0602")
-    merchantAwaitReplacement(d, SEVEN_SUNS_MERCHANT_LINEAGES[2], trace)
+    merchantAwaitReplacement(d, SEVEN_SUNS_MERCHANT_LINEAGES[2], merchantTraceCursor(d))
     for name in SEVEN_SUNS_MERCHANT_LINEAGES[2:]:
         merchantReplacement(d, name, *snapshots[name])
     d.test.assertEqual(protected, merchantProtectedControls(d))
     merchantNoOldCredit(d, plot)
+    replacements = [
+        {"area": row["area"], "turn": row["turn"], "count": row["replaced"]}
+        for row in readNewNativeTrace(d.trace_path, {}, before_first_replacement)
+        if row.get("event") == "seven_suns_merchants_settle" and row["replaced"]
+    ]
+    d.test.assertEqual(
+        ["AR0601", "AR0601", "AR0602", "AR0602"],
+        [row["area"] for row in replacements for _ in range(row["count"])],
+    )
     d.check(
         SEVEN_SUNS_MERCHANT_PREFIX + "fourLineageScheduling",
         True,
         areas=["AR0601", "AR0602"],
+        coordinatorTrace=replacements,
         actualRows=merchantState(d),
     )
 
@@ -3617,7 +3666,8 @@ def merchantSharedGlobalRoute(d):
     warning_state, warning_owned = sevenSunsReceipt(d), sevenSunsOwned(d, warning)
     d.test.assertEqual(1, sevenSunsGlobal(d, "AskedForTour"))
     lineage = SEVEN_SUNS_MERCHANT_LINEAGES[0]
-    planner.contact(lineage)
+    d.test.assertEqual(currentArea(d), currentArea(d, d.object(lineage)))
+    d.navigateTo(lineage, adjacent=True)
     merchantConversation(d, lineage, (0, 3))
     merchantConversation(d, lineage, (14, 17))
     d.test.assertEqual(1, sevenSunsGlobal(d, "AskedForTour"))
@@ -3669,11 +3719,12 @@ def sevenSunsMerchantCases():
     sources = SOURCES + ("tests/fixtures/baldurs_gate_seven_suns_merchants.json",)
     cases = []
     for index, (entry, path) in enumerate(SEVEN_SUNS_MERCHANT_PATHS):
+        reveals = path[-1] in (12, 17, 21, 22, 23)
         branches = SEVEN_SUNS_MERCHANT_COMMON + (SEVEN_SUNS_MERCHANT_PREFIX + "path." + "_".join(map(str, path)),)
         branches += tuple(SEVEN_SUNS_MERCHANT_PREFIX + "edge." + str(edge) for edge in path)
         branches += tuple(
             SEVEN_SUNS_MERCHANT_PREFIX + name
-            for name in (("replacementOwned", "noOldCredit") if path[-1] in (12, 17, 21, 22, 23) else ("nonReveal",))
+            for name in (("replacementOwned", "noOldCredit") if reveals else ("nonReveal",))
         )
         cases.append(
             RouteCase(
@@ -3688,6 +3739,7 @@ def sevenSunsMerchantCases():
                 sources=sources,
                 duration_seconds=1200,
                 isolated_gui=True,
+                collect_combat_loot=reveals,
             )
         )
     for suffix, callback, branch in (
@@ -3707,6 +3759,7 @@ def sevenSunsMerchantCases():
                 sources=sources,
                 duration_seconds=1200,
                 isolated_gui=True,
+                collect_combat_loot=suffix in ("floor-scheduling", "shared-globals", "combat-persistence"),
             )
         )
     return tuple(cases)
@@ -3794,7 +3847,39 @@ def sevenSunsDeathSnapshot(d, expected):
     return document
 
 
+def sevenSunsLootOwnership(d, rewards):
+    def possessions(owner):
+        bag, gear = d.call(owner, "getItems"), d.call(owner, "getEquipped")
+        items = {item["__handle__"]: item for item in [*bag, *gear.values()] if item}
+        return Counter((d.call(item, "getName"), d.call(item, "getTypeId")) for item in items.values())
+
+    player_items = possessions(d.player)
+    clock = d.object("cityClock")
+    for reward in rewards:
+        lineage = reward["defeated"]["name"]
+        corpse = d.call(clock, "getObjectProperty", "plugin_cityCorpse_" + lineage)
+        d.test.assertIsNotNone(corpse)
+        d.test.assertEqual(0, d.call(corpse, "getGold"))
+        corpse_items = possessions(corpse)
+        dropped = Counter((item["name"], item["typeId"]) for item in reward["items"])
+        for item, count in dropped.items():
+            d.test.assertEqual((count, 0), (player_items[item], corpse_items[item]))
+        if lineage in SEVEN_SUNS_MERCHANT_LINEAGES:
+            stock = merchantRow(d, lineage)["stock"]
+            d.test.assertEqual(stock["outcome"]["gold"], reward["ownedGold"])
+            expected_drops = Counter()
+            for item in stock["owned"]:
+                identity = (item["name"], item["resourceId"])
+                if item["undroppable"]:
+                    d.test.assertEqual((0, 1), (player_items[identity], corpse_items[identity]))
+                else:
+                    expected_drops[identity] += 1
+            d.test.assertEqual(expected_drops, dropped)
+
+
 def sevenSunsFiveDeathRoute(d):
+    from tests.gameplay_branch_driver import readNewNativeTrace
+
     start(d)
     d.assertNativeCombatOutcomes()
     first_combat_sequence = d._combat_trace_seq
@@ -3805,12 +3890,16 @@ def sevenSunsFiveDeathRoute(d):
     merchantConversation(d, first, (1, 5, 11, 12))
     sevenSunsDeathSnapshot(d, ())
     expected = []
+    all_rewards = []
     floors = (
         ("AR0601", SEVEN_SUNS_MERCHANT_LINEAGES[:2], "firstFloorTwo"),
         ("AR0602", SEVEN_SUNS_MERCHANT_LINEAGES[2:], "secondFloorFour"),
         ("AR0603", ("cityAr0603Actor2",), "basementFive"),
     )
     for area, names, branch in floors:
+        before_xp = d.call(d.player, "getNumericProperty", "exp")
+        before_gold = d.gold()
+        before_sequence = d._combat_trace_seq
         travel(d, area)
         if area != "AR0603":
             merchantRevealForFloor(d, area)
@@ -3828,13 +3917,32 @@ def sevenSunsFiveDeathRoute(d):
         witness = sevenSunsDeathSnapshot(d, expected)
         d.test.assertEqual({"AR0601": 2, "AR0602": 4, "AR0603": 5}[area], len(witness["lineages"]))
         earned = resources(d)
+        records = readNewNativeTrace(d.trace_path, {}, before_sequence)
+        awards = [
+            row["delta"]
+            for row in records
+            if row["event"] == "experience_changed" and row["actor"].get("isPlayer") is True
+        ]
+        rewards = [
+            row for row in records if row["event"] == "reward_granted" and row["recipient"].get("isPlayer") is True
+        ]
+        d.test.assertCountEqual(names, [row["defeated"]["name"] for row in rewards])
+        panels = [row for row in records if row["event"] == "gui_panel_opened" and row.get("panel") == "lootPanel"]
+        d.test.assertEqual(len(rewards), len(panels))
+        d.test.assertEqual(before_gold + sum(row["ownedGold"] for row in rewards), earned[0])
+        d.test.assertEqual([420] * len(names), awards)
+        d.test.assertEqual(before_xp + sum(awards), earned[1])
+        sevenSunsLootOwnership(d, rewards)
+        all_rewards.extend(rewards)
         d.test.assertEqual(witness, sevenSunsDeathSnapshot(d, expected))
         d.test.assertEqual(earned, resources(d), "Witness queries grant no extra rewards")
-        d.check(SEVEN_SUNS_DEATH_PREFIX + branch, True, witness=witness, sourceScope="counter-only")
+        d.check(SEVEN_SUNS_DEATH_PREFIX + branch, True, witness=witness, experienceAwards=awards, rewards=rewards)
         if len(expected) in (2, 5):
             d.saveAndReload("city-seven-suns-deaths-" + str(len(expected)))
+            d.enableIsolatedGui()
             d.test.assertEqual(witness, sevenSunsDeathSnapshot(d, expected))
             d.test.assertEqual(earned, resources(d), "Reload preserves fight-earned resources without extra rewards")
+            sevenSunsLootOwnership(d, all_rewards)
     final = sevenSunsDeathSnapshot(d, SEVEN_SUNS_DEATH_LINEAGES)
     earned = resources(d)
     trace = merchantTraceCursor(d)
@@ -3842,6 +3950,7 @@ def sevenSunsFiveDeathRoute(d):
         merchantNaturalTurn(d, trace)
         d.test.assertEqual(final, sevenSunsDeathSnapshot(d, SEVEN_SUNS_DEATH_LINEAGES))
         d.test.assertEqual(earned, resources(d), "Repeated ordinary turns must not duplicate death credit or rewards")
+    sevenSunsLootOwnership(d, all_rewards)
     d.check(
         SEVEN_SUNS_DEATH_PREFIX + "durableNoDuplicate",
         True,
@@ -3862,6 +3971,7 @@ CASES += (
         sources=SOURCES + ("tests/fixtures/baldurs_gate_seven_suns_merchants.json",),
         duration_seconds=1200,
         isolated_gui=True,
+        collect_combat_loot=True,
     ),
 )
 for _owner, _method in (

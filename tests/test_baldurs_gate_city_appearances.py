@@ -20,8 +20,8 @@ from tests.test_baldurs_gate_city_environment import normalizeEnvironmentAnimati
 ROOT = Path(__file__).resolve().parents[1]
 MAP_ROOT = ROOT / "res/maps/baldursGate"
 PREFIX = "maps/baldursGate/images/npc/"
-# The Fenten quest record and optional starting-shell reply are the only gameplay changes since the 3c62c252 baseline.
-GAMEPLAY_SHA256_WITH_SEVEN_SUNS = "e5563b390dacd524302e71dfd66b165944179935626e9d52dbef89d293f1aa03"
+# Reviewed Fenten dialogue and starting possessions include Harbor delivery consumption.
+GAMEPLAY_SHA256_WITH_SEVEN_SUNS = "732b4be26138c48a58906a36338e6f22f88682a569bd7932a7138f780c80a6d6"
 
 
 def readJson(path):
@@ -179,6 +179,21 @@ class BaldursGateCityAppearanceTest(unittest.TestCase):
             self.assertEqual(row, changed, key)
         untouched = self.config.keys() - sourceActors(self.config).keys()
         self.assertEqual({key: before[key] for key in untouched}, {key: config[key] for key in untouched})
+
+    def testHarborDeliveryExtendsFrozenGameplayOnlyAtAuditedConsumption(self):
+        baseline = withoutAppearance(self.document, self.config, self.geometry, self.dialogs)
+        properties = baseline["config"]["cityClock"]["properties"]
+        quests = json.loads(properties["questDefinitions"].removeprefix("city-json:"))
+        delivery = next(row for row in quests["quests"] if row["id"] == "rescueEltan")
+        complete = next(row for row in delivery["outcomes"] if row["id"] == "complete")
+        self.assertEqual([{"anyOf": ["MISC55"], "count": 1, "consume": True}], complete["effects"]["takeItems"])
+        del complete["effects"]["takeItems"][0]["consume"]
+        self.assertEqual(
+            "Delivery consumes the portable body; source journals, EltanMove/BroughtEltan and the returned Duke remain pending.",
+            delivery["acceptanceGaps"].pop(),
+        )
+        properties["questDefinitions"] = "city-json:" + json.dumps(quests, separators=(",", ":"))
+        self.assertEqual("e5563b390dacd524302e71dfd66b165944179935626e9d52dbef89d293f1aa03", digest(baseline))
 
     def testAppearanceCoverageIsCompleteStableAndIndependentOfInputOrdering(self):
         apply = self.requireAppearanceHelper()

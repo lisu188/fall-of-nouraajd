@@ -36,6 +36,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "gui/CTextManager.h"
 #include "gui/CTooltip.h"
 #include "gui/object/CGameGraphicsObject.h"
+#include "gui/object/CMapGraphicsObject.h"
 #include "gui/object/CMinimapGraphicsObject.h"
 #include "gui/object/CWidget.h"
 #include "gui/panel/CGameCampaignBrowserPanel.h"
@@ -4659,17 +4660,25 @@ struct NearestTileTextureFixture {
     }
 };
 
-std::vector<Uint32> renderTilePixels(const std::shared_ptr<CGui> &gui, SDL_Texture *texture, const SDL_Rect &target) {
+void clearTilePixels(const std::shared_ptr<CGui> &gui) {
     auto renderer = gui->getRenderer();
     SDL_SetRenderDrawColor(renderer, 59, 71, 83, 255);
     expect_true(SDL_RenderClear(renderer) == 0, "tile parity must clear a known nonblack background");
-    expect_true(gui->getRenderContext().copy(texture, nullptr, target), "tile parity must render its texture");
+}
+
+std::vector<Uint32> readTilePixels(const std::shared_ptr<CGui> &gui) {
     const SDL_Rect sample{0, 0, 96, 96};
     std::vector<Uint32> pixels(sample.w * sample.h);
-    expect_true(SDL_RenderReadPixels(renderer, &sample, SDL_PIXELFORMAT_ARGB8888, pixels.data(),
+    expect_true(SDL_RenderReadPixels(gui->getRenderer(), &sample, SDL_PIXELFORMAT_ARGB8888, pixels.data(),
                                      sample.w * sizeof(Uint32)) == 0,
                 "tile parity must read all pixels from the isolated software renderer");
     return pixels;
+}
+
+std::vector<Uint32> renderTilePixels(const std::shared_ptr<CGui> &gui, SDL_Texture *texture, const SDL_Rect &target) {
+    clearTilePixels(gui);
+    expect_true(gui->getRenderContext().copy(texture, nullptr, target), "tile parity must render its texture");
+    return readTilePixels(gui);
 }
 
 void testTileTextureCacheReusesOneVariantAndRejectsUnsafeCopies() {
@@ -4849,6 +4858,86 @@ void testStaticAnimationPrescalesOnlyUnmodifiedTerrain() {
     animation->renderObject(fixture.gui, target, 0);
     expect_true(cache->getTileTextureBuildCountForTesting() == 2,
                 "clearing tile modifiers must restore eligible target-size caching");
+}
+
+void testTerrainProxyRendersWorldCellOrientation() {
+    NearestTileTextureFixture fixture;
+    const auto &gui = fixture.gui;
+    const auto &game = fixture.game;
+    type_registration::registerGuiAnimationTypes();
+    for (const auto &[name, builder] : *CTypes::builders())
+        game->getObjectHandler()->registerType(name, builder);
+    const auto map = game->getMap();
+    map->setTerrainRotationVariation(true);
+    map->setXBounds({{0, 7}});
+    map->setWrapX({{0, 1}});
+    for (int x = 0; x < 8; ++x) {
+        auto tile = std::make_shared<CTile>();
+        tile->setGame(game);
+        tile->setTileType(x == 2 ? "road" : "grass");
+        tile->setAnimation("images/tiles/grass");
+        tile->setCanStep(true);
+        map->addTile(tile, x, 0, 0);
+    }
+    auto player = std::make_shared<CPlayer>();
+    player->setGame(game);
+    player->setBaseStats(player_stats());
+    map->setPlayer(player);
+    auto otherMap = std::make_shared<CMap>();
+    otherMap->setGame(game);
+    otherMap->setTiles({map->getTile(3, 0, 0)});
+
+    auto world = std::make_shared<CMapGraphicsObject>();
+    auto target = CUtil::rect(11, 17, 50, 50);
+    auto original = gui->getTextureCache()->getTexture("images/tiles/grass");
+    auto &context = gui->getRenderContext();
+    std::shared_ptr<CStaticAnimation> reused;
+    auto checkPixels = [&](int expectedRotation) {
+        clearTilePixels(gui);
+        reused->renderObject(gui, target, 0);
+        const auto actual = readTilePixels(gui);
+        clearTilePixels(gui);
+        expect_true(context.copyEx(original, nullptr, *target, expectedRotation, nullptr, SDL_FLIP_NONE),
+                    "the full-size terrain reference must draw");
+        expect_true(actual == readTilePixels(gui), "map proxy pixels must match the expected rotation of the source");
+    };
+    auto check = [&](int cameraX, int expectedRotation) {
+        player->setPosX(cameraX);
+        const auto objects = world->getProxiedObjects(gui, gui->getTileCountX() / 2 + 2, gui->getTileCountY() / 2 + 1);
+        auto proxy = objects.empty() ? nullptr : std::dynamic_pointer_cast<CStaticAnimation>(objects.front());
+        expect_true(proxy && (!reused || proxy == reused), "camera movement must rebind the same terrain proxy");
+        if (!proxy)
+            return;
+        reused = proxy;
+        checkPixels(expectedRotation);
+    };
+    check(2, 90); // Shared grass at x=3 belongs to a second, unrotated map.
+    check(1, 0);  // Road resets the reused proxy.
+    check(0, 180);
+    check(3, 270);
+    check(7, 0); // Raw x=8 wraps to x=0.
+    const auto authored = std::dynamic_pointer_cast<CStaticAnimation>(map->getTile(4, 0, 0)->getGraphicsObject());
+    expect_true(authored != nullptr, "explicit rotation control requires a static terrain sprite");
+    if (authored) {
+        authored->setRotation(90);
+        check(3, 90);
+        authored->setRotation(0);
+        check(3, 270);
+    }
+    map->setTerrainRotationVariation(false);
+    check(3, 0);
+    if (!reused)
+        return;
+    const auto builds = gui->getTextureCache()->getTileTextureBuildCountForTesting();
+    target->w = target->h = 31;
+    reused->setTerrainRotation(45);
+    checkPixels(45);
+    expect_true(gui->getTextureCache()->getTileTextureBuildCountForTesting() == builds,
+                "non-quarter turns must retain full-size texture sampling");
+    player->setAnimation("images/tiles/grass");
+    reused->setObject(player);
+    reused->setTerrainRotation(90);
+    checkPixels(0);
 }
 
 void testShippedSpriteTexturesLoadAndRenderWithinSizeLimit() {
@@ -5912,6 +6001,7 @@ int main() {
     testTileTexturePixelsMatchOriginalAcrossZoomClippingAndCameraOffsets();
     testTileTextureScalingPreservesBinaryAlphaAndRejectsPartialAlpha();
     testStaticAnimationPrescalesOnlyUnmodifiedTerrain();
+    testTerrainProxyRendersWorldCellOrientation();
     testShippedSpriteTexturesLoadAndRenderWithinSizeLimit();
     test_render_context_rejects_null_texture_and_copies_valid_texture();
     test_render_context_copy_ex_rotates_and_tracks_stats();
