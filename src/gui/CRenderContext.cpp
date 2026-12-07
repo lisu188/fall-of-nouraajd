@@ -91,15 +91,10 @@ bool CRenderContext::copy(SDL_Texture *texture, const SDL_Rect *sourceRect, cons
         ++stats.failedCopies;
         return false;
     }
-#if SDL_MAJOR_VERSION >= 3
     const auto target = fn::sdl::toFloatRect(normalizedTarget);
     const auto source = sourceRect ? fn::sdl::toFloatRect(*sourceRect) : SDL_FRect{};
     return finishCopy(SDL_RenderTexture(renderer, texture, sourceRect ? &source : nullptr, &target),
                       "CRenderContext::copy");
-#else
-    // Single sanctioned direct SDL_RenderCopy site; all call sites route texture blits through this wrapper.
-    return finishCopy(SDL_RenderCopy(renderer, texture, sourceRect, &normalizedTarget) == 0, "CRenderContext::copy");
-#endif
 }
 
 bool CRenderContext::copy(SDL_Texture *texture, const SDL_Rect *sourceRect, const SDL_Rect &targetRect,
@@ -118,18 +113,12 @@ bool CRenderContext::copyEx(SDL_Texture *texture, const SDL_Rect *sourceRect, co
         ++stats.failedCopies;
         return false;
     }
-#if SDL_MAJOR_VERSION >= 3
     const auto target = fn::sdl::toFloatRect(normalizedTarget);
     const auto source = sourceRect ? fn::sdl::toFloatRect(*sourceRect) : SDL_FRect{};
     const auto pivot = center ? SDL_FPoint{static_cast<float>(center->x), static_cast<float>(center->y)} : SDL_FPoint{};
     return finishCopy(SDL_RenderTextureRotated(renderer, texture, sourceRect ? &source : nullptr, &target, angle,
                                                 center ? &pivot : nullptr, flip),
                       "CRenderContext::copyEx");
-#else
-    // Single sanctioned direct SDL_RenderCopyEx site; all rotated/flipped blits route through this wrapper.
-    return finishCopy(SDL_RenderCopyEx(renderer, texture, sourceRect, &normalizedTarget, angle, center, flip) == 0,
-                      "CRenderContext::copyEx");
-#endif
 }
 
 bool CRenderContext::copyEx(SDL_Texture *texture, const SDL_Rect *sourceRect, const SDL_Rect &targetRect, double angle,

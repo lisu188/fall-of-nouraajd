@@ -26,11 +26,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 class CRenderContext {
   public:
-#if SDL_MAJOR_VERSION >= 3
     using RenderFlip = SDL_FlipMode;
-#else
-    using RenderFlip = SDL_RendererFlip;
-#endif
 
     struct RenderStats {
         std::size_t attemptedCopies = 0;

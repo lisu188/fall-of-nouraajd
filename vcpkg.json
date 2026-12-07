@@ -6,9 +6,19 @@
     "boost-filesystem",
     "boost-pool",
     "pybind11",
-    "sdl2",
-    "sdl2-image",
-    "sdl2-ttf"
+    "sdl3",
+    {
+      "name": "sdl3-image",
+      "features": [
+        "png"
+      ]
+    },
+    {
+      "name": "sdl3-ttf",
+      "features": [
+        "harfbuzz"
+      ]
+    }
   ],
   "builtin-baseline": "9eec002df1cd109f8f104cd966a763daf9751489"
 }

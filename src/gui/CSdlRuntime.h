@@ -27,11 +27,7 @@ namespace fn::sdl {
 inline bool ensureVideoInitialized() {
     if ((SDL_WasInit(SDL_INIT_VIDEO) & SDL_INIT_VIDEO) != 0)
         return true;
-#if SDL_MAJOR_VERSION >= 3
     return SDL_Init(SDL_INIT_VIDEO);
-#else
-    return SDL_Init(SDL_INIT_VIDEO) == 0;
-#endif
 }
 
 struct WindowRenderer {
@@ -54,31 +50,19 @@ inline WindowRenderer createWindowRenderer(int width, int height, int minWidth, 
     SDL_Window *rawWindow = nullptr;
     SDL_Renderer *rawRenderer = nullptr;
     const auto flags = SDL_WINDOW_RESIZABLE | (hidden ? SDL_WINDOW_HIDDEN : 0);
-#if SDL_MAJOR_VERSION >= 3
     const bool created = SDL_CreateWindowAndRenderer("", width, height, flags, &rawWindow, &rawRenderer);
-#else
-    const bool created = SDL_CreateWindowAndRenderer(width, height, flags, &rawWindow, &rawRenderer) == 0;
-#endif
     WindowRenderer result{WindowPtr(rawWindow), RendererPtr(rawRenderer)};
     if (!created || !result.window || !result.renderer)
         throw std::runtime_error(std::string("SDL window/renderer creation failed: ") + SDL_GetError());
 
-#if SDL_MAJOR_VERSION >= 3
     if (!SDL_SetWindowMinimumSize(result.window.get(), minWidth, minHeight))
         throw std::runtime_error(std::string("SDL minimum window size failed: ") + SDL_GetError());
-#else
-    SDL_SetWindowMinimumSize(result.window.get(), minWidth, minHeight);
-#endif
     return result;
 }
 
 inline bool setDesktopFullscreen(SDL_Window *window, bool enabled) {
     if (!window)
         return false;
-#if SDL_MAJOR_VERSION >= 3
     return (!enabled || SDL_SetWindowFullscreenMode(window, nullptr)) && SDL_SetWindowFullscreen(window, enabled);
-#else
-    return SDL_SetWindowFullscreen(window, enabled ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0) == 0;
-#endif
 }
 } // namespace fn::sdl

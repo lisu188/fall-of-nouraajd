@@ -17,11 +17,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 #pragma once
 
-#if defined(GAME_USE_SDL3) || defined(GAME_NATIVE_SDL3_RENDER_CONTEXT)
 #include <SDL3/SDL.h>
-#else
-#include <SDL.h>
-#endif
 
 #include <concepts>
 #include <functional>
@@ -40,11 +36,7 @@ struct ResourceDeleter {
     }
 };
 
-#if SDL_MAJOR_VERSION >= 3
 using SurfaceDeleter = ResourceDeleter<SDL_Surface, SDL_DestroySurface>;
-#else
-using SurfaceDeleter = ResourceDeleter<SDL_Surface, SDL_FreeSurface>;
-#endif
 using TextureDeleter = ResourceDeleter<SDL_Texture, SDL_DestroyTexture>;
 using RendererDeleter = ResourceDeleter<SDL_Renderer, SDL_DestroyRenderer>;
 using WindowDeleter = ResourceDeleter<SDL_Window, SDL_DestroyWindow>;

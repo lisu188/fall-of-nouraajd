@@ -18,32 +18,15 @@ if (POLICY CMP0087)
     cmake_policy(SET CMP0087 NEW)
 endif ()
 
-option(GAME_USE_SDL3 "Build the experimental desktop SDL3 backend." OFF)
-if (GAME_USE_SDL3)
-    set(VCPKG_MANIFEST_DIR "${CMAKE_CURRENT_SOURCE_DIR}/cmake/vcpkg-sdl3" CACHE PATH
-        "Separate SDL3 dependency manifest")
-    if (NOT VCPKG_MANIFEST_DIR STREQUAL "${CMAKE_CURRENT_SOURCE_DIR}/cmake/vcpkg-sdl3")
-        message(FATAL_ERROR "Use a fresh build directory for the SDL3 vcpkg manifest.")
-    endif ()
-elseif (VCPKG_MANIFEST_DIR STREQUAL "${CMAKE_CURRENT_SOURCE_DIR}/cmake/vcpkg-sdl3")
-    message(FATAL_ERROR "Use a fresh build directory when returning to the SDL2 manifest.")
-endif ()
-
 project(fall-of-nouraajd)
 
-if (GAME_USE_SDL3 AND ANDROID)
-    message(FATAL_ERROR "SDL3 Android integration is not yet supported; use the existing Android SDL2 build.")
-endif ()
-
 set(GAME_VSTD_SOURCE_DIR "${CMAKE_SOURCE_DIR}/vstd" CACHE PATH "Path to vstd headers")
-if (GAME_USE_SDL3)
-    if (NOT EXISTS "${GAME_VSTD_SOURCE_DIR}/veventloop.h")
-        message(FATAL_ERROR "SDL3 requires an SDL3-compatible vstd checkout (see tests/sdl3/README.md).")
-    endif ()
-    file(STRINGS "${GAME_VSTD_SOURCE_DIR}/veventloop.h" GAME_VSTD_SDL3_SUPPORT REGEX "VSTD_USE_SDL3")
-    if (NOT GAME_VSTD_SDL3_SUPPORT)
-        message(FATAL_ERROR "The pinned vstd submodule still uses SDL2. Set GAME_VSTD_SOURCE_DIR to the SDL3-compatible checkout (see tests/sdl3/README.md).")
-    endif ()
+if (NOT EXISTS "${GAME_VSTD_SOURCE_DIR}/veventloop.h")
+    message(FATAL_ERROR "Initialize the vstd submodule before configuring.")
+endif ()
+file(STRINGS "${GAME_VSTD_SOURCE_DIR}/veventloop.h" GAME_VSTD_SDL3_SUPPORT REGEX "VSTD_USE_SDL3")
+if (NOT GAME_VSTD_SDL3_SUPPORT)
+    message(FATAL_ERROR "The vstd checkout must support the native SDL3 event loop.")
 endif ()
 
 include(cmake/ConfigureBuildPolicy.cmake)
@@ -114,18 +97,13 @@ function(configure_cpp_target target_name)
         ${GAME_VSTD_SOURCE_DIR}
         ${CMAKE_SOURCE_DIR}/random-dungeon-generator
         ${Python3_INCLUDE_DIRS}
-        ${GAME_SDL_INCLUDE_DIRS}
     )
     target_compile_definitions(${target_name} PRIVATE
         BOOST_ALLOW_DEPRECATED_HEADERS
         BOOST_BIND_GLOBAL_PLACEHOLDERS
     )
-    if (GAME_USE_SDL3)
-        target_compile_definitions(${target_name} PRIVATE GAME_USE_SDL3=1 VSTD_USE_SDL3=1 SDL_MAIN_HANDLED)
-        target_link_libraries(${target_name} PRIVATE ${GAME_SDL_LIBS})
-    elseif (WIN32)
-        target_compile_definitions(${target_name} PRIVATE SDL_MAIN_HANDLED)
-    endif ()
+    target_compile_definitions(${target_name} PRIVATE VSTD_USE_SDL3=1 SDL_MAIN_HANDLED)
+    target_link_libraries(${target_name} PRIVATE ${GAME_SDL_LIBS})
     if (CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
         target_compile_options(${target_name} PRIVATE /W3 /bigobj /permissive- /Zc:preprocessor /EHsc)
         if (CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
@@ -153,7 +131,6 @@ function(configure_cpp_target target_name)
         endif ()
     endif ()
 endfunction()
-
 
 
 set(GAME_CORE_SRC ${GAME_SRC})

@@ -41,18 +41,11 @@ class SurfacePixels {
     explicit SurfacePixels(SDL_Surface *surface) : surface(surface) {
         if (!validSurfaceSize(surface))
             return;
-#if SDL_MAJOR_VERSION >= 3
         format = SDL_GetPixelFormatDetails(surface->format);
         palette = SDL_GetSurfacePalette(surface);
         if (!format || format->bits_per_pixel < 8 || format->bytes_per_pixel < 1 || format->bytes_per_pixel > 4)
             return;
         bytes = format->bytes_per_pixel;
-#else
-        format = surface->format;
-        if (!format || format->BitsPerPixel < 8 || format->BytesPerPixel < 1 || format->BytesPerPixel > 4)
-            return;
-        bytes = format->BytesPerPixel;
-#endif
         if (SDL_MUSTLOCK(surface)) {
             locked = fn::sdl::succeeded(SDL_LockSurface(surface));
             if (!locked)
@@ -105,11 +98,7 @@ class SurfacePixels {
         if (!inBounds(x, y))
             return {};
         Uint8 r = 0, g = 0, b = 0, a = 0;
-#if SDL_MAJOR_VERSION >= 3
         SDL_GetRGBA(packed(x, y), format, palette, &r, &g, &b, &a);
-#else
-        SDL_GetRGBA(packed(x, y), format, &r, &g, &b, &a);
-#endif
         return {r, g, b, a};
     }
 
@@ -117,11 +106,7 @@ class SurfacePixels {
         if (!inBounds(x, y))
             return;
         auto [r, g, b, a] = color;
-#if SDL_MAJOR_VERSION >= 3
         const Uint32 pixel = SDL_MapRGBA(format, palette, r, g, b, a);
-#else
-        const Uint32 pixel = SDL_MapRGBA(format, r, g, b, a);
-#endif
         auto *p = address(x, y);
         switch (bytes) {
         case 1:
@@ -160,12 +145,8 @@ class SurfacePixels {
     }
 
     SDL_Surface *surface;
-#if SDL_MAJOR_VERSION >= 3
     const SDL_PixelFormatDetails *format = nullptr;
     const SDL_Palette *palette = nullptr;
-#else
-    const SDL_PixelFormat *format = nullptr;
-#endif
     int bytes = 0;
     bool locked = false;
     bool ready = false;

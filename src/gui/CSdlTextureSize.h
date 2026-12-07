@@ -26,17 +26,11 @@ namespace fn::sdl {
 inline bool queryTextureSize(SDL_Texture *texture, int &width, int &height) {
     if (!texture)
         return false;
-#if SDL_MAJOR_VERSION >= 3
     float w = 0, h = 0;
     if (!SDL_GetTextureSize(texture, &w, &h) || !std::isfinite(w) || !std::isfinite(h) ||
         w <= 0 || h <= 0 || static_cast<double>(w) > (std::numeric_limits<int>::max)() ||
         static_cast<double>(h) > (std::numeric_limits<int>::max)())
         return false;
-#else
-    int w = 0, h = 0;
-    if (SDL_QueryTexture(texture, nullptr, nullptr, &w, &h) != 0 || w <= 0 || h <= 0)
-        return false;
-#endif
     width = static_cast<int>(w);
     height = static_cast<int>(h);
     return true;

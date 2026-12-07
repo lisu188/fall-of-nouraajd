@@ -45,11 +45,7 @@ inline RgbaPixels packRgbaSurface(SDL_Surface *surface) {
     if (!surface)
         throw std::runtime_error("Missing readback surface");
     SurfacePtr converted;
-#if SDL_MAJOR_VERSION >= 3
     const bool rgba = surface->format == SDL_PIXELFORMAT_RGBA32;
-#else
-    const bool rgba = surface->format->format == SDL_PIXELFORMAT_RGBA32;
-#endif
     if (!rgba) {
         converted = convertRgbaSurface(surface);
         if (!converted)
@@ -90,23 +86,9 @@ inline RgbaPixels readRendererRgba(SDL_Renderer *renderer, const SDL_Rect *rect 
         throw std::runtime_error("Missing SDL renderer");
     if (rect)
         rgbaByteCount(rect->w, rect->h);
-#if SDL_MAJOR_VERSION >= 3
     SurfacePtr pixels(SDL_RenderReadPixels(renderer, rect));
     if (!pixels)
         throw std::runtime_error(std::string("SDL_RenderReadPixels failed: ") + SDL_GetError());
     return packRgbaSurface(pixels.get());
-#else
-    RgbaPixels result;
-    if (rect) {
-        result.width = rect->w;
-        result.height = rect->h;
-    } else if (SDL_GetRendererOutputSize(renderer, &result.width, &result.height) != 0) {
-        throw std::runtime_error(std::string("SDL_GetRendererOutputSize failed: ") + SDL_GetError());
-    }
-    result.bytes.resize(rgbaByteCount(result.width, result.height));
-    if (SDL_RenderReadPixels(renderer, rect, SDL_PIXELFORMAT_RGBA32, result.bytes.data(), result.width * 4) != 0)
-        throw std::runtime_error(std::string("SDL_RenderReadPixels failed: ") + SDL_GetError());
-    return result;
-#endif
 }
 } // namespace fn::sdl
