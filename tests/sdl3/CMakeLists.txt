@@ -1,0 +1,17 @@
+cmake_minimum_required(VERSION 3.20)
+project(game_sdl3_render_context_tests LANGUAGES CXX)
+
+find_package(SDL3 3.2 CONFIG REQUIRED)
+
+add_executable(sdl3_render_context_tests
+    test_render_context.cpp
+    ../../src/gui/CRenderContext.cpp
+)
+target_compile_features(sdl3_render_context_tests PRIVATE cxx_std_17)
+target_compile_definitions(sdl3_render_context_tests PRIVATE GAME_NATIVE_SDL3_RENDER_CONTEXT)
+target_include_directories(sdl3_render_context_tests PRIVATE ../../src)
+target_link_libraries(sdl3_render_context_tests PRIVATE SDL3::SDL3)
+
+enable_testing()
+add_test(NAME sdl3.render_context COMMAND sdl3_render_context_tests)
+set_tests_properties(sdl3.render_context PROPERTIES ENVIRONMENT "SDL_VIDEO_DRIVER=dummy" TIMEOUT 30)
