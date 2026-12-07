@@ -112,26 +112,32 @@ struct NavigationHarness {
 
     ~NavigationHarness() { game->getContext()->shutdown(); }
 
-    void waitForPlanning(const std::shared_ptr<CMapGraphicsObject> &world) {
+    void waitForCommittedPlayerStep() {
         const auto loop = vstd::event_loop<>::instance();
         const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-        while (world->isTravelling() && !map->isMoving() && std::chrono::steady_clock::now() < deadline) {
+        const auto committed = [&] {
+            const auto &origin = player->getPendingMoveOrigin();
+            return map->isMoving() && origin && player->getCoords() != *origin;
+        };
+        while (!committed() && std::chrono::steady_clock::now() < deadline) {
             loop->runReady();
             game_async::waitForProgress(loop->hasReadyWork());
         }
-        expect_true(!world->isTravelling() || map->isMoving(),
-                    "worker planning must finish before movement assertions");
+        expect_true(committed(), "posted work must commit the selected player step before interrupting it");
+    }
+
+    void presentFrame(const std::shared_ptr<CMapGraphicsObject> &world) {
+        world->renderObject(gui, world->getLayout()->getRect(world), static_cast<int>(frameTime));
+        frameTime += 75;
+        auto loop = vstd::event_loop<>::instance();
+        loop->runFrame();
+        loop->runUntilIdle();
+        game_async::waitForProgress(loop->hasReadyWork());
     }
 
     void finishMovement(const std::shared_ptr<CMapGraphicsObject> &world) {
-        auto loop = vstd::event_loop<>::instance();
-        for (int frames = 0; frames < 128 && (world->isTravelling() || map->isMoving()); ++frames) {
-            waitForPlanning(world);
-            world->renderObject(gui, world->getLayout()->getRect(world), static_cast<int>(frameTime));
-            frameTime += 75;
-            loop->runFrame();
-            loop->runUntilIdle();
-        }
+        for (int frames = 0; frames < 128 && (world->isTravelling() || map->isMoving()); ++frames)
+            presentFrame(world);
         expect_true(!world->isTravelling() && !map->isMoving(), "UI navigation must settle within bounded frames");
     }
 
@@ -273,7 +279,7 @@ void testManualMovementAndWaitCancelOldDestinationPreview() {
                 "Wait must cancel a pending preview instead of leaving a hidden travel command");
 }
 
-void testOpeningPanelStopsAutomaticTravelAfterCurrentStep() {
+void testOpeningPanelStopsAutomaticTravelAfterCurrentStep(bool openBetweenTurns) {
     NavigationHarness h;
     auto world = std::make_shared<CMapGraphicsObject>();
     world->setType("CMapGraphicsObject");
@@ -282,9 +288,17 @@ void testOpeningPanelStopsAutomaticTravelAfterCurrentStep() {
     h.gui->pushChild(world);
     const auto turn = h.map->getTurn();
     world->startTravel(h.gui, Coords(6, 0, 0));
-    h.waitForPlanning(world);
-    expect_true(world->isTravelling() && h.map->isMoving() && h.player->getCoords() == Coords(1, 0, 0),
+    h.waitForCommittedPlayerStep();
+    expect_true(world->isTravelling() && h.map->isMoving() && h.player->getCoords() == Coords(1, 0, 0) &&
+                    h.player->getPendingMoveOrigin() == ZERO && h.map->getTurn() == turn,
                 "panel cancellation must exercise a real route with a committed animation in flight");
+    if (openBetweenTurns) {
+        for (int frames = 0; frames < 128 && h.map->isMoving(); ++frames)
+            h.presentFrame(world);
+        expect_true(world->isTravelling() && !h.map->isMoving() && h.map->getTurn() == turn + 1 &&
+                        h.player->getCoords() == Coords(1, 0, 0),
+                    "the panel must open between the settled first step and the next display frame");
+    }
     auto panel = h.panel();
     h.finishMovement(world);
     expect_true(h.player->getCoords() == Coords(1, 0, 0) && h.map->getTurn() == turn + 1,
@@ -304,13 +318,13 @@ void testManualMovementAndWaitReplaceAutomaticTravelAtStepBoundary() {
     h.gui->pushChild(world);
     const auto turn = h.map->getTurn();
     world->startTravel(h.gui, Coords(6, 0, 0));
-    h.waitForPlanning(world);
+    h.waitForCommittedPlayerStep();
     keyEvent(h.gui, SDLK_DOWN);
     h.finishMovement(world);
     expect_true(h.player->getCoords() == Coords(1, 1, 0) && h.map->getTurn() == turn + 2,
                 "manual movement replaces an automatic route after its already committed step");
     world->startTravel(h.gui, Coords(6, 1, 0));
-    h.waitForPlanning(world);
+    h.waitForCommittedPlayerStep();
     keyEvent(h.gui, SDLK_SPACE);
     h.finishMovement(world);
     expect_true(h.player->getCoords() == Coords(2, 1, 0) && h.map->getTurn() == turn + 4,
@@ -445,7 +459,8 @@ int main() {
     testSearchTextDoesNotTriggerPanelHotkeys();
     testRowPagingHasWorkingPreviousAndNextControls();
     testManualMovementAndWaitCancelOldDestinationPreview();
-    testOpeningPanelStopsAutomaticTravelAfterCurrentStep();
+    testOpeningPanelStopsAutomaticTravelAfterCurrentStep(false);
+    testOpeningPanelStopsAutomaticTravelAfterCurrentStep(true);
     testManualMovementAndWaitReplaceAutomaticTravelAtStepBoundary();
     testResponsivePageNavigationRequiresAMatchingHeaderClick();
     testMapAndPlayerReplacementInvalidatePendingTravel();
