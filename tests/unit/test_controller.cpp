@@ -68,6 +68,18 @@ void initializeControllerPythonContent() {
     pybind11::module_::import("json");
 }
 
+void testControllerFixtureResolvesReflectedProperties() {
+    auto controller = std::make_shared<CPlayerController>();
+    controller->setBoolProperty("movementSuspended", true);
+    expect_true(controller->getMovementSuspended(),
+                "a fresh controller fixture must reach the native movement setter through reflection");
+
+    auto creatureClass = std::make_shared<CCreatureClass>();
+    creatureClass->setCombatRole("brute");
+    expect_true(creatureClass->getStringProperty("combatRole") == "brute",
+                "a fresh monster fixture must read its native class role through reflection");
+}
+
 std::shared_ptr<CCreature> creature_at(int x, int y, int z) {
     auto creature = std::make_shared<CCreature>();
     auto stats = std::make_shared<CStats>();
@@ -2447,7 +2459,9 @@ int main() {
         return 1;
     }
     pybind11::scoped_interpreter guard{};
+    initializeControllerPythonContent();
 
+    testControllerFixtureResolvesReflectedProperties();
     test_movement_controller_null_and_no_map_paths();
     test_npc_random_controller_clears_current_tile_path();
     test_npc_random_controller_clears_stale_blocked_path();
@@ -2499,7 +2513,6 @@ int main() {
     testMonsterSignatureNeverReplacesAnOrdinaryDefensiveCast();
     testOpponentRoleEffectDuplicateRetainsUnusedSignatureAndOrdinaryAttack();
 
-    initializeControllerPythonContent();
     testHealingItemTiesUseConfiguredIdentityAcrossCreationAndInsertionOrders();
     testEqualResourceHealingTiesUseUniqueNamesInsteadOfContainerOrder();
 

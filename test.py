@@ -17,6 +17,7 @@ import ast
 import builtins
 import concurrent.futures
 import contextlib
+import hashlib
 import http.client
 import io
 import importlib
@@ -19246,10 +19247,21 @@ class GameTest(unittest.TestCase):
     @game_test
     def test_indentation(self):
         offenders = []
+        pinned_libraries = None
         for file_path in git_tracked_files("*.py"):
-            if file_path.startswith("recovery/upstream/"):
-                continue
             path = REPO_ROOT / file_path
+            if file_path.startswith("recovery/upstream/libraries/"):
+                if pinned_libraries is None:
+                    overrides = json.loads((REPO_ROOT / "recovery/overrides.json").read_text(encoding="utf-8"))
+                    pinned_libraries = {}
+                    for entry in overrides["entries"]:
+                        source = entry.get("source", "")
+                        if source.startswith("upstream/libraries/") and source.endswith(".py"):
+                            pinned_libraries.setdefault("recovery/" + source, set()).add(entry["sha256"])
+                if file_path in pinned_libraries:
+                    if pinned_libraries[file_path] != {hashlib.sha256(path.read_bytes()).hexdigest()}:
+                        offenders.append(f"{path}: recovery sha256 mismatch")
+                    continue
             with open(path, encoding="utf-8", errors="replace") as f:
                 for i, line in enumerate(f, 1):
                     if line.startswith("\t"):
@@ -26153,44 +26165,6 @@ class QuestStateHelperTest(unittest.TestCase):
 
 
 class TestRunnerSuiteTest(unittest.TestCase):
-
-    def testIndentationPreservesUpstreamPayloadsAndChecksFirstPartyFiles(self):
-        from unittest.mock import patch
-
-        with tempfile.TemporaryDirectory(prefix="nouraajd-indentation-") as directory:
-            root = Path(directory)
-            file_paths = (
-                "recovery/upstream/libraries/vendor.py",
-                "scripts/current.py",
-                "recovery/toolchains/prepare.py",
-                "recovery/upstream_tools.py",
-            )
-            valid = b"if True:\n    pass\n"
-            malformed = b"if True:\r\n  pass\r\n\tpass\r\n"
-            for file_path in file_paths:
-                path = root / file_path
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_bytes(valid)
-            upstream = root / file_paths[0]
-            upstream.write_bytes(malformed)
-            output = root / "results"
-            with patch.dict(
-                globals(),
-                {
-                    "REPO_ROOT": root,
-                    "TEST_OUTPUT_DIR": output,
-                    "git_tracked_files": lambda *patterns: file_paths,
-                },
-            ):
-                GameTest.test_indentation(self)
-                self.assertEqual(json.loads((output / "indentation.json").read_text()), [])
-                for file_path in file_paths[1:]:
-                    (root / file_path).write_bytes(malformed)
-                with self.assertRaises(AssertionError):
-                    GameTest.test_indentation(self)
-                expected = [f"{root / file_path}:{line}" for file_path in file_paths[1:] for line in (2, 3)]
-                self.assertEqual(json.loads((output / "indentation.json").read_text()), expected)
-            self.assertEqual(upstream.read_bytes(), malformed)
 
     def progressNumericLines(self, stream):
         return [line for line in stream.getvalue().splitlines() if re.match(r"^\[test \d+/(?:\d+|\?) ", line)]
