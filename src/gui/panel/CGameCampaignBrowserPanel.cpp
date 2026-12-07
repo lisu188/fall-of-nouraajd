@@ -177,14 +177,14 @@ void CGameCampaignBrowserPanel::appendInput(const std::string &text) {
 }
 
 bool CGameCampaignBrowserPanel::event(std::shared_ptr<CGui> gui, SDL_Event *inputEvent) {
-    if (managedChoices && inputEvent && inputEvent->type == SDL_KEYDOWN && inputEvent->key.keysym.sym == SDLK_TAB &&
+    if (managedChoices && inputEvent && inputEvent->type == SDL_EVENT_KEY_DOWN && fn::sdl::keyCode(inputEvent->key) == SDLK_TAB &&
         isAttachedToGui(gui) && isVisible()) {
-        moveFocus((inputEvent->key.keysym.mod & KMOD_SHIFT) != 0);
+        moveFocus((fn::sdl::keyModifiers(inputEvent->key) & SDL_KMOD_SHIFT) != 0);
         return true;
     }
-    if (textInputMode && inputEvent && inputEvent->type == SDL_TEXTINPUT && isAttachedToGui(gui) && isVisible()) {
+    if (textInputMode && inputEvent && inputEvent->type == SDL_EVENT_TEXT_INPUT && isAttachedToGui(gui) && isVisible()) {
         if (focusRegion == FocusRegion::Choices)
-            appendInput(inputEvent->text.text);
+            appendInput(fn::sdl::inputText(inputEvent->text));
         return true;
     }
     return CGamePanel::event(gui, inputEvent);
@@ -623,12 +623,12 @@ void CGameCampaignBrowserPanel::clickCancel(std::shared_ptr<CGui> gui) {
 }
 
 bool CGameCampaignBrowserPanel::keyboardEvent(std::shared_ptr<CGui> gui, SDL_EventType type, SDL_Keycode key) {
-    if (type == SDL_KEYDOWN && key == SDLK_ESCAPE) {
+    if (type == SDL_EVENT_KEY_DOWN && key == SDLK_ESCAPE) {
         // Escape is a cancel path: it resolves the browser to an empty stable id.
         clickCancel(gui);
-    } else if (managedChoices && type == SDL_KEYDOWN) {
+    } else if (managedChoices && type == SDL_EVENT_KEY_DOWN) {
         if (key == SDLK_TAB) {
-            moveFocus((SDL_GetModState() & KMOD_SHIFT) != 0);
+            moveFocus((SDL_GetModState() & SDL_KMOD_SHIFT) != 0);
         } else if (key == SDLK_RETURN || key == SDLK_KP_ENTER ||
                    (key == SDLK_SPACE && (!textInputMode || focusRegion != FocusRegion::Choices))) {
             focusRegion == FocusRegion::Back ? clickCancel(gui) : clickSelect(gui);
@@ -645,7 +645,7 @@ bool CGameCampaignBrowserPanel::keyboardEvent(std::shared_ptr<CGui> gui, SDL_Eve
                     } while (!inputText.empty());
                 }
                 inputSelectAll = false;
-            } else if (key == SDLK_a && (SDL_GetModState() & KMOD_CTRL)) {
+            } else if (key == SDLK_A && (SDL_GetModState() & KMOD_CTRL)) {
                 inputSelectAll = true;
             } else if (key == SDLK_DELETE && inputSelectAll) {
                 inputText.clear();
@@ -684,9 +684,9 @@ bool CGameCampaignBrowserPanel::mouseEvent(std::shared_ptr<CGui> gui, SDL_EventT
     }
     if (button == SDL_BUTTON_LEFT) {
         const int target = hitTarget(x, y);
-        if (type == SDL_MOUSEBUTTONDOWN) {
+        if (type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
             pressedTarget = target;
-        } else if (type == SDL_MOUSEBUTTONUP) {
+        } else if (type == SDL_EVENT_MOUSE_BUTTON_UP) {
             const bool activate = target >= 0 && target == pressedTarget;
             pressedTarget = -1;
             if (activate) {
