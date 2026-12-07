@@ -111,6 +111,8 @@ class CGui : public CGameGraphicsObject {
 
     SDL_Renderer *getRenderer() const;
 
+    SDL_Window *getWindow() const { return window.get(); }
+
     CRenderContext &getRenderContext();
 
     const CRenderContext &getRenderContext() const;
