@@ -317,7 +317,7 @@ class BaldursGateCityAppearanceAssetTest(unittest.TestCase):
         self.assertIsInstance(assets, list)
         assets = [row for row in assets if row["path"].startswith("images/npc/")]
         self.assertEqual(41, len(assets))
-        native = (ROOT / "src/gui/CTextureCache.cpp").read_text(encoding="utf-8")
+        native = (ROOT / "src/gui/CTextureUtil.cpp").read_text(encoding="utf-8")
         limit = re.search(r"constexpr int MAX_ALPHA_MASK_PIXELS = ([\d']+);", native)
         self.assertIsNotNone(limit)
         pixel_budget = int(limit.group(1).replace("'", ""))
