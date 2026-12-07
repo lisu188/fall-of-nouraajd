@@ -4,7 +4,11 @@ import importlib.util
 import json
 from pathlib import Path
 import re
+import subprocess
+import tempfile
 import unittest
+
+from recovery.toolchains.fetch_original_history import fetchOriginalHistory, verifyOriginalObjects
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location("recovery_shards", ROOT / "recovery/toolchains/plan_shards.py")
@@ -100,6 +104,56 @@ class RecoveryWorkflowTest(unittest.TestCase):
             self.assertTrue(source["url"].startswith("https://"))
             self.assertRegex(source["sha256"], r"^[0-9a-f]{64}$")
         self.assertEqual(len(names), 5)
+
+
+    def testOriginalRefsRestoreCatalogObjectsAndRejectMovedPins(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            origin = Path(temporary) / "origin"
+            checkout = Path(temporary) / "checkout"
+            for repo in (origin, checkout):
+                repo.mkdir()
+                subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            subprocess.run(
+                [
+                    "git",
+                    "-c",
+                    "user.name=Test",
+                    "-c",
+                    "user.email=test@example.invalid",
+                    "commit",
+                    "-q",
+                    "--allow-empty",
+                    "-m",
+                    "original",
+                ],
+                cwd=origin,
+                check=True,
+            )
+            commit = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=origin, text=True).strip()
+            tree = subprocess.check_output(["git", "rev-parse", "HEAD^{tree}"], cwd=origin, text=True).strip()
+            subprocess.run(["git", "update-ref", "refs/pull/1/head", commit], cwd=origin, check=True)
+            subprocess.run(["git", "remote", "add", "origin", str(origin)], cwd=checkout, check=True)
+            catalog = {"trees": [{"tree": tree, "commits": [commit]}]}
+            with self.assertRaisesRegex(ValueError, "unavailable"):
+                verifyOriginalObjects(checkout, catalog)
+            refs = (("refs/pull/1/head", "refs/recovery/original", commit),)
+            fetchOriginalHistory(checkout, refs)
+            self.assertEqual(2, verifyOriginalObjects(checkout, catalog))
+            with self.assertRaisesRegex(ValueError, "changed"):
+                fetchOriginalHistory(checkout, ((refs[0][0], refs[0][1], "0" * 40),))
+            with self.assertRaisesRegex(ValueError, "wrong type"):
+                verifyOriginalObjects(checkout, {"trees": [{"tree": commit, "commits": [tree]}]})
+
+    def testHistoryAvailabilityPrecedesToolchainAndEveryRecoveryShard(self):
+        workflow = (ROOT / ".github/workflows/recover-history.yml").read_text()
+        inventory, rest = workflow.split("  toolchain:\n", 1)
+        toolchain, recover = rest.split("  recover:\n", 1)
+        command = "python3 recovery/toolchains/fetch_original_history.py"
+        self.assertIn(command, inventory)
+        self.assertLess(inventory.index(command), inventory.index("Plan exhaustive bounded shards"))
+        self.assertIn("needs: inventory", toolchain)
+        self.assertLess(recover.index(command), recover.index("Obtain the identical historical toolchain"))
+        self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", workflow)
 
 
 if __name__ == "__main__":

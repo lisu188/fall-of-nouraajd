@@ -43,5 +43,13 @@ class CIWorkflowConsistencyTest(unittest.TestCase):
                 self.assertIn("cancel-in-progress: ${{ github.event_name == 'pull_request' }}", workflow)
 
 
+    def testFastValidationPrecedesFullDiscovery(self):
+        workflow = (WORKFLOWS / "build.yml").read_text(encoding="utf-8")
+        self.assertLess(
+            workflow.index("python3 test.py --suite fast"),
+            workflow.index("python3 -m unittest discover -s tests -t ."),
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
