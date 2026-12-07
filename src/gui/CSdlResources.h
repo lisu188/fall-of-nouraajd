@@ -18,13 +18,11 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #pragma once
 
 #include "core/CGlobal.h"
-#include "gui/CSdlNativeResources.h"
+#include "gui/CSdlText.h"
 
 class CGui;
 
 namespace fn::sdl {
-using FontDeleter = ResourceDeleter<TTF_Font, TTF_CloseFont>;
-
 struct GuiTextureDeleter {
     std::weak_ptr<CGui> owner;
 
@@ -32,5 +30,4 @@ struct GuiTextureDeleter {
 };
 
 using GuiTexturePtr = std::unique_ptr<SDL_Texture, GuiTextureDeleter>;
-using FontPtr = std::unique_ptr<TTF_Font, FontDeleter>;
 } // namespace fn::sdl
