@@ -2,7 +2,7 @@
 
 This standalone test builds the production `CRenderContext.cpp` directly against native SDL3 (3.2 or newer). The main game, Python extension, SDL2 dependencies, and existing tests remain unchanged in their dependency selection. Never link the SDL2 and SDL3 variants into the same process.
 
-With the SDL3 and SDL3_image development packages available:
+With the SDL3, SDL3_image and SDL3_ttf development packages available:
 
 ```sh
 cmake -S tests/sdl3 -B cmake-build-sdl3-render -DCMAKE_BUILD_TYPE=Release
@@ -23,3 +23,9 @@ Phase 3 compiles the production CTextureUtil and image loader against SDL3_image
 packed pixel formats, connected-corner alpha masks, partial alpha, nearest sampling and prescale eligibility.
 SDL3 sprite textures explicitly use nearest filtering to preserve the original SDL2 default. A render target or
 logical presentation disables the prescale fast path until equivalence is established.
+
+Phase 4 uses the actual game font files and the production text adapter to test UTF-8 (including Polish diacritics),
+wrapped and unwrapped rasterization, font and surface lifetime, texture dimensions and real rendered pixels.
+The existing manager retains its texture and font caches, including the 512/24 entry limits and 4096-byte text bound.
+SDL_ttf initialization is process-scoped and idempotent, as is SDL video initialization. Tests explicitly quit it after
+all fonts have been closed. The SDL3_ttf build is pinned to release 3.2.2's exact commit, with HarfBuzz enabled.
