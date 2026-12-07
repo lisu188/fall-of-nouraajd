@@ -44,7 +44,7 @@ void testText(const std::filesystem::path &fonts) {
     auto heading = fn::sdl::renderUtf8(title.get(), polish, color);
     require(unwrapped && wrapped && shortText && embeddedNul && heading, "rasterize UTF-8");
     require(unwrapped->w > 160 && wrapped->w <= 160 && wrapped->h > unwrapped->h, "word wrapping");
-    require(shortText->w == embeddedNul->w && shortText->h == embeddedNul->h, "preserve SDL2 NUL semantics");
+    require(shortText->w == embeddedNul->w && shortText->h == embeddedNul->h, "preserve NUL-terminated text");
     require(heading->h > shortText->h, "larger font metrics");
     int ink = 0, transparent = 0;
     for (int y = 0; y < shortText->h; ++y) {

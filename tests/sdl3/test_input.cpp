@@ -73,10 +73,8 @@ void testCoordinates() {
     event.wheel.mouse_y = 30.0f;
     event.wheel.x = 0.25f;
     event.wheel.y = -1.5f;
-#if SDL_VERSION_ATLEAST(3, 2, 12)
     event.wheel.integer_x = 0;
     event.wheel.integer_y = -1;
-#endif
     require(fn::sdl::prepareWindowEvent(first.window.get(), first.renderer.get(), event), "convert wheel");
     point = fn::sdl::wheelPosition(event.wheel);
     const auto steps = fn::sdl::wheelSteps(event.wheel);

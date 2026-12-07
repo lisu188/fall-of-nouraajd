@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.20)
 project(game_sdl3_render_context_tests LANGUAGES CXX)
 
-find_package(SDL3 3.2 CONFIG REQUIRED)
+find_package(SDL3 3.2.12 CONFIG REQUIRED)
 
 add_executable(sdl3_render_context_tests
     test_render_context.cpp

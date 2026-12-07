@@ -2421,12 +2421,20 @@ def push_sdl_window_size_changed_event(width, height):
         raise AssertionError("Expected a focused SDL window for resize event injection.")
 
     sdl.SDL_SetWindowSize.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
-    sdl.SDL_SetWindowSize(focused_window, width, height)
+    sdl.SDL_SetWindowSize.restype = ctypes.c_bool
+    if not sdl.SDL_SetWindowSize(focused_window, width, height):
+        raise AssertionError("SDL_SetWindowSize failed.")
+    sdl.SDL_SyncWindow.argtypes = [ctypes.c_void_p]
+    sdl.SDL_SyncWindow.restype = ctypes.c_bool
+    if not sdl.SDL_SyncWindow(focused_window):
+        raise AssertionError("SDL_SyncWindow failed.")
 
     actual_width = ctypes.c_int()
     actual_height = ctypes.c_int()
     sdl.SDL_GetWindowSize.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int)]
-    sdl.SDL_GetWindowSize(focused_window, ctypes.byref(actual_width), ctypes.byref(actual_height))
+    sdl.SDL_GetWindowSize.restype = ctypes.c_bool
+    if not sdl.SDL_GetWindowSize(focused_window, ctypes.byref(actual_width), ctypes.byref(actual_height)):
+        raise AssertionError("SDL_GetWindowSize failed.")
     if actual_width.value <= 0 or actual_height.value <= 0:
         raise AssertionError(f"SDL_GetWindowSize returned {actual_width.value}x{actual_height.value}.")
 
@@ -3280,13 +3288,15 @@ def strip_cpp_comments_and_strings(text):
 
 RENDER_COPY_TOKEN_PATTERN = re.compile(r"\bSDL_RenderTexture(?:Rotated)?\b")
 # Sanctioned direct SDL_RenderTexture/SDL_RenderTextureRotated call sites: the CRenderContext
-# copy/copyEx wrapper internals are the only code allowed to blit textures directly.
+# copy/copyEx wrapper internals are the only production code allowed to blit textures directly.
+# The isolated texture comparison test intentionally uses native rendering as its oracle.
 # Every other call site must route through the wrapper. If the wrapper internals
 # legitimately change, update these expected counts in the same commit so the drift
 # is a conscious decision in either direction (new direct call, or lost sanctioned
 # site).
 SANCTIONED_RENDER_COPY_SITES = {
     "src/gui/CRenderContext.cpp": {"SDL_RenderTexture": 1, "SDL_RenderTextureRotated": 1},
+    "tests/sdl3/test_texture.cpp": {"SDL_RenderTexture": 2},
 }
 
 
