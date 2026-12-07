@@ -27,15 +27,15 @@ SCENES = (
 
 
 def ensureVirtualScreen():
-    os.environ["SDL_AUDIODRIVER"] = "dummy"
+    os.environ["SDL_AUDIO_DRIVER"] = "dummy"
     os.environ["SDL_RENDER_DRIVER"] = "software"
     os.environ["LIBGL_ALWAYS_SOFTWARE"] = "1"
     if os.name == "nt":
-        os.environ["SDL_VIDEODRIVER"] = "dummy"
+        os.environ["SDL_VIDEO_DRIVER"] = "dummy"
         return
     if os.name != "posix":
         raise RuntimeError("No virtual-screen backend is configured for this platform")
-    os.environ["SDL_VIDEODRIVER"] = "x11"
+    os.environ["SDL_VIDEO_DRIVER"] = "x11"
     if os.environ.get("GAME_CASTLE_VIRTUAL_SCREEN") == "1":
         return
     launcher = shutil.which("xvfb-run")
@@ -181,7 +181,7 @@ def captureScenes(game, output_dir, tile_size):
             playerPosition=[coords.x, coords.y, coords.z],
             playerRelocated=bool(object_name),
             stage="afterGarrisonCombat" if after_combat else "beforeCombat",
-            virtualScreen=os.environ.get("SDL_VIDEODRIVER"),
+            virtualScreen=os.environ.get("SDL_VIDEO_DRIVER"),
             **combat,
             **viewport,
         )

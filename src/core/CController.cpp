@@ -705,7 +705,7 @@ std::shared_ptr<CItem> CMonsterFightController::getLeastPowerfulItemWithTag(std:
     auto cmp = [](const std::shared_ptr<CItem> &a, const std::shared_ptr<CItem> &b) {
         return a->getPower() < b->getPower();
     };
-    std::function<bool(std::shared_ptr<CItem>)> pred = [tag](const std::shared_ptr<CItem> &it) {
+    auto pred = [tag](const std::shared_ptr<CItem> &it) {
         return it->hasTag(tag);
     };
     std::set<std::shared_ptr<CItem>> items = cr->getItems();
@@ -762,17 +762,17 @@ std::shared_ptr<CInteraction> CMonsterFightController::selectInteraction(std::sh
         return *bestSelf;
     }
 
-    std::function<bool(std::shared_ptr<CInteraction>)> pFunction = [](const std::shared_ptr<CInteraction> &it) {
+    auto pFunction = [](const std::shared_ptr<CInteraction> &it) {
         return !it->hasTag(CTag::Buff) && !it->getBoolProperty("enemySignature");
     };
-    std::function<bool(std::shared_ptr<CInteraction>)> pFunction2 = [me](const std::shared_ptr<CInteraction> &it) {
+    auto pFunction2 = [me](const std::shared_ptr<CInteraction> &it) {
         return it->getManaCost() <= me->getMana();
     };
     // Exclude every self-routing interaction (a Buff-tagged effect or an explicit selfTarget) from
     // offensive selection: those are handled by the self-target pass above, so a self-heal or self-buff
     // never leaks into the offensive ranking (where, crediting only its incidental hit, it could tie a
     // pure attack and win the cheaper-cost tie-break).
-    std::function<bool(std::shared_ptr<CInteraction>)> pFunction3 = [](const std::shared_ptr<CInteraction> &it) {
+    auto pFunction3 = [](const std::shared_ptr<CInteraction> &it) {
         const auto effect = it->getEffect();
         return !effect || !it->effectRoutesToCaster(effect);
     };

@@ -17,6 +17,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
 #include "core/CAsync.h"
+#include "test_sdl_helpers.h"
 #include "core/CController.h"
 #include "core/CGame.h"
 #include "core/CGameContext.h"
@@ -39,6 +40,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "gui/panel/CGameCharacterPanel.h"
 #include "gui/panel/CGameLootPanel.h"
 #include "gui/panel/CGameTextPanel.h"
+#include "gui/object/CMapGraphicsObject.h"
 #include "gui/object/CMinimapGraphicsObject.h"
 #include "gui/panel/CListView.h"
 #include "gui/object/CGameGraphicsObject.h"
@@ -90,18 +92,18 @@ class CountingRenderLayout : public CLayout {
 };
 
 std::shared_ptr<CGui> make_headless_gui() {
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
     return std::make_shared<CGui>();
 }
 
 fn::sdl::TexturePtr make_solid_texture(const std::shared_ptr<CGui> &gui) {
     auto surface = fn::sdl::SurfacePtr(
-        SDL_SAFE(SDL_CreateRGBSurfaceWithFormat(0, SCENE_TILE_SIZE, SCENE_TILE_SIZE, 32, SDL_PIXELFORMAT_RGBA32)));
+        SDL_SAFE(SDL_CreateSurface(SCENE_TILE_SIZE, SCENE_TILE_SIZE, SDL_PIXELFORMAT_RGBA32)));
     if (!surface) {
         return nullptr;
     }
-    SDL_SAFE(SDL_FillRect(surface.get(), nullptr, SDL_MapRGBA(surface->format, 32, 96, 160, 255)));
+    SDL_SAFE(fn::sdl::fillSurface(surface.get(), nullptr, SDL_Color{32, 96, 160, 255}));
     return fn::sdl::TexturePtr(SDL_SAFE(SDL_CreateTextureFromSurface(gui->getRenderer(), surface.get())));
 }
 
@@ -373,7 +375,7 @@ void testTerrainTextureScalingIsReusedAndBounded() {
         return;
     int width = 0;
     int height = 0;
-    SDL_QueryTexture(texture, nullptr, nullptr, &width, &height);
+    fn::sdl::queryTextureSize(texture, width, height);
     expect_true(width == target.w && height == target.h,
                 "eligible software terrain must use a texture at the actual tile size");
     const auto loads = cache->getTextureLoadCountForTesting();
@@ -394,6 +396,80 @@ void testTerrainTextureScalingIsReusedAndBounded() {
                 "each new terrain extent must scale exactly once");
     std::cout << "[terrain texture cache] repeated lookups=" << lookups << " repeated loads=0 repeated scales=0"
               << " retained extents=" << cache->getTileTextureEntryCountForTesting() << " extent budget=1\n";
+}
+
+void testRotatedTerrainProxiesShareOneScaledTexture() {
+    auto gui = make_headless_gui();
+    auto game = std::make_shared<CGame>();
+    auto map = std::make_shared<CMap>();
+    gui->setGame(game);
+    game->setGui(gui);
+    game->setMap(map);
+    map->setGame(game);
+    auto handler = game->getObjectHandler();
+    handler->registerType("CAnimation", [] { return std::make_shared<CAnimation>(); });
+    handler->registerType("CStaticAnimation", [] { return std::make_shared<CStaticAnimation>(); });
+    handler->registerType("CPlayerController", [] { return std::make_shared<CPlayerController>(); });
+    handler->registerType("CPlayerFightController", [] { return std::make_shared<CPlayerFightController>(); });
+    map->setXBounds({{0, 4}});
+    map->setYBounds({{0, 0}});
+    map->setTerrainRotationVariation(true);
+    for (int x = 0; x <= 4; ++x) {
+        auto tile = std::make_shared<CTile>();
+        tile->setGame(game);
+        tile->setTileType("grass");
+        tile->setAnimation("images/tiles/grass");
+        tile->setCanStep(true);
+        map->addTile(tile, x, 0, 0);
+    }
+    auto player = std::make_shared<CPlayer>();
+    player->setGame(game);
+    auto stats = std::make_shared<CStats>();
+    stats->setStamina(10);
+    player->setBaseStats(stats);
+    player->setHp(player->getHpMax());
+    map->setPlayer(player);
+
+    auto world = std::make_shared<CMapGraphicsObject>();
+    world->setGame(game);
+    std::vector<std::shared_ptr<CStaticAnimation>> proxies;
+    for (const int x : {1, 3, 4}) {
+        auto graphics = world->getProxiedObjects(gui, gui->getTileCountX() / 2 + x + 1, gui->getTileCountY() / 2 + 1);
+        auto proxy = graphics.empty() ? nullptr : std::dynamic_pointer_cast<CStaticAnimation>(graphics.front());
+        expect_true(proxy && proxy->getObject() == map->getTile(x, 0, 0),
+                    "the guard must render the map's own proxy for each rotated grass cell");
+        if (proxy)
+            proxies.push_back(proxy);
+    }
+    auto target = CUtil::rect(32, 32, 32, 32);
+    auto cache = gui->getTextureCache();
+    for (const auto &proxy : proxies)
+        proxy->renderObject(gui, target, 0);
+    const auto loads = cache->getTextureLoadCountForTesting();
+    const auto builds = cache->getTileTextureBuildCountForTesting();
+    const auto entries = cache->getTileTextureEntryCountForTesting();
+    expect_true(loads == 1 && builds == 1 && entries == 1,
+                "all three rotated orientations must share one decoded and scaled grass texture");
+
+    constexpr std::size_t frames = 64;
+    gui->getRenderContext().resetStats();
+    performance_guard::resetMapCoordinateLookupProbe();
+    for (std::size_t frame = 0; frame < frames; ++frame)
+        for (const auto &proxy : proxies)
+            proxy->renderObject(gui, target, static_cast<int>(frame));
+    const auto lookups = performance_guard::mapCoordinateLookupProbeCount();
+    performance_guard::disableMapCoordinateLookupProbe();
+    const auto &copies = gui->getRenderContext().getStats();
+    expect_true(lookups == 0 && cache->getTextureLoadCountForTesting() == loads &&
+                    cache->getTileTextureBuildCountForTesting() == builds &&
+                    cache->getTileTextureEntryCountForTesting() == entries,
+                "warm rotated draws must perform zero map lookups, decodes, or scales and retain one texture extent");
+    expect_true(copies.attemptedCopies == frames * 3 && copies.successfulCopies == frames * 3,
+                "each rotated terrain cell must perform exactly one successful native copy per frame");
+    std::cout << "[rotated terrain proxies] frames=" << frames << " copies=" << copies.successfulCopies
+              << " copy budget=" << frames * 3 << " texture loads=" << loads << " scales=" << builds
+              << " retained extents=" << entries << " budgets=1/1/1 warm coordinate lookups=" << lookups << '\n';
+    game->getContext()->shutdown();
 }
 
 // Operation-count guard (no wall-clock timing): every valid copy request must
@@ -593,7 +669,7 @@ void test_reward_receipt_draws_only_visible_cached_rows() {
     rewards->setItems(items);
     const auto viewport = CUtil::rect(0, 0, 600, 180);
     rewards->renderRewards(gui, viewport, 0);
-    rewards->mouseWheelEvent(gui, SDL_MOUSEWHEEL, 1, 1, 0, -1000000);
+    rewards->mouseWheelEvent(gui, SDL_EVENT_MOUSE_WHEEL, 1, 1, 0, -1000000);
     textManager->clearCache();
     const auto coldLoads = textManager->getTextureLoadCount();
     rewards->renderRewards(gui, viewport, 0);
@@ -1174,6 +1250,7 @@ void run_render_context_performance_tests() {
     testBackgroundFreeObjectsResolveLayoutOnlyForDrawing();
     testUnchangedLayoutValuesAreParsedOnlyOnce();
     testTerrainTextureScalingIsReusedAndBounded();
+    testRotatedTerrainProxiesShareOneScaledTexture();
     test_render_context_bulk_copy_accounting_is_exact();
     test_render_context_stable_scene_frame_copies_do_not_grow();
     test_styled_text_reuses_bounded_cache();

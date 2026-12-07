@@ -4,6 +4,7 @@ Copyright (C) 2026 Andrzej Lis
 SPDX-License-Identifier: GPL-3.0-or-later
 */
 #include "core/CGame.h"
+#include "test_sdl_helpers.h"
 #include "core/CGameContext.h"
 #include "core/CJsonUtil.h"
 #include "core/CMap.h"
@@ -383,18 +384,18 @@ void testCombatLogIsBoundedOrderedAndReadOnly() {
 
     auto key = [&](SDL_Keycode code, bool repeat = false) {
         SDL_Event event{};
-        event.type = SDL_KEYDOWN;
-        event.key.keysym.sym = code;
+        event.type = SDL_EVENT_KEY_DOWN;
+        event.key.key = code;
         event.key.repeat = repeat;
         h.gui->event(&event);
         if (!repeat) {
-            event.type = SDL_KEYUP;
+            event.type = SDL_EVENT_KEY_UP;
             h.gui->event(&event);
         }
     };
     SDL_Event enter{};
-    enter.type = SDL_KEYDOWN;
-    enter.key.keysym.sym = SDLK_RETURN;
+    enter.type = SDL_EVENT_KEY_DOWN;
+    enter.key.key = SDLK_RETURN;
     h.gui->event(&enter);
     auto reader = vstd::cast<CGameTextPanel>(h.gui->findChild("CGameTextPanel"));
     expect_true(reader && reader->getTitle() == "Combat log", "keyboard activation must open the shared log reader");
@@ -405,7 +406,7 @@ void testCombatLogIsBoundedOrderedAndReadOnly() {
     enter.key.repeat = 1;
     h.gui->event(&enter);
     expect_true(reader->isAttachedToGui(h.gui), "the opening activation cannot also dismiss the combat reader");
-    enter.type = SDL_KEYUP;
+    enter.type = SDL_EVENT_KEY_UP;
     h.gui->event(&enter);
     panel->showCombatLog(h.gui);
     expect_true(h.gui->getChildren().size() == 2, "repeated log opening must not stack duplicate readers");
@@ -420,12 +421,12 @@ void testCombatLogIsBoundedOrderedAndReadOnly() {
                 "reading and cancelling combat history must preserve turns, resources, selection and status");
 
     SDL_Event click{};
-    click.type = SDL_MOUSEBUTTONDOWN;
+    click.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
     click.button.button = SDL_BUTTON_LEFT;
     click.button.x = 60;
     click.button.y = 620;
     h.gui->event(&click);
-    click.type = SDL_MOUSEBUTTONUP;
+    click.type = SDL_EVENT_MOUSE_BUTTON_UP;
     h.gui->event(&click);
     reader = vstd::cast<CGameTextPanel>(h.gui->findChild("CGameTextPanel"));
     expect_true(reader != nullptr, "the visible Combat log control must also work with the mouse");
@@ -441,16 +442,16 @@ void testCombatLogIsBoundedOrderedAndReadOnly() {
     panel->addChild(search);
     h.gui->focusWidget(search);
     key(SDLK_SLASH);
-    key(SDLK_l);
+    key(SDLK_L);
     SDL_Event textInput{};
-    textInput.type = SDL_TEXTINPUT;
-    textInput.text.text[0] = 'l';
+    textInput.type = SDL_EVENT_TEXT_INPUT;
+    textInput.text.text = "l";
     h.gui->event(&textInput);
     expect_true(search->isSearching() && search->getViewState().query == "l" && !h.gui->findChild("CGameTextPanel"),
                 "typing l into combat search must not trigger the log shortcut");
     key(SDLK_ESCAPE);
     h.gui->focusWidget(button);
-    key(SDLK_l);
+    key(SDLK_L);
     reader = vstd::cast<CGameTextPanel>(h.gui->findChild("CGameTextPanel"));
     expect_true(reader != nullptr, "the L shortcut must open the combat log");
     auto nextMap = std::make_shared<CMap>();
@@ -744,14 +745,14 @@ void testLongRewardReceiptRendersItsFinalItemWithoutGrantingIt() {
     rewards->renderRewards(h.gui, bounds, 0);
     const auto turn = h.map->getTurn();
     const auto inventory = h.player->getItems();
-    rewards->mouseWheelEvent(h.gui, SDL_MOUSEWHEEL, bounds->x + 1, bounds->y + 1, 0, -1000000);
+    rewards->mouseWheelEvent(h.gui, SDL_EVENT_MOUSE_WHEEL, bounds->x + 1, bounds->y + 1, 0, -1000000);
     auto captureEnding = [&] {
         SDL_SetRenderDrawColor(h.gui->getRenderer(), 0, 0, 0, 255);
         SDL_RenderClear(h.gui->getRenderer());
         rewards->renderRewards(h.gui, bounds, 0);
         std::vector<Uint32> pixels(bounds->w * bounds->h);
-        expect_true(SDL_RenderReadPixels(h.gui->getRenderer(), bounds.get(), SDL_PIXELFORMAT_RGBA32, pixels.data(),
-                                         bounds->w * sizeof(Uint32)) == 0,
+        expect_true(readTestPixels(h.gui->getRenderer(), bounds.get(), SDL_PIXELFORMAT_RGBA32, pixels.data(),
+                                         bounds->w * sizeof(Uint32)),
                     "the offscreen receipt viewport must be readable for pixel comparison");
         return pixels;
     };
@@ -957,7 +958,7 @@ void testLegacyJournalReflowsWhenOnlyTextScaleChanges() {
     journal->getViewportText(h.gui);
     expect_true(journal->getScrollMaximum() > originalMaximum,
                 "changing only text scale must invalidate journal paragraph heights");
-    journal->keyboardEvent(h.gui, SDL_KEYDOWN, SDLK_END);
+    journal->keyboardEvent(h.gui, SDL_EVENT_KEY_DOWN, SDLK_END);
     expect_true(journal->getViewportText(h.gui).find("Final discovered clue") != std::string::npos,
                 "the reflowed journal must allow reading its final paragraph");
     const int endOffset = journal->getScrollOffset();
@@ -987,25 +988,25 @@ void testJournalHistoryNavigationUsesTheVisibleDetailPane() {
                 "the history fixture must exercise content beyond a single text texture");
     journal->renderSelectedQuest(h.gui, CUtil::rect(450, 100, 440, 180), 0);
     const auto turn = h.map->getTurn();
-    journal->keyboardEvent(h.gui, SDL_KEYDOWN, SDLK_PAGEDOWN);
+    journal->keyboardEvent(h.gui, SDL_EVENT_KEY_DOWN, SDLK_PAGEDOWN);
     const int pageOffset = journal->getDetailsScrollOffset();
     expect_true(pageOffset > 0, "Page Down must scroll the visible history pane");
-    journal->keyboardEvent(h.gui, SDL_KEYDOWN, SDLK_END);
+    journal->keyboardEvent(h.gui, SDL_EVENT_KEY_DOWN, SDLK_END);
     const int endOffset = journal->getDetailsScrollOffset();
     expect_true(endOffset > pageOffset, "End must reach the end of the visible history pane");
-    journal->keyboardEvent(h.gui, SDL_KEYDOWN, SDLK_DOWN);
+    journal->keyboardEvent(h.gui, SDL_EVENT_KEY_DOWN, SDLK_DOWN);
     expect_true(journal->getDetailsScrollOffset() == endOffset, "Down must stop at the history's end");
-    journal->keyboardEvent(h.gui, SDL_KEYDOWN, SDLK_UP);
+    journal->keyboardEvent(h.gui, SDL_EVENT_KEY_DOWN, SDLK_UP);
     expect_true(journal->getDetailsScrollOffset() > 0 && journal->getDetailsScrollOffset() < endOffset,
                 "Up must scroll the visible history pane toward earlier entries");
-    journal->keyboardEvent(h.gui, SDL_KEYDOWN, SDLK_HOME);
+    journal->keyboardEvent(h.gui, SDL_EVENT_KEY_DOWN, SDLK_HOME);
     expect_true(journal->getDetailsScrollOffset() == 0, "Home must restore the first history viewport");
-    journal->keyboardEvent(h.gui, SDL_KEYDOWN, SDLK_UP);
+    journal->keyboardEvent(h.gui, SDL_EVENT_KEY_DOWN, SDLK_UP);
     expect_true(journal->getDetailsScrollOffset() == 0, "Up must stop at the history's beginning");
-    journal->keyboardEvent(h.gui, SDL_KEYDOWN, SDLK_DOWN);
+    journal->keyboardEvent(h.gui, SDL_EVENT_KEY_DOWN, SDLK_DOWN);
     const int lineOffset = journal->getDetailsScrollOffset();
     expect_true(lineOffset > 0 && lineOffset < pageOffset, "Down must move the visible history by a small step");
-    journal->keyboardEvent(h.gui, SDL_KEYUP, SDLK_END);
+    journal->keyboardEvent(h.gui, SDL_EVENT_KEY_UP, SDLK_END);
     expect_true(journal->getDetailsScrollOffset() == lineOffset, "key releases must not scroll the history again");
     expect_true(journal->getScrollOffset() == 0 && h.map->getTurn() == turn,
                 "detail navigation must leave the legacy viewport and game turn unchanged");
@@ -1051,7 +1052,7 @@ void testJournalTabsPreserveTheirOwnSelectionSearchAndScroll() {
     h.player->setCompletedQuests(completed);
     list->refresh();
     h.gui->focusWidget(list);
-    list->keyboardEvent(h.gui, SDL_KEYDOWN, SDLK_SLASH);
+    list->keyboardEvent(h.gui, SDL_EVENT_KEY_DOWN, SDLK_SLASH);
     list->textInput(h.gui, "Active");
     list->pageNext(h.gui);
     const auto activeList = list->getViewState();
@@ -1060,13 +1061,13 @@ void testJournalTabsPreserveTheirOwnSelectionSearchAndScroll() {
     journal->questCallback(h.gui, 0, selectedActive);
     const auto detailsRect = CUtil::rect(450, 100, 440, 180);
     journal->renderSelectedQuest(h.gui, detailsRect, 0);
-    journal->keyboardEvent(h.gui, SDL_KEYDOWN, SDLK_PAGEDOWN);
+    journal->keyboardEvent(h.gui, SDL_EVENT_KEY_DOWN, SDLK_PAGEDOWN);
     const int activeDetails = journal->getDetailsScrollOffset();
     expect_true(activeDetails > 0, "the active quest fixture must scroll its detail text");
     journal->showCompleted(h.gui);
     expect_true(list->getViewState().query.empty(), "a newly opened completed tab must have its own empty query");
     h.gui->focusWidget(list);
-    list->keyboardEvent(h.gui, SDL_KEYDOWN, SDLK_SLASH);
+    list->keyboardEvent(h.gui, SDL_EVENT_KEY_DOWN, SDLK_SLASH);
     list->textInput(h.gui, "Completed");
     list->pageNext(h.gui);
     list->pageNext(h.gui);
@@ -1074,7 +1075,7 @@ void testJournalTabsPreserveTheirOwnSelectionSearchAndScroll() {
     auto selectedCompleted = *completed.rbegin();
     journal->questCallback(h.gui, 0, selectedCompleted);
     journal->renderSelectedQuest(h.gui, detailsRect, 0);
-    journal->keyboardEvent(h.gui, SDL_KEYDOWN, SDLK_PAGEDOWN);
+    journal->keyboardEvent(h.gui, SDL_EVENT_KEY_DOWN, SDLK_PAGEDOWN);
     const auto completedDetails = journal->getDetailsScrollOffset();
     journal->showHistory(h.gui);
     journal->showActive(h.gui);
@@ -1308,8 +1309,8 @@ void testCharacterAbilityPagingStaysAboveTheUnchangedDetails() {
             for (const bool compactDetails : {false, true}) {
                 if (compactDetails) {
                     SDL_Event nextGroup{};
-                    nextGroup.type = SDL_KEYDOWN;
-                    nextGroup.key.keysym.sym = SDLK_RIGHTBRACKET;
+                    nextGroup.type = SDL_EVENT_KEY_DOWN;
+                    nextGroup.key.key = SDLK_RIGHTBRACKET;
                     expect_true(h.gui->event(&nextGroup), "the native compact group key must select ability details");
                     panel->renderShell(h.gui, shell->getRect(panel));
                     expect_true(!list->isVisible() && details->isVisible(),
@@ -1413,8 +1414,8 @@ void testCharacterAbilityPagingFitsAWholeRowAtShortHeights() {
         }
         auto nextGroup = [&]() {
             SDL_Event event{};
-            event.type = SDL_KEYDOWN;
-            event.key.keysym.sym = SDLK_RIGHTBRACKET;
+            event.type = SDL_EVENT_KEY_DOWN;
+            event.key.key = SDLK_RIGHTBRACKET;
             expect_true(h.gui->event(&event), "short-height fixture must use the public native group input");
             panel->renderShell(h.gui, shell->getRect(panel));
         };
@@ -1475,13 +1476,13 @@ void testCharacterAbilityPagingFitsAWholeRowAtShortHeights() {
                 48,
                 h.gui->getTextManager()->measureText("Previous / Next region", panelRect->w - 48, "body").second + 8);
             SDL_Event headerClick{};
-            headerClick.type = SDL_MOUSEBUTTONDOWN;
+            headerClick.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
             headerClick.button.button = SDL_BUTTON_LEFT;
             headerClick.button.x = panelRect->x + panelRect->w * 3 / 4;
             headerClick.button.y = panelRect->y + panel->getShellHeaderHeight(h.gui) + 8 + groupHeight / 2;
             expect_true(h.gui->event(&headerClick), "short-height compact header must accept native mouse-down");
             panel->renderShell(h.gui, shell->getRect(panel));
-            headerClick.type = SDL_MOUSEBUTTONUP;
+            headerClick.type = SDL_EVENT_MOUSE_BUTTON_UP;
             expect_true(h.gui->event(&headerClick), "short-height compact header must accept native mouse-up");
             panel->renderShell(h.gui, shell->getRect(panel));
             expect_true(details->isVisible() && !list->isVisible(),
@@ -1592,12 +1593,12 @@ void testDetailLayoutPreservesLongUtf8TextAndReusesWarmRendering() {
 } // namespace
 
 int main() {
-    SDL_setenv("SDL_VIDEODRIVER", "dummy", 1);
-    SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
-    SDL_setenv("SDL_RENDER_DRIVER", "software", 1);
+    SDL_setenv_unsafe("SDL_VIDEO_DRIVER", "dummy", 1);
+    SDL_setenv_unsafe("SDL_AUDIO_DRIVER", "dummy", 1);
+    SDL_setenv_unsafe("SDL_RENDER_DRIVER", "software", 1);
     const char *preferencesPath = "ui-management-test-preferences.json";
     std::remove(preferencesPath);
-    SDL_setenv("GAME_UI_PREFERENCES_PATH", preferencesPath, 1);
+    SDL_setenv_unsafe("GAME_UI_PREFERENCES_PATH", preferencesPath, 1);
     pybind11::scoped_interpreter guard{};
     type_registration::registerCoreTypes();
     type_registration::registerObjectTypes();

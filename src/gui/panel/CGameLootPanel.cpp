@@ -34,12 +34,12 @@ CListView::collection_pointer CGameLootPanel::itemsCollection(const std::shared_
 std::set<std::shared_ptr<CItem>> CGameLootPanel::getItems() { return items; }
 
 bool CGameLootPanel::keyboardEvent(std::shared_ptr<CGui> gui, SDL_EventType type, SDL_Keycode i) {
-    if (type == SDL_KEYDOWN && (i == SDLK_PAGEUP || i == SDLK_PAGEDOWN)) {
+    if (type == SDL_EVENT_KEY_DOWN && (i == SDLK_PAGEUP || i == SDLK_PAGEDOWN)) {
         detailsOffset = std::clamp(detailsOffset + (i == SDLK_PAGEUP ? -1 : 1) * std::max(1, detailsViewport.h - 24), 0,
                                    detailsMaximum);
         return true;
     }
-    if (type == SDL_KEYDOWN) {
+    if (type == SDL_EVENT_KEY_DOWN) {
         if (i == SDLK_RETURN || i == SDLK_KP_ENTER) {
             close();
             return true;

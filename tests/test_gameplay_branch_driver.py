@@ -27,24 +27,66 @@ import subprocess
 
 
 class GameplayBranchDriverTest(unittest.TestCase):
+    def testPresentedCombatTurnCollectsOnlyThePlayersActualLootAndReleasesItsHandle(self):
+        import mcp
+
+        self.assertIn("startMapTurn", mcp.MCP_ALLOWED_HANDLE_METHODS["CGui"])
+        self.assertEqual({"poll"}, mcp.MCP_ALLOWED_HANDLE_METHODS["CGuiMapTurn"])
+        for owner in ("player", "other"):
+            with self.subTest(owner=owner):
+                driver = self.driver()
+                driver.requireIsolatedGui = Mock()
+                driver.engine = Mock(return_value="loop")
+                driver.nativePanel = Mock(return_value="loot")
+                turn = {"__handle__": "turn"}
+                completed = False
+
+                def call(handle, method, *args):
+                    nonlocal completed
+                    if (handle, method) == ("gui", "startMapTurn"):
+                        return turn
+                    if (handle, method) == (turn, "poll"):
+                        return completed
+                    if (handle, method) == ("loop", "run"):
+                        return
+                    if (handle, method, args) == ("loot", "getObjectProperty", ("creature",)):
+                        return {"__handle__": owner}
+                    if (handle, method, args) == ("loot", "keyboardEvent", ("gui", 768, 13)):
+                        completed = True
+                        return True
+                    if (handle, method) == ("loot", "getParent") and completed:
+                        return None
+                    self.fail((handle, method, args))
+
+                driver.call = call
+                if owner == "player":
+                    driver._moveWithCombatLoot("gui")
+                    self.assertIn({"nativeLootCollected": True}, driver.actions)
+                else:
+                    with self.assertRaises(AssertionError):
+                        driver._moveWithCombatLoot("gui")
+                    self.assertFalse(completed)
+                driver.harness._mcp_tool.assert_called_once_with(None, "engine_release_handles", {"handles": ["turn"]})
+                driver.nativePanel.assert_called_once_with("CGameLootPanel", required=False)
+
     def testNativeGuiRequiresAnExplicitCaseAndAnIsolatedSoftwareDisplay(self):
         driver = self.driver()
-        isolated = {"SDL_VIDEODRIVER": "dummy", "SDL_RENDER_DRIVER": "software", "SDL_AUDIODRIVER": "dummy"}
+        isolated = {"SDL_VIDEO_DRIVER": "dummy", "SDL_RENDER_DRIVER": "software", "SDL_AUDIO_DRIVER": "dummy"}
         with patch.dict("os.environ", isolated):
             with self.assertRaisesRegex(AssertionError, "Only declared isolated GUI"):
                 driver.engine("CGameLoader.loadGui", driver.game)
             driver.case = replace(driver.case, isolated_gui=True)
             driver.engine("CGameLoader.loadGui", driver.game)
             for key, value in (
-                ("SDL_VIDEODRIVER", "windows"),
-                ("SDL_VIDEODRIVER", "wayland"),
+                ("SDL_VIDEO_DRIVER", "windows"),
+                ("SDL_VIDEO_DRIVER", "wayland"),
                 ("SDL_RENDER_DRIVER", "opengl"),
-                ("SDL_AUDIODRIVER", "default"),
+                ("SDL_AUDIO_DRIVER", "default"),
             ):
                 with self.subTest(key=key, value=value), patch.dict("os.environ", {key: value}):
                     with self.assertRaises(AssertionError):
                         driver.engine("CGameLoader.loadGui", driver.game)
-        with patch.dict("os.environ", {**isolated, "SDL_VIDEODRIVER": "x11", "GAME_XVFB_GAMEPLAY_CHILD": ""}):
+        with patch.dict("os.environ", {**isolated, "SDL_VIDEO_DRIVER": "x11", "GAME_XVFB_GAMEPLAY_CHILD": ""}):
             with self.assertRaises(AssertionError):
                 driver.engine("CGameLoader.loadGui", driver.game)
         with self.assertRaisesRegex(AssertionError, "manipulate randomness"):
@@ -73,9 +115,9 @@ class GameplayBranchDriverTest(unittest.TestCase):
         self.enterContext(
             patch.dict(
                 "os.environ",
-                SDL_VIDEODRIVER="dummy",
+                SDL_VIDEO_DRIVER="dummy",
                 SDL_RENDER_DRIVER="software",
-                SDL_AUDIODRIVER="dummy",
+                SDL_AUDIO_DRIVER="dummy",
             )
         )
         state = {"children": [], "focus": -1, "index": 0, "confirmed": False, "dismissed": False, "calls": []}
@@ -211,6 +253,18 @@ class GameplayBranchDriverTest(unittest.TestCase):
         driver, _, action = self.guiDriver(reader=True, wrong_body=True)
         with self.assertRaisesRegex(AssertionError, "Native inventory reader contents"):
             driver.chooseUi("nativeDialog", action, reader_title="Niklos", reader_lines=["Potion x1"])
+
+    def testImmediateReplyRequiresRecordedSelectionAndNoNestedInteraction(self):
+        driver, state, action = self.guiDriver(missing=True)
+        witness = driver.chooseUi("nativeDialog", action, immediate=True)
+        self.assertEqual(("nativeImmediateReply", 1), (witness["kind"], witness["nativeOptionSeq"]))
+        self.assertEqual([], state["children"])
+        driver, _, action = self.guiDriver()
+        with self.assertRaisesRegex(AssertionError, "Unexpected nested interaction"):
+            driver.chooseUi("nativeDialog", action, immediate=True)
+        driver, _, action = self.guiDriver(missing=True, wrong_receipt=True)
+        with self.assertRaisesRegex(AssertionError, "exact input receipt"):
+            driver.chooseUi("nativeDialog", action, immediate=True)
 
     def testUiRouteRejectsHeadlessCancellationMissingNativeReceiptAndAbsentSelection(self):
         for mutation in ({"missing": True}, {"wrong_receipt": True}, {}):
@@ -2218,6 +2272,19 @@ class GameplayBranchDriverTest(unittest.TestCase):
                 self.assertTrue(driver._player_entries[0]["cause"]["isPlayer"])
                 self.assertEqual(2 + int(not initial), after_tick.call_count)
                 driver.step.assert_not_called()
+
+    def testNpcReentryFiltersWalkablePortalsBeforeRequestingNativeMovement(self):
+        for safe_neighbor in ((0, 0, 0), None):
+            with self.subTest(safe_neighbor=safe_neighbor), tempfile.TemporaryDirectory() as directory:
+                driver, state, _actor, _ = self.npcOverlapDriver(directory)
+                if safe_neighbor:
+                    driver.navigateTo("ritualWitness", can_depart=lambda point: point == safe_neighbor)
+                    self.assertEqual([(1, 0, 0), safe_neighbor, (1, 0, 0)], [point for _, _, point in state["targets"]])
+                    self.assertEqual((2, 1), (driver.steps, len(driver._player_entries)))
+                else:
+                    with self.assertRaisesRegex(AssertionError, "No authored NPC re-entry departure"):
+                        driver.navigateTo("ritualWitness", can_depart=lambda point: False)
+                    self.assertEqual((0, 0), (driver.steps, len(driver._player_entries)))
 
     def testNpcDepartureReplansARealBlockedTargetWithoutCountingTheStationaryAttempt(self):
         with tempfile.TemporaryDirectory() as directory:

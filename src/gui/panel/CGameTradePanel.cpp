@@ -86,7 +86,7 @@ bool CGameTradePanel::mouseEvent(std::shared_ptr<CGui> gui, SDL_EventType type, 
 }
 
 bool CGameTradePanel::keyboardEvent(std::shared_ptr<CGui> gui, SDL_EventType type, SDL_Keycode i) {
-    if (type == SDL_KEYDOWN && (i == SDLK_PAGEUP || i == SDLK_PAGEDOWN)) {
+    if (type == SDL_EVENT_KEY_DOWN && (i == SDLK_PAGEUP || i == SDLK_PAGEDOWN)) {
         detailsOffset = std::clamp(detailsOffset + (i == SDLK_PAGEUP ? -1 : 1) * std::max(1, detailsViewport.h - 24), 0,
                                    detailsMaximum);
         return true;

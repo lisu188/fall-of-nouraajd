@@ -282,9 +282,9 @@ class McpBranchShardsTest(unittest.TestCase):
             files = {
                 "_game.cp312-win_amd64.pyd": b"extension",
                 "game_core.dll": b"core",
-                "SDL2.dll": b"sdl",
-                "SDL2_image.dll": b"image",
-                "SDL2_ttf.dll": b"ttf",
+                "SDL3.dll": b"sdl",
+                "SDL3_image.dll": b"image",
+                "SDL3_ttf.dll": b"ttf",
                 "libpng16.dll": b"transitive dependency",
                 "plugins/effect.py": b"def load(self, context): pass\n",
                 "config/monsters.json": b"{}",
@@ -461,7 +461,7 @@ class McpBranchShardsTest(unittest.TestCase):
             stage_source,
         )
         self.assertIn("%VCPKG_INSTALLED_DIR%\\%VCPKG_TARGET_TRIPLET%\\bin", stage_source)
-        self.assertIn("(SDL2.dll SDL2_image.dll SDL2_ttf.dll)", stage_source)
+        self.assertIn("(SDL3.dll SDL3_image.dll SDL3_ttf.dll)", stage_source)
         self.assertIn("--build-dir test/mcp-runtime-windows/fall-of-nouraajd", bundle_source)
 
     def writeReceipts(self, directory, case, platform="linux"):

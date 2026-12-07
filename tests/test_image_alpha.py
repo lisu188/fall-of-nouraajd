@@ -524,7 +524,7 @@ class ImageAlphaTest(unittest.TestCase):
                 self.assertEqual(original, path.read_bytes())
 
     def testEveryRealAssetFitsTheNativeTexturePixelBudget(self):
-        native_source = (ROOT / "src/gui/CTextureCache.cpp").read_text(encoding="utf-8")
+        native_source = (ROOT / "src/gui/CTextureUtil.cpp").read_text(encoding="utf-8")
         match = re.search(r"constexpr int MAX_ALPHA_MASK_PIXELS = ([\d']+);", native_source)
         self.assertIsNotNone(match, "read the pixel budget from the production texture loader")
         pixel_budget = int(match.group(1).replace("'", ""))
