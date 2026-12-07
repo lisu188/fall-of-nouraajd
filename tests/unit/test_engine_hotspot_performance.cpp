@@ -1317,6 +1317,11 @@ void testOpponentEffectCreditSelectionWorkIsBounded() {
         actor->addAction(action);
         directProbes.push_back(action);
     }
+    auto unaffordableAction = std::make_shared<EffectCreditActionProbe>();
+    unaffordableAction->setGame(fixture.game);
+    unaffordableAction->setTypeId("unaffordableDirectAction");
+    unaffordableAction->setManaCost(actor->getManaMax() + 1);
+    actor->addAction(unaffordableAction);
     performance_guard::InteractionSelectionWork directWork;
     {
         SelectionProbeScope probe;
@@ -1331,6 +1336,8 @@ void testOpponentEffectCreditSelectionWorkIsBounded() {
                     directWork.admissionLookups == 0 &&
                     directWork.weakeningEvaluations == 2 * (actionCount - 1) * turns && directCalls == turns,
                 "pure direct actions must preserve a zero target-effect work budget");
+    expect_true(unaffordableAction->calls == 0,
+                "unaffordable direct actions must be excluded before ranking and execution");
     actor->setActions({});
     std::vector<std::shared_ptr<EffectCreditActionProbe>> anonymousProbes;
     for (std::size_t index = 0; index < actionCount; ++index) {
@@ -1390,6 +1397,7 @@ void testOpponentEffectCreditSelectionWorkIsBounded() {
               << " rankCalls=" << work.weakeningEvaluations << " rankBudget=" << 2 * (actionCount - 1) * turns
               << " lookups=" << work.admissionLookups << " actionCallbacks=" << calls << " callbackBudget=" << turns
               << " pureTargetSnapshots=" << directWork.targetSnapshots
+              << " unaffordableActionCallbacks=" << unaffordableAction->calls
               << " anonymousTargetSnapshots=" << anonymousWork.targetSnapshots
               << " selfTargetSnapshots=" << selfWork.targetSnapshots
               << " legacyTargetSnapshots=" << legacyWork.targetSnapshots

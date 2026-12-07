@@ -21,6 +21,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "object/CDialog.h"
 #include "core/CController.h"
 #include "core/CGame.h"
+#include "core/CGameContext.h"
 #include "core/CJsonUtil.h"
 #include "core/CMap.h"
 #include "core/CPythonOverrides.h"
@@ -150,8 +151,28 @@ void bindGraphicsAndWorld(py::module_ &m) {
             },
             "Return resolved runtime layout as (x, y, width, height).");
 
+    py::class_<vstd::task_handle<void>>(m, "CGuiMapTurn", "A turn started through the active game GUI.")
+        .def(
+            "poll",
+            [](const vstd::task_handle<void> &turn) {
+                if (!turn.finished())
+                    return false;
+                turn.get();
+                return true;
+            },
+            "Return true on completion, propagating any error from the turn.");
+
     py::class_<CGui, CGameGraphicsObject, std::shared_ptr<CGui>>(m, "CGui", "Game GUI root object.")
         .def("getGame", &CGui::getGame, "Return the owning game.")
+        .def(
+            "startMapTurn",
+            [](CGui &gui) {
+                auto game = gui.getGame();
+                if (!game || game->getGui().get() != &gui || !gui.isActive() || !game->getMap())
+                    throw std::logic_error("A live game GUI with an active map is required to start a turn");
+                return game->getContext()->spawnTask(gui.moveMapTurnAsync());
+            },
+            "Start one presented map turn and allow input while its panels are open.")
         .def("getUiPreferences", &CGui::getUiPreferences)
         .def("applyUiPreferences", &CGui::applyUiPreferences)
         .def("getUiScale", &CGui::getUiScale)

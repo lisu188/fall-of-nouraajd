@@ -19,6 +19,67 @@ DRIVER = ROOT / "tests/gameplay_branch_driver.py"
 
 class SevenSunsMerchantRoutesTest(unittest.TestCase):
 
+    def testMerchantResultOwnerChecksTheOptionalReplacementBeforeReadingIt(self):
+        lineage = "cityAr0601Actor1"
+        key = "plugin_citySevenSunsMerchantNew_" + lineage
+        original, replacement = object(), object()
+        properties = {}
+
+        def read(clock, method, name):
+            self.assertIs(clock, properties)
+            self.assertEqual(key, name)
+            self.assertEqual("getObjectProperty", method)
+            return properties[name]
+
+        driver = SimpleNamespace(
+            test=self, call=read, properties=dict, object={"cityClock": properties, lineage: original}.__getitem__
+        )
+        self.assertIs(original, routes.merchantResultOwner(driver, lineage, False))
+        with self.assertRaises(AssertionError):
+            routes.merchantResultOwner(driver, lineage, True)
+        properties[key] = None
+        self.assertIs(original, routes.merchantResultOwner(driver, lineage, False))
+        properties[key] = replacement
+        self.assertIs(replacement, routes.merchantResultOwner(driver, lineage, True))
+        with self.assertRaises(AssertionError):
+            routes.merchantResultOwner(driver, lineage, False)
+
+    def testDefeatStockRequiresUniqueTransferAndRetainedWeaponOnTheCorpse(self):
+        lineage = routes.SEVEN_SUNS_MERCHANT_LINEAGES[0]
+        weapon, gem = ({"__handle__": name} for name in ("weapon", "gem"))
+        bags = {"hero": [gem], "corpse": []}
+        gear = {"hero": {}, "corpse": {"hand": weapon}}
+        source = {
+            "outcome": {"gold": 3},
+            "owned": [
+                {"name": "weapon", "resourceId": "weaponType", "undroppable": True},
+                {"name": "gem", "resourceId": "gemType", "undroppable": False},
+            ],
+        }
+        reward = {"defeated": {"name": lineage}, "ownedGold": 3, "items": [{"name": "gem", "typeId": "gemType"}]}
+
+        def call(owner, method, *args):
+            if isinstance(owner, dict):
+                return {"getName": owner["__handle__"], "getTypeId": owner["__handle__"] + "Type"}[method]
+            if method == "getObjectProperty":
+                self.assertEqual(("clock", "plugin_cityCorpse_" + lineage), (owner, *args))
+                return "corpse"
+            if method == "getGold":
+                return 0
+            return {"getItems": bags, "getEquipped": gear}[method][owner]
+
+        driver = SimpleNamespace(test=self, player="hero", object=lambda name: "clock", call=call)
+        with patch.object(routes, "merchantRow", return_value={"stock": source}):
+            routes.sevenSunsLootOwnership(driver, [reward])
+            for owner, item in (("hero", weapon), ("corpse", gem)):
+                bags[owner].append(item)
+                with self.assertRaises(AssertionError):
+                    routes.sevenSunsLootOwnership(driver, [reward])
+                bags[owner].pop()
+            bags["hero"].clear()
+            with self.assertRaises(AssertionError):
+                routes.sevenSunsLootOwnership(driver, [reward])
+
     def testDeathCountMcpDispatchIsClockSpecificReadonlyAndChecksBeforeDescriptors(self):
         import mcp
 
@@ -263,6 +324,14 @@ class SevenSunsMerchantRoutesTest(unittest.TestCase):
             {tuple(case.run.keywords["path"]) for case in paths},
         )
         self.assertEqual(set(PLAYER_CLASSES), {hero for case in paths for hero in case.classes})
+        self.assertEqual(
+            {tuple(row["edges"]) for row in facts["completePaths"] if row["setsRevealGlobal"]},
+            {tuple(case.run.keywords["path"]) for case in paths if case.collect_combat_loot},
+        )
+        self.assertEqual(
+            {"floor-scheduling", "shared-globals", "combat-persistence"},
+            {case.id.split("-merchant-")[1] for case in cases if case not in paths and case.collect_combat_loot},
+        )
         self.assertEqual({row["id"] for row in facts["lineages"]}, {case.run.keywords["lineage"] for case in paths})
         self.assertTrue(all(case.isolated_gui and case.duration_seconds <= 1200 for case in cases))
         declared = {branch for case in cases for branch in case.branches}

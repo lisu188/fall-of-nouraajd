@@ -1054,6 +1054,7 @@ void apply_authored_map_metadata(const std::shared_ptr<CGame> &game, const std::
         throw std::invalid_argument("Saved static terrain differs from its authored descriptor");
     map->setStaticTerrainData(terrain);
     map->validateStaticTerrainBounds();
+    map->setTerrainRotationVariation(read_bool_property(properties, "terrainRotationVariation"));
     map->setBoolProperty("guardNativeEncounterSaves", nativeEncounterPolicy);
     map->setStringProperty("verifiedLoadResumeReceiver", verifiedLoadReceiver);
 }
@@ -1434,6 +1435,7 @@ void CMapLoader::loadFromTmx(const std::shared_ptr<CMap> &map, const std::shared
         const json emptyArray = json::array();
         const json &mapProperties =
             mapc->contains("properties") && (*mapc)["properties"].is_object() ? (*mapc)["properties"] : emptyObject;
+        map->setTerrainRotationVariation(read_bool_property(mapProperties, "terrainRotationVariation"));
         map->setBoolProperty("guardNativeEncounterSaves", readNativeEncounterSavePolicy(mapProperties));
         map->setStringProperty("verifiedLoadResumeReceiver", readVerifiedLoadResumeReceiver(mapProperties));
         const json &mapLayers =

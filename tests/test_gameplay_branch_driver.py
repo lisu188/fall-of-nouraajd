@@ -27,6 +27,48 @@ import subprocess
 
 
 class GameplayBranchDriverTest(unittest.TestCase):
+    def testPresentedCombatTurnCollectsOnlyThePlayersActualLootAndReleasesItsHandle(self):
+        import mcp
+
+        self.assertIn("startMapTurn", mcp.MCP_ALLOWED_HANDLE_METHODS["CGui"])
+        self.assertEqual({"poll"}, mcp.MCP_ALLOWED_HANDLE_METHODS["CGuiMapTurn"])
+        for owner in ("player", "other"):
+            with self.subTest(owner=owner):
+                driver = self.driver()
+                driver.requireIsolatedGui = Mock()
+                driver.engine = Mock(return_value="loop")
+                driver.nativePanel = Mock(return_value="loot")
+                turn = {"__handle__": "turn"}
+                completed = False
+
+                def call(handle, method, *args):
+                    nonlocal completed
+                    if (handle, method) == ("gui", "startMapTurn"):
+                        return turn
+                    if (handle, method) == (turn, "poll"):
+                        return completed
+                    if (handle, method) == ("loop", "run"):
+                        return
+                    if (handle, method, args) == ("loot", "getObjectProperty", ("creature",)):
+                        return {"__handle__": owner}
+                    if (handle, method, args) == ("loot", "keyboardEvent", ("gui", 768, 13)):
+                        completed = True
+                        return True
+                    if (handle, method) == ("loot", "getParent") and completed:
+                        return None
+                    self.fail((handle, method, args))
+
+                driver.call = call
+                if owner == "player":
+                    driver._moveWithCombatLoot("gui")
+                    self.assertIn({"nativeLootCollected": True}, driver.actions)
+                else:
+                    with self.assertRaises(AssertionError):
+                        driver._moveWithCombatLoot("gui")
+                    self.assertFalse(completed)
+                driver.harness._mcp_tool.assert_called_once_with(None, "engine_release_handles", {"handles": ["turn"]})
+                driver.nativePanel.assert_called_once_with("CGameLootPanel", required=False)
+
     def testNativeGuiRequiresAnExplicitCaseAndAnIsolatedSoftwareDisplay(self):
         driver = self.driver()
         isolated = {"SDL_VIDEO_DRIVER": "dummy", "SDL_RENDER_DRIVER": "software", "SDL_AUDIO_DRIVER": "dummy"}
