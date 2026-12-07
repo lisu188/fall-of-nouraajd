@@ -748,6 +748,11 @@ void testCoreConceptContracts() {
     int statusCalls = 0;
     expect_true(sdl_safe([&] { return ++statusCalls; }) == 1 && statusCalls == 1,
                 "SDL status callbacks must retain their integer result and run once");
+    int boolCalls = 0;
+    expect_true(sdl_safe([&] { return ++boolCalls == 1; }) && boolCalls == 1,
+                "SDL3 status callbacks must preserve true and run once");
+    expect_true(!sdl_safe([&] { return ++boolCalls == 1; }) && boolCalls == 2,
+                "SDL3 status callbacks must preserve false and run once");
     int voidCalls = 0;
     sdl_safe([&] { ++voidCalls; });
     expect_true(voidCalls == 1, "SDL void callbacks must run once");
