@@ -1748,7 +1748,7 @@ def load_registered_class_categories():
             )
     gameplay_table = REPO_ROOT / "src" / "core" / "CGameplayTypeTable.h"
     if gameplay_table.exists():
-        row_pattern = re.compile(r"^\s+FN_(?:TYPE|WRAPPED)\(\s*(C[A-Za-z0-9_]+)\s*,", re.MULTILINE)
+        row_pattern = re.compile(r"^\s+FN_(?:TYPE|WRAPPED)\(\s*(C[A-Za-z0-9_]+)\s*(?:,|\))", re.MULTILINE)
         for class_name in row_pattern.findall(gameplay_table.read_text(encoding="utf-8")):
             categories.setdefault(
                 class_name,

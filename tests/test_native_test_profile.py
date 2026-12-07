@@ -462,7 +462,7 @@ class NativeTestProfileSourceTest(unittest.TestCase):
         self.assertEqual(1, source.count(signature))
         body = source.split(signature, 1)[1].split("\n}\n", 1)[0]
         for native_type in ("CMap", "CStats", "CDamage"):
-            registration = "CTypes::register_type_metadata<" + native_type + ", CGameObject>();"
+            registration = "CTypes::register_type_metadata<" + native_type + ">();"
             self.assertEqual(
                 1, body.count(registration), "the binding module needs metadata for each core pointer type"
             )
@@ -470,8 +470,8 @@ class NativeTestProfileSourceTest(unittest.TestCase):
         self.assertNotRegex(body, r"\bregister_type\s*<")
         self.assertNotRegex(body, r"\bregister_builder\s*<")
         self.assertIn("FN_GAMEPLAY_TYPES(FN_TYPE, FN_WRAPPED)", body)
-        self.assertIn("CTypes::register_type_metadata<T, __VA_ARGS__>()", body)
-        self.assertIn("CTypes::register_type_metadata<CWrapper<T>, T, __VA_ARGS__>()", body)
+        self.assertIn("CTypes::register_type_metadata<T>()", body)
+        self.assertIn("CTypes::register_type_metadata<CWrapper<T>>()", body)
         init = source.split("void init_game_module(py::module_ &m) {", 1)[1]
         self.assertLess(init.index("register_python_binding_type_metadata();"), init.index("bindGraphicsAndWorld(m);"))
 
