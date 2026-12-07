@@ -1,0 +1,36 @@
+name: SDL3 render context
+
+on:
+  pull_request:
+    paths:
+      - 'src/gui/CRenderContext.*'
+      - 'tests/sdl3/**'
+      - '.github/workflows/sdl3-render-context.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  sdl3-render-context:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build pinned SDL3
+        run: |
+          curl --fail --location --retry 3 https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/SDL3-3.4.22.tar.gz -o "$RUNNER_TEMP/SDL3.tar.gz"
+          echo "60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427  $RUNNER_TEMP/SDL3.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/SDL3.tar.gz" -C "$RUNNER_TEMP"
+          cmake -S "$RUNNER_TEMP/SDL3-3.4.22" -B "$RUNNER_TEMP/sdl3-build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/sdl3-install" \
+            -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TEST_LIBRARY=OFF -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF \
+            -DSDL_UNIX_CONSOLE_BUILD=ON
+          cmake --build "$RUNNER_TEMP/sdl3-build" --parallel 2
+          cmake --install "$RUNNER_TEMP/sdl3-build"
+      - name: Configure native SDL3 regression
+        run: cmake -S tests/sdl3 -B cmake-build-sdl3-render -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/sdl3-install"
+      - name: Build native SDL3 regression
+        run: cmake --build cmake-build-sdl3-render --parallel 2
+      - name: Test native SDL3 rendering
+        run: ctest --test-dir cmake-build-sdl3-render --output-on-failure
