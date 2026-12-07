@@ -912,7 +912,7 @@ vstd::task<CFightResult> resolveFightManyAsync(std::shared_ptr<CCreature> attack
     for (int turn = 0; turn < 100 && stale_turns < 20 && result.outcome == CFightOutcome::Invalid &&
                        is_active_participant(encounterMap, attacker) && !opponents.empty();
          ++turn) {
-        if (!contextIsCurrent() || loop->quitRequested() || SDL_HasEvent(SDL_QUIT)) {
+        if (!contextIsCurrent() || loop->quitRequested() || SDL_HasEvent(SDL_EVENT_QUIT)) {
             cancel_fight(result, attacker, current);
             break;
         }

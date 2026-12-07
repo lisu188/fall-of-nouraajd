@@ -83,8 +83,8 @@ if "XDG_RUNTIME_DIR" not in os.environ:
     XDG_RUNTIME_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.environ["XDG_RUNTIME_DIR"] = str(XDG_RUNTIME_DIR)
 
-os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
-os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
+os.environ.setdefault("SDL_VIDEO_DRIVER", "dummy")
+os.environ.setdefault("SDL_AUDIO_DRIVER", "dummy")
 os.environ.setdefault("SDL_RENDER_DRIVER", "software")
 os.environ.setdefault("LIBGL_ALWAYS_SOFTWARE", "1")
 
@@ -1906,8 +1906,7 @@ def assert_transition_source_map_unchanged(test_case, game_map, snapshot):
 SDL_KEYDOWN = 0x300
 SDL_KEYUP = 0x301
 SDL_QUIT = 0x100
-SDL_WINDOWEVENT = 0x200
-SDL_WINDOWEVENT_SIZE_CHANGED = 0x06
+SDL_EVENT_WINDOW_RESIZED = 0x206
 SDL_WINDOW_RESIZABLE = 0x20
 SDL_WINDOW_MIN_WIDTH = 320
 SDL_WINDOW_MIN_HEIGHT = 240
@@ -2183,13 +2182,13 @@ def resolveSdlLibraryName(build_path, extension_paths):
     import ctypes
     import ctypes.util
 
-    library_names = [Path(extension_dir) / "SDL2.dll" for extension_dir in extension_paths]
+    library_names = [Path(extension_dir) / "SDL3.dll" for extension_dir in extension_paths]
     library_names.extend(
         [
-            Path(build_path) / "vcpkg_installed" / "x64-windows" / "bin" / "SDL2.dll",
-            "SDL2.dll",
-            "libSDL2-2.0.so.0",
-            "libSDL2.so",
+            Path(build_path) / "vcpkg_installed" / "x64-windows" / "bin" / "SDL3.dll",
+            "SDL3.dll",
+            "libSDL3.so.0",
+            "libSDL3.so",
         ]
     )
 
@@ -2199,20 +2198,20 @@ def resolveSdlLibraryName(build_path, extension_paths):
             return str(library_name)
         except OSError:
             continue
-    discovered_name = ctypes.util.find_library("SDL2")
+    discovered_name = ctypes.util.find_library("SDL3")
     if discovered_name:
         try:
             ctypes.CDLL(discovered_name)
             return discovered_name
         except OSError:
             pass
-    raise AssertionError("Could not load SDL2 for gameplay event injection.")
+    raise AssertionError("Could not load SDL3 for gameplay event injection.")
 
 
 def sdl_x11_video_driver_available():
     child_env = {
-        "SDL_VIDEODRIVER": "x11",
-        "SDL_AUDIODRIVER": "dummy",
+        "SDL_VIDEO_DRIVER": "x11",
+        "SDL_AUDIO_DRIVER": "dummy",
         "SDL_RENDER_DRIVER": "software",
         "LIBGL_ALWAYS_SOFTWARE": "1",
     }
@@ -2224,7 +2223,7 @@ import ctypes
 import ctypes.util
 import sys
 
-for library_name in (ctypes.util.find_library("SDL2"), "libSDL2-2.0.so.0", "libSDL2.so"):
+for library_name in (ctypes.util.find_library("SDL3"), "libSDL3.so.0", "libSDL3.so"):
     if not library_name:
         continue
     try:
@@ -2233,13 +2232,13 @@ for library_name in (ctypes.util.find_library("SDL2"), "libSDL2-2.0.so.0", "libS
     except OSError:
         pass
 else:
-    sys.stderr.write("Could not load SDL2.")
+    sys.stderr.write("Could not load SDL3.")
     sys.exit(1)
 
 sdl.SDL_Init.argtypes = [ctypes.c_uint32]
-sdl.SDL_Init.restype = ctypes.c_int
+sdl.SDL_Init.restype = ctypes.c_bool
 sdl.SDL_GetError.restype = ctypes.c_char_p
-if sdl.SDL_Init(0x20) != 0:
+if not sdl.SDL_Init(0x20):
     error = sdl.SDL_GetError()
     sys.stderr.write(error.decode("utf-8", errors="replace") if error else "SDL_Init failed.")
     sys.exit(1)
@@ -2291,7 +2290,7 @@ def assert_focused_sdl_window_resizable(test_case):
         raise AssertionError("Expected a focused SDL window for resize flag inspection.")
 
     sdl.SDL_GetWindowFlags.argtypes = [ctypes.c_void_p]
-    sdl.SDL_GetWindowFlags.restype = ctypes.c_uint32
+    sdl.SDL_GetWindowFlags.restype = ctypes.c_uint64
     flags = sdl.SDL_GetWindowFlags(focused_window)
     test_case.assertTrue(
         flags & SDL_WINDOW_RESIZABLE,
@@ -2311,41 +2310,16 @@ def assert_focused_sdl_window_resizable(test_case):
 def push_sdl_key_event(keycode, scancode, event_type=SDL_KEYDOWN):
     import ctypes
 
-    class SDL_Keysym(ctypes.Structure):
-        _fields_ = [
-            ("scancode", ctypes.c_int),
-            ("sym", ctypes.c_int),
-            ("mod", ctypes.c_uint16),
-            ("unused", ctypes.c_uint32),
-        ]
-
-    class SDL_KeyboardEvent(ctypes.Structure):
-        _fields_ = [
-            ("type", ctypes.c_uint32),
-            ("timestamp", ctypes.c_uint32),
-            ("windowID", ctypes.c_uint32),
-            ("state", ctypes.c_uint8),
-            ("repeat", ctypes.c_uint8),
-            ("padding2", ctypes.c_uint8),
-            ("padding3", ctypes.c_uint8),
-            ("keysym", SDL_Keysym),
-        ]
-
-    class SDL_Event(ctypes.Union):
-        _fields_ = [
-            ("type", ctypes.c_uint32),
-            ("key", SDL_KeyboardEvent),
-            ("padding", ctypes.c_uint8 * 56),
-        ]
+    from sdl_runtime import Event as SDL_Event
 
     sdl = load_sdl_library()
     event = SDL_Event()
     event.type = event_type
     event.key.type = event_type
-    event.key.state = SDL_PRESSED if event_type == SDL_KEYDOWN else SDL_RELEASED
+    event.key.down = event_type == SDL_KEYDOWN
     event.key.repeat = 0
-    event.key.keysym.scancode = scancode
-    event.key.keysym.sym = keycode
+    event.key.scancode = scancode
+    event.key.key = keycode
 
     sdl.SDL_GetWindowID.argtypes = [ctypes.c_void_p]
     sdl.SDL_GetWindowID.restype = ctypes.c_uint32
@@ -2354,7 +2328,7 @@ def push_sdl_key_event(keycode, scancode, event_type=SDL_KEYDOWN):
         event.key.windowID = sdl.SDL_GetWindowID(focused_window)
 
     sdl.SDL_PushEvent.argtypes = [ctypes.POINTER(SDL_Event)]
-    sdl.SDL_PushEvent.restype = ctypes.c_int
+    sdl.SDL_PushEvent.restype = ctypes.c_bool
     pushed = sdl.SDL_PushEvent(ctypes.byref(event))
     if pushed != 1:
         raise AssertionError(f"SDL_PushEvent returned {pushed}.")
@@ -2363,33 +2337,14 @@ def push_sdl_key_event(keycode, scancode, event_type=SDL_KEYDOWN):
 def push_sdl_mouse_button_event(x, y, button=SDL_BUTTON_LEFT, event_type=SDL_MOUSEBUTTONDOWN):
     import ctypes
 
-    class SDL_MouseButtonEvent(ctypes.Structure):
-        _fields_ = [
-            ("type", ctypes.c_uint32),
-            ("timestamp", ctypes.c_uint32),
-            ("windowID", ctypes.c_uint32),
-            ("which", ctypes.c_uint32),
-            ("button", ctypes.c_uint8),
-            ("state", ctypes.c_uint8),
-            ("clicks", ctypes.c_uint8),
-            ("padding1", ctypes.c_uint8),
-            ("x", ctypes.c_int32),
-            ("y", ctypes.c_int32),
-        ]
-
-    class SDL_Event(ctypes.Union):
-        _fields_ = [
-            ("type", ctypes.c_uint32),
-            ("button", SDL_MouseButtonEvent),
-            ("padding", ctypes.c_uint8 * 56),
-        ]
+    from sdl_runtime import Event as SDL_Event
 
     sdl = load_sdl_library()
     event = SDL_Event()
     event.type = event_type
     event.button.type = event_type
     event.button.button = button
-    event.button.state = SDL_PRESSED if event_type == SDL_MOUSEBUTTONDOWN else SDL_RELEASED
+    event.button.down = event_type == SDL_MOUSEBUTTONDOWN
     event.button.clicks = 1
     event.button.x = x
     event.button.y = y
@@ -2401,7 +2356,7 @@ def push_sdl_mouse_button_event(x, y, button=SDL_BUTTON_LEFT, event_type=SDL_MOU
         event.button.windowID = sdl.SDL_GetWindowID(focused_window)
 
     sdl.SDL_PushEvent.argtypes = [ctypes.POINTER(SDL_Event)]
-    sdl.SDL_PushEvent.restype = ctypes.c_int
+    sdl.SDL_PushEvent.restype = ctypes.c_bool
     pushed = sdl.SDL_PushEvent(ctypes.byref(event))
     if pushed != 1:
         raise AssertionError(f"SDL_PushEvent returned {pushed}.")
@@ -2410,25 +2365,7 @@ def push_sdl_mouse_button_event(x, y, button=SDL_BUTTON_LEFT, event_type=SDL_MOU
 def push_sdl_mouse_motion_event(x, y, xrel=0, yrel=0):
     import ctypes
 
-    class SDL_MouseMotionEvent(ctypes.Structure):
-        _fields_ = [
-            ("type", ctypes.c_uint32),
-            ("timestamp", ctypes.c_uint32),
-            ("windowID", ctypes.c_uint32),
-            ("which", ctypes.c_uint32),
-            ("state", ctypes.c_uint32),
-            ("x", ctypes.c_int32),
-            ("y", ctypes.c_int32),
-            ("xrel", ctypes.c_int32),
-            ("yrel", ctypes.c_int32),
-        ]
-
-    class SDL_Event(ctypes.Union):
-        _fields_ = [
-            ("type", ctypes.c_uint32),
-            ("motion", SDL_MouseMotionEvent),
-            ("padding", ctypes.c_uint8 * 56),
-        ]
+    from sdl_runtime import Event as SDL_Event
 
     sdl = load_sdl_library()
     event = SDL_Event()
@@ -2447,7 +2384,7 @@ def push_sdl_mouse_motion_event(x, y, xrel=0, yrel=0):
         event.motion.windowID = sdl.SDL_GetWindowID(focused_window)
 
     sdl.SDL_PushEvent.argtypes = [ctypes.POINTER(SDL_Event)]
-    sdl.SDL_PushEvent.restype = ctypes.c_int
+    sdl.SDL_PushEvent.restype = ctypes.c_bool
     pushed = sdl.SDL_PushEvent(ctypes.byref(event))
     if pushed != 1:
         raise AssertionError(f"SDL_PushEvent returned {pushed}.")
@@ -2457,7 +2394,7 @@ def isolatedGameplaySdlWindow(sdl):
     """Find a window in this process, only inside the verified Xvfb gameplay child."""
     import ctypes
 
-    if os.environ.get("GAME_XVFB_GAMEPLAY_CHILD") != "1" or os.environ.get("SDL_VIDEODRIVER") != "x11":
+    if os.environ.get("GAME_XVFB_GAMEPLAY_CHILD") != "1" or os.environ.get("SDL_VIDEO_DRIVER") != "x11":
         return None
     sdl.SDL_GetCurrentVideoDriver.restype = ctypes.c_char_p
     if sdl.SDL_GetCurrentVideoDriver() != b"x11":
@@ -2476,25 +2413,7 @@ def push_sdl_window_size_changed_event(width, height):
         raise unittest.SkipTest("This resize injection requires window focus; SDL dummy/offscreen cannot provide it.")
     import ctypes
 
-    class SDL_WindowEvent(ctypes.Structure):
-        _fields_ = [
-            ("type", ctypes.c_uint32),
-            ("timestamp", ctypes.c_uint32),
-            ("windowID", ctypes.c_uint32),
-            ("event", ctypes.c_uint8),
-            ("padding1", ctypes.c_uint8),
-            ("padding2", ctypes.c_uint8),
-            ("padding3", ctypes.c_uint8),
-            ("data1", ctypes.c_int32),
-            ("data2", ctypes.c_int32),
-        ]
-
-    class SDL_Event(ctypes.Union):
-        _fields_ = [
-            ("type", ctypes.c_uint32),
-            ("window", SDL_WindowEvent),
-            ("padding", ctypes.c_uint8 * 56),
-        ]
+    from sdl_runtime import Event as SDL_Event
 
     sdl = load_sdl_library()
     focused_window = focused_sdl_window() or isolatedGameplaySdlWindow(sdl)
@@ -2502,12 +2421,20 @@ def push_sdl_window_size_changed_event(width, height):
         raise AssertionError("Expected a focused SDL window for resize event injection.")
 
     sdl.SDL_SetWindowSize.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
-    sdl.SDL_SetWindowSize(focused_window, width, height)
+    sdl.SDL_SetWindowSize.restype = ctypes.c_bool
+    if not sdl.SDL_SetWindowSize(focused_window, width, height):
+        raise AssertionError("SDL_SetWindowSize failed.")
+    sdl.SDL_SyncWindow.argtypes = [ctypes.c_void_p]
+    sdl.SDL_SyncWindow.restype = ctypes.c_bool
+    if not sdl.SDL_SyncWindow(focused_window):
+        raise AssertionError("SDL_SyncWindow failed.")
 
     actual_width = ctypes.c_int()
     actual_height = ctypes.c_int()
     sdl.SDL_GetWindowSize.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int)]
-    sdl.SDL_GetWindowSize(focused_window, ctypes.byref(actual_width), ctypes.byref(actual_height))
+    sdl.SDL_GetWindowSize.restype = ctypes.c_bool
+    if not sdl.SDL_GetWindowSize(focused_window, ctypes.byref(actual_width), ctypes.byref(actual_height)):
+        raise AssertionError("SDL_GetWindowSize failed.")
     if actual_width.value <= 0 or actual_height.value <= 0:
         raise AssertionError(f"SDL_GetWindowSize returned {actual_width.value}x{actual_height.value}.")
 
@@ -2515,15 +2442,14 @@ def push_sdl_window_size_changed_event(width, height):
     sdl.SDL_GetWindowID.restype = ctypes.c_uint32
 
     event = SDL_Event()
-    event.type = SDL_WINDOWEVENT
-    event.window.type = SDL_WINDOWEVENT
+    event.type = SDL_EVENT_WINDOW_RESIZED
+    event.window.type = SDL_EVENT_WINDOW_RESIZED
     event.window.windowID = sdl.SDL_GetWindowID(focused_window)
-    event.window.event = SDL_WINDOWEVENT_SIZE_CHANGED
     event.window.data1 = actual_width.value
     event.window.data2 = actual_height.value
 
     sdl.SDL_PushEvent.argtypes = [ctypes.POINTER(SDL_Event)]
-    sdl.SDL_PushEvent.restype = ctypes.c_int
+    sdl.SDL_PushEvent.restype = ctypes.c_bool
     pushed = sdl.SDL_PushEvent(ctypes.byref(event))
     if pushed != 1:
         raise AssertionError(f"SDL_PushEvent returned {pushed}.")
@@ -2538,16 +2464,12 @@ def push_sdl_mouse_click(x, y, button=SDL_BUTTON_LEFT):
 def push_sdl_quit_event():
     import ctypes
 
-    class SDL_Event(ctypes.Union):
-        _fields_ = [
-            ("type", ctypes.c_uint32),
-            ("padding", ctypes.c_uint8 * 56),
-        ]
+    from sdl_runtime import Event as SDL_Event
 
     sdl = load_sdl_library()
     sdl.SDL_InitSubSystem.argtypes = [ctypes.c_uint32]
-    sdl.SDL_InitSubSystem.restype = ctypes.c_int
-    if sdl.SDL_InitSubSystem(SDL_INIT_EVENTS) != 0:
+    sdl.SDL_InitSubSystem.restype = ctypes.c_bool
+    if not sdl.SDL_InitSubSystem(SDL_INIT_EVENTS):
         sdl.SDL_GetError.restype = ctypes.c_char_p
         error = sdl.SDL_GetError()
         message = error.decode("utf-8", errors="replace") if error else "SDL_InitSubSystem failed."
@@ -2556,7 +2478,7 @@ def push_sdl_quit_event():
     event = SDL_Event()
     event.type = SDL_QUIT
     sdl.SDL_PushEvent.argtypes = [ctypes.POINTER(SDL_Event)]
-    sdl.SDL_PushEvent.restype = ctypes.c_int
+    sdl.SDL_PushEvent.restype = ctypes.c_bool
     pushed = sdl.SDL_PushEvent(ctypes.byref(event))
     if pushed != 1:
         raise AssertionError(f"SDL_PushEvent returned {pushed}.")
@@ -2565,16 +2487,16 @@ def push_sdl_quit_event():
 def drain_sdl_events():
     import ctypes
 
-    class SDL_Event(ctypes.Union):
-        _fields_ = [("padding", ctypes.c_uint8 * 56)]
+    from sdl_runtime import Event as SDL_Event, release_consumed_text
 
     sdl = load_sdl_library()
     sdl.SDL_PollEvent.argtypes = [ctypes.POINTER(SDL_Event)]
-    sdl.SDL_PollEvent.restype = ctypes.c_int
+    sdl.SDL_PollEvent.restype = ctypes.c_bool
 
     event = SDL_Event()
-    while sdl.SDL_PollEvent(ctypes.byref(event)) == 1:
+    while sdl.SDL_PollEvent(ctypes.byref(event)):
         pass
+    release_consumed_text(sdl)
 
 
 def capture_sdl_screenshot(path, gui=None):
@@ -2612,32 +2534,9 @@ def capture_sdl_screenshot(path, gui=None):
         if not renderer:
             raise AssertionError("Could not find the SDL renderer for screenshot capture.")
 
-        width_value = ctypes.c_int()
-        height_value = ctypes.c_int()
-        sdl.SDL_GetRendererOutputSize.argtypes = [
-            ctypes.c_void_p,
-            ctypes.POINTER(ctypes.c_int),
-            ctypes.POINTER(ctypes.c_int),
-        ]
-        sdl.SDL_GetRendererOutputSize.restype = ctypes.c_int
-        if sdl.SDL_GetRendererOutputSize(renderer, ctypes.byref(width_value), ctypes.byref(height_value)) != 0:
-            raise_sdl_error(sdl, "SDL_GetRendererOutputSize")
+        from sdl_runtime import read_rgba
 
-        width = width_value.value
-        height = height_value.value
-        pitch = width * 4
-        pixels = (ctypes.c_uint8 * (pitch * height))()
-        sdl.SDL_RenderReadPixels.argtypes = [
-            ctypes.c_void_p,
-            ctypes.c_void_p,
-            ctypes.c_uint32,
-            ctypes.c_void_p,
-            ctypes.c_int,
-        ]
-        sdl.SDL_RenderReadPixels.restype = ctypes.c_int
-        if sdl.SDL_RenderReadPixels(renderer, None, SDL_PIXELFORMAT_RGBA32, pixels, pitch) != 0:
-            raise_sdl_error(sdl, "SDL_RenderReadPixels")
-        data = bytes(pixels)
+        data, width, height = read_rgba(sdl, renderer)
 
     path.parent.mkdir(parents=True, exist_ok=True)
     Image.frombytes("RGBA", (width, height), data).save(path)
@@ -3376,7 +3275,7 @@ def iter_tracked_cpp_source_files():
 def strip_cpp_comments_and_strings(text):
     # Raw string literals must go first: they are possibly multiline and may contain
     # quotes and comment markers, so the comment/string passes below would mis-handle
-    # their contents (e.g. a raw-string fixture quoting SDL_RenderCopy would survive
+    # their contents (e.g. a raw-string fixture quoting SDL_RenderTexture would survive
     # and be counted as a live call).
     text = re.sub(r'(?:u8|u|U|L)?R"([^"()\\\s]{0,16})\(.*?\)\1"', "", text, flags=re.DOTALL)
     # Strip comments next (mirrors strip_cpp_comments in scripts/validate_content.py)
@@ -3387,15 +3286,17 @@ def strip_cpp_comments_and_strings(text):
     return re.sub(r"\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'", "", text)
 
 
-RENDER_COPY_TOKEN_PATTERN = re.compile(r"\bSDL_RenderCopy(?:Ex)?\b")
-# Sanctioned direct SDL_RenderCopy/SDL_RenderCopyEx call sites: the CRenderContext
-# copy/copyEx wrapper internals are the only code allowed to blit textures directly.
+RENDER_COPY_TOKEN_PATTERN = re.compile(r"\bSDL_RenderTexture(?:Rotated)?\b")
+# Sanctioned direct SDL_RenderTexture/SDL_RenderTextureRotated call sites: the CRenderContext
+# copy/copyEx wrapper internals are the only production code allowed to blit textures directly.
+# The isolated texture comparison test intentionally uses native rendering as its oracle.
 # Every other call site must route through the wrapper. If the wrapper internals
 # legitimately change, update these expected counts in the same commit so the drift
 # is a conscious decision in either direction (new direct call, or lost sanctioned
 # site).
 SANCTIONED_RENDER_COPY_SITES = {
-    "src/gui/CRenderContext.cpp": {"SDL_RenderCopy": 1, "SDL_RenderCopyEx": 1},
+    "src/gui/CRenderContext.cpp": {"SDL_RenderTexture": 1, "SDL_RenderTextureRotated": 1},
+    "tests/sdl3/test_texture.cpp": {"SDL_RenderTexture": 2},
 }
 
 
@@ -19287,7 +19188,7 @@ class GameTest(unittest.TestCase):
             "observed": observed,
             "hint": (
                 "Route texture blits through CRenderContext::copy/copyEx instead of calling "
-                "SDL_RenderCopy/SDL_RenderCopyEx directly; if the wrapper internals legitimately "
+                "SDL_RenderTexture/SDL_RenderTextureRotated directly; if the wrapper internals legitimately "
                 "changed, update SANCTIONED_RENDER_COPY_SITES in the same commit."
             ),
         }
@@ -22219,8 +22120,8 @@ class ConsoleEventIsolationTest(unittest.TestCase):
                 "GAME_TEST_WORKER": "1",
                 "GAME_TEST_JOBS": "1",
                 "GAME_TEST_OUTPUT_DIR": str(TEST_OUTPUT_DIR / "console"),
-                "SDL_VIDEODRIVER": "dummy",
-                "SDL_AUDIODRIVER": "dummy",
+                "SDL_VIDEO_DRIVER": "dummy",
+                "SDL_AUDIO_DRIVER": "dummy",
                 "SDL_RENDER_DRIVER": "software",
                 "LIBGL_ALWAYS_SOFTWARE": "1",
                 "GAME_ENABLE_PYTHON_CONSOLE": "1",
@@ -22302,8 +22203,8 @@ class XvfbGameplayTest(unittest.TestCase):
             "GAME_XVFB_GAMEPLAY_CHILD": "1",
             "GAME_TEST_WORKER": "1",
             "GAME_TEST_JOBS": "1",
-            "SDL_VIDEODRIVER": "x11",
-            "SDL_AUDIODRIVER": "dummy",
+            "SDL_VIDEO_DRIVER": "x11",
+            "SDL_AUDIO_DRIVER": "dummy",
             "SDL_RENDER_DRIVER": "software",
             "LIBGL_ALWAYS_SOFTWARE": "1",
             "PYTHONUNBUFFERED": "1",
@@ -22512,14 +22413,14 @@ def isOffscreenGameplayChild():
     return (
         os.name == "nt"
         and os.environ.get("GAME_OFFSCREEN_GAMEPLAY_CHILD") == "1"
-        and os.environ.get("SDL_VIDEODRIVER") in {"dummy", "offscreen"}
+        and os.environ.get("SDL_VIDEO_DRIVER") in {"dummy", "offscreen"}
         and os.environ.get("SDL_RENDER_DRIVER") == "software"
     )
 
 
 def create_xvfb_gameplay_session(test_case, map_name="test", player_name=DEFAULT_PLAYER):
     if not isOffscreenGameplayChild():
-        test_case.assertEqual("x11", os.environ.get("SDL_VIDEODRIVER"))
+        test_case.assertEqual("x11", os.environ.get("SDL_VIDEO_DRIVER"))
         test_case.assertIn("DISPLAY", os.environ)
 
     game = load_game_module()
@@ -23020,7 +22921,7 @@ def isolatedGuiTracebackDiagnostics():
     isolated = (
         os.name == "posix"
         and os.environ.get("GAME_XVFB_GAMEPLAY_CHILD") == "1"
-        and os.environ.get("SDL_VIDEODRIVER") == "x11"
+        and os.environ.get("SDL_VIDEO_DRIVER") == "x11"
         and bool(os.environ.get("DISPLAY"))
     ) or isOffscreenGameplayChild()
     keys = ("GAME_GUI_PARENT_TIMEOUT_SECONDS", "GAME_GUI_TRACEBACK_DELAY_SECONDS", "GAME_GUI_TRACEBACK_DEADLINE")
@@ -23120,11 +23021,11 @@ class PanelLayoutManifestTest(unittest.TestCase):
             patch.object(os, "name", "nt"),
             patch.dict(
                 os.environ,
-                {"GAME_OFFSCREEN_GAMEPLAY_CHILD": "1", "SDL_VIDEODRIVER": "dummy", "SDL_RENDER_DRIVER": "software"},
+                {"GAME_OFFSCREEN_GAMEPLAY_CHILD": "1", "SDL_VIDEO_DRIVER": "dummy", "SDL_RENDER_DRIVER": "software"},
             ),
         ):
             self.assertTrue(isOffscreenGameplayChild())
-            with patch.dict(os.environ, {"SDL_VIDEODRIVER": "windows"}):
+            with patch.dict(os.environ, {"SDL_VIDEO_DRIVER": "windows"}):
                 self.assertFalse(isOffscreenGameplayChild())
             with patch.dict(os.environ, {"SDL_RENDER_DRIVER": "direct3d"}):
                 self.assertFalse(isOffscreenGameplayChild())
@@ -23135,13 +23036,19 @@ class PanelLayoutManifestTest(unittest.TestCase):
 
     def test_gui_window_is_created_resizable_with_minimum_size(self):
         gui_source = (REPO_ROOT / "src" / "gui" / "CGui.cpp").read_text(encoding="utf-8")
+        runtime_source = (REPO_ROOT / "src" / "gui" / "CSdlRuntime.h").read_text(encoding="utf-8")
         self.assertRegex(
             gui_source,
-            r"SDL_CreateWindowAndRenderer\s*\(\s*width\s*,\s*height\s*,\s*SDL_WINDOW_RESIZABLE\s*,",
+            r"fn::sdl::createWindowRenderer\s*\(\s*width\s*,\s*height\s*,\s*GUI_MIN_WIDTH\s*,\s*GUI_MIN_HEIGHT\s*\)",
+        )
+        self.assertRegex(runtime_source, r"flags\s*=\s*SDL_WINDOW_RESIZABLE\s*\|")
+        self.assertRegex(
+            runtime_source,
+            r'SDL_CreateWindowAndRenderer\s*\(\s*(?:"",\s*)?width\s*,\s*height\s*,\s*flags\s*,',
         )
         self.assertRegex(
-            gui_source,
-            r"SDL_SetWindowMinimumSize\s*\(\s*rawWindow\s*,\s*GUI_MIN_WIDTH\s*,\s*GUI_MIN_HEIGHT\s*\)",
+            runtime_source,
+            r"SDL_SetWindowMinimumSize\s*\(\s*result\.window\.get\(\)\s*,\s*minWidth\s*,\s*minHeight\s*\)",
         )
 
     def test_reactive_list_views_subscribe_to_model_signals(self):
@@ -25664,17 +25571,6 @@ class XvfbGameplayProcessTest(unittest.TestCase):
         original_description = game_map.description
         initial_turn = game_map.getTurn()
 
-        class TextInputEvent(ctypes.Structure):
-            _fields_ = [
-                ("type", ctypes.c_uint32),
-                ("timestamp", ctypes.c_uint32),
-                ("windowID", ctypes.c_uint32),
-                ("text", ctypes.c_char * 32),
-            ]
-
-        class TextEvent(ctypes.Union):
-            _fields_ = [("text", TextInputEvent), ("padding", ctypes.c_uint8 * 56)]
-
         def drive_save(overwrite):
             nonlocal save_path, backup_path
             expected_titles = ["Save adventure", "Name this save"]
@@ -25700,14 +25596,12 @@ class XvfbGameplayProcessTest(unittest.TestCase):
                         self.assertFalse(panel.hasChoice(), "opening Save must not write a file")
                         panel.keyboardEvent(g.getGui(), SDL_KEYDOWN, SDLK_RETURN)
                     elif title == "Name this save":
-                        event = TextEvent()
-                        event.text.type = 771  # SDL_TEXTINPUT replaces the selected suggested name.
-                        event.text.text = save_name.encode("utf-8")
+                        from sdl_runtime import queue_text, release_consumed_text
+
                         sdl = load_sdl_library()
-                        sdl.SDL_PushEvent.argtypes = [ctypes.POINTER(TextEvent)]
-                        sdl.SDL_PushEvent.restype = ctypes.c_int
-                        self.assertEqual(1, sdl.SDL_PushEvent(ctypes.byref(event)))
+                        queue_text(sdl, save_name)
                         pump_event_loop(2)
+                        release_consumed_text(sdl)
                         panel.keyboardEvent(g.getGui(), SDL_KEYDOWN, SDLK_RETURN)
                     else:
                         self.assertTrue(save_path.is_file(), "overwrite confirmation preserves the existing save")
@@ -26641,8 +26535,8 @@ class TestRunnerSuiteTest(unittest.TestCase):
         with patch.object(time, "monotonic", return_value=100.0):
             envelope = guiChildTracebackEnv(270)
         for system, environment in (
-            ("posix", {"GAME_XVFB_GAMEPLAY_CHILD": "1", "SDL_VIDEODRIVER": "x11", "DISPLAY": ":1"}),
-            ("nt", {"GAME_OFFSCREEN_GAMEPLAY_CHILD": "1", "SDL_VIDEODRIVER": "dummy", "SDL_RENDER_DRIVER": "software"}),
+            ("posix", {"GAME_XVFB_GAMEPLAY_CHILD": "1", "SDL_VIDEO_DRIVER": "x11", "DISPLAY": ":1"}),
+            ("nt", {"GAME_OFFSCREEN_GAMEPLAY_CHILD": "1", "SDL_VIDEO_DRIVER": "dummy", "SDL_RENDER_DRIVER": "software"}),
         ):
             with (
                 self.subTest(system=system),
@@ -26666,7 +26560,7 @@ class TestRunnerSuiteTest(unittest.TestCase):
         self.assertTrue(callable(globals().get("isolatedGuiTracebackDiagnostics")))
         with patch.object(time, "monotonic", return_value=100.0):
             envelope = guiChildTracebackEnv(270)
-        isolated = {"GAME_XVFB_GAMEPLAY_CHILD": "1", "SDL_VIDEODRIVER": "x11", "DISPLAY": ":1"}
+        isolated = {"GAME_XVFB_GAMEPLAY_CHILD": "1", "SDL_VIDEO_DRIVER": "x11", "DISPLAY": ":1"}
         for changed in (
             {"GAME_GUI_TRACEBACK_DEADLINE": "inf"},
             {"GAME_GUI_TRACEBACK_DEADLINE": "900"},
@@ -26736,7 +26630,7 @@ class TestRunnerSuiteTest(unittest.TestCase):
         self.assertTrue(callable(globals().get("isolatedGuiTracebackDiagnostics")))
         with patch.object(time, "monotonic", return_value=100.0):
             envelope = guiChildTracebackEnv(270)
-        isolated = {"GAME_XVFB_GAMEPLAY_CHILD": "1", "SDL_VIDEODRIVER": "x11", "DISPLAY": ":1"}
+        isolated = {"GAME_XVFB_GAMEPLAY_CHILD": "1", "SDL_VIDEO_DRIVER": "x11", "DISPLAY": ":1"}
         with (
             patch.object(os, "name", "posix"),
             patch.dict(os.environ, isolated | envelope, clear=True),
@@ -27581,7 +27475,7 @@ class TestRunnerSuiteTest(unittest.TestCase):
                     patch(f"{__name__}.load_game_module", return_value=game),
                     patch(f"{__name__}.drain_sdl_events"),
                     patch.dict(
-                        os.environ, {"GAME_XVFB_GAMEPLAY_CHILD": "1", "SDL_VIDEODRIVER": "x11", "DISPLAY": ":1"}
+                        os.environ, {"GAME_XVFB_GAMEPLAY_CHILD": "1", "SDL_VIDEO_DRIVER": "x11", "DISPLAY": ":1"}
                     ),
                 ):
                     case_type(method_name).run(result)
@@ -29094,8 +28988,8 @@ class McpServerTest(unittest.TestCase):
 
         with patch.dict(
             os.environ,
-            SDL_VIDEODRIVER="dummy",
-            SDL_AUDIODRIVER="dummy",
+            SDL_VIDEO_DRIVER="dummy",
+            SDL_AUDIO_DRIVER="dummy",
             SDL_RENDER_DRIVER="software",
             LIBGL_ALWAYS_SOFTWARE="1",
         ):
@@ -29193,8 +29087,8 @@ class McpServerTest(unittest.TestCase):
             marker = "nouraajd-native-log-marker-" + Path(temporary).name
             with patch.dict(
                 os.environ,
-                SDL_VIDEODRIVER="dummy",
-                SDL_AUDIODRIVER="dummy",
+                SDL_VIDEO_DRIVER="dummy",
+                SDL_AUDIO_DRIVER="dummy",
                 SDL_RENDER_DRIVER="software",
                 LIBGL_ALWAYS_SOFTWARE="1",
             ):
@@ -29409,8 +29303,8 @@ class McpServerTest(unittest.TestCase):
             GAME_TEST_JOBS="1",
             GAME_TEST_OUTPUT_DIR=str(output_dir),
             GAME_TEST_TIMINGS_FILE=str(output_dir / "test-timings.json"),
-            SDL_VIDEODRIVER="dummy",
-            SDL_AUDIODRIVER="dummy",
+            SDL_VIDEO_DRIVER="dummy",
+            SDL_AUDIO_DRIVER="dummy",
             SDL_RENDER_DRIVER="software",
             LIBGL_ALWAYS_SOFTWARE="1",
         )
@@ -29437,7 +29331,7 @@ class McpServerTest(unittest.TestCase):
         self.assertEqual(fixture._testMethodName, options["env"]["GAME_MCP_NATIVE_TEST"])
         self.assertEqual(str(build_dir), options["env"]["GAME_BUILD_DIR"])
         self.assertEqual("1", options["env"]["GAME_TEST_WORKER"])
-        self.assertEqual("dummy", options["env"]["SDL_VIDEODRIVER"])
+        self.assertEqual("dummy", options["env"]["SDL_VIDEO_DRIVER"])
         self.assertEqual(60, options["timeout"])
 
     def test_native_owner_fixture_child_does_not_spawn_again(self):

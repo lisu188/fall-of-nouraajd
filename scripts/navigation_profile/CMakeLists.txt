@@ -8,9 +8,9 @@ if(NOT WIN32)
 endif()
 find_package(Python3 COMPONENTS Interpreter Development REQUIRED)
 find_package(pybind11 CONFIG REQUIRED)
-find_package(SDL2 CONFIG REQUIRED)
-find_package(SDL2_image CONFIG REQUIRED)
-find_package(SDL2_ttf CONFIG REQUIRED)
+find_package(SDL3 3.2.12 CONFIG REQUIRED)
+find_package(SDL3_image CONFIG REQUIRED)
+find_package(SDL3_ttf CONFIG REQUIRED)
 file(GLOB_RECURSE GAME_OBJECTS "${GAME_BUILD_DIR}/game_core_objects.dir/Release/*.obj"
     "${GAME_BUILD_DIR}/CMakeFiles/game_core_objects.dir/*.obj")
 if(NOT GAME_OBJECTS)
@@ -28,11 +28,11 @@ target_compile_features(navigation_profile PRIVATE cxx_std_26)
 target_include_directories(navigation_profile PRIVATE "${GAME_HEADER_DIR}" "${GAME_SOURCE_DIR}/vstd"
     "${GAME_SOURCE_DIR}/random-dungeon-generator" "${GAME_SOURCE_DIR}/third_party/simdjson")
 target_compile_definitions(navigation_profile PRIVATE BOOST_ALLOW_DEPRECATED_HEADERS BOOST_BIND_GLOBAL_PLACEHOLDERS
-    SDL_MAIN_HANDLED _USE_MATH_DEFINES NOMINMAX WIN32_LEAN_AND_MEAN)
+    SDL_MAIN_HANDLED VSTD_USE_SDL3=1 _USE_MATH_DEFINES NOMINMAX WIN32_LEAN_AND_MEAN)
 target_compile_options(navigation_profile PRIVATE /W3 /bigobj /permissive- /Zc:preprocessor /EHsc)
 set(GAME_VENDOR_LIBRARY_DIR "${GAME_BUILD_DIR}")
 if(NOT EXISTS "${GAME_VENDOR_LIBRARY_DIR}/simdjson_vendor.lib")
     set(GAME_VENDOR_LIBRARY_DIR "${GAME_BUILD_DIR}/Release")
 endif()
-target_link_libraries(navigation_profile PRIVATE Python3::Python pybind11::headers SDL2::SDL2 SDL2_image::SDL2_image
-    SDL2_ttf::SDL2_ttf "${GAME_VENDOR_LIBRARY_DIR}/simdjson_vendor.lib")
+target_link_libraries(navigation_profile PRIVATE Python3::Python pybind11::headers SDL3::SDL3 SDL3_image::SDL3_image
+    SDL3_ttf::SDL3_ttf "${GAME_VENDOR_LIBRARY_DIR}/simdjson_vendor.lib")

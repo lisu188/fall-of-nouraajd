@@ -19,6 +19,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "core/CConcepts.h"
 #include "core/CGlobal.h"
+#include "core/CSdlStatus.h"
 
 class CGameObject;
 class CMapObject;
@@ -155,23 +156,11 @@ namespace vstd {
 template <> std::string str(Coords coords);
 }
 
-template <fn::SdlNullableCallable F> auto sdl_safe(F f) {
-    auto return_value = std::invoke(f);
-    if (!return_value) {
-        vstd::logger::error(SDL_GetError());
-    }
-    return return_value;
+template <typename F>
+    requires(fn::SdlNullableCallable<F> || fn::SdlStatusCallable<F> || fn::SdlVoidCallable<F>)
+auto sdl_safe(F f) {
+    return fn::sdl::callChecked(f, [] { vstd::logger::error(SDL_GetError()); });
 }
-
-template <fn::SdlStatusCallable F> auto sdl_safe(F f) {
-    auto return_value = std::invoke(f);
-    if (return_value == -1) {
-        vstd::logger::error(SDL_GetError());
-    }
-    return return_value;
-}
-
-template <fn::SdlVoidCallable F> void sdl_safe(F f) { std::invoke(f); }
 
 #define SDL_SAFE(x) sdl_safe([&]() { return x; })
 #define JSONIFY(x) serializationValueOrThrow(CSerialization::serializeExpected(x)).dump()

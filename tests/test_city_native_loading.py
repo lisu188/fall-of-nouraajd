@@ -2204,7 +2204,7 @@ class CityNativeLoadingSourceTest(unittest.TestCase):
         self.assertIn("city-metadata-phase finished", notes)
         self.assertEqual(b"deadline stdout", deadline.stdout)
         self.assertEqual(b"deadline stderr", deadline.stderr)
-        self.assertEqual("dummy", start.call_args.kwargs["env"]["SDL_VIDEODRIVER"])
+        self.assertEqual("dummy", start.call_args.kwargs["env"]["SDL_VIDEO_DRIVER"])
         self.assertEqual("software", start.call_args.kwargs["env"]["SDL_RENDER_DRIVER"])
 
     def testObservationBeforeDeadlineKeepsSuccessAndMissingNativeBehavior(self):
@@ -2525,7 +2525,7 @@ class CityNativeLoadingSourceTest(unittest.TestCase):
                 (build / "game.py").write_text("raise AssertionError('game must not be imported')\n", encoding="utf8")
                 extension = "_game.cp312-win_amd64.pyd" if layout != "linux" else "_game.cpython-test.so"
                 shared_core = "game_core.dll" if layout != "linux" else "libgame_core.so"
-                shared_dependency = "SDL2.dll" if layout != "linux" else "libSDL2.so"
+                shared_dependency = "SDL3.dll" if layout != "linux" else "libSDL3.so"
                 (native / extension).write_bytes(b"synthetic extension; never load")
                 (native / shared_core).write_bytes(b"synthetic core; never load")
                 (build / shared_dependency).write_bytes(b"synthetic dependency; never load")

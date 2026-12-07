@@ -19,6 +19,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "core/CGame.h"
 #include "core/CGlobal.h"
+#include "core/CMonotonicClock.h"
 #include "gui/CRenderContext.h"
 #include "gui/CSdlResources.h"
 #include "gui/object/CGameGraphicsObject.h"
@@ -110,6 +111,8 @@ class CGui : public CGameGraphicsObject {
     using CGameGraphicsObject::render;
 
     SDL_Renderer *getRenderer() const;
+
+    SDL_Window *getWindow() const { return window.get(); }
 
     CRenderContext &getRenderContext();
 
@@ -233,7 +236,7 @@ class CGui : public CGameGraphicsObject {
     std::vector<std::pair<std::weak_ptr<CGameGraphicsObject>, std::weak_ptr<CGameGraphicsObject>>> focusHistory;
     json uiPreferences;
     std::deque<std::string> activityHistory;
-    Uint32 notificationTime = 0;
+    game_clock::Tick notificationTime = 0;
     std::weak_ptr<CMapObject> feedbackTarget;
     std::weak_ptr<CMap> feedbackMap;
     std::string actionFeedback;
@@ -241,7 +244,7 @@ class CGui : public CGameGraphicsObject {
     std::weak_ptr<CGameGraphicsObject> hoverSource;
     std::weak_ptr<CGameObject> hoverObject;
     SDL_Point hoverPosition{};
-    Uint32 hoverStarted = 0;
+    game_clock::Tick hoverStarted = 0;
     bool hoverSeen = false;
     void renderHoverPreview();
     void renderActionFeedback();

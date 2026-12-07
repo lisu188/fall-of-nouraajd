@@ -49,12 +49,12 @@ PY
 
 cxx=${CXX:-g++-15}
 read -r -a python_includes <<< "$(python3 -m pybind11 --includes)"
-read -r -a sdl_flags <<< "$(pkg-config --cflags sdl2 SDL2_image SDL2_ttf)"
-read -r -a libraries <<< "$(pkg-config --libs sdl2 SDL2_image SDL2_ttf) $(python3-config --embed --ldflags)"
+read -r -a sdl_flags <<< "$(pkg-config --cflags sdl3 sdl3-image sdl3-ttf)"
+read -r -a libraries <<< "$(pkg-config --libs sdl3 sdl3-image sdl3-ttf) $(python3-config --embed --ldflags)"
 current="$workspace/current"
 old="$workspace/baseline/src"
 flags=(-std=c++26 -O2 -g -ffunction-sections -fdata-sections -DBOOST_ALLOW_DEPRECATED_HEADERS
-    -DBOOST_BIND_GLOBAL_PLACEHOLDERS -DSDL_MAIN_HANDLED -I"$current/vstd"
+    -DBOOST_BIND_GLOBAL_PLACEHOLDERS -DSDL_MAIN_HANDLED -DVSTD_USE_SDL3=1 -I"$current/vstd"
     -I"$current/random-dungeon-generator" -I"$current/third_party/simdjson"
     "${python_includes[@]}" "${sdl_flags[@]}")
 
@@ -82,7 +82,7 @@ flags=(-std=c++26 -O2 -g -ffunction-sections -fdata-sections -DBOOST_ALLOW_DEPRE
     sha256sum profile.cpp baseline/src/core/{CPathFinder,CFuture}.cpp \
         current/src/core/{CPathFinder,CNavigationSearch,CNavigation}.{h,cpp} > "$output/source-sha256.txt"
     for version in before after; do
-        SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy SDL_RENDER_DRIVER=software LIBGL_ALWAYS_SOFTWARE=1 \
+        SDL_VIDEO_DRIVER=dummy SDL_AUDIO_DRIVER=dummy SDL_RENDER_DRIVER=software LIBGL_ALWAYS_SOFTWARE=1 \
             valgrind --tool=callgrind --instr-atstart=no --callgrind-out-file="$version.callgrind" \
             "./$version" > "$output/$version-output.txt" 2> "$output/$version-valgrind.txt"
         cp "$version.callgrind.1" "$output/$version.callgrind.1"
@@ -91,7 +91,7 @@ flags=(-std=c++26 -O2 -g -ffunction-sections -fdata-sections -DBOOST_ALLOW_DEPRE
         cat "$output/$version-output.txt"
         tail -4 "$output/$version-valgrind.txt"
     done
-    SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy SDL_RENDER_DRIVER=software LIBGL_ALWAYS_SOFTWARE=1 \
+    SDL_VIDEO_DRIVER=dummy SDL_AUDIO_DRIVER=dummy SDL_RENDER_DRIVER=software LIBGL_ALWAYS_SOFTWARE=1 \
         valgrind --tool=memcheck --leak-check=full --show-leak-kinds=all \
         --errors-for-leak-kinds=definite,indirect --error-exitcode=97 ./after \
         > "$output/after-memcheck-output.txt" 2> "$output/after-memcheck.txt"

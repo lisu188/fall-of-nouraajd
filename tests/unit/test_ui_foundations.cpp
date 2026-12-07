@@ -36,7 +36,7 @@ class WorldInputProbe : public CGameGraphicsObject {
   public:
     int waits = 0;
     bool keyboardEvent(std::shared_ptr<CGui>, SDL_EventType type, SDL_Keycode key) override {
-        if (type == SDL_KEYDOWN && key == SDLK_SPACE) {
+        if (type == SDL_EVENT_KEY_DOWN && key == SDLK_SPACE) {
             ++waits;
             return true;
         }
@@ -50,7 +50,7 @@ void testPreferencesUseTheSdlEnvironmentOverride() {
     const std::string previousPath = previous ? previous : "";
     const char *path = "ui-foundations-preference-roundtrip.json";
     std::remove(path);
-    SDL_setenv("GAME_UI_PREFERENCES_PATH", path, 1);
+    SDL_setenv_unsafe("GAME_UI_PREFERENCES_PATH", path, 1);
     auto game = std::make_shared<CGame>();
     auto gui = std::make_shared<CGui>();
     game->setGui(gui);
@@ -68,7 +68,7 @@ void testPreferencesUseTheSdlEnvironmentOverride() {
         }
     }
     std::remove(path);
-    SDL_setenv("GAME_UI_PREFERENCES_PATH", previousPath.c_str(), 1);
+    SDL_setenv_unsafe("GAME_UI_PREFERENCES_PATH", previousPath.c_str(), 1);
 }
 
 void testPreferencesValidateBeforeApplying() {
@@ -105,11 +105,11 @@ void testFocusActivationAndRestoration() {
     panel->addChild(button);
     gui->pushChild(panel);
     SDL_Event event{};
-    event.type = SDL_KEYDOWN;
-    event.key.keysym.sym = SDLK_TAB;
+    event.type = SDL_EVENT_KEY_DOWN;
+    event.key.key = SDLK_TAB;
     gui->event(&event);
     expect_true(gui->isFocused(button.get()), "Tab must focus the first enabled action");
-    event.key.keysym.sym = SDLK_RETURN;
+    event.key.key = SDLK_RETURN;
     gui->event(&event);
     expect_true(panel->activations == 1, "Enter must execute the focused action once");
     event.key.repeat = 1;
@@ -123,7 +123,7 @@ void testFocusActivationAndRestoration() {
     auto nested = std::make_shared<CGamePanel>();
     nested->setLayout(shell);
     gui->pushChild(nested);
-    event.key.keysym.sym = SDLK_ESCAPE;
+    event.key.key = SDLK_ESCAPE;
     gui->event(&event);
     expect_true(gui->isFocused(button.get()), "dismissing a modal restores the previous control");
     expect_true(gui->findChild(panel) != nullptr, "closing the top panel must not close its owner");
@@ -135,12 +135,12 @@ void testFocusActivationAndRestoration() {
     gui->pushChild(inspection);
     const auto activationsBeforeInspection = panel->activations;
     event = {};
-    event.type = SDL_MOUSEBUTTONDOWN;
+    event.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
     event.button.button = SDL_BUTTON_LEFT;
     event.button.x = 40;
     event.button.y = 120;
     expect_true(gui->event(&event), "inspection dismissal must consume the press over an underlying action");
-    event.type = SDL_MOUSEBUTTONUP;
+    event.type = SDL_EVENT_MOUSE_BUTTON_UP;
     gui->event(&event);
     expect_true(!inspection->getParent() && panel->activations == activationsBeforeInspection,
                 "inspection dismissal and release cannot activate the control underneath");
@@ -164,8 +164,8 @@ void testHeldDismissalCannotReachTheNextPanelOrWorld() {
     };
     auto first = openReader();
     SDL_Event event{};
-    event.type = SDL_KEYDOWN;
-    event.key.keysym.sym = SDLK_SPACE;
+    event.type = SDL_EVENT_KEY_DOWN;
+    event.key.key = SDLK_SPACE;
     gui->event(&event);
     expect_true(!first->getParent(), "a deliberate press acknowledges the current reader");
     event.key.repeat = 1;
@@ -174,15 +174,15 @@ void testHeldDismissalCannotReachTheNextPanelOrWorld() {
     auto next = openReader();
     gui->event(&event);
     expect_true(next->getParent() == gui, "the same held press cannot acknowledge a subsequent reader");
-    event.type = SDL_KEYUP;
+    event.type = SDL_EVENT_KEY_UP;
     gui->event(&event);
-    event.type = SDL_KEYDOWN;
+    event.type = SDL_EVENT_KEY_DOWN;
     event.key.repeat = 0;
     gui->event(&event);
     expect_true(!next->getParent(), "a fresh press may acknowledge the next reader");
-    event.type = SDL_KEYUP;
+    event.type = SDL_EVENT_KEY_UP;
     gui->event(&event);
-    event.type = SDL_KEYDOWN;
+    event.type = SDL_EVENT_KEY_DOWN;
     gui->event(&event);
     event.key.repeat = 1;
     gui->event(&event);
@@ -345,12 +345,12 @@ void testBlockedActionFeedbackIsReadOnlyAndSceneBound() {
 } // namespace
 
 int main() {
-    SDL_setenv("SDL_VIDEODRIVER", "dummy", 1);
-    SDL_setenv("SDL_RENDER_DRIVER", "software", 1);
-    SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
+    SDL_setenv_unsafe("SDL_VIDEO_DRIVER", "dummy", 1);
+    SDL_setenv_unsafe("SDL_RENDER_DRIVER", "software", 1);
+    SDL_setenv_unsafe("SDL_AUDIO_DRIVER", "dummy", 1);
     const char *preferences = "ui-foundations-preferences.json";
     std::remove(preferences);
-    SDL_setenv("GAME_UI_PREFERENCES_PATH", preferences, 1);
+    SDL_setenv_unsafe("GAME_UI_PREFERENCES_PATH", preferences, 1);
     pybind11::scoped_interpreter interpreter{};
     type_registration::registerCoreTypes();
     type_registration::registerObjectTypes();

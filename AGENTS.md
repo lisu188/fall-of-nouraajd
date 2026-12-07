@@ -176,7 +176,7 @@ The Python tests require the compiled `_game` module for most runtime paths. Tes
 
 Windows validation portability notes:
 
-- When tests need build-local DLLs such as `SDL2.dll`, resolve them from the active `GAME_BUILD_DIR` and
+- When tests need build-local DLLs such as `SDL3.dll`, resolve them from the active `GAME_BUILD_DIR` and
   `GAME_BUILD_CONFIG` before falling back to system library names.
 - Keep temporary backups of build resources such as `save/` inside the build tree; moving OneDrive-backed files through
   `%TEMP%` can fail if the cloud provider is unavailable.
@@ -331,8 +331,8 @@ xvfb-run -a --server-args="-screen 0 1920x1080x24"
 Use these environment settings for GUI child tests:
 
 ```sh
-SDL_VIDEODRIVER=x11
-SDL_AUDIODRIVER=dummy
+SDL_VIDEO_DRIVER=x11
+SDL_AUDIO_DRIVER=dummy
 SDL_RENDER_DRIVER=software
 LIBGL_ALWAYS_SOFTWARE=1
 ```

@@ -20,8 +20,9 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "core/CProvider.h"
 
 #include <Python.h>
-#include <SDL.h>
-#include <SDL_system.h>
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_main.h>
+#include <SDL3/SDL_system.h>
 
 #include <cstdlib>
 #include <filesystem>
@@ -153,7 +154,7 @@ int run_python_game(const std::filesystem::path &runtimeRoot, const std::filesys
 } // namespace
 
 int main(int, char **) {
-    const char *internalStorage = SDL_AndroidGetInternalStoragePath();
+    const char *internalStorage = SDL_GetAndroidInternalStoragePath();
     if (internalStorage == nullptr || *internalStorage == '\0') {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "SDL did not provide Android internal storage path");
         return 10;

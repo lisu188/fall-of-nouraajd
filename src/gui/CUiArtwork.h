@@ -7,6 +7,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "gui/CGui.h"
 #include "gui/CTextureCache.h"
+#include "gui/CSdlTextureSize.h"
 #include <algorithm>
 
 namespace UiArtwork {
@@ -38,7 +39,7 @@ struct Layout {
 inline Layout layout(const std::shared_ptr<CGui> &gui, SDL_Texture *image, SDL_Rect bounds, bool compact) {
     Layout result{{0, 0, 0, 0}, bounds, 0};
     int width = 0, height = 0;
-    if (!image || SDL_QueryTexture(image, nullptr, nullptr, &width, &height) != 0 || width <= 0 || height <= 0)
+    if (!fn::sdl::queryTextureSize(image, width, height))
         return result;
     const int gap = std::max(16, gui->getHeight() * 16 / 1080);
     auto imageBounds = bounds;

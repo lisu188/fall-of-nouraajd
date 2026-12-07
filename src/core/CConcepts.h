@@ -149,7 +149,9 @@ concept PathStepCost =
     std::convertible_to<std::invoke_result_t<const clean_t<F> &, const Coords &, const Coords &>, std::int64_t>;
 
 template <typename F>
-concept SdlStatusCallable = std::invocable<F &> && std::same_as<std::invoke_result_t<F &>, int>;
+concept SdlStatusCallable = std::invocable<F &> &&
+                            (std::same_as<std::invoke_result_t<F &>, int> ||
+                             std::same_as<std::invoke_result_t<F &>, bool>);
 
 template <typename F>
 concept SdlVoidCallable = std::invocable<F &> && std::same_as<std::invoke_result_t<F &>, void>;

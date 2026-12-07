@@ -889,7 +889,7 @@ class McpHttpNativeRuntimeTest(unittest.TestCase):
         child = nativeHttpChildScript()
         environment = os.environ.copy()
         environment.update(
-            SDL_VIDEODRIVER="dummy", SDL_AUDIODRIVER="dummy", SDL_RENDER_DRIVER="software", LIBGL_ALWAYS_SOFTWARE="1"
+            SDL_VIDEO_DRIVER="dummy", SDL_AUDIO_DRIVER="dummy", SDL_RENDER_DRIVER="software", LIBGL_ALWAYS_SOFTWARE="1"
         )
         proc = subprocess.Popen(
             [sys.executable, "-c", child, str(ROOT), str(build_dir), build_config or ""],

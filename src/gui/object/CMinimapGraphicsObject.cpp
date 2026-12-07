@@ -16,11 +16,14 @@ You should have received a copy of the GNU General Public License
 along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 #include "CMinimapGraphicsObject.h"
+#include "gui/CSdlDraw.h"
 #include "gui/CGuiTasks.h"
 #include "core/CMap.h"
 #include "core/CUtil.h"
 #include "gui/CGui.h"
 #include "gui/CSdlResources.h"
+#include "gui/CSdlSurface.h"
+#include "gui/CSdlTexture.h"
 #include "gui/CLayout.h"
 #include "gui/CTextManager.h"
 #include "gui/CUiTheme.h"
@@ -244,12 +247,11 @@ std::shared_ptr<SDL_Rect> cell_rect(const MinimapScale &scale, Coords coords) {
 
 void fill_rect(SDL_Renderer *renderer, const std::shared_ptr<SDL_Rect> &rect, SDL_Color color) {
     CUtil::setRenderDrawColor(renderer, color);
-    SDL_SAFE(SDL_RenderFillRect(renderer, rect.get()));
+    SDL_SAFE(fn::sdl::fillRect(renderer, rect.get()));
 }
 
 void fill_rect(SDL_Surface *surface, const std::shared_ptr<SDL_Rect> &rect, SDL_Color color) {
-    const auto mappedColor = SDL_MapRGBA(surface->format, color.r, color.g, color.b, color.a);
-    SDL_SAFE(SDL_FillRect(surface, rect.get(), mappedColor));
+    SDL_SAFE(fn::sdl::fillSurface(surface, rect.get(), color));
 }
 
 template <typename T> void draw_cell(T *target, const MinimapScale &scale, Coords coords, SDL_Color color) {
@@ -300,8 +302,7 @@ fn::sdl::TexturePtr build_terrain_texture(SDL_Renderer *renderer, const std::sha
     if (rect->w <= 0 || rect->h <= 0) {
         return nullptr;
     }
-    fn::sdl::SurfacePtr surface(
-        SDL_SAFE(SDL_CreateRGBSurfaceWithFormat(0, rect->w, rect->h, 32, SDL_PIXELFORMAT_RGBA32)));
+    auto surface = fn::sdl::createRgbaSurface(rect->w, rect->h);
     if (!surface) {
         return nullptr;
     }
@@ -310,7 +311,7 @@ fn::sdl::TexturePtr build_terrain_texture(SDL_Renderer *renderer, const std::sha
     fill_rect(surface.get(), localRect, MINIMAP_BACKGROUND);
     draw_terrain(surface.get(), map, z, make_scale(localRect, bounds));
 
-    fn::sdl::TexturePtr texture(SDL_SAFE(SDL_CreateTextureFromSurface(renderer, surface.get())));
+    auto texture = fn::sdl::createSpriteTexture(renderer, surface.get());
     if (texture) {
         SDL_SAFE(SDL_SetTextureBlendMode(texture.get(), SDL_BLENDMODE_NONE));
     }
@@ -357,7 +358,7 @@ void draw_viewport(SDL_Renderer *renderer, const std::shared_ptr<CGui> &gui, con
     auto viewport = CUtil::rect(x, y, right - x, bottom - y);
 
     CUtil::setRenderDrawColor(renderer, MINIMAP_VIEWPORT);
-    SDL_SAFE(SDL_RenderDrawRect(renderer, viewport.get()));
+    SDL_SAFE(fn::sdl::drawRect(renderer, viewport.get()));
 }
 } // namespace
 
@@ -473,9 +474,9 @@ void CMinimapGraphicsObject::renderObject(std::shared_ptr<CGui> gui, std::shared
 
 bool CMinimapGraphicsObject::mouseEvent(std::shared_ptr<CGui> gui, SDL_EventType type, int button, int, int) {
     if (!expanded && button == SDL_BUTTON_LEFT) {
-        if (type == SDL_MOUSEBUTTONDOWN)
+        if (type == SDL_EVENT_MOUSE_BUTTON_DOWN)
             expandPressed = true;
-        else if (type == SDL_MOUSEBUTTONUP && expandPressed) {
+        else if (type == SDL_EVENT_MOUSE_BUTTON_UP && expandPressed) {
             expandPressed = false;
             expandMap(gui);
         }
@@ -520,7 +521,7 @@ void CMinimapGraphicsObject::expandMap(std::shared_ptr<CGui> gui) {
 }
 
 bool CMinimapGraphicsObject::keyboardEvent(std::shared_ptr<CGui> gui, SDL_EventType type, SDL_Keycode key) {
-    if (type == SDL_KEYDOWN && key == SDLK_m && !expanded) {
+    if (type == SDL_EVENT_KEY_DOWN && key == SDLK_M && !expanded) {
         expandMap(gui);
         return true;
     }

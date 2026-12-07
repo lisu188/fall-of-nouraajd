@@ -178,7 +178,7 @@ ctest --test-dir cmake-build-release --output-on-failure --verbose -L performanc
 ```
 
 On Windows add `--config Release` to the build and `-C Release` to CTest, use the configured Python 3.12 home, and
-set `SDL_VIDEODRIVER=dummy`, `SDL_AUDIODRIVER=dummy`, `SDL_RENDER_DRIVER=software` before native execution.
+set `SDL_VIDEO_DRIVER=dummy`, `SDL_AUDIO_DRIVER=dummy`, `SDL_RENDER_DRIVER=software` before native execution.
 
 Supplemental local profiling compared original commit `065b5d6010bffa6044b422e0ff6292557bfcf313` with the redesigned
 text path using MSVC 19.44, x64 Release, SDL dummy/software, the same harness and dependency installation. The workload

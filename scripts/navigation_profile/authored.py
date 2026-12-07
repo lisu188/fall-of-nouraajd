@@ -22,8 +22,8 @@ def main():
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[2]
     build = (root / args.build_dir).resolve()
-    os.environ["SDL_VIDEODRIVER"] = "dummy"
-    os.environ["SDL_AUDIODRIVER"] = "dummy"
+    os.environ["SDL_VIDEO_DRIVER"] = "dummy"
+    os.environ["SDL_AUDIO_DRIVER"] = "dummy"
     os.environ["SDL_RENDER_DRIVER"] = "software"
     sys.path[:0] = [str(build / args.build_config), str(build), str(root), str(root / "res")]
     os.chdir(build)

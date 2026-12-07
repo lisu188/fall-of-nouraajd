@@ -50,29 +50,29 @@ void CConsoleGraphicsObject::renderObject(std::shared_ptr<CGui> gui, std::shared
 CConsoleGraphicsObject::CConsoleGraphicsObject() {
     registerEventCallback(
         [](std::shared_ptr<CGui> gui, std::shared_ptr<CGameGraphicsObject> self, SDL_Event *event) {
-            return event->type == SDL_KEYDOWN;
+            return event->type == SDL_EVENT_KEY_DOWN;
         },
         [this](std::shared_ptr<CGui> gui, std::shared_ptr<CGameGraphicsObject> self, SDL_Event *event) {
             if (inProgress) {
-                if (event->key.keysym.sym == SDLK_F12 || event->key.keysym.sym == SDLK_ESCAPE) {
+                if (fn::sdl::keyCode(event->key) == SDLK_F12 || fn::sdl::keyCode(event->key) == SDLK_ESCAPE) {
                     stopInput();
-                } else if (event->key.keysym.sym == SDLK_RETURN && consoleState.length() > 0) {
+                } else if (fn::sdl::keyCode(event->key) == SDLK_RETURN && consoleState.length() > 0) {
                     gui->getGame()->getScriptHandler()->call_created_function(consoleState, {"game"}, gui->getGame());
                     stopInput();
-                } else if (event->key.keysym.sym == SDLK_BACKSPACE) {
+                } else if (fn::sdl::keyCode(event->key) == SDLK_BACKSPACE) {
                     consoleState = consoleState.substr(0, consoleState.length() - 1);
-                } else if (event->key.keysym.sym == SDLK_UP) {
+                } else if (fn::sdl::keyCode(event->key) == SDLK_UP) {
                     decrementHistoryIndex();
                     consoleState = consoleHistory[historyIndex];
-                } else if (event->key.keysym.sym == SDLK_DOWN) {
+                } else if (fn::sdl::keyCode(event->key) == SDLK_DOWN) {
                     incrementHistoryIndex();
                     consoleState = consoleHistory[historyIndex];
                 }
                 return true;
             } else {
-                if (event->key.keysym.sym == SDLK_F12) {
+                if (fn::sdl::keyCode(event->key) == SDLK_F12) {
                     if (pythonConsoleEnabled()) {
-                        startInput();
+                        startInput(gui);
                         return true;
                     }
                     return false;
@@ -82,11 +82,11 @@ CConsoleGraphicsObject::CConsoleGraphicsObject() {
         });
     registerEventCallback(
         [this](std::shared_ptr<CGui> gui, std::shared_ptr<CGameGraphicsObject> self, SDL_Event *event) {
-            return event->type == SDL_TEXTINPUT && inProgress;
+            return event->type == SDL_EVENT_TEXT_INPUT && inProgress;
         },
         [this](std::shared_ptr<CGui> gui, std::shared_ptr<CGameGraphicsObject> self, SDL_Event *event) {
             if (consoleState.size() < MAX_CONSOLE_INPUT) {
-                consoleState += event->text.text;
+                consoleState += fn::sdl::inputText(event->text);
                 if (consoleState.size() > MAX_CONSOLE_INPUT) {
                     consoleState.resize(MAX_CONSOLE_INPUT);
                 }
@@ -113,14 +113,14 @@ void CConsoleGraphicsObject::decrementHistoryIndex() {
     }
 }
 
-void CConsoleGraphicsObject::startInput() {
-    SDL_StartTextInput();
+void CConsoleGraphicsObject::startInput(const std::shared_ptr<CGui> &gui) {
+    textInputLease = fn::sdl::TextInputLease::acquire(gui ? gui->getWindow() : nullptr);
     inProgress = true;
     setModal(true);
 }
 
 void CConsoleGraphicsObject::stopInput() {
-    SDL_StopTextInput();
+    textInputLease.reset();
     inProgress = false;
     setModal(false);
     clearConsole();

@@ -150,8 +150,8 @@ class GameMapBindingEpochSourceTest(unittest.TestCase):
         self.assertEqual(1, len(result.skipped))
         self.assertIn("compiled _game module is unavailable", result.skipped[0][1])
         settings = call.kwargs["env"]
-        self.assertEqual("dummy", settings["SDL_VIDEODRIVER"])
-        self.assertEqual("dummy", settings["SDL_AUDIODRIVER"])
+        self.assertEqual("dummy", settings["SDL_VIDEO_DRIVER"])
+        self.assertEqual("dummy", settings["SDL_AUDIO_DRIVER"])
         self.assertEqual("software", settings["SDL_RENDER_DRIVER"])
         self.assertEqual(30, call.kwargs["timeout"])
 

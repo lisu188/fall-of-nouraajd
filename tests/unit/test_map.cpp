@@ -87,8 +87,8 @@ void testNewSessionClearsQuitLatch() {
     auto closing_game = CGameLoader::loadGame();
     auto loop = vstd::event_loop<>::instance();
     SDL_Event quit{};
-    quit.type = SDL_QUIT;
-    expect_true(SDL_PushEvent(&quit) == 1, "quit-latch fixture queues a real SDL quit event");
+    quit.type = SDL_EVENT_QUIT;
+    expect_true(SDL_PushEvent(&quit), "quit-latch fixture queues a real SDL quit event");
     loop->runReady();
     expect_true(loop->quitRequested(), "the closing session retains its observed SDL quit request");
     bool old_callback = false;

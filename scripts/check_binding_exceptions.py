@@ -56,8 +56,8 @@ def main():
     build_config = os.environ.get("GAME_BUILD_CONFIG", "Release")
     for path in reversed((build_dir / build_config, build_dir, root / "res", root)):
         sys.path.insert(0, str(path))
-    os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
-    os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
+    os.environ.setdefault("SDL_VIDEO_DRIVER", "dummy")
+    os.environ.setdefault("SDL_AUDIO_DRIVER", "dummy")
     os.environ.setdefault("SDL_RENDER_DRIVER", "software")
     os.environ.setdefault("LIBGL_ALWAYS_SOFTWARE", "1")
     os.chdir(build_dir)

@@ -73,13 +73,13 @@ NATIVE_GUI_HELPERS = {}
 # ---------------------------------------------------------------------------
 def _reexec_under_xvfb_if_needed():
     """Capture only through an isolated display; never create desktop windows."""
-    os.environ["SDL_AUDIODRIVER"] = "dummy"
+    os.environ["SDL_AUDIO_DRIVER"] = "dummy"
     os.environ["SDL_RENDER_DRIVER"] = "software"
     os.environ["LIBGL_ALWAYS_SOFTWARE"] = "1"
     if os.name != "posix":
-        os.environ["SDL_VIDEODRIVER"] = "dummy"
+        os.environ["SDL_VIDEO_DRIVER"] = "dummy"
         return
-    if os.environ.get("SDL_VIDEODRIVER") in ("dummy", "offscreen"):
+    if os.environ.get("SDL_VIDEO_DRIVER") in ("dummy", "offscreen"):
         return
     if os.environ.get(REEXEC_SENTINEL) == "1":
         return
@@ -90,8 +90,8 @@ def _reexec_under_xvfb_if_needed():
 
     env = dict(os.environ)
     env[REEXEC_SENTINEL] = "1"
-    env["SDL_VIDEODRIVER"] = "x11"
-    env.setdefault("SDL_AUDIODRIVER", "dummy")
+    env["SDL_VIDEO_DRIVER"] = "x11"
+    env.setdefault("SDL_AUDIO_DRIVER", "dummy")
     env.setdefault("SDL_RENDER_DRIVER", "software")
     env.setdefault("LIBGL_ALWAYS_SOFTWARE", "1")
     os.execvpe(
@@ -269,10 +269,10 @@ def captureSdl():
 
     build_dir = _selected_build_dir()
     config = os.environ.get("GAME_BUILD_CONFIG", "Release")
-    candidates = [build_dir / config / "SDL2.dll", build_dir / "SDL2.dll"]
+    candidates = [build_dir / config / "SDL3.dll", build_dir / "SDL3.dll"]
     if os.name == "nt":
-        candidates.append("SDL2.dll")
-    candidates += [ctypes.util.find_library("SDL2"), "libSDL2-2.0.so.0", "libSDL2.so"]
+        candidates.append("SDL3.dll")
+    candidates += [ctypes.util.find_library("SDL3"), "libSDL3.so.0", "libSDL3.so"]
     sdl = None
     for candidate in candidates:
         if candidate:
@@ -282,7 +282,7 @@ def captureSdl():
             except OSError:
                 pass
     if sdl is None:
-        raise RuntimeError("Cannot load SDL2 to resize the isolated capture display.")
+        raise RuntimeError("Cannot load SDL3 to resize the isolated capture display.")
     sdl.SDL_GetCurrentVideoDriver.restype = ctypes.c_char_p
     driver = sdl.SDL_GetCurrentVideoDriver()
     if driver not in (b"dummy", b"offscreen") and not (driver == b"x11" and os.environ.get(REEXEC_SENTINEL) == "1"):
@@ -316,22 +316,7 @@ def clickCaptureWidget(sim, widget, row=False):
     """Send a paired SDL click through normal GUI routing, including drag cleanup."""
     import ctypes
 
-    class MouseButtonEvent(ctypes.Structure):
-        _fields_ = [
-            ("type", ctypes.c_uint32),
-            ("timestamp", ctypes.c_uint32),
-            ("windowID", ctypes.c_uint32),
-            ("which", ctypes.c_uint32),
-            ("button", ctypes.c_uint8),
-            ("state", ctypes.c_uint8),
-            ("clicks", ctypes.c_uint8),
-            ("padding1", ctypes.c_uint8),
-            ("x", ctypes.c_int32),
-            ("y", ctypes.c_int32),
-        ]
-
-    class Event(ctypes.Union):
-        _fields_ = [("button", MouseButtonEvent), ("padding", ctypes.c_uint8 * 56)]
+    from sdl_runtime import Event
 
     x, y, width, height = widget.getResolvedRect()
     gui = sim.gameInstance.getGui()
@@ -342,10 +327,10 @@ def clickCaptureWidget(sim, widget, row=False):
     event.button.y = y + (min(height, widget.getCellSize(gui)) // 2 if row else height // 2)
     sdl = captureSdl()
     sdl.SDL_PushEvent.argtypes = [ctypes.POINTER(Event)]
-    sdl.SDL_PushEvent.restype = ctypes.c_int
+    sdl.SDL_PushEvent.restype = ctypes.c_bool
     for event_type in (1025, 1026):
         event.button.type = event_type
-        event.button.state = event_type == 1025
+        event.button.down = event_type == 1025
         if sdl.SDL_PushEvent(ctypes.byref(event)) != 1:
             raise RuntimeError("Could not queue the isolated capture click.")
         sim.pumpEvents(2)
@@ -355,40 +340,19 @@ def keyCapture(sim, key):
     """Route a complete key press through the GUI's modal and focus owners."""
     import ctypes
 
-    class Keysym(ctypes.Structure):
-        _fields_ = [
-            ("scancode", ctypes.c_int),
-            ("sym", ctypes.c_int),
-            ("mod", ctypes.c_uint16),
-            ("unused", ctypes.c_uint32),
-        ]
-
-    class KeyboardEvent(ctypes.Structure):
-        _fields_ = [
-            ("type", ctypes.c_uint32),
-            ("timestamp", ctypes.c_uint32),
-            ("windowID", ctypes.c_uint32),
-            ("state", ctypes.c_uint8),
-            ("repeat", ctypes.c_uint8),
-            ("padding2", ctypes.c_uint8),
-            ("padding3", ctypes.c_uint8),
-            ("keysym", Keysym),
-        ]
-
-    class Event(ctypes.Union):
-        _fields_ = [("key", KeyboardEvent), ("padding", ctypes.c_uint8 * 56)]
+    from sdl_runtime import Event
 
     sdl = captureSdl()
-    sdl.SDL_GetScancodeFromKey.argtypes = [ctypes.c_int]
+    sdl.SDL_GetScancodeFromKey.argtypes = [ctypes.c_uint32, ctypes.c_void_p]
     sdl.SDL_GetScancodeFromKey.restype = ctypes.c_int
     sdl.SDL_PushEvent.argtypes = [ctypes.POINTER(Event)]
-    sdl.SDL_PushEvent.restype = ctypes.c_int
+    sdl.SDL_PushEvent.restype = ctypes.c_bool
     event = Event()
-    event.key.keysym.sym = key
-    event.key.keysym.scancode = sdl.SDL_GetScancodeFromKey(key)
+    event.key.key = key
+    event.key.scancode = sdl.SDL_GetScancodeFromKey(key, None)
     for event_type in (768, 769):
         event.key.type = event_type
-        event.key.state = event_type == 768
+        event.key.down = event_type == 768
         if sdl.SDL_PushEvent(ctypes.byref(event)) != 1:
             raise RuntimeError("Could not queue the isolated capture key.")
         sim.pumpEvents(2)
@@ -397,29 +361,15 @@ def keyCapture(sim, key):
 def searchCaptureSelection(sim, view, label):
     import ctypes
 
-    class TextInputEvent(ctypes.Structure):
-        _fields_ = [
-            ("type", ctypes.c_uint32),
-            ("timestamp", ctypes.c_uint32),
-            ("windowID", ctypes.c_uint32),
-            ("text", ctypes.c_char * 32),
-        ]
-
-    class Event(ctypes.Union):
-        _fields_ = [("text", TextInputEvent), ("padding", ctypes.c_uint8 * 56)]
+    from sdl_runtime import queue_text, release_consumed_text
 
     before = sim.gameMap.getNumericProperty("turn")
     clickCaptureWidget(sim, view, row=True)
     keyCapture(sim, ord("/"))
-    event = Event()
-    event.text.type = 771
-    event.text.text = label.encode("utf-8")
     sdl = captureSdl()
-    sdl.SDL_PushEvent.argtypes = [ctypes.POINTER(Event)]
-    sdl.SDL_PushEvent.restype = ctypes.c_int
-    if sdl.SDL_PushEvent(ctypes.byref(event)) != 1:
-        raise RuntimeError("Could not queue search text for capture.")
+    queue_text(sdl, label)
     sim.pumpEvents(2)
+    release_consumed_text(sdl)
     keyCapture(sim, 1073741898)  # Home selects the first matching row.
     keyCapture(sim, 27)  # Escape ends search; the inspected object remains selected.
     if sim.gameMap.getNumericProperty("turn") != before:
