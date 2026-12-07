@@ -228,7 +228,7 @@ class GameplayBranchDriver:
 
     def requireIsolatedGui(self):
         self.test.assertTrue(self.case.isolated_gui, "Only declared isolated GUI routes may open native panels")
-        video = os.environ.get("SDL_VIDEODRIVER")
+        video = os.environ.get("SDL_VIDEO_DRIVER")
         if video == "x11":
             self.test.assertEqual("posix", os.name, "Xvfb routes require POSIX")
             self.test.assertEqual(
@@ -239,7 +239,7 @@ class GameplayBranchDriver:
         else:
             self.test.assertIn(video, {"dummy", "offscreen"}, "Native GUI routes must never open a desktop display")
         self.test.assertEqual("software", os.environ.get("SDL_RENDER_DRIVER"), "Isolated routes use software rendering")
-        self.test.assertEqual("dummy", os.environ.get("SDL_AUDIODRIVER"), "Isolated routes use dummy audio")
+        self.test.assertEqual("dummy", os.environ.get("SDL_AUDIO_DRIVER"), "Isolated routes use dummy audio")
 
     def enableIsolatedGui(self):
         self.requireIsolatedGui()

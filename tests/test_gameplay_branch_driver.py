@@ -29,22 +29,22 @@ import subprocess
 class GameplayBranchDriverTest(unittest.TestCase):
     def testNativeGuiRequiresAnExplicitCaseAndAnIsolatedSoftwareDisplay(self):
         driver = self.driver()
-        isolated = {"SDL_VIDEODRIVER": "dummy", "SDL_RENDER_DRIVER": "software", "SDL_AUDIODRIVER": "dummy"}
+        isolated = {"SDL_VIDEO_DRIVER": "dummy", "SDL_RENDER_DRIVER": "software", "SDL_AUDIO_DRIVER": "dummy"}
         with patch.dict("os.environ", isolated):
             with self.assertRaisesRegex(AssertionError, "Only declared isolated GUI"):
                 driver.engine("CGameLoader.loadGui", driver.game)
             driver.case = replace(driver.case, isolated_gui=True)
             driver.engine("CGameLoader.loadGui", driver.game)
             for key, value in (
-                ("SDL_VIDEODRIVER", "windows"),
-                ("SDL_VIDEODRIVER", "wayland"),
+                ("SDL_VIDEO_DRIVER", "windows"),
+                ("SDL_VIDEO_DRIVER", "wayland"),
                 ("SDL_RENDER_DRIVER", "opengl"),
-                ("SDL_AUDIODRIVER", "default"),
+                ("SDL_AUDIO_DRIVER", "default"),
             ):
                 with self.subTest(key=key, value=value), patch.dict("os.environ", {key: value}):
                     with self.assertRaises(AssertionError):
                         driver.engine("CGameLoader.loadGui", driver.game)
-        with patch.dict("os.environ", {**isolated, "SDL_VIDEODRIVER": "x11", "GAME_XVFB_GAMEPLAY_CHILD": ""}):
+        with patch.dict("os.environ", {**isolated, "SDL_VIDEO_DRIVER": "x11", "GAME_XVFB_GAMEPLAY_CHILD": ""}):
             with self.assertRaises(AssertionError):
                 driver.engine("CGameLoader.loadGui", driver.game)
         with self.assertRaisesRegex(AssertionError, "manipulate randomness"):
@@ -73,9 +73,9 @@ class GameplayBranchDriverTest(unittest.TestCase):
         self.enterContext(
             patch.dict(
                 "os.environ",
-                SDL_VIDEODRIVER="dummy",
+                SDL_VIDEO_DRIVER="dummy",
                 SDL_RENDER_DRIVER="software",
-                SDL_AUDIODRIVER="dummy",
+                SDL_AUDIO_DRIVER="dummy",
             )
         )
         state = {"children": [], "focus": -1, "index": 0, "confirmed": False, "dismissed": False, "calls": []}
