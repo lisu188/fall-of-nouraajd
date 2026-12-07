@@ -472,16 +472,16 @@ vstd::task<void> CGameDialogPanel::selectOptionAsync(std::shared_ptr<CDialogOpti
 }
 
 bool CGameDialogPanel::event(std::shared_ptr<CGui> gui, SDL_Event *event) {
-    if (event && event->type == SDL_KEYDOWN && event->key.repeat &&
-        (CUtil::parseKey(event->key.keysym.sym) > 0 || event->key.keysym.sym == SDLK_RETURN ||
-         event->key.keysym.sym == SDLK_KP_ENTER || event->key.keysym.sym == SDLK_SPACE)) {
+    if (event && event->type == SDL_EVENT_KEY_DOWN && event->key.repeat &&
+        (CUtil::parseKey(fn::sdl::keyCode(event->key)) > 0 || fn::sdl::keyCode(event->key) == SDLK_RETURN ||
+         fn::sdl::keyCode(event->key) == SDLK_KP_ENTER || fn::sdl::keyCode(event->key) == SDLK_SPACE)) {
         return true;
     }
     return CGamePanel::event(gui, event);
 }
 
 bool CGameDialogPanel::keyboardEvent(std::shared_ptr<CGui> gui, SDL_EventType type, SDL_Keycode key) {
-    if (type != SDL_KEYDOWN) {
+    if (type != SDL_EVENT_KEY_DOWN) {
         return true;
     }
     if (key == SDLK_ESCAPE) {
@@ -496,11 +496,11 @@ bool CGameDialogPanel::keyboardEvent(std::shared_ptr<CGui> gui, SDL_EventType ty
         }
         return true;
     }
-    if (key == SDLK_h) {
+    if (key == SDLK_H) {
         toggleHistory();
         return true;
     }
-    if (key == SDLK_o && !questContext.empty()) {
+    if (key == SDLK_O && !questContext.empty()) {
         readingObjective = !readingObjective;
         readingHistory = false;
         bodyScroll = 0;
@@ -561,23 +561,23 @@ bool CGameDialogPanel::mouseEvent(std::shared_ptr<CGui> gui, SDL_EventType type,
         const bool inObjective = questRect && x >= questRect->x - rect->x &&
                                  x < questRect->x - rect->x + questRect->w && y >= questRect->y - rect->y &&
                                  y < questRect->y - rect->y + questRect->h;
-        if (type == SDL_MOUSEBUTTONDOWN) {
+        if (type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
             objectivePressed = inObjective;
             if (inObjective)
                 return true;
-        } else if (type == SDL_MOUSEBUTTONUP) {
+        } else if (type == SDL_EVENT_MOUSE_BUTTON_UP) {
             const bool activate = objectivePressed && inObjective;
             objectivePressed = false;
             if (activate)
-                return keyboardEvent(gui, SDL_KEYDOWN, SDLK_o);
+                return keyboardEvent(gui, SDL_EVENT_KEY_DOWN, SDLK_O);
         }
         const bool inside = footerRect && x >= footerRect->x - rect->x && x < footerRect->x - rect->x + footerRect->w &&
                             y >= footerRect->y - rect->y && y < footerRect->y - rect->y + footerRect->h;
-        if (type == SDL_MOUSEBUTTONDOWN) {
+        if (type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
             historyPressed = inside;
             if (inside)
                 return true;
-        } else if (type == SDL_MOUSEBUTTONUP) {
+        } else if (type == SDL_EVENT_MOUSE_BUTTON_UP) {
             const bool activate = historyPressed && inside;
             historyPressed = false;
             if (activate) {
