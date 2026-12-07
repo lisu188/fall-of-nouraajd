@@ -503,7 +503,7 @@ bool CGameInventoryPanel::mouseWheelEvent(std::shared_ptr<CGui> gui, SDL_EventTy
 }
 
 bool CGameInventoryPanel::keyboardEvent(std::shared_ptr<CGui> gui, SDL_EventType type, SDL_Keycode key) {
-    if (type == SDL_KEYDOWN && (key == SDLK_PAGEUP || key == SDLK_PAGEDOWN)) {
+    if (type == SDL_EVENT_KEY_DOWN && (key == SDLK_PAGEUP || key == SDLK_PAGEDOWN)) {
         detailsOffset = std::clamp(detailsOffset + (key == SDLK_PAGEUP ? -1 : 1) * std::max(1, detailsViewport.h - 24),
                                    0, detailsMaximum);
         return true;
