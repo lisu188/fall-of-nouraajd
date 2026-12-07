@@ -160,7 +160,7 @@ void CGameCampaignPanel::clickAction(std::shared_ptr<CGui> gui) {
 }
 
 bool CGameCampaignPanel::keyboardEvent(std::shared_ptr<CGui> gui, SDL_EventType type, SDL_Keycode key) {
-    if (type == SDL_KEYDOWN) {
+    if (type == SDL_EVENT_KEY_DOWN) {
         // Continue acknowledges already-resolved lore/rewards. Chapter-start
         // actions still require their deliberate action button or activation key.
         if (key == SDLK_RETURN || key == SDLK_KP_ENTER || key == SDLK_SPACE ||
