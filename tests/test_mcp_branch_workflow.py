@@ -290,7 +290,20 @@ class McpBranchWorkflowTest(unittest.TestCase):
         aggregate = workflowJob("mcp-branches")
         for platform in ("Linux", "Windows"):
             audit = workflowStep(aggregate, "Require exact " + platform + " receipts and collect measured timings")
-            self.assertEqual("always()", workflowScalar(audit, "if", 8))
+            slug = platform.lower()
+            facts = self.facts(slug)
+            for step in (audit, workflowStep(aggregate, "Download " + platform + " branch receipts")):
+                condition = workflowScalar(step, "if", 8)
+                self.assertTrue(evaluateCondition(condition, facts, prior_success=False))
+                self.assertFalse(evaluateCondition(condition, facts, cancelled=True))
+                for key, value in (
+                    ("needs.linux-fast.result", "failure"),
+                    ("needs.linux-fast.result", "skipped"),
+                    ("needs." + slug + ".outputs.runtime-ready", "false"),
+                    ("needs." + slug + ".outputs.runtime-ready", ""),
+                ):
+                    with self.subTest(platform=platform, key=key, value=value):
+                        self.assertFalse(evaluateCondition(condition, {**facts, key: value}))
             self.assertNotIn("continue-on-error:", audit)
             self.assertIn("audit-receipts --platform " + platform.lower(), audit)
             self.assertIn('--head "${{ github.sha }}"', audit)
