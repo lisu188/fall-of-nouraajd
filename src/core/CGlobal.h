@@ -26,6 +26,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include <SDL.h>
 #include <SDL_image.h>
 #include <SDL_ttf.h>
+#include "core/CSdlInput.h"
 
 #include <any>
 #include <array>
