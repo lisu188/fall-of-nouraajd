@@ -2,7 +2,7 @@
 
 This standalone test builds the production `CRenderContext.cpp` directly against native SDL3 (3.2 or newer). The main game, Python extension, SDL2 dependencies, and existing tests remain unchanged in their dependency selection. Never link the SDL2 and SDL3 variants into the same process.
 
-With the SDL3 development package available:
+With the SDL3 and SDL3_image development packages available:
 
 ```sh
 cmake -S tests/sdl3 -B cmake-build-sdl3-render -DCMAKE_BUILD_TYPE=Release
@@ -18,3 +18,8 @@ Next: migrate SDL initialization and result handling, resource ownership, textur
 
 The runtime regression now also exercises the shared checked-call implementation, repeated video initialization,
 window/renderer RAII, minimum window size, surface ownership and rejection of invalid window dimensions.
+
+Phase 3 compiles the production CTextureUtil and image loader against SDL3_image. Tests cover PNG round trips,
+packed pixel formats, connected-corner alpha masks, partial alpha, nearest sampling and prescale eligibility.
+SDL3 sprite textures explicitly use nearest filtering to preserve the original SDL2 default. A render target or
+logical presentation disables the prescale fast path until equivalence is established.
