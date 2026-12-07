@@ -1114,35 +1114,41 @@ jobs:
         with:
           python-version: "3.12"
       - name: Download Linux branch receipts
-        if: always()
+        if: >-
+          always() && !cancelled() && needs.linux-fast.result == 'success' && needs.linux.outputs.runtime-ready == 'true'
         continue-on-error: true
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           pattern: mcp-branches-linux-*-${{ github.sha }}
           path: test/mcp-receipts-linux
       - name: Download Windows branch receipts
-        if: always()
+        if: >-
+          always() && !cancelled() && needs.linux-fast.result == 'success' && needs.windows.outputs.runtime-ready == 'true'
         continue-on-error: true
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           pattern: mcp-branches-windows-*-${{ github.sha }}
           path: test/mcp-receipts-windows
       - name: Require exact Linux receipts and collect measured timings
-        if: always()
+        if: >-
+          always() && !cancelled() && needs.linux-fast.result == 'success' && needs.linux.outputs.runtime-ready == 'true'
         run: >-
           python3 scripts/mcp_branch_shards.py audit-receipts --platform linux
           --receipts-dir test/mcp-receipts-linux --head "${{ github.sha }}"
           --pr-head "${{ github.event.pull_request.head.sha || github.sha }}"
           --output test/mcp-branch-timings-linux.json
       - name: Require exact Windows receipts and collect measured timings
-        if: always()
+        if: >-
+          always() && !cancelled() && needs.linux-fast.result == 'success' && needs.windows.outputs.runtime-ready == 'true'
         run: >-
           python3 scripts/mcp_branch_shards.py audit-receipts --platform windows
           --receipts-dir test/mcp-receipts-windows --head "${{ github.sha }}"
           --pr-head "${{ github.event.pull_request.head.sha || github.sha }}"
           --output test/mcp-branch-timings-windows.json
       - name: Publish measured branch timings for review
-        if: always()
+        if: >-
+          always() && !cancelled() && needs.linux-fast.result == 'success' &&
+          (needs.linux.outputs.runtime-ready == 'true' || needs.windows.outputs.runtime-ready == 'true')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: mcp-branch-measured-timings-${{ github.sha }}
