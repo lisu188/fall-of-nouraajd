@@ -4,6 +4,11 @@ on:
   pull_request:
     paths:
       - 'src/gui/CRenderContext.*'
+      - 'src/gui/CSdl*.h'
+      - 'src/gui/CGui.cpp'
+      - 'src/core/CSdlStatus.h'
+      - 'src/core/CConcepts.h'
+      - 'src/core/CUtil.h'
       - 'tests/sdl3/**'
       - '.github/workflows/sdl3-render-context.yml'
   workflow_dispatch:
