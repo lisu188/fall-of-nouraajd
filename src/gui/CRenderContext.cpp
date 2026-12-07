@@ -18,20 +18,66 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "gui/CRenderContext.h"
 
 namespace {
+void logRenderError(const char *operation, const char *message, const char *detail = nullptr) {
+#if defined(GAME_NATIVE_SDL3_RENDER_CONTEXT)
+    SDL_LogError(SDL_LOG_CATEGORY_RENDER, "%s: %s%s%s", operation, message, detail ? ": " : "", detail ? detail : "");
+#else
+    if (detail) {
+        vstd::logger::error(operation, message, detail);
+    } else {
+        vstd::logger::error(operation, message);
+    }
+#endif
+}
+
+bool clipEnabled(SDL_Renderer *renderer) {
+#if SDL_MAJOR_VERSION >= 3
+    return SDL_RenderClipEnabled(renderer);
+#else
+    return SDL_RenderIsClipEnabled(renderer) == SDL_TRUE;
+#endif
+}
+
+bool getClipRect(SDL_Renderer *renderer, SDL_Rect *rect) {
+#if SDL_MAJOR_VERSION >= 3
+    return SDL_GetRenderClipRect(renderer, rect);
+#else
+    SDL_RenderGetClipRect(renderer, rect);
+    return true;
+#endif
+}
+
+bool setClipRect(SDL_Renderer *renderer, const SDL_Rect *rect) {
+#if SDL_MAJOR_VERSION >= 3
+    return SDL_SetRenderClipRect(renderer, rect);
+#else
+    return SDL_RenderSetClipRect(renderer, rect) == 0;
+#endif
+}
+
+#if SDL_MAJOR_VERSION >= 3
+SDL_FRect toFloatRect(const SDL_Rect &rect) {
+    return {static_cast<float>(rect.x), static_cast<float>(rect.y), static_cast<float>(rect.w),
+            static_cast<float>(rect.h)};
+}
+#endif
+
 class RenderClipGuard {
   public:
     RenderClipGuard(SDL_Renderer *renderer, const SDL_Rect *clip) : renderer(renderer), enabled(clip != nullptr) {
         if (!renderer || !clip) {
             return;
         }
-        previousClipEnabled = SDL_RenderIsClipEnabled(renderer);
-        if (previousClipEnabled) {
-            SDL_RenderGetClipRect(renderer, &previousClip);
+        previousClipEnabled = clipEnabled(renderer);
+        if (previousClipEnabled && !getClipRect(renderer, &previousClip)) {
+            ready = false;
+            logRenderError("CRenderContext", "failed to get render clip", SDL_GetError());
+            return;
         }
         const auto normalizedClip = CRenderContext::normalizeTargetRect(*clip);
-        ready = SDL_RenderSetClipRect(renderer, &normalizedClip) == 0;
+        ready = setClipRect(renderer, &normalizedClip);
         if (!ready) {
-            vstd::logger::error("CRenderContext: failed to set render clip", SDL_GetError());
+            logRenderError("CRenderContext", "failed to set render clip", SDL_GetError());
         }
     }
 
@@ -40,11 +86,11 @@ class RenderClipGuard {
             return;
         }
         if (previousClipEnabled) {
-            if (SDL_RenderSetClipRect(renderer, &previousClip) != 0) {
-                vstd::logger::error("CRenderContext: failed to restore render clip", SDL_GetError());
+            if (!setClipRect(renderer, &previousClip)) {
+                logRenderError("CRenderContext", "failed to restore render clip", SDL_GetError());
             }
-        } else if (SDL_RenderSetClipRect(renderer, nullptr) != 0) {
-            vstd::logger::error("CRenderContext: failed to clear render clip", SDL_GetError());
+        } else if (!setClipRect(renderer, nullptr)) {
+            logRenderError("CRenderContext", "failed to clear render clip", SDL_GetError());
         }
     }
 
@@ -54,7 +100,7 @@ class RenderClipGuard {
     SDL_Renderer *renderer = nullptr;
     bool enabled = false;
     bool ready = true;
-    SDL_bool previousClipEnabled = SDL_FALSE;
+    bool previousClipEnabled = false;
     SDL_Rect previousClip = {0, 0, 0, 0};
 };
 } // namespace
@@ -76,8 +122,15 @@ bool CRenderContext::copy(SDL_Texture *texture, const SDL_Rect *sourceRect, cons
         ++stats.failedCopies;
         return false;
     }
+#if SDL_MAJOR_VERSION >= 3
+    const auto target = toFloatRect(normalizedTarget);
+    const auto source = sourceRect ? toFloatRect(*sourceRect) : SDL_FRect{};
+    return finishCopy(SDL_RenderTexture(renderer, texture, sourceRect ? &source : nullptr, &target),
+                      "CRenderContext::copy");
+#else
     // Single sanctioned direct SDL_RenderCopy site; all call sites route texture blits through this wrapper.
-    return finishCopy(SDL_RenderCopy(renderer, texture, sourceRect, &normalizedTarget), "CRenderContext::copy");
+    return finishCopy(SDL_RenderCopy(renderer, texture, sourceRect, &normalizedTarget) == 0, "CRenderContext::copy");
+#endif
 }
 
 bool CRenderContext::copy(SDL_Texture *texture, const SDL_Rect *sourceRect, const SDL_Rect &targetRect,
@@ -86,7 +139,7 @@ bool CRenderContext::copy(SDL_Texture *texture, const SDL_Rect *sourceRect, cons
 }
 
 bool CRenderContext::copyEx(SDL_Texture *texture, const SDL_Rect *sourceRect, const SDL_Rect *targetRect, double angle,
-                            const SDL_Point *center, SDL_RendererFlip flip, const SDL_Rect *clipRect) {
+                            const SDL_Point *center, RenderFlip flip, const SDL_Rect *clipRect) {
     SDL_Rect normalizedTarget;
     if (!prepareCopy(texture, targetRect, normalizedTarget, "CRenderContext::copyEx")) {
         return false;
@@ -96,13 +149,22 @@ bool CRenderContext::copyEx(SDL_Texture *texture, const SDL_Rect *sourceRect, co
         ++stats.failedCopies;
         return false;
     }
-    // Single sanctioned direct SDL_RenderCopyEx site; all rotated/flipped blits route through this wrapper.
-    return finishCopy(SDL_RenderCopyEx(renderer, texture, sourceRect, &normalizedTarget, angle, center, flip),
+#if SDL_MAJOR_VERSION >= 3
+    const auto target = toFloatRect(normalizedTarget);
+    const auto source = sourceRect ? toFloatRect(*sourceRect) : SDL_FRect{};
+    const auto pivot = center ? SDL_FPoint{static_cast<float>(center->x), static_cast<float>(center->y)} : SDL_FPoint{};
+    return finishCopy(SDL_RenderTextureRotated(renderer, texture, sourceRect ? &source : nullptr, &target, angle,
+                                                center ? &pivot : nullptr, flip),
                       "CRenderContext::copyEx");
+#else
+    // Single sanctioned direct SDL_RenderCopyEx site; all rotated/flipped blits route through this wrapper.
+    return finishCopy(SDL_RenderCopyEx(renderer, texture, sourceRect, &normalizedTarget, angle, center, flip) == 0,
+                      "CRenderContext::copyEx");
+#endif
 }
 
 bool CRenderContext::copyEx(SDL_Texture *texture, const SDL_Rect *sourceRect, const SDL_Rect &targetRect, double angle,
-                            const SDL_Point *center, SDL_RendererFlip flip, const SDL_Rect *clipRect) {
+                            const SDL_Point *center, RenderFlip flip, const SDL_Rect *clipRect) {
     return copyEx(texture, sourceRect, &targetRect, angle, center, flip, clipRect);
 }
 
@@ -128,33 +190,38 @@ bool CRenderContext::prepareCopy(SDL_Texture *texture, const SDL_Rect *targetRec
     ++stats.attemptedCopies;
     if (!renderer) {
         ++stats.skippedCopies;
-        vstd::logger::error(operation, "missing renderer");
+        logRenderError(operation, "missing renderer");
         return false;
     }
     if (!texture) {
         ++stats.skippedCopies;
-        vstd::logger::error(operation, "missing texture");
+        logRenderError(operation, "missing texture");
         return false;
     }
     if (!targetRect) {
         ++stats.skippedCopies;
-        vstd::logger::error(operation, "missing target rect");
+        logRenderError(operation, "missing target rect");
         return false;
     }
     normalizedTarget = normalizeTargetRect(*targetRect);
     if (normalizedTarget.w <= 0 || normalizedTarget.h <= 0) {
         ++stats.skippedCopies;
+#if defined(GAME_NATIVE_SDL3_RENDER_CONTEXT)
+        SDL_LogWarn(SDL_LOG_CATEGORY_RENDER, "%s: empty target rect %d %d %d %d", operation, normalizedTarget.x,
+                    normalizedTarget.y, normalizedTarget.w, normalizedTarget.h);
+#else
         vstd::logger::warning(operation, "empty target rect", normalizedTarget.x, normalizedTarget.y,
                               normalizedTarget.w, normalizedTarget.h);
+#endif
         return false;
     }
     return true;
 }
 
-bool CRenderContext::finishCopy(int result, const char *operation) {
-    if (result != 0) {
+bool CRenderContext::finishCopy(bool success, const char *operation) {
+    if (!success) {
         ++stats.failedCopies;
-        vstd::logger::error(operation, "failed", SDL_GetError());
+        logRenderError(operation, "failed", SDL_GetError());
         return false;
     }
     ++stats.successfulCopies;
