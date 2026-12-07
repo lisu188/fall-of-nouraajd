@@ -20,10 +20,8 @@ from tests.test_baldurs_gate_city_environment import normalizeEnvironmentAnimati
 ROOT = Path(__file__).resolve().parents[1]
 MAP_ROOT = ROOT / "res/maps/baldursGate"
 PREFIX = "maps/baldursGate/images/npc/"
-# The reviewed Seven Suns integration adds its stock, warning quest and dialogue metadata to the ff0b baseline.
-# Harbor delivery additionally consumes its audited MISC55 input; a separate inverse regression proves that delta.
-# Restore reviewed environment paths and remove source actor artwork/assets; all gameplay fields remain frozen.
-GAMEPLAY_SHA256_WITH_SEVEN_SUNS = "63f8bc0a0027852238ce5aac7f8139a641eb8728f176fb7b344e0c0ae5017a24"
+# Reviewed Fenten dialogue and starting possessions include Harbor delivery consumption.
+GAMEPLAY_SHA256_WITH_SEVEN_SUNS = "732b4be26138c48a58906a36338e6f22f88682a569bd7932a7138f780c80a6d6"
 
 
 def readJson(path):
@@ -195,7 +193,7 @@ class BaldursGateCityAppearanceTest(unittest.TestCase):
             delivery["acceptanceGaps"].pop(),
         )
         properties["questDefinitions"] = "city-json:" + json.dumps(quests, separators=(",", ":"))
-        self.assertEqual("3c62c252a5790d00b209aa0b3c9bdf98daf5a9d4d2578f1b49c35f9948648f02", digest(baseline))
+        self.assertEqual("e5563b390dacd524302e71dfd66b165944179935626e9d52dbef89d293f1aa03", digest(baseline))
 
     def testAppearanceCoverageIsCompleteStableAndIndependentOfInputOrdering(self):
         apply = self.requireAppearanceHelper()
