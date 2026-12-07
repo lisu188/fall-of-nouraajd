@@ -23120,13 +23120,19 @@ class PanelLayoutManifestTest(unittest.TestCase):
 
     def test_gui_window_is_created_resizable_with_minimum_size(self):
         gui_source = (REPO_ROOT / "src" / "gui" / "CGui.cpp").read_text(encoding="utf-8")
+        runtime_source = (REPO_ROOT / "src" / "gui" / "CSdlRuntime.h").read_text(encoding="utf-8")
         self.assertRegex(
             gui_source,
-            r"SDL_CreateWindowAndRenderer\s*\(\s*width\s*,\s*height\s*,\s*SDL_WINDOW_RESIZABLE\s*,",
+            r"fn::sdl::createWindowRenderer\s*\(\s*width\s*,\s*height\s*,\s*GUI_MIN_WIDTH\s*,\s*GUI_MIN_HEIGHT\s*\)",
+        )
+        self.assertRegex(runtime_source, r"flags\s*=\s*SDL_WINDOW_RESIZABLE\s*\|")
+        self.assertRegex(
+            runtime_source,
+            r'SDL_CreateWindowAndRenderer\s*\(\s*(?:"",\s*)?width\s*,\s*height\s*,\s*flags\s*,',
         )
         self.assertRegex(
-            gui_source,
-            r"SDL_SetWindowMinimumSize\s*\(\s*rawWindow\s*,\s*GUI_MIN_WIDTH\s*,\s*GUI_MIN_HEIGHT\s*\)",
+            runtime_source,
+            r"SDL_SetWindowMinimumSize\s*\(\s*result\.window\.get\(\)\s*,\s*minWidth\s*,\s*minHeight\s*\)",
         )
 
     def test_reactive_list_views_subscribe_to_model_signals(self):
