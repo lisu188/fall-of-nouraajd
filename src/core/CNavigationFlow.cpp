@@ -25,6 +25,8 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include <memory_resource>
 #include <mutex>
 #include <optional>
+#include <stdexcept>
+#include <utility>
 #include <unordered_map>
 #include <vector>
 
@@ -45,6 +47,7 @@ struct FlowWork {
     std::size_t consumed = 0;
     std::size_t revalidationAllowance;
     std::size_t revalidations = 0;
+    std::stop_token stop;
 };
 
 struct Distance {
@@ -78,6 +81,10 @@ struct Counters {
     std::atomic<std::uint64_t> resourceLimits = 0;
     std::atomic<std::uint64_t> dynamicCellSamples = 0;
     std::atomic<std::uint64_t> dynamicCellRevalidations = 0;
+    std::atomic<std::uint64_t> nodeLookups = 0;
+    std::atomic<std::uint64_t> cellLookups = 0;
+    std::atomic<std::uint64_t> heapComparisons = 0;
+    std::atomic<std::uint64_t> batchRequests = 0;
 };
 
 template <typename Callback>
@@ -103,13 +110,27 @@ struct FlowField {
     std::shared_ptr<CNavigationSnapshot> snapshot;
     Coords goal;
     bool initialized = false;
-    std::pmr::unordered_map<Coords, FlowNode, CNavigationCoordsHash> nodes;
-    std::pmr::vector<Coords> heap;
+    using Nodes = std::pmr::unordered_map<Coords, FlowNode, CNavigationCoordsHash>;
+    using NodeHandle = Nodes::value_type *;
+    Nodes nodes;
+    std::pmr::vector<NodeHandle> heap;
     std::pmr::unordered_map<Coords, CNavigationCell, CNavigationCoordsHash> dynamicCells;
     Counters &counters;
+    std::uint64_t nodeLookups = 0;
+    std::uint64_t cellLookups = 0;
+    std::uint64_t heapComparisons = 0;
 
     FlowField(std::pmr::memory_resource *resource, Counters &counters)
         : nodes(resource), heap(resource), dynamicCells(resource), counters(counters) {}
+
+    void publishCounters() {
+        if (nodeLookups)
+            counters.nodeLookups.fetch_add(std::exchange(nodeLookups, 0), std::memory_order_relaxed);
+        if (cellLookups)
+            counters.cellLookups.fetch_add(std::exchange(cellLookups, 0), std::memory_order_relaxed);
+        if (heapComparisons)
+            counters.heapComparisons.fetch_add(std::exchange(heapComparisons, 0), std::memory_order_relaxed);
+    }
 
     bool expired() const { return map.expired() || target.expired(); }
 
@@ -117,14 +138,15 @@ struct FlowField {
         // Allocation failure can interrupt propagation. Discard the entire search,
         // while the session ledger retains work already spent on this request.
         // clear() cannot allocate, unlike constructing an empty MSVC unordered_map.
-        nodes.clear();
         heap.clear();
+        nodes.clear();
         dynamicCells.clear();
         snapshot.reset();
         initialized = false;
     }
 
     CNavigationCell cell(Coords coords) {
+        ++cellLookups;
         if (snapshot->persistentCacheable())
             return snapshot->cell(coords);
         auto found = dynamicCells.find(coords);
@@ -140,16 +162,11 @@ struct FlowField {
 
     bool canStep(Coords coords) { return cell(coords).walkable; }
 
-    std::int64_t stepCost(Coords from, Coords to) {
-        return snapshot->persistentCacheable() ? snapshot->stepCost(from, to)
-                                               : snapshot->stepCost(from, to, cell(to).cost);
-    }
-
     bool revalidate(const std::shared_ptr<CNavigationSnapshot> &current, FlowWork &work) {
         if (dynamicCells.size() > work.revalidationAllowance - work.revalidations)
             return false;
         for (const auto &[coords, old] : dynamicCells) {
-            if (work.revalidations % 256 == 0 && !current->isCurrent())
+            if (work.revalidations % 256 == 0 && (work.stop.stop_requested() || !current->isCurrent()))
                 return true;
             ++work.revalidations;
             ++counters.dynamicCellRevalidations;
@@ -162,32 +179,40 @@ struct FlowField {
         return true;
     }
 
-    FlowNode &nodeAt(Coords coords) {
-        auto found = nodes.find(coords);
-        if (found != nodes.end()) {
-            return found->second;
-        }
+    NodeHandle findNode(Coords coords) {
+        ++nodeLookups;
+        const auto found = nodes.find(coords);
+        return found == nodes.end() ? nullptr : std::addressof(*found);
+    }
+
+    NodeHandle addNode(Coords coords) {
         if (nodes.size() >= MAX_CELLS) {
             throw CellLimit{};
         }
-        return nodes.try_emplace(coords).first->second;
+        ++nodeLookups;
+        return std::addressof(*nodes.try_emplace(coords).first);
     }
 
-    Distance key(Coords coords) const {
-        const auto &node = nodes.at(coords);
-        return std::min(node.g, node.rhs);
+    NodeHandle nodeAt(Coords coords) {
+        const auto found = findNode(coords);
+        return found ? found : addNode(coords);
     }
 
-    bool before(Coords left, Coords right) const {
+    static Distance key(NodeHandle entry) {
+        return std::min(entry->second.g, entry->second.rhs);
+    }
+
+    bool before(NodeHandle left, NodeHandle right) {
+        ++heapComparisons;
         const auto leftKey = key(left);
         const auto rightKey = key(right);
-        return leftKey < rightKey || (leftKey == rightKey && left < right);
+        return leftKey < rightKey || (leftKey == rightKey && left->first < right->first);
     }
 
     void swapHeap(std::size_t left, std::size_t right) {
         std::swap(heap[left], heap[right]);
-        nodes.at(heap[left]).heapIndex = left;
-        nodes.at(heap[right]).heapIndex = right;
+        heap[left]->second.heapIndex = left;
+        heap[right]->second.heapIndex = right;
     }
 
     void fixHeap(std::size_t index) {
@@ -209,8 +234,8 @@ struct FlowField {
         }
     }
 
-    void removeQueued(Coords coords) {
-        auto &node = nodes.at(coords);
+    void removeQueued(NodeHandle entry) {
+        auto &node = entry->second;
         const auto index = node.heapIndex;
         if (index == NOT_QUEUED) {
             return;
@@ -223,12 +248,12 @@ struct FlowField {
         }
     }
 
-    void refreshQueue(Coords coords) {
-        auto &node = nodes.at(coords);
+    void refreshQueue(NodeHandle entry) {
+        auto &node = entry->second;
         if (node.g == node.rhs) {
-            removeQueued(coords);
+            removeQueued(entry);
         } else if (node.heapIndex == NOT_QUEUED) {
-            heap.push_back(coords);
+            heap.push_back(entry);
             node.heapIndex = heap.size() - 1;
             fixHeap(node.heapIndex);
         } else {
@@ -238,36 +263,43 @@ struct FlowField {
 
     void updateVertex(Coords coords) {
         const bool passable = canStep(coords);
-        if (!passable && !nodes.contains(coords)) {
+        auto entry = findNode(coords);
+        if (!passable && !entry) {
             return;
         }
-        auto &node = nodeAt(coords);
+        if (!entry)
+            entry = addNode(coords);
+        auto &node = entry->second;
         node.rhs = {};
         node.next = coords;
         if (passable && coords == goal) {
-            // The fixed virtual source has g=0 and one zero-cost arc to goal.
             node.rhs = {0, 0};
         } else if (passable) {
             forEachNeighbor(*snapshot, coords, false, [&](Coords successor) {
-                auto found = nodes.find(successor);
-                if (found == nodes.end() || !canStep(successor)) {
+                const auto found = findNode(successor);
+                if (!found) {
                     return;
                 }
-                const auto candidate = found->second.g.preceding(stepCost(coords, successor));
+                const auto destination = cell(successor);
+                if (!destination.walkable)
+                    return;
+                const auto candidate = found->second.g.preceding(
+                    snapshot->stepCost(coords, successor, destination.cost));
                 if (candidate < node.rhs) {
                     node.rhs = candidate;
                     node.next = successor;
                 }
             });
         }
-        refreshQueue(coords);
+        refreshQueue(entry);
     }
 
     void updatePredecessors(Coords coords) {
         forEachNeighbor(*snapshot, coords, true, [&](Coords predecessor) { updateVertex(predecessor); });
     }
 
-    void synchronize(const std::shared_ptr<CNavigationSnapshot> &current, Coords newGoal, Counters &counters) {
+    void synchronize(const std::shared_ptr<CNavigationSnapshot> &current, Coords newGoal, Counters &counters,
+                     std::stop_token stop) {
         if (!initialized) {
             snapshot = current;
             goal = newGoal;
@@ -282,13 +314,16 @@ struct FlowField {
             auto changes = current->changesSince(oldEpoch);
             if (!changes || changes->size() > MAX_WORK_PER_START) {
                 resetSearch();
-                synchronize(current, newGoal, counters);
+                synchronize(current, newGoal, counters, stop);
                 return;
             }
             snapshot = current;
             goal = newGoal;
             ++counters.incrementalRepairs;
+            std::size_t changedCount = 0;
             for (auto changed : *changes) {
+                if (changedCount++ % 256 == 0 && (stop.stop_requested() || !current->isCurrent()))
+                    throw FlowStopped{};
                 changed = current->normalize(changed);
                 updateVertex(changed);
                 // Costs belong to the destination of each original edge.
@@ -306,60 +341,65 @@ struct FlowField {
     }
 
     CNavigationFlowResult solve(const std::shared_ptr<CNavigationSnapshot> &current, Coords start, Coords newGoal,
-                                FlowWork &work, Counters &counters) {
-        if (!current->isCurrent()) {
+                                FlowWork &work, Counters &counters, bool &prepared) {
+        if (work.stop.stop_requested() || !current->isCurrent()) {
             return {CNavigationFlowStatus::Cancelled, start, 0};
         }
-        if (!current->persistentCacheable()) {
-            if (snapshot && snapshot->persistentCacheable()) {
-                resetSearch();
-            } else if (snapshot && snapshot->epoch() != current->epoch()) {
-                const auto changes = current->changesSince(snapshot->epoch());
-                if (!changes || changes->size() > MAX_WORK_PER_START)
+        if (!prepared) {
+            if (!current->persistentCacheable()) {
+                if (snapshot && snapshot->persistentCacheable()) {
                     resetSearch();
-            }
-            if (!revalidate(current, work)) {
-                if (!current->isCurrent()) {
+                } else if (snapshot && snapshot->epoch() != current->epoch()) {
+                    const auto changes = current->changesSince(snapshot->epoch());
+                    if (!changes || changes->size() > MAX_WORK_PER_START)
+                        resetSearch();
+                }
+                if (!revalidate(current, work)) {
+                    if (work.stop.stop_requested() || !current->isCurrent()) {
+                        resetSearch();
+                        return {CNavigationFlowStatus::Cancelled, start, 0};
+                    }
+                    ++counters.deferredRequests;
+                    return {CNavigationFlowStatus::Deferred, start, 0};
+                }
+                if (work.stop.stop_requested() || !current->isCurrent()) {
                     resetSearch();
                     return {CNavigationFlowStatus::Cancelled, start, 0};
                 }
-                ++counters.deferredRequests;
-                return {CNavigationFlowStatus::Deferred, start, 0};
-            }
-            if (!current->isCurrent()) {
+            } else if (!dynamicCells.empty()) {
                 resetSearch();
-                return {CNavigationFlowStatus::Cancelled, start, 0};
             }
-        } else if (!dynamicCells.empty()) {
-            resetSearch();
+            synchronize(current, newGoal, counters, work.stop);
+            prepared = current->persistentCacheable();
         }
-        synchronize(current, newGoal, counters);
         if (!current->persistentCacheable() && (!canStep(start) || !canStep(newGoal))) {
-            if (!current->isCurrent()) {
+            if (work.stop.stop_requested() || !current->isCurrent()) {
                 resetSearch();
                 return {CNavigationFlowStatus::Cancelled, start, 0};
             }
             return {CNavigationFlowStatus::Unreachable, start, 0};
         }
-        auto &startNode = nodeAt(start);
-        while (!heap.empty() && (key(heap.front()) < key(start) || startNode.g != startNode.rhs)) {
+        const auto startEntry = nodeAt(start);
+        auto &startNode = startEntry->second;
+        while (!heap.empty() && (key(heap.front()) < key(startEntry) || startNode.g != startNode.rhs)) {
             if (work.consumed >= work.allowance) {
-                if (!current->isCurrent()) {
+                if (work.stop.stop_requested() || !current->isCurrent()) {
                     resetSearch();
                     return {CNavigationFlowStatus::Cancelled, start, 0};
                 }
                 ++counters.deferredRequests;
                 return {CNavigationFlowStatus::Deferred, start, 0};
             }
-            if ((work.consumed % 256 == 0) && !current->isCurrent()) {
+            if ((work.consumed % 256 == 0) && (work.stop.stop_requested() || !current->isCurrent())) {
                 resetSearch();
                 return {CNavigationFlowStatus::Cancelled, start, 0};
             }
             ++work.consumed;
             ++counters.expandedNodes;
-            const auto coords = heap.front();
-            removeQueued(coords);
-            auto &node = nodes.at(coords);
+            const auto entry = heap.front();
+            const auto coords = entry->first;
+            removeQueued(entry);
+            auto &node = entry->second;
             if (node.g > node.rhs) {
                 node.g = node.rhs;
                 updatePredecessors(coords);
@@ -369,7 +409,7 @@ struct FlowField {
                 updatePredecessors(coords);
             }
         }
-        if (!current->isCurrent()) {
+        if (work.stop.stop_requested() || !current->isCurrent()) {
             resetSearch();
             return {CNavigationFlowStatus::Cancelled, start, 0};
         }
@@ -570,76 +610,133 @@ CNavigationFlowResult CNavigationFlow::nextStep(const std::shared_ptr<CNavigatio
                                                 const std::shared_ptr<CMap> &map,
                                                 const std::shared_ptr<CMapObject> &target, Coords start, Coords goal,
                                                 std::int64_t turn) {
-    if (impl->stopped.load(std::memory_order_acquire) || !snapshot || !map || !target ||
+    CNavigationFlowResult result;
+    nextSteps(snapshot, map, target, std::span<const Coords>(&start, 1), goal, turn,
+              std::span<CNavigationFlowResult>(&result, 1));
+    return result;
+}
+
+void CNavigationFlow::nextSteps(const std::shared_ptr<CNavigationSnapshot> &snapshot,
+                                 const std::shared_ptr<CMap> &map, const std::shared_ptr<CMapObject> &target,
+                                 std::span<const Coords> starts, Coords goal, std::int64_t turn,
+                                 std::span<CNavigationFlowResult> results, std::stop_token stop) {
+    if (starts.size() != results.size())
+        throw std::invalid_argument("Navigation start and result counts must match");
+    for (std::size_t i = 0; i < starts.size(); ++i)
+        results[i] = {CNavigationFlowStatus::Deferred, starts[i], 0};
+    if (starts.empty())
+        return;
+    bool normalizable = false;
+    const auto cancelAll = [&]() {
+        for (std::size_t i = 0; i < starts.size(); ++i)
+            results[i] = {CNavigationFlowStatus::Cancelled, normalizable ? snapshot->normalize(starts[i]) : starts[i], 0};
+    };
+    if (impl->stopped.load(std::memory_order_acquire) || stop.stop_requested() || !snapshot || !map || !target ||
         snapshot->budget() != allocationBudget ||
         snapshot->ownerIdentity() != reinterpret_cast<std::uintptr_t>(map.get()) || !snapshot->isCurrent()) {
-        return {CNavigationFlowStatus::Cancelled, start, 0};
+        cancelAll();
+        return;
     }
-    start = snapshot->normalize(start);
+    normalizable = true;
     goal = snapshot->normalize(goal);
-    if (start == goal) {
-        return {CNavigationFlowStatus::Complete, start, 0};
-    }
-    try {
-        if (snapshot->persistentCacheable() && (!snapshot->canStep(start) || !snapshot->canStep(goal))) {
-            return {snapshot->isCurrent() && !impl->stopped.load(std::memory_order_acquire)
-                        ? CNavigationFlowStatus::Unreachable
-                        : CNavigationFlowStatus::Cancelled,
-                    start, 0};
-        }
-    } catch (const std::bad_alloc &) {
-        if (impl->stopped.load(std::memory_order_acquire) || !snapshot->isCurrent())
-            return {CNavigationFlowStatus::Cancelled, start, 0};
-        impl->evictUnpinned();
-        ++impl->counters.resourceLimits;
-        return {CNavigationFlowStatus::ResourceLimit, start, 0};
-    } catch (const std::exception &) {
-        if (impl->stopped.load(std::memory_order_acquire) || !snapshot->isCurrent())
-            return {CNavigationFlowStatus::Cancelled, start, 0};
-        throw;
-    }
-
+    const auto cancelled = [&]() {
+        return stop.stop_requested() || impl->stopped.load(std::memory_order_acquire) || !snapshot->isCurrent();
+    };
     std::shared_ptr<FlowField> field;
-    try {
-        field = impl->findField(map, target);
-    } catch (const std::bad_alloc &) {
-        if (impl->stopped.load(std::memory_order_acquire) || !snapshot->isCurrent())
-            return {CNavigationFlowStatus::Cancelled, start, 0};
-        impl->evictUnpinned();
-        ++impl->counters.resourceLimits;
-        return {CNavigationFlowStatus::ResourceLimit, start, 0};
-    }
-    if (!field) {
-        if (impl->stopped.load(std::memory_order_acquire))
-            return {CNavigationFlowStatus::Cancelled, start, 0};
-        ++impl->counters.deferredRequests;
-        return {CNavigationFlowStatus::Deferred, start, 0};
-    }
-    std::lock_guard lock(field->mutex);
-    try {
-        auto work = impl->grantWork(map, target, start, turn);
-        auto result = field->solve(snapshot, start, goal, work.work, impl->counters);
-        if (impl->stopped.load(std::memory_order_acquire))
-            return {CNavigationFlowStatus::Cancelled, start, 0};
-        return result;
-    } catch (const std::bad_alloc &) {
-        field->resetSearch();
-        if (impl->stopped.load(std::memory_order_acquire) || !snapshot->isCurrent())
-            return {CNavigationFlowStatus::Cancelled, start, 0};
-        impl->evictUnpinned(field.get());
-    } catch (const CellLimit &) {
-        field->resetSearch();
-    } catch (const FlowStopped &) {
-        return {CNavigationFlowStatus::Cancelled, start, 0};
-    } catch (const std::exception &) {
-        if (impl->stopped.load(std::memory_order_acquire) || !snapshot->isCurrent()) {
-            field->resetSearch();
-            return {CNavigationFlowStatus::Cancelled, start, 0};
+    std::unique_lock<std::mutex> fieldLock;
+    struct Publish {
+        std::shared_ptr<FlowField> &field;
+        std::unique_lock<std::mutex> &lock;
+        ~Publish() {
+            if (field && lock.owns_lock())
+                field->publishCounters();
         }
-        throw;
+    } publish{field, fieldLock};
+    bool attemptedField = false;
+    bool prepared = false;
+    auto unavailable = CNavigationFlowStatus::Deferred;
+    std::optional<bool> goalPassable;
+    for (std::size_t i = 0; i < starts.size(); ++i) {
+        if (cancelled()) {
+            cancelAll();
+            return;
+        }
+        const auto start = snapshot->normalize(starts[i]);
+        results[i].step = start;
+        if (start == goal) {
+            results[i] = {CNavigationFlowStatus::Complete, start, 0};
+            continue;
+        }
+        bool solving = false;
+        try {
+            if (snapshot->persistentCacheable()) {
+                if (!snapshot->canStep(start)) {
+                    results[i] = {CNavigationFlowStatus::Unreachable, start, 0};
+                    continue;
+                }
+                if (!goalPassable)
+                    goalPassable = snapshot->canStep(goal);
+                if (!*goalPassable) {
+                    results[i] = {CNavigationFlowStatus::Unreachable, start, 0};
+                    continue;
+                }
+            }
+            if (!attemptedField) {
+                attemptedField = true;
+                field = impl->findField(map, target);
+                if (field) {
+                    fieldLock = std::unique_lock(field->mutex);
+                    ++impl->counters.batchRequests;
+                }
+            }
+            if (!field) {
+                results[i] = {unavailable, start, 0};
+                if (unavailable == CNavigationFlowStatus::Deferred)
+                    ++impl->counters.deferredRequests;
+                else
+                    ++impl->counters.resourceLimits;
+                continue;
+            }
+            solving = true;
+            auto work = impl->grantWork(map, target, start, turn);
+            work.work.stop = stop;
+            results[i] = field->solve(snapshot, start, goal, work.work, impl->counters, prepared);
+        } catch (const std::bad_alloc &) {
+            if (solving && fieldLock.owns_lock()) {
+                field->resetSearch();
+                prepared = false;
+            }
+            if (cancelled()) {
+                cancelAll();
+                return;
+            }
+            impl->evictUnpinned(field.get());
+            unavailable = CNavigationFlowStatus::ResourceLimit;
+            ++impl->counters.resourceLimits;
+            results[i] = {CNavigationFlowStatus::ResourceLimit, start, 0};
+        } catch (const CellLimit &) {
+            if (fieldLock.owns_lock())
+                field->resetSearch();
+            prepared = false;
+            ++impl->counters.resourceLimits;
+            results[i] = {CNavigationFlowStatus::ResourceLimit, start, 0};
+        } catch (const FlowStopped &) {
+            if (fieldLock.owns_lock())
+                field->resetSearch();
+            cancelAll();
+            return;
+        } catch (const std::exception &) {
+            if (cancelled()) {
+                if (fieldLock.owns_lock())
+                    field->resetSearch();
+                cancelAll();
+                return;
+            }
+            throw;
+        }
     }
-    ++impl->counters.resourceLimits;
-    return {CNavigationFlowStatus::ResourceLimit, start, 0};
+    if (cancelled())
+        cancelAll();
 }
 
 void CNavigationFlow::clear() {
@@ -670,5 +767,7 @@ CNavigationFlowStatistics CNavigationFlow::statistics() const {
     return {
         counters.fieldsCreated.load(),  counters.fieldRebuilds.load(),      counters.incrementalRepairs.load(),
         counters.expandedNodes.load(),  counters.cacheHits.load(),          counters.deferredRequests.load(),
-        counters.resourceLimits.load(), counters.dynamicCellSamples.load(), counters.dynamicCellRevalidations.load()};
+        counters.resourceLimits.load(), counters.dynamicCellSamples.load(), counters.dynamicCellRevalidations.load(),
+        counters.nodeLookups.load(), counters.cellLookups.load(), counters.heapComparisons.load(),
+        counters.batchRequests.load()};
 }

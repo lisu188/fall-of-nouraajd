@@ -33,6 +33,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include <chrono>
 #include <limits>
 #include <stdexcept>
+#include <typeinfo>
 
 namespace {
 class MovementPresentationCleanup {
@@ -1564,6 +1565,8 @@ vstd::task<void> CMap::moveOwnedAsync(std::shared_ptr<CMap> map, CMovementPresen
         std::vector<PlannedCreature> plannedCreatures;
         std::vector<vstd::task_handle<Coords>> pending;
         vstd::task_group standalone_plans;
+        std::shared_ptr<CNavigationBudget> batchBudget;
+        std::optional<std::pmr::vector<std::shared_ptr<CTargetController::NativeBatch>>> pursuitBatches;
         std::vector<std::shared_ptr<CCreature>> actors;
         {
             auto actorObjects = map->simulationObjects();
@@ -1584,16 +1587,77 @@ vstd::task<void> CMap::moveOwnedAsync(std::shared_ptr<CMap> map, CMovementPresen
             // A result is valid only from the cell observed before controller work, including
             // when an earlier actor's combat synchronously respawns this same live instance.
             auto controller = creature->getController();
-            plannedCreatures.push_back({creature, map->normalizeCoords(creature->getCoords()), controller});
+            const auto origin = map->normalizeCoords(creature->getCoords());
+            plannedCreatures.push_back({creature, origin, controller});
+            if (typeid(*controller) == typeid(CTargetController)) {
+                const auto nativeController = std::static_pointer_cast<CTargetController>(controller);
+                const auto target = map->getObjectByName(nativeController->getTarget());
+                if (target) {
+                    try {
+                        if (!pursuitBatches) {
+                            batchBudget = map->getNavigationService()->budget();
+                            pursuitBatches.emplace(batchBudget.get());
+                        }
+                        auto found = std::ranges::find_if(*pursuitBatches,
+                                                          [&](const auto &batch) { return batch->target == target; });
+                        if (found == pursuitBatches->end()) {
+                            pursuitBatches->push_back(std::allocate_shared<CTargetController::NativeBatch>(
+                                CNavigationAllocator<CTargetController::NativeBatch>(batchBudget), batchBudget, map,
+                                target));
+                            found = pursuitBatches->end() - 1;
+                        }
+                        pending.emplace_back();
+                        try {
+                            (*found)->requests.push_back({creature, nativeController, origin, origin,
+                                                           plannedCreatures.size() - 1});
+                        } catch (...) {
+                            pending.pop_back();
+                            throw;
+                        }
+                        continue;
+                    } catch (const std::bad_alloc &) {
+                        auto plan = [](Coords origin) -> vstd::task<Coords> { co_return origin; }(origin);
+                        pending.push_back(transitionContext
+                                              ? transitionContext->spawnTask(std::move(plan))
+                                              : standalone_plans.spawn(std::move(plan), vstd::loopScheduler(loop)));
+                        continue;
+                    }
+                }
+            }
             auto plan = controller->controlAsync(creature);
             pending.push_back(transitionContext ? transitionContext->spawnTask(std::move(plan))
                                                 : standalone_plans.spawn(std::move(plan), vstd::loopScheduler(loop)));
+        }
+        if (pursuitBatches) {
+            for (const auto &batch : *pursuitBatches) {
+                if (batch->requests.empty())
+                    continue;
+                auto plan = CTargetController::controlNativeBatchAsync(batch);
+                const auto completion =
+                    transitionContext ? transitionContext->spawnTask(std::move(plan))
+                                      : standalone_plans.spawn(std::move(plan), vstd::loopScheduler(loop));
+                for (std::size_t index = 0; index < batch->requests.size(); ++index) {
+                    auto result = CTargetController::nativeBatchStepAsync(batch, index, completion);
+                    pending[batch->requests[index].outputIndex] =
+                        transitionContext ? transitionContext->spawnTask(std::move(result))
+                                          : standalone_plans.spawn(std::move(result), vstd::loopScheduler(loop));
+                }
+            }
         }
 
         game.reset();
         auto plannedCoordinates = co_await vstd::whenAll(std::move(pending));
         if (!loop->isMainThread()) {
             co_await vstd::post(loop);
+        }
+        if (pursuitBatches) {
+            for (const auto &batch : *pursuitBatches) {
+                const auto current = batch->completed && batch->isCurrent();
+                for (const auto &request : batch->requests)
+                    if (!current || request.creature->getController() != request.controller ||
+                        request.controller->getTarget() != batch->targetName)
+                        plannedCoordinates[request.outputIndex] = request.origin;
+            }
         }
         if (map->simulationRegionRevision != expectedSimulationRegionRevision) {
             for (const auto &planned : plannedCreatures) {

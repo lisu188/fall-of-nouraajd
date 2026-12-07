@@ -31,6 +31,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include <pybind11/embed.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -375,6 +376,193 @@ void expectExact(Fixture &fixture, Coords start, std::int64_t turn = 0) {
     expect_true(remaining != NO_ROUTE && first_cost != NO_ROUTE && remaining <= NO_ROUTE - first_cost &&
                     first_cost + remaining == expected,
                 "flow first step must belong to a minimum-cost route");
+}
+
+void testBatchMatchesScalarWorkAndRepairsWithStableHeapHandles() {
+    Fixture fixture(48, 32, Coords(47, 31, 0));
+    CNavigationFlow scalar(fixture.service->budget());
+    const std::array starts{ZERO, Coords(1, 0, 0), Coords(0, 1, 0), Coords(7, 9, 0), Coords(31, 16, 0),
+                            Coords(19, 30, 0), Coords(47, 0, 0), Coords(47, 31, 0)};
+    std::array<CNavigationFlowResult, starts.size()> results;
+    auto compare = [&](std::int64_t turn) {
+        const auto snapshot = fixture.service->snapshot(fixture.map);
+        std::array<CNavigationFlowResult, starts.size()> expected;
+        for (std::size_t i = 0; i < starts.size(); ++i)
+            expected[i] = scalar.nextStep(snapshot, fixture.map, fixture.target, starts[i], fixture.target->getCoords(),
+                                          turn);
+        fixture.flow->nextSteps(snapshot, fixture.map, fixture.target, starts, fixture.target->getCoords(), turn,
+                                results);
+        for (std::size_t i = 0; i < starts.size(); ++i) {
+            expect_true(results[i].status == expected[i].status && results[i].step == expected[i].step &&
+                            results[i].cost == expected[i].cost,
+                        "batched stable-handle search must preserve scalar status, step and exact cost in input order");
+            const auto cost = oracle(fixture.map, starts[i], fixture.target->getCoords());
+            expect_true(results[i].status == CNavigationFlowStatus::Complete && results[i].cost == cost,
+                        "batched heap growth and repairs must match independent Dijkstra");
+        }
+        expect_true(fixture.flow->statistics().expandedNodes == scalar.statistics().expandedNodes,
+                    "batching must not grant additional expansions or change scalar search work");
+    };
+    compare(0);
+    const auto cold = fixture.flow->statistics();
+    expect_true(cold.batchRequests == 1 && scalar.statistics().batchRequests == starts.size() - 1,
+                "one group must acquire its target field once while scalar non-arrivals acquire it individually");
+    expect_true(cold.heapComparisons > cold.expandedNodes &&
+                    cold.nodeLookups <= cold.expandedNodes * 24 + starts.size() + 2,
+                "heap comparisons and swaps must not perform coordinate-map lookups during record growth");
+    expect_true(cold.cellLookups <= cold.expandedNodes * 20 + 1,
+                "each examined successor must provide walkability and terrain cost through one cell lookup");
+    compare(1);
+    const auto warm = fixture.flow->statistics();
+    expect_true(warm.expandedNodes == cold.expandedNodes && warm.fieldRebuilds == cold.fieldRebuilds &&
+                    warm.nodeLookups - cold.nodeLookups == starts.size() - 1,
+                "warm grouped pursuit must retain the settled field and use one node lookup per non-arrival");
+    auto changed = fixture.tile(Coords(24, 16, 0), 30);
+    compare(2);
+    changed->setMovementCost(1);
+    compare(3);
+    changed->setCanStep(false);
+    compare(4);
+    changed->setCanStep(true);
+    fixture.target->moveTo(Coords(46, 31, 0));
+    compare(5);
+    expect_true(fixture.flow->statistics().fieldRebuilds == cold.fieldRebuilds &&
+                    fixture.flow->statistics().incrementalRepairs >= 4,
+                "cost increases, decreases, blocking and goal movement must repair existing stable-handle records");
+    std::cout << "Flow batch lookups: nodes=" << cold.nodeLookups << " cells=" << cold.cellLookups
+              << " heapComparisons=" << cold.heapComparisons << " expansions=" << cold.expandedNodes << '\n';
+}
+
+void testBatchDuplicateStartsKeepPerStartWorkAndScalarOrdering() {
+    Fixture fixture(30'001, 1, Coords(30'000, 0, 0));
+    const std::array starts{ZERO, ZERO, Coords(1, 0, 0), ZERO};
+    std::array<CNavigationFlowResult, starts.size()> results;
+    const auto snapshot = fixture.service->snapshot(fixture.map);
+    fixture.flow->nextSteps(snapshot, fixture.map, fixture.target, starts, fixture.target->getCoords(), 10, results);
+    expect_true(results[0].status == CNavigationFlowStatus::Deferred && results[0].step == ZERO &&
+                    results[1].status == CNavigationFlowStatus::Deferred && results[1].step == ZERO &&
+                    results[2].status == CNavigationFlowStatus::Complete && results[2].step == Coords(2, 0, 0) &&
+                    results[3].status == CNavigationFlowStatus::Deferred && results[3].step == ZERO,
+                "duplicate starts must not renew work and earlier deferred entries must retain scalar input order");
+    const auto first = fixture.flow->statistics();
+    expect_true(first.expandedNodes == 30'000 && first.batchRequests == 1,
+                "a second distinct start may finish shared work without replenishing the exhausted first start");
+    fixture.flow->nextSteps(snapshot, fixture.map, fixture.target, starts, fixture.target->getCoords(), 10, results);
+    expect_true(fixture.flow->statistics().expandedNodes == first.expandedNodes &&
+                    results[0].status == CNavigationFlowStatus::Deferred,
+                "repeating a group in the same turn must preserve the session work ledger");
+    const auto next = fixture.step(ZERO, 11);
+    expect_true(next.status == CNavigationFlowStatus::Complete && next.step == Coords(1, 0, 0) &&
+                    fixture.flow->statistics().expandedNodes == first.expandedNodes + 1,
+                "a new turn must settle the remaining start from the retained frontier");
+}
+
+void testBatchCancellationPreservesStartsAndDoesNotGrantWork() {
+    Fixture fixture(64, 32, Coords(63, 31, 0));
+    const std::array starts{ZERO, Coords(2, 1, 0), Coords(5, 3, 0)};
+    std::array<CNavigationFlowResult, starts.size()> results;
+    const auto snapshot = fixture.service->snapshot(fixture.map);
+    std::stop_source stop;
+    stop.request_stop();
+    fixture.flow->nextSteps(snapshot, fixture.map, fixture.target, starts, fixture.target->getCoords(), 0, results,
+                            stop.get_token());
+    for (std::size_t i = 0; i < starts.size(); ++i)
+        expect_true(results[i].status == CNavigationFlowStatus::Cancelled && results[i].step == starts[i] &&
+                        results[i].cost == 0,
+                    "a cancelled batch must preserve every start and expose no provisional movement");
+    expect_true(fixture.flow->statistics().expandedNodes == 0 && fixture.flow->statistics().batchRequests == 0,
+                "cancellation before work must not acquire a field or spend per-start allowances");
+    fixture.flow->nextSteps(snapshot, fixture.map, fixture.target, starts, fixture.target->getCoords(), 0, results);
+    for (const auto &result : results)
+        expect_true(result.status == CNavigationFlowStatus::Complete,
+                    "a cancelled batch must leave its same-turn allowances available for a later request");
+}
+
+void testBatchDynamicProvidersRetainPerStartRevalidation() {
+    DynamicFixture fixture(12, 2, Coords(11, 1, 0));
+    CNavigationFlow scalar(fixture.service->budget());
+    const std::array starts{ZERO, Coords(2, 0, 0), Coords(7, 1, 0)};
+    std::array<CNavigationFlowResult, starts.size()> results;
+    const auto snapshot = fixture.service->snapshot(fixture.map);
+    expect_true(!snapshot->persistentCacheable(), "dynamic batch fixture must exercise custom provider sampling");
+    auto compare = [&](std::int64_t turn) {
+        std::array<CNavigationFlowResult, starts.size()> expected;
+        const auto beforeBatch = fixture.flow->statistics().dynamicCellRevalidations;
+        const auto beforeScalar = scalar.statistics().dynamicCellRevalidations;
+        fixture.flow->nextSteps(snapshot, fixture.map, fixture.target, starts, fixture.target->getCoords(), turn,
+                                results);
+        for (std::size_t i = 0; i < starts.size(); ++i) {
+            expected[i] = scalar.nextStep(snapshot, fixture.map, fixture.target, starts[i], fixture.target->getCoords(),
+                                          turn);
+            expect_true(results[i].status == expected[i].status && results[i].step == expected[i].step &&
+                            results[i].cost == expected[i].cost,
+                        "dynamic batch results must match scalar evaluation for each start");
+        }
+        expect_true(fixture.flow->statistics().dynamicCellRevalidations - beforeBatch ==
+                        scalar.statistics().dynamicCellRevalidations - beforeScalar,
+                    "a batch must retain per-start revalidation of providers that can mutate without an epoch");
+    };
+    compare(0);
+    const auto epoch = fixture.map->getRoutingEpoch();
+    fixture.terrain->cost = 4;
+    compare(1);
+    expect_true(fixture.map->getRoutingEpoch() == epoch && results[0].cost == 48,
+                "dynamic cost mutation without an epoch must invalidate and rebuild the grouped route");
+    fixture.terrain->walkable = false;
+    compare(2);
+    for (const auto &result : results)
+        expect_true(result.status == CNavigationFlowStatus::Unreachable,
+                    "dynamic blocked cells must prevent movement for every batched start");
+}
+
+void testBatchRevalidatesDynamicMutationBetweenStarts() {
+    DynamicFixture scalar(12, 2, Coords(11, 1, 0));
+    const auto scalarSnapshot = scalar.service->snapshot(scalar.map);
+    scalar.terrain->calls = 0;
+    const auto first = scalar.flow->nextStep(scalarSnapshot, scalar.map, scalar.target, ZERO,
+                                            scalar.target->getCoords(), 0);
+    const auto firstReads = scalar.terrain->calls.load();
+    scalar.terrain->cost = 4;
+    const Coords secondStart(1, 0, 0);
+    const auto second = scalar.flow->nextStep(scalarSnapshot, scalar.map, scalar.target, secondStart,
+                                             scalar.target->getCoords(), 0);
+    DynamicFixture batch(12, 2, Coords(11, 1, 0));
+    const auto snapshot = batch.service->snapshot(batch.map);
+    batch.terrain->calls = 0;
+    const auto terrain = batch.terrain.get();
+    batch.terrain->onRead = [terrain, firstReads]() {
+        if (terrain->calls.load() > firstReads)
+            terrain->cost = 4;
+    };
+    const std::array starts{ZERO, secondStart};
+    std::array<CNavigationFlowResult, starts.size()> results;
+    batch.flow->nextSteps(snapshot, batch.map, batch.target, starts, batch.target->getCoords(), 0, results);
+    expect_true(firstReads > 0 && first.cost == 12 && second.cost == 44 &&
+                    results[0].status == first.status && results[0].step == first.step && results[0].cost == first.cost &&
+                    results[1].status == second.status && results[1].step == second.step && results[1].cost == second.cost,
+                "a custom provider mutation between starts must be revalidated in scalar input order");
+    expect_true(batch.flow->statistics().dynamicCellRevalidations > 0 && snapshot->isCurrent(),
+                "between-start provider changes without an epoch must still trigger explicit cell revalidation");
+}
+
+void testBatchCancellationDuringSamplingInvalidatesEveryResult() {
+    DynamicFixture fixture(12, 2, Coords(11, 1, 0));
+    const auto snapshot = fixture.service->snapshot(fixture.map);
+    const std::array starts{fixture.target->getCoords(), ZERO, Coords(2, 0, 0)};
+    std::array<CNavigationFlowResult, starts.size()> results;
+    std::stop_source stop;
+    fixture.terrain->onRead = [&stop]() { stop.request_stop(); };
+    fixture.flow->nextSteps(snapshot, fixture.map, fixture.target, starts, fixture.target->getCoords(), 0, results,
+                            stop.get_token());
+    for (std::size_t i = 0; i < starts.size(); ++i)
+        expect_true(results[i].status == CNavigationFlowStatus::Cancelled && results[i].step == starts[i] &&
+                        results[i].cost == 0,
+                    "cancellation during sampling must invalidate prior results and restore each original start");
+    fixture.terrain->onRead = {};
+    fixture.flow->nextSteps(snapshot, fixture.map, fixture.target, starts, fixture.target->getCoords(), 0, results);
+    for (const auto &result : results)
+        expect_true(result.status == CNavigationFlowStatus::Complete,
+                    "a stopped batch must leave a recoverable field and preserve unused same-turn work");
 }
 
 void testWarmFieldsSurviveCommittedSteppableMoves() {
@@ -1049,6 +1237,12 @@ int main() {
     pybind11::scoped_interpreter interpreter;
     testGameplayHooksAllowReentrantWorkerNavigation();
     testNativeMovementWaitsForPythonBeforeLockingTheMap();
+    testBatchMatchesScalarWorkAndRepairsWithStableHeapHandles();
+    testBatchDuplicateStartsKeepPerStartWorkAndScalarOrdering();
+    testBatchCancellationPreservesStartsAndDoesNotGrantWork();
+    testBatchDynamicProvidersRetainPerStartRevalidation();
+    testBatchRevalidatesDynamicMutationBetweenStarts();
+    testBatchCancellationDuringSamplingInvalidatesEveryResult();
     testWarmFieldsSurviveCommittedSteppableMoves();
     testMovingGoalAndDirectTerrainChangesRepairTheField();
     testBlockingObjectsAndBlockedGoalsInvalidateTheirCells();
