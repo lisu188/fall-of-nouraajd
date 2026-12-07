@@ -51,13 +51,13 @@ REEXEC_SENTINEL = "NOURAAJD_WALKTHROUGH_REEXEC"
 
 def _reexec_under_xvfb_if_needed():
     """Render only on an isolated virtual or offscreen display."""
-    os.environ["SDL_AUDIODRIVER"] = "dummy"
+    os.environ["SDL_AUDIO_DRIVER"] = "dummy"
     os.environ["SDL_RENDER_DRIVER"] = "software"
     os.environ["LIBGL_ALWAYS_SOFTWARE"] = "1"
     if os.name != "posix":
-        os.environ["SDL_VIDEODRIVER"] = "dummy"
+        os.environ["SDL_VIDEO_DRIVER"] = "dummy"
         return
-    if os.environ.get("SDL_VIDEODRIVER") in ("dummy", "offscreen"):
+    if os.environ.get("SDL_VIDEO_DRIVER") in ("dummy", "offscreen"):
         return
     if os.environ.get(REEXEC_SENTINEL) == "1":
         return
@@ -68,8 +68,8 @@ def _reexec_under_xvfb_if_needed():
 
     env = dict(os.environ)
     env[REEXEC_SENTINEL] = "1"
-    env["SDL_VIDEODRIVER"] = "x11"
-    env.setdefault("SDL_AUDIODRIVER", "dummy")
+    env["SDL_VIDEO_DRIVER"] = "x11"
+    env.setdefault("SDL_AUDIO_DRIVER", "dummy")
     env.setdefault("SDL_RENDER_DRIVER", "software")
     env.setdefault("LIBGL_ALWAYS_SOFTWARE", "1")
     os.execvpe(
