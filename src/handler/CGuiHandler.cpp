@@ -66,34 +66,11 @@ void addPresentationContext(json &fields, const std::shared_ptr<CGame> &game) {
     }
 }
 
-class TextInputLease {
-  public:
-    TextInputLease() : started(SDL_IsTextInputActive() != SDL_TRUE) {
-        if (started) {
-            SDL_StartTextInput();
-        }
-    }
-    ~TextInputLease() {
-        if (started) {
-            SDL_StopTextInput();
-        }
-    }
-
-  private:
-    bool started;
-};
-
-std::shared_ptr<TextInputLease> acquireTextInputLease() {
+std::shared_ptr<fn::sdl::TextInputLease> acquireTextInputLease(const std::shared_ptr<CGui> &gui) {
     if (!vstd::event_loop<>::instance()->isMainThread()) {
         throw std::logic_error("Text input leases must be acquired on the main thread.");
     }
-    static std::weak_ptr<TextInputLease> current;
-    auto owner = current.lock();
-    if (!owner) {
-        owner = std::make_shared<TextInputLease>();
-        current = owner;
-    }
-    return owner;
+    return fn::sdl::TextInputLease::acquire(gui ? gui->getWindow() : nullptr);
 }
 
 struct ModalPanelOwner {
@@ -837,7 +814,7 @@ vstd::task<std::string> CGuiHandler::showTextInputAsync(std::string title, std::
         panel->configureTextInput(std::move(title), std::move(prompt), std::move(initialValue));
         ModalPanelOwner panelOwner{panel};
         game->getGui()->pushChild(panel);
-        auto inputOwner = acquireTextInputLease();
+        auto inputOwner = acquireTextInputLease(game->getGui());
         game.reset();
         const auto value = co_await panel->awaitChoiceAsync();
         co_return value;
@@ -1176,7 +1153,7 @@ vstd::task<void> CGuiHandler::flipPanelAsync(std::string panel, std::string hotk
             co_return;
         }
         auto keyPred = [hotkey](std::shared_ptr<CGui>, std::shared_ptr<CGameGraphicsObject>, SDL_Event *event) {
-            return event->type == SDL_KEYDOWN && event->key.keysym.sym == hotkey[0];
+            return event->type == SDL_EVENT_KEY_DOWN && fn::sdl::keyCode(event->key) == hotkey[0];
         };
         child->registerEventCallback(keyPred, [self, panel, hotkey](std::shared_ptr<CGui> gui,
                                                                     std::shared_ptr<CGameGraphicsObject>, SDL_Event *) {
