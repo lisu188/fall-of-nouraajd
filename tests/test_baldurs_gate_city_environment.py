@@ -5,9 +5,11 @@
 from copy import deepcopy
 import hashlib
 import json
+import math
 from pathlib import Path, PurePosixPath
 import re
 import unittest
+from unittest.mock import patch
 
 from scripts import build_baldurs_gate_city as builder
 from tests.city_material_review import (
@@ -115,6 +117,19 @@ def reviewedEnvironmentAnimations():
     return result
 
 
+def normalizeDoorAnimations(config):
+    for name, source in (("cityAr0111Door1", "AR0111#door1"), ("cityAr0200Door12", "AR0200#door12")):
+        row = config[name]
+        props = row["properties"]
+        if (
+            row["class"] != "BaldursGateDoor"
+            or props["sourceDoor"] != source
+            or props["open"]
+            or props["animation"] != "maps/baldursGate/images/interactions/closedDoor"
+        ):
+            raise ValueError("Unexpected reviewed City door: " + name)
+        props["animation"] = "images/misc/closed_door"
+
 def normalizeEnvironmentAnimations(config):
     for name, (current, original) in reviewedEnvironmentAnimations().items():
         if config[name]["properties"].get("animation") != current:
@@ -131,6 +146,57 @@ class BaldursGateCityEnvironmentTest(unittest.TestCase):
     def setUpClass(cls):
         cls.source = readJson(ROOT / "tests/fixtures/baldurs_gate_city_source.json")
         cls.document, cls.config, cls.geometry = builder.compileCity(deepcopy(cls.source))
+
+    def testOnlyTheTwoStandaloneDoorsUseStatefulArtAndTheirNativeCellsRemainAccessible(self):
+        from tests.test_baldurs_gate_city_content import CityModel
+
+        expected = {"cityAr0111Door1": ("AR0111", 1, True), "cityAr0200Door12": ("AR0200", 12, False)}
+        prefix = "maps/baldursGate/images/interactions/"
+        self.assertEqual(
+            set(expected), {name for name, row in self.config.items() if row.get("class") == "BaldursGateDoor"}
+        )
+        self.assertEqual(
+            {"images/interactions/closedDoor.png", "images/interactions/openDoor.png"},
+            {row["path"] for row in self.document["assets"] if row["path"] in {"images/interactions/closedDoor.png", "images/interactions/openDoor.png"}},
+        )
+        model = CityModel(agility=18)
+        model.resources.update(self.config)
+        for name, (area, index, one_way) in expected.items():
+            record = self.source["areas"][area]["doors"][index - 1]
+            self.assertFalse(record["travel_trigger"])
+            self.assertEqual(one_way, bool(record["flags"] & 32))
+            door = model.createObject(name)
+            model.game_map.addObject(door)
+            dialog = model.dialog(door)
+            self.assertEqual(prefix + "closedDoor", door.getStringProperty("animation"))
+            if record["flags"] & 2:
+                self.assertFalse(dialog.open())
+                self.assertEqual(prefix + "closedDoor", door.getStringProperty("animation"))
+                self.assertTrue(dialog.unlock())
+            self.assertTrue(dialog.open())
+            self.assertEqual(prefix + "openDoor", door.getStringProperty("animation"))
+            self.assertTrue(door.getBoolProperty("canStep"))
+            self.assertIs(dialog.close(), not one_way)
+            self.assertEqual(prefix + ("openDoor" if one_way else "closedDoor"), door.getStringProperty("animation"))
+            self.assertTrue(door.getBoolProperty("canStep"))
+            old_state = dict(door.properties)
+            door.setStringProperty("animation", "images/misc/closed_door")
+            with patch.object(model.clock, "ensureCitySourceKillXp", return_value=True):
+                list(model.clock.resumeAfterVerifiedLoadFlow())
+            self.assertEqual(old_state, door.properties)
+
+            search = self.source["areas"][area]["searchMap"]
+            terrain = builder.rowsFromRuns(search)
+            for state in ("open", "closed"):
+                blocked = set(map(tuple, record[state + "_impeded"]))
+                for column, row in {(x // 4, y * 12 // 64) for x, y in blocked}:
+                    native_cell = {
+                        (x, y)
+                        for x in range(column * 4, min((column + 1) * 4, search["width"]))
+                        for y in range(row * 64 // 12, min(math.ceil((row + 1) * 64 / 12), search["height"]))
+                        if terrain[y][x] not in builder.BLOCKED_TERRAINS
+                    }
+                    self.assertEqual(bool(native_cell), bool(native_cell - blocked), (area, state, column, row))
 
     def testOnlyReviewedOutdoorLandmarksReceiveBuildingSprites(self):
         expected = reviewedEnvironmentAnimations()
@@ -227,7 +293,7 @@ class BaldursGateCityEnvironmentTest(unittest.TestCase):
             self.assertEqual(before, config)
 
     def testFrozenGameplayGuardStillDetectsNonVisualMutations(self):
-        from tests.test_baldurs_gate_city_appearances import digest, withoutAppearance, GAMEPLAY_SHA256_WITH_SEVEN_SUNS
+        from tests.test_baldurs_gate_city_appearances import digest, withoutAppearance, GAMEPLAY_SHA256
 
         dialogs = builder.compileDialogs(self.config, readJson(ROOT / "tests/fixtures/baldurs_gate_city_quests.json"))
         for name, field, value in (
@@ -243,7 +309,7 @@ class BaldursGateCityEnvironmentTest(unittest.TestCase):
             config[name]["properties"][field] = value
             with self.subTest(name=name, field=field):
                 self.assertNotEqual(
-                    GAMEPLAY_SHA256_WITH_SEVEN_SUNS,
+                    GAMEPLAY_SHA256,
                     digest(withoutAppearance(self.document, config, self.geometry, dialogs)),
                 )
         config = deepcopy(self.config)
@@ -260,7 +326,7 @@ class BaldursGateCityEnvironmentTest(unittest.TestCase):
             "images/buildings/" + appearance + ".png" for appearance in (*REVIEWED_BUILDING_TARGETS, "ruinedTemple")
         } | {"images/tiles/" + appearance + ".png" for appearance in REVIEWED_TILE_ASSETS}
         assets = self.document["assets"]
-        self.assertEqual(73, len(assets))
+        self.assertEqual(84, len(assets))
         self.assertEqual(assets, sorted(assets, key=lambda row: row["path"]))
         self.assertEqual(len(assets), len({row["path"] for row in assets}))
         environment = [row for row in assets if row["path"].startswith(("images/buildings/", "images/tiles/"))]
@@ -385,6 +451,14 @@ class BaldursGateCityEnvironmentTest(unittest.TestCase):
 
 
 class BaldursGateCityEnvironmentAssetTest(unittest.TestCase):
+    def testGeneratedDoorFramesMatchTheReviewedSprites(self):
+        for frame, expected in (
+            ("closedDoor", "bb8eba391a7b6c1b2e8c080d04af0f1abf4380c01f9b6147b66ee6d2498fd3b5"),
+            ("openDoor", "6630fea5943940d6857c12ff954eea626862f121be32a815780628e470d718fe"),
+        ):
+            data = (MAP_ROOT / "images" / "interactions" / (frame + ".png")).read_bytes()
+            self.assertEqual(expected, hashlib.sha256(data).hexdigest())
+
     def testPromptManifestMatchesEverySelectedPng(self):
         manifest = readJson(ROOT / "docs/art/baldurs_gate_city_environment_prompts.json")
         self.assertEqual(1, manifest["schemaVersion"])

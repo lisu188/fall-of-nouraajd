@@ -151,6 +151,9 @@ class CityPlayer(ModelPlayer, CityObject):
 
 
 class CityMap(ModelMap):
+    def setViewAreas(self, areas):
+        self.viewAreas = areas
+
     def registerTrigger(self, trigger):
         for existing in self.registered_triggers:
             if (
@@ -248,6 +251,9 @@ class CityModel:
 
     def getMap(self):
         return self.game_map
+
+    def getResourcesProvider(self):
+        return SimpleNamespace(load=lambda path: (ROOT / "res" / path).read_text(encoding="utf-8"))
 
     def getContext(self):
         return self.context

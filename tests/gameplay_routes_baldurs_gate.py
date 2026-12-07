@@ -5123,19 +5123,6 @@ NADINE_REACTIONS = {"ordinary": "Warrior", "favorable": "Sorcerer", "refused": "
 NADINE_DOORSTEPS = {NADINE: (89, 159, 3), EURIC: (198, 75, 4), "cityAr0002Actor1": (11, 9, 1)}
 
 
-def approachCitySpeakerUi(d, name, doorstep):
-    actor = d.object(name)
-    area = currentArea(d, actor)
-    d.test.assertEqual(1, sum(abs(a - b) for a, b in zip(doorstep, d.coords(actor))))
-    movement_cells = cityMovementCells(avoid_interactions=True)
-    travel(d, area, target=doorstep, movement_cells=movement_cells)
-    bounds = documents()["geometry"]["atlas"][area]["bounds"]
-    for point in cityApproachPath(d.coords(), doorstep, bounds, *movement_cells):
-        d.navigateCoords(point)
-    d.test.assertEqual(doorstep, d.coords())
-    d.test.assertEqual(1, sum(abs(a - b) for a, b in zip(d.coords(), d.coords(d.object(name)))))
-
-
 def nadineTalk(d, actor, *lines):
     title = "Nadine" if actor == NADINE else "Euric"
     approachCitySpeakerUi(d, actor, NADINE_DOORSTEPS[actor])
