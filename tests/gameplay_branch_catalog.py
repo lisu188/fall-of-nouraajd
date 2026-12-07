@@ -51,7 +51,7 @@ AUTHORED_MAPS = (
 EVENT_CALLBACKS = frozenset(
     {"trigger", "onEnter", "onTurn", "onCreate", "onDestroy", "onOpen", "onUse", "onComplete", "isCompleted"}
 )
-REVIEWED_GAMEPLAY_DIGEST = "ab01699f34465c4f7a70d878f0da3d1fefc11d5e1773345ed5a7e3872b635bdb"
+REVIEWED_GAMEPLAY_DIGEST = "25ba8a93fb331363678d5d8a6702b9ee47abb41ff75d686dba2ebc938bcd5794"
 
 
 @dataclass(frozen=True)
@@ -748,6 +748,16 @@ def contractEvidence():
     native = "test.py:GameTest."
     city = "tests/test_baldurs_gate_city_content.py:BaldursGateCityContentTest."
     return {
+        "res/maps/baldursGate/script.py:BaldursGateDialog.acceptCythandriaDiary": (
+            "source-double",
+            "tests/test_baldurs_gate_tamoko_early_routes.py:BaldursGateTamokoEarlyRoutesTest."
+            "testLegacyDiaryEntryCallbacksDenyBothConditionAndActionAfterRefusal",
+        ),
+        "res/maps/baldursGate/script.py:BaldursGateDialog.canAcceptCythandriaDiary": (
+            "source-double",
+            "tests/test_baldurs_gate_tamoko_early_routes.py:BaldursGateTamokoEarlyRoutesTest."
+            "testLegacyDiaryEntryCallbacksDenyBothConditionAndActionAfterRefusal",
+        ),
         "baldursGate.eldothGuard.spawnFailure": (
             "source-double",
             city + "testEldothHistorySpawnFailurePreservesModelStateAndExactExceptionThenRetries",

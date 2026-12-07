@@ -193,8 +193,8 @@ class BindingSourceLayoutTest(unittest.TestCase):
         self.assertEqual(1, body.count('py::module_::import("atexit")'))
         self.assertIn("bindFoundationAndSession(m, pythonEventCallbacks);", body)
         self.assertIn("bindServices(m, pythonEventCallbacks);", body)
-        self.assertIn("CTypes::register_type_metadata<CStats, CGameObject>();", source)
-        self.assertIn("CTypes::register_type_metadata<CDamage, CGameObject>();", source)
+        self.assertIn("CTypes::register_type_metadata<CStats>();", source)
+        self.assertIn("CTypes::register_type_metadata<CDamage>();", source)
         self.assertIn("FN_GAMEPLAY_TYPES(FN_TYPE, FN_WRAPPED)", source)
         self.assertIn("FN_GAMEPLAY_TYPES(FN_IGNORE, FN_DOWNCAST)", source)
 

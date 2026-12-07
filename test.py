@@ -155,6 +155,10 @@ FAST_TEST_PREFIXES = (
     "BindingSourceLayoutTest.",
     "BuiltinGameplayRegistrationTest.",
     "SavedWaitSourceTest.",
+    "BaldursGateTamokoEarlyMeetingTest.",
+    "BaldursGateTamokoFinalMeetingTest.",
+    "BaldursGateTamokoEarlyRoutesTest.",
+    "BaldursGateTamokoFinalRoutesTest.",
     "BaldursGateCityContentTest.",
     "SevenSunsWarningSourceTest.",
     "SevenSunsWarningPresentationTest.",
@@ -1748,7 +1752,7 @@ def load_registered_class_categories():
             )
     gameplay_table = REPO_ROOT / "src" / "core" / "CGameplayTypeTable.h"
     if gameplay_table.exists():
-        row_pattern = re.compile(r"^\s+FN_(?:TYPE|WRAPPED)\(\s*(C[A-Za-z0-9_]+)\s*,", re.MULTILINE)
+        row_pattern = re.compile(r"^\s+FN_(?:TYPE|WRAPPED)\(\s*(C[A-Za-z0-9_]+)\s*(?:,|\))", re.MULTILINE)
         for class_name in row_pattern.findall(gameplay_table.read_text(encoding="utf-8")):
             categories.setdefault(
                 class_name,
@@ -28330,6 +28334,18 @@ if SOURCE_UI_TESTS_AVAILABLE:
         BuiltinGameplayRegistrationTest as _BuiltinGameplayRegistrationTest,
     )
     from tests.test_saved_wait_source import SavedWaitSourceTest as _SavedWaitSourceTest
+    from tests.test_baldurs_gate_tamoko_early_meetings import (
+        BaldursGateTamokoEarlyMeetingTest as _BaldursGateTamokoEarlyMeetingTest,
+    )
+    from tests.test_baldurs_gate_tamoko_final_meeting import (
+        BaldursGateTamokoFinalMeetingTest as _BaldursGateTamokoFinalMeetingTest,
+    )
+    from tests.test_baldurs_gate_tamoko_early_routes import (
+        BaldursGateTamokoEarlyRoutesTest as _BaldursGateTamokoEarlyRoutesTest,
+    )
+    from tests.test_baldurs_gate_tamoko_final_routes import (
+        BaldursGateTamokoFinalRoutesTest as _BaldursGateTamokoFinalRoutesTest,
+    )
     from tests.test_baldurs_gate_city_content import BaldursGateCityContentTest as _BaldursGateCityContentTest
     from tests.test_baldurs_gate_seven_suns_warning import (
         SevenSunsWarningSourceTest as _SevenSunsWarningSourceTest,
@@ -28490,6 +28506,18 @@ if SOURCE_UI_TESTS_AVAILABLE:
         pass
 
     class BaldursGateCustodyRoleSourceTest(_BaldursGateCustodyRoleSourceTest):
+        pass
+
+    class BaldursGateTamokoEarlyMeetingTest(_BaldursGateTamokoEarlyMeetingTest):
+        pass
+
+    class BaldursGateTamokoFinalMeetingTest(_BaldursGateTamokoFinalMeetingTest):
+        pass
+
+    class BaldursGateTamokoEarlyRoutesTest(_BaldursGateTamokoEarlyRoutesTest):
+        pass
+
+    class BaldursGateTamokoFinalRoutesTest(_BaldursGateTamokoFinalRoutesTest):
         pass
 
     class BaldursGateCityContentTest(_BaldursGateCityContentTest):
@@ -28910,6 +28938,10 @@ if SOURCE_UI_TESTS_AVAILABLE:
     del _BuiltinGameplayRegistrationTest
     del _SavedWaitSourceTest
     del _WaitStateRuntimeTest
+    del _BaldursGateTamokoEarlyMeetingTest
+    del _BaldursGateTamokoFinalMeetingTest
+    del _BaldursGateTamokoEarlyRoutesTest
+    del _BaldursGateTamokoFinalRoutesTest
     del _BaldursGateCityContentTest, _BaldursGateCityDataTest
     del _BaldursGateCustodySourceTest
     del _BaldursGateCustodyPatrolSourceTest

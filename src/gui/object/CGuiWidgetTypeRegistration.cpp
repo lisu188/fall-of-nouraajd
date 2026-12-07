@@ -23,9 +23,9 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 namespace type_registration {
 void registerGuiWidgetTypes() {
     CTypes::register_type<CGameObject>();
-    CTypes::register_type<CGameGraphicsObject, CGameObject>();
-    CTypes::register_type<CWidget, CGameGraphicsObject, CGameObject>();
-    CTypes::register_type<CTextWidget, CWidget, CGameGraphicsObject, CGameObject>();
-    CTypes::register_type<CButton, CTextWidget, CWidget, CGameGraphicsObject, CGameObject>();
+    CTypes::register_type<CGameGraphicsObject>();
+    CTypes::register_type<CWidget>();
+    CTypes::register_type<CTextWidget>();
+    CTypes::register_type<CButton>();
 }
 } // namespace type_registration

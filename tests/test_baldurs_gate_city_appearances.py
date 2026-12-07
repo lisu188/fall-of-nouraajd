@@ -22,8 +22,8 @@ from tests.city_material_review import normalizeFloorMaterials
 ROOT = Path(__file__).resolve().parents[1]
 MAP_ROOT = ROOT / "res/maps/baldursGate"
 PREFIX = "maps/baldursGate/images/npc/"
-# Reviewed Fenten dialogue and starting possessions include Harbor delivery consumption.
-GAMEPLAY_SHA256_WITH_SEVEN_SUNS = "732b4be26138c48a58906a36338e6f22f88682a569bd7932a7138f780c80a6d6"
+# Reviewed Fenten dialogue, Harbor delivery consumption and the independent Tamoko source dialogue union.
+GAMEPLAY_SHA256_WITH_SEVEN_SUNS = "92886760d2bc896e419c81ae354718c8482c6a3947e1ef778d40c7dc636d8aad"
 
 
 def readJson(path):
@@ -228,7 +228,7 @@ class BaldursGateCityAppearanceTest(unittest.TestCase):
             delivery["acceptanceGaps"].pop(),
         )
         properties["questDefinitions"] = "city-json:" + json.dumps(quests, separators=(",", ":"))
-        self.assertEqual("e5563b390dacd524302e71dfd66b165944179935626e9d52dbef89d293f1aa03", digest(baseline))
+        self.assertEqual("7c6146fb23ed3469a4694b012d0cf5039779f601036864015bfadd723847e133", digest(baseline))
 
     def testAppearanceCoverageIsCompleteStableAndIndependentOfInputOrdering(self):
         apply = self.requireAppearanceHelper()

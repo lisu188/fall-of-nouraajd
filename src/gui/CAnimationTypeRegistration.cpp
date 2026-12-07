@@ -24,11 +24,11 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 namespace type_registration {
 void registerGuiAnimationTypes() {
     CTypes::register_type<CGameObject>();
-    CTypes::register_type<CGameGraphicsObject, CGameObject>();
-    CTypes::register_type<CAnimation, CGameGraphicsObject, CGameObject>();
-    CTypes::register_type<CStaticAnimation, CAnimation, CGameGraphicsObject, CGameObject>();
-    CTypes::register_type<CDynamicAnimation, CAnimation, CGameGraphicsObject, CGameObject>();
-    CTypes::register_type<CSelectionBox, CAnimation, CGameGraphicsObject, CGameObject>();
-    CTypes::register_type<CTooltip, CGameGraphicsObject, CGameObject>();
+    CTypes::register_type<CGameGraphicsObject>();
+    CTypes::register_type<CAnimation>();
+    CTypes::register_type<CStaticAnimation>();
+    CTypes::register_type<CDynamicAnimation>();
+    CTypes::register_type<CSelectionBox>();
+    CTypes::register_type<CTooltip>();
 }
 } // namespace type_registration
