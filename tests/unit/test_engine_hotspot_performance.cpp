@@ -17,6 +17,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
 #include "core/CController.h"
+#include "test_sdl_helpers.h"
 #include "core/CNativeCombatFacts.h"
 #include "seven_suns_warning_fixture.h"
 #include "seven_suns_merchant_fixture.h"
@@ -1022,7 +1023,7 @@ void testResourceSnapshotsPreserveRatiosAndFreshStatOwnership() {
 
 void testStatsHudComposesOncePerDraw() {
     constexpr std::size_t frames = 64;
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
     auto gui = std::make_shared<CGui>();
     auto creature = std::make_shared<CCreature>();
@@ -1316,6 +1317,11 @@ void testOpponentEffectCreditSelectionWorkIsBounded() {
         actor->addAction(action);
         directProbes.push_back(action);
     }
+    auto unaffordableAction = std::make_shared<EffectCreditActionProbe>();
+    unaffordableAction->setGame(fixture.game);
+    unaffordableAction->setTypeId("unaffordableDirectAction");
+    unaffordableAction->setManaCost(actor->getManaMax() + 1);
+    actor->addAction(unaffordableAction);
     performance_guard::InteractionSelectionWork directWork;
     {
         SelectionProbeScope probe;
@@ -1330,6 +1336,8 @@ void testOpponentEffectCreditSelectionWorkIsBounded() {
                     directWork.admissionLookups == 0 &&
                     directWork.weakeningEvaluations == 2 * (actionCount - 1) * turns && directCalls == turns,
                 "pure direct actions must preserve a zero target-effect work budget");
+    expect_true(unaffordableAction->calls == 0,
+                "unaffordable direct actions must be excluded before ranking and execution");
     actor->setActions({});
     std::vector<std::shared_ptr<EffectCreditActionProbe>> anonymousProbes;
     for (std::size_t index = 0; index < actionCount; ++index) {
@@ -1389,6 +1397,7 @@ void testOpponentEffectCreditSelectionWorkIsBounded() {
               << " rankCalls=" << work.weakeningEvaluations << " rankBudget=" << 2 * (actionCount - 1) * turns
               << " lookups=" << work.admissionLookups << " actionCallbacks=" << calls << " callbackBudget=" << turns
               << " pureTargetSnapshots=" << directWork.targetSnapshots
+              << " unaffordableActionCallbacks=" << unaffordableAction->calls
               << " anonymousTargetSnapshots=" << anonymousWork.targetSnapshots
               << " selfTargetSnapshots=" << selfWork.targetSnapshots
               << " legacyTargetSnapshots=" << legacyWork.targetSnapshots
@@ -2135,10 +2144,10 @@ void testAssignedPlayerQueriesAreMutationAndCallbackBounded() {
 
 void testEmptyTextMetricsKeepZeroTextureWork() {
     constexpr int EMPTY_REQUESTS = 1024;
-    SDL_SetHintWithPriority(SDL_HINT_VIDEODRIVER, "dummy", SDL_HINT_OVERRIDE);
+    SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "dummy", SDL_HINT_OVERRIDE);
     SDL_SetHintWithPriority(SDL_HINT_RENDER_DRIVER, "software", SDL_HINT_OVERRIDE);
     if ((SDL_WasInit(SDL_INIT_VIDEO) & SDL_INIT_VIDEO) == 0)
-        expect_true(SDL_Init(SDL_INIT_VIDEO) == 0, "empty text guard must initialize isolated SDL video");
+        expect_true(SDL_Init(SDL_INIT_VIDEO), "empty text guard must initialize isolated SDL video");
     const auto driver = SDL_GetCurrentVideoDriver();
     const bool isolated = driver && std::string(driver) == "dummy";
     expect_true(isolated, "empty text guard must use the dummy video driver");
@@ -2146,9 +2155,7 @@ void testEmptyTextMetricsKeepZeroTextureWork() {
         return;
     auto gui = std::make_shared<CGui>();
     auto renderer = gui->getRenderer();
-    SDL_RendererInfo rendererInfo{};
-    const bool software = renderer && SDL_GetRendererInfo(renderer, &rendererInfo) == 0 &&
-                          (rendererInfo.flags & SDL_RENDERER_SOFTWARE) != 0;
+    const bool software = isSoftwareRenderer(renderer);
     expect_true(software, "empty text guard needs a real software renderer");
     if (!software)
         return;
@@ -2191,7 +2198,7 @@ void testEmptyTextMetricsKeepZeroTextureWork() {
 
 void testMinimapTerrainCacheBuildsOnlyOnRelevantChanges() {
     constexpr int CACHED_FRAMES = 32;
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
     auto fixture = make_open_map(8, 8);
     auto gui = std::make_shared<CGui>();

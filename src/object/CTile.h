@@ -76,6 +76,8 @@ class CTile : public CGameObject {
 
     void setTileType(const std::string &tileType);
 
+    int getTerrainRotation(const CMap &map, Coords worldCell) const;
+
   private:
     std::string tileType;
     bool step = false;

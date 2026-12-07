@@ -16,6 +16,7 @@ You should have received a copy of the GNU General Public License
 along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 #include "core/CUtil.h"
+#include "gui/CSdlDraw.h"
 
 #include <algorithm>
 
@@ -84,7 +85,7 @@ Coords::Direction CUtil::getDirection(Coords coords) {
 }
 
 int CUtil::setRenderDrawColor(SDL_Renderer *renderer, SDL_Color color) {
-    return SDL_SAFE(SDL_SetRenderDrawColor(renderer, color.r, color.g, color.b, color.a));
+    return fn::sdl::succeeded(SDL_SAFE(SDL_SetRenderDrawColor(renderer, color.r, color.g, color.b, color.a))) ? 0 : -1;
 }
 
 // TODO: implement drag_drop

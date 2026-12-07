@@ -28,9 +28,10 @@ PRODUCTION_CONFIG_KEYS = {
     "_Python3_LIBRARY_RELEASE",
     "_Python3_LIBRARY_DEBUG",
     "pybind11_DIR",
-    "SDL2_DIR",
-    "SDL2_image_DIR",
-    "SDL2_ttf_DIR",
+    "SDL3_DIR",
+    "SDL3_image_DIR",
+    "SDL3_ttf_DIR",
+    "GAME_VSTD_SOURCE_DIR",
 }
 
 
@@ -103,17 +104,17 @@ class ProductionGraphConfigurationTest(unittest.TestCase):
                 "pybind11_DIR": r"D:\game\vcpkg_installed\fast\x64-windows-release\share\pybind11",
                 "VCPKG_MANIFEST_MODE": "ON",
                 "SERVICE_TOKEN": "private-value",
-                "SDL2_ttf_DIR": "SDL2_ttf_DIR-NOTFOUND",
+                "SDL3_ttf_DIR": "SDL3_ttf_DIR-NOTFOUND",
             }
             cache = build / "CMakeCache.txt"
             cache.write_text("".join(f"{key}:STRING={value}\n" for key, value in settings.items()), encoding="utf-8")
             original = cache.read_bytes()
             values = productionConfiguration(root, {}, windows=True)
-            for key in PRODUCTION_CONFIG_KEYS.intersection(settings) - {"SDL2_ttf_DIR"}:
+            for key in PRODUCTION_CONFIG_KEYS.intersection(settings) - {"SDL3_ttf_DIR"}:
                 self.assertEqual(settings[key], values[key])
             self.assertEqual("OFF", values["VCPKG_MANIFEST_MODE"])
             self.assertNotIn("SERVICE_TOKEN", values)
-            self.assertNotIn("SDL2_ttf_DIR", values)
+            self.assertNotIn("SDL3_ttf_DIR", values)
             self.assertEqual(original, cache.read_bytes())
 
     def testExplicitBuildDirectoryAndCurrentPythonFallbackDoNotCreateArtifacts(self):

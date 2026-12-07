@@ -34,9 +34,9 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 namespace {
 
-template <fn::MetaRegisteredGameObject T, fn::GameObjectDerived... Bases>
+template <fn::MetaRegisteredGameObjectHierarchy T>
 void registerGameplayType(const std::shared_ptr<CObjectHandler> &handler) {
-    CTypes::register_type<T, Bases...>();
+    CTypes::register_type<T>();
     handler->registerNativeType(T::static_meta()->name(), [] { return std::make_shared<T>(); });
 }
 
@@ -45,10 +45,10 @@ void registerGameplayType(const std::shared_ptr<CObjectHandler> &handler) {
 namespace type_registration {
 
 void registerGameplayTypeMetadata() {
-#define FN_TYPE(T, ...) CTypes::register_type_metadata<T, __VA_ARGS__>();
-#define FN_WRAPPED(T, ...)                                                                                             \
-    CTypes::register_type_metadata<T, __VA_ARGS__>();                                                                  \
-    CTypes::register_type_metadata<CWrapper<T>, T, __VA_ARGS__>();
+#define FN_TYPE(T) CTypes::register_type_metadata<T>();
+#define FN_WRAPPED(T)                                                                                                  \
+    CTypes::register_type_metadata<T>();                                                                               \
+    CTypes::register_type_metadata<CWrapper<T>>();
     FN_GAMEPLAY_TYPES(FN_TYPE, FN_WRAPPED)
 #undef FN_WRAPPED
 #undef FN_TYPE
@@ -56,10 +56,10 @@ void registerGameplayTypeMetadata() {
 
 void registerGameplayTypes(const std::shared_ptr<CGame> &game) {
     const auto handler = game->getObjectHandler();
-#define FN_TYPE(T, ...) registerGameplayType<T, __VA_ARGS__>(handler);
-#define FN_WRAPPED(T, ...)                                                                                             \
-    registerGameplayType<T, __VA_ARGS__>(handler);                                                                      \
-    registerGameplayType<CWrapper<T>, T, __VA_ARGS__>(handler);
+#define FN_TYPE(T) registerGameplayType<T>(handler);
+#define FN_WRAPPED(T)                                                                                                  \
+    registerGameplayType<T>(handler);                                                                                  \
+    registerGameplayType<CWrapper<T>>(handler);
     FN_GAMEPLAY_TYPES(FN_TYPE, FN_WRAPPED)
 #undef FN_WRAPPED
 #undef FN_TYPE

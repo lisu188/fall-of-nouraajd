@@ -16,6 +16,7 @@ You should have received a copy of the GNU General Public License
 along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 #include "CStatsGraphicsObject.h"
+#include "gui/CSdlDraw.h"
 #include "core/CMap.h"
 #include "core/CScript.h"
 #include "core/CUtil.h"
@@ -136,7 +137,7 @@ void CStatsGraphicsUtil::drawBar(std::shared_ptr<CGui> gui, int ratio, int index
     filledBar.w = (int)(std::clamp(ratio, 0, 100) / 100.0 * w);
 
     CUtil::setRenderDrawColor(gui->getRenderer(), color);
-    SDL_RenderFillRect(gui->getRenderer(), &filledBar);
+    fn::sdl::fillRect(gui->getRenderer(), &filledBar);
 
     SDL_Rect emptyBar;
     emptyBar.x = x + filledBar.w;
@@ -145,7 +146,7 @@ void CStatsGraphicsUtil::drawBar(std::shared_ptr<CGui> gui, int ratio, int index
     emptyBar.w = w - filledBar.w;
 
     CUtil::setRenderDrawColor(gui->getRenderer(), UiTheme::Background);
-    SDL_RenderFillRect(gui->getRenderer(), &emptyBar);
+    fn::sdl::fillRect(gui->getRenderer(), &emptyBar);
 }
 
 void CStatsGraphicsUtil::drawValues(std::shared_ptr<CGui> gui, const std::string &label, int left, int right, int index,

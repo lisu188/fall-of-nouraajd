@@ -101,8 +101,8 @@ def pathBetween(start_area, destination, connections, allowed):
     raise AssertionError(f"No currently permitted source route from {start_area} to {destination}")
 
 
-@lru_cache(maxsize=1)
-def cityMovementCells():
+@lru_cache(maxsize=2)
+def cityMovementCells(avoid_interactions=False):
     document = json.loads((ROOT / "res/maps/baldursGate/map.json").read_text(encoding="utf-8"))
     definitions = json.loads((ROOT / "res/config/tiles.json").read_text(encoding="utf-8"))
     definitions.update(documents()["config"])
@@ -112,7 +112,7 @@ def cityMovementCells():
         for index, row in tileset.get("tileproperties", {}).items()
         if definitions[row["type"]]["properties"].get("canStep", False)
     }
-    walkable, portals = set(), set()
+    walkable, portals, interactions = set(), set(), set()
     for layer in document["layers"]:
         level = int(layer["properties"]["level"])
         if layer["type"] == "tilelayer":
@@ -122,12 +122,19 @@ def cityMovementCells():
                 if gid in walkable_ids
             )
         elif layer["type"] == "objectgroup":
+            if avoid_interactions:
+                interactions.update(
+                    (int(row["x"] // document["tilewidth"]), int(row["y"] // document["tileheight"]), level)
+                    for row in layer["objects"]
+                    if definitions[row["name"]].get("class")
+                    in {"CCreature", "BaldursGateContainer", "BaldursGateDoor", "BaldursGateRegion"}
+                )
             portals.update(
                 (int(row["x"] // document["tilewidth"]), int(row["y"] // document["tileheight"]), level)
                 for row in layer["objects"]
                 if definitions[row["name"]].get("class") == "BaldursGatePortal"
             )
-    return frozenset(walkable), frozenset(portals)
+    return frozenset(walkable - interactions), frozenset(portals)
 
 
 def cityApproachParents(origin, bounds, walkable, portals):
@@ -205,10 +212,11 @@ def cityTravelPath(
     raise AssertionError(f"No currently permitted source route from {start_area} at {origin} to {destination}")
 
 
-def approachCityObject(d, name, *, reenter=False):
+def approachCityObject(d, name, *, reenter=False, movement_cells=None):
     area_id, origin = currentArea(d), d.coords()
-    target = d.coords(d.object(name))
-    walkable, portals = cityMovementCells()
+    target_object = d.object(name)
+    target = d.coords(target_object)
+    walkable, portals = movement_cells or cityMovementCells()
     bounds = documents()["geometry"]["atlas"][area_id]["bounds"]
     initial_turns = d.turns
     budget = max(128, 4 * sum(abs(a - b) for a, b in zip(origin, target)) + 128)
@@ -216,6 +224,20 @@ def approachCityObject(d, name, *, reenter=False):
     def advance(point, *, final=False):
         remaining = budget - (d.turns - initial_turns)
         d.test.assertGreater(remaining, 0, ("City approach turn budget exhausted", name, budget))
+        if final and movement_cells and d.call(target_object, "getBoolProperty", "locked"):
+            # Entering a locked doorway opens a blocking modal inside the movement call.
+            # Use the actual door panel while standing beside it, before requesting the crossing.
+            dialog = name + "Dialog"
+            key = d.call(target_object, "getStringProperty", "lockKey")
+            if key and resources(d)[2][key]:
+                d.chooseUi(dialog, "useKey", immediate=True)
+            else:
+                action, condition = (
+                    ("unlock", "canUnlock") if d.condition(dialog, "canUnlock") else ("force", "canForce")
+                )
+                d.test.assertTrue(d.condition(dialog, condition), ("Cannot open the authored doorway", name))
+                d.chooseUi(dialog, action, immediate=True)
+            d.test.assertFalse(d.call(target_object, "getBoolProperty", "locked"), ("Door is still locked", name))
         d.navigateCoords(point, limit=remaining)
         d.test.assertLessEqual(d.turns - initial_turns, budget, ("City approach turn budget exhausted", name, budget))
         if not final or point not in portals:
@@ -274,11 +296,23 @@ def contactCityObject(d, name):
         requireCurrent()
         d.test.assertEqual(point, d.coords(), ("City contact waypoint was not actually reached", name, point))
     requireCurrent()
-    d.navigateTo(name, after_tick=requireCurrent)
+
+    def canDepart(point):
+        # A reloaded overlap needs a fresh entry. Some adjacent walkable cells are compulsory stairs.
+        x, y, z, width, height = bounds
+        return (
+            point not in portals
+            and point in walkable
+            and point[2] == z
+            and x <= point[0] < x + width
+            and y <= point[1] < y + height
+        )
+
+    d.navigateTo(name, after_tick=requireCurrent, can_depart=canDepart)
     requireCurrent()
 
 
-def travel(d, destination, *, destination_point=None, target=None):
+def travel(d, destination, *, destination_point=None, target=None, movement_cells=None):
     config, geometry = documents()["config"], documents()["geometry"]
     phase = d.number("plugin_cityPhase") or 5
 
@@ -305,7 +339,7 @@ def travel(d, destination, *, destination_point=None, target=None):
         geometry["connections"],
         allowed,
         geometry["atlas"],
-        *cityMovementCells(),
+        *(movement_cells or cityMovementCells()),
         **destination_options,
     )
     traversed = []
@@ -318,7 +352,7 @@ def travel(d, destination, *, destination_point=None, target=None):
             tuple(d.call(portal, "getNumericProperty", "target" + axis) for axis in "XYZ"),
             (name, "Actual source destination"),
         )
-        approachCityObject(d, name)
+        approachCityObject(d, name, movement_cells=movement_cells)
         if currentArea(d) != link["to"]:
             portal = d.object(name)
             if d.call(portal, "getBoolProperty", "locked"):
@@ -329,7 +363,7 @@ def travel(d, destination, *, destination_point=None, target=None):
                     condition = "canUnlock" if method == "unlock" else "canForce"
                     d.test.assertTrue(d.condition(dialog, condition), ("Source entrance remains locked", name))
                     d.choose(dialog, method)
-            approachCityObject(d, name, reenter=True)
+            approachCityObject(d, name, reenter=True, movement_cells=movement_cells)
         d.test.assertEqual(link["to"], currentArea(d), (name, "Actual portal arrival"))
         d.test.assertEqual(tuple(link["target"]), d.coords(), (name, "Actual source arrival coordinates"))
         d.test.assertEqual(link["to"], d.string("activeSimulationRegion"))
@@ -1171,6 +1205,10 @@ class QuestRoute:
             before = resources(self.d)
             standing = self.d.number("plugin_cityStanding")
             action = "quest" + upperFirst(key) + upperFirst(outcome["id"])
+            delivery_before = (
+                eltanBodyHoldings(self.d, name) if key == "rescueEltan" and outcome["id"] == "complete" else None
+            )
+
             if key == "alatosTheft" and outcome["id"] == "complete":
                 self.alatos_betrayal = captureAlatosBetrayal(self.d, self, outcome)
             if key == "tamokoMercy":
@@ -1178,6 +1216,12 @@ class QuestRoute:
                 tamokoFinalNativeChoice(self.d, name, choices, outcome_key=outcome["id"])
             else:
                 self.d.choose(name + "Dialog", action)
+            if delivery_before is not None:
+                self.d.test.assertEqual(
+                    (delivery_before[0] - 1, delivery_before[1]),
+                    eltanBodyHoldings(self.d, name),
+                    "Eltan delivery must consume one actual body without stocking it at the harbor",
+                )
             effects = outcome.get("effects", {})
             self.d.test.assertEqual(before[0] + effects.get("gold", 0), self.d.gold())
             self.d.test.assertEqual(before[1] + effects.get("xp", 0), resources(self.d)[1])
@@ -1636,8 +1680,22 @@ def tamokoFinalTopology(d, *, identity, choices, outcome_key, ordinary_reaction=
     d.check("baldursGate.tamoko.final." + identity, True, **receipt)
 
 
+def eltanBodyHoldings(d, harbor_name):
+    return tuple(
+        sum(
+            max(1, d.call(item, "getNumericProperty", "plugin_cityQuantity"))
+            for item in d.call(owner, "getItems")
+            if d.call(item, "getStringProperty", "plugin_citySourceItem") == "MISC55"
+        )
+        for owner in (d.player, d.object(harbor_name))
+    )
+
+
 def questRoute(d, key, outcome_key, *, item_first=False):
     start(d)
+    if key == "fentenShells":
+        d.navigateTo("cityStart")
+        d.choose("cityStartDialog", "historyBringAnkhegShells")
     planner = QuestRoute(d)
     planner.tamoko_refuse = key == "tamokoMercy" and outcome_key == "fight"
     row = planner.quests[key]
@@ -1659,7 +1717,13 @@ def questRoute(d, key, outcome_key, *, item_first=False):
         betrayal = finishAlatosBetrayal(d, planner.alatos_betrayal)
     prefix = "baldursGate.quest." + key + "." + outcome_key
     before = resources(d)
+    delivery_after = eltanBodyHoldings(d, name) if key == "rescueEltan" and outcome_key == "complete" else None
     d.saveAndReload("city-quest-" + key + "-" + outcome_key)
+    if delivery_after is not None:
+        d.test.assertEqual(
+            delivery_after, eltanBodyHoldings(d, name), "Reload must preserve consumed Eltan body ownership"
+        )
+
     if betrayal:
         d.test.assertIsNone(d.object(betrayal["resarOpponent"], required=False))
         owned = alatosOwnedItems(d, d.player)
@@ -2194,6 +2258,143 @@ def itemInstances(d, owner):
     return {d.call(item, "getName"): item for item in d.call(owner, "getItems")}
 
 
+def approachCitySpeakerUi(d, name, doorstep):
+    actor = d.object(name)
+    area = currentArea(d, actor)
+    d.test.assertEqual(1, sum(abs(a - b) for a, b in zip(doorstep, d.coords(actor))))
+    movement_cells = cityMovementCells(avoid_interactions=True)
+    travel(d, area, target=doorstep, movement_cells=movement_cells)
+    bounds = documents()["geometry"]["atlas"][area]["bounds"]
+    for point in cityApproachPath(d.coords(), doorstep, bounds, *movement_cells):
+        d.navigateCoords(point)
+    d.test.assertEqual(doorstep, d.coords())
+    d.test.assertEqual(1, sum(abs(a - b) for a, b in zip(d.coords(), d.coords(d.object(name)))))
+
+
+def fentenShellHistory(d):
+    start(d)
+    d.navigateTo("cityStart")
+    initial = resources(d)
+    historyDialogUi(d, "historyBringAnkhegShells")
+    shells = {
+        name: d.call(item, "getStringProperty", "plugin_cityStartingPossession")
+        for name, item in itemInstances(d, d.player).items()
+        if d.call(item, "getStringProperty", "plugin_citySourceItem") == "MISC12"
+    }
+    d.test.assertEqual(set(shells.values()), {"ankhegShell1", "ankhegShell2"})
+    d.test.assertEqual(initial[:2], resources(d)[:2])
+    historyDialogUi(d, "finishHistoryChoices")
+    return shells
+
+
+def fentenShellTrade(d):
+    shells = fentenShellHistory(d)
+    name = "cityAr0619Actor1"
+    approachCitySpeakerUi(d, name, (202, 97, 3))
+    actor = d.object(name)
+    before = resources(d)
+    initial_owner = set(itemInstances(d, actor))
+    reaction = d.call(d.call(d.player, "getStats"), "getNumericProperty", "intelligence") + d.number(
+        "plugin_cityStanding"
+    )
+    d.test.assertGreaterEqual(reaction, 7)
+    d.test.assertEqual(d.class_id == "Inquisitor", reaction >= 12)
+    line = (
+        "Bad iron has put ankheg armor in demand. I'll buy your shells. Ask Gerde where to hunt."
+        if reaction >= 12
+        else "The ankhegs are swarming south of the river. Gerde could use another pair of hands."
+    )
+    d.chooseUi(name + "Dialog", "talk", reader_title="Fenten", reader_lines=[line])
+    d.test.assertEqual("active", state(d, "fentenShells"))
+    d.test.assertEqual(15752 if reaction >= 12 else 15751, d.number("plugin_cityFentenJournal"))
+    d.test.assertEqual(before, resources(d))
+    d.saveAndReload("city-fenten-before-sale")
+    d.test.assertTrue(set(shells) <= set(itemInstances(d, d.player)))
+    witness = d.chooseUi(
+        name + "Dialog",
+        "talk",
+        reader_title="Fenten",
+        reader_lines=["A good haul. Here are 250 gold pieces for the whole lot."],
+    )
+    after = resources(d)
+    expected_items = before[2].copy()
+    del expected_items["MISC12"]
+    d.test.assertEqual((before[0] + 250, before[1], expected_items), after)
+    d.saveAndReload("city-fenten-after-sale")
+    owned = itemInstances(d, d.object(name))
+    d.test.assertEqual(initial_owner | set(shells), set(owned))
+    for item, origin in shells.items():
+        d.test.assertEqual(origin, d.call(owned[item], "getStringProperty", "plugin_cityStartingPossession"))
+    d.chooseUi(
+        name + "Dialog", "talk", reader_title="Fenten", reader_lines=["Word is the ankheg swarms are thinning out."]
+    )
+    d.test.assertEqual(after, resources(d))
+    d.test.assertEqual("active", state(d, "fentenShells"))
+    d.check(
+        "baldursGate.fenten.classicShellLot",
+        True,
+        receipt=witness,
+        shells=sorted(shells),
+        goldDelta=250,
+        journal=d.number("plugin_cityFentenJournal"),
+        reaction=reaction,
+    )
+
+
+def fentenDeparture(d):
+    shells = fentenShellHistory(d)
+    niklos = "cityAr0800Actor73"
+    approachCitySpeakerUi(d, niklos, (177, 91, 0))
+    owner = d.object(niklos)
+    possessions = itemInstances(d, owner)
+    (potion,) = [
+        key
+        for key, item in possessions.items()
+        if d.call(item, "getStringProperty", "plugin_citySourceItem") == "POTN36"
+    ]
+    standing = d.number("plugin_cityStanding")
+    crimes = d.number("plugin_cityCrimes")
+    before = resources(d)
+    d.chooseUi(niklos + "Dialog", "pickPocket", selected_id=potion)
+    d.test.assertEqual(set(possessions), set(itemInstances(d, owner)))
+    d.test.assertEqual(standing - 2, d.number("plugin_cityStanding"))
+    d.test.assertEqual(crimes + 1, d.number("plugin_cityCrimes"))
+    d.test.assertEqual(before, resources(d))
+
+    name = "cityAr0619Actor1"
+    approachCitySpeakerUi(d, name, (202, 97, 3))
+    reaction = d.call(d.call(d.player, "getStats"), "getNumericProperty", "intelligence") + d.number(
+        "plugin_cityStanding"
+    )
+    d.test.assertEqual(6, reaction)
+    d.saveAndReload("city-fenten-before-departure")
+    d.test.assertEqual("AR0619", currentArea(d, d.object(name)))
+    witness = d.chooseUi(
+        name + "Dialog",
+        "talk",
+        reader_title="Fenten",
+        reader_lines=["You'll have to excuse me. I've had a long day and I'm heading home."],
+    )
+
+    def assertDeparted():
+        d.test.assertIsNone(d.object(name, required=False))
+        clock = d.object("cityClock")
+        d.test.assertIn(name, read(d, clock, "plugin_cityParkedActors", []))
+        retired = d.call(clock, "getObjectProperty", "plugin_cityParked_" + name)
+        d.test.assertEqual(name, d.call(retired, "getName"))
+        d.test.assertTrue(d.call(retired, "getBoolProperty", "plugin_cityDeparted"))
+        d.test.assertEqual("notStarted", state(d, "fentenShells"))
+        d.test.assertEqual(0, d.number("plugin_cityFentenJournal"))
+        d.test.assertNotIn("cityFentenShellsQuest", d.questNames() + d.questNames(completed=True))
+        d.test.assertEqual(before, resources(d))
+        d.test.assertTrue(set(shells) <= set(itemInstances(d, d.player)))
+
+    assertDeparted()
+    d.saveAndReload("city-fenten-after-departure")
+    assertDeparted()
+    d.check("baldursGate.fenten.unfavorableDeparture", True, receipt=witness, shells=sorted(shells), reaction=reaction)
+
+
 def inventoryReaderLines(d, owner):
     owned = itemInstances(d, owner)
     owned.update((d.call(item, "getName"), item) for item in d.call(owner, "getEquipped").values() if item is not None)
@@ -2656,6 +2857,29 @@ def custodyUi(d):
 
 CASES = (
     (
+        RouteCase(
+            "baldurs-gate-fenten-shells",
+            MAP,
+            (MAP,),
+            ("baldursGate.fenten.classicShellLot",),
+            fentenShellTrade,
+            classes=("Warrior", "Inquisitor"),
+            sources=SOURCES,
+            duration_seconds=600,
+            isolated_gui=True,
+        ),
+        RouteCase(
+            "baldurs-gate-fenten-departure",
+            MAP,
+            (MAP,),
+            ("baldursGate.fenten.unfavorableDeparture",),
+            fentenDeparture,
+            classes=("Warrior",),
+            race="highlanderRace",
+            sources=SOURCES,
+            duration_seconds=600,
+            isolated_gui=True,
+        ),
         RouteCase(
             "baldurs-gate-tour",
             MAP,
@@ -3326,6 +3550,15 @@ SOURCE_BRANCHES = {
         "baldursGate.tamoko.final.notEnemyPeace",
         "baldursGate.tamoko.final.philosophyFight",
     ),
+    "res/maps/baldursGate/script.py:BaldursGateDialog.fentenConversation": (
+        "baldursGate.fenten.classicShellLot",
+        "baldursGate.fenten.unfavorableDeparture",
+    ),
+    "res/maps/baldursGate/script.py:BaldursGateDialog.fentenShellLot": ("baldursGate.fenten.classicShellLot",),
+    "res/maps/baldursGate/script.py:BaldursGateDialog.historyBringAnkhegShells": (
+        "baldursGate.fenten.classicShellLot",
+    ),
+    "res/maps/baldursGate/script.py:BaldursGateDialog.canBringAnkhegShells": ("baldursGate.fenten.classicShellLot",),
     "res/maps/baldursGate/script.py:BaldursGateUnderstandingTome.onUse": ("baldursGate.book08.disabledUseNoMutation",),
     "res/maps/baldursGate/script.py:BaldursGateCustodyQuest.isCompleted": ("baldursGate.custody.escapeNoReward",),
     "res/maps/baldursGate/script.py:BaldursGateDialog.showInventory": ("baldursGate.inventory.nativeReader",),
@@ -4110,6 +4343,14 @@ def merchantRevealForFloor(d, area):
     merchantAwaitReplacement(d, eligible[0], trace)
 
 
+def merchantResultOwner(d, lineage, reveals):
+    clock = d.object("cityClock")
+    key = "plugin_citySevenSunsMerchantNew_" + lineage
+    replacement = d.call(clock, "getObjectProperty", key) if key in d.properties(clock) else None
+    d.test.assertEqual(reveals, replacement is not None, "The retained replacement must match the dialogue outcome")
+    return replacement or d.object(lineage)
+
+
 def sevenSunsMerchantRoute(d, *, lineage, entry, path):
     start(d)
     QuestRoute(d).contact(lineage)
@@ -4143,7 +4384,8 @@ def sevenSunsMerchantRoute(d, *, lineage, entry, path):
     for edge in row["edges"]:
         d.check(SEVEN_SUNS_MERCHANT_PREFIX + "edge." + str(edge), True, actualEdges=row["edges"])
     trace = merchantTraceCursor(d)
-    if path[-1] in (12, 17, 21, 22, 23):
+    reveals = path[-1] in (12, 17, 21, 22, 23)
+    if reveals:
         d.test.assertEqual(1, sevenSunsGlobal(d, "Doppleganger"))
         d.test.assertEqual(1, sevenSunsGlobal(d, "Laola"))
         inactive = {
@@ -4174,12 +4416,12 @@ def sevenSunsMerchantRoute(d, *, lineage, entry, path):
         d.check(SEVEN_SUNS_MERCHANT_PREFIX + "nonReveal", True, actualEdges=row["edges"])
         d.check(SEVEN_SUNS_MERCHANT_PREFIX + "coordinatorTrace", True, nativeRecords=records)
     stable_row = merchantRow(d, lineage)
-    retained = d.call(d.object("cityClock"), "getObjectProperty", "plugin_citySevenSunsMerchantNew_" + lineage)
-    registered = sevenSunsOwned(d, retained or d.object(lineage))
+    owner = merchantResultOwner(d, lineage, reveals)
+    d.test.assertEqual(new if reveals else actor, owner)
+    registered = sevenSunsOwned(d, owner)
     d.saveAndReload("city-merchant-after-source-result")
     d.test.assertEqual(stable_row, merchantRow(d, lineage))
-    retained = d.call(d.object("cityClock"), "getObjectProperty", "plugin_citySevenSunsMerchantNew_" + lineage)
-    d.test.assertEqual(registered, sevenSunsOwned(d, retained or d.object(lineage)))
+    d.test.assertEqual(registered, sevenSunsOwned(d, merchantResultOwner(d, lineage, reveals)))
     d.test.assertEqual(protected, merchantProtectedControls(d))
     d.check(SEVEN_SUNS_MERCHANT_PREFIX + "saveReload", True, actualRow=stable_row)
 
@@ -4228,6 +4470,8 @@ def merchantCounterRoute(d):
 
 
 def merchantScheduleRoute(d):
+    from tests.gameplay_branch_driver import readNewNativeTrace
+
     start(d)
     lineage = SEVEN_SUNS_MERCHANT_LINEAGES[0]
     QuestRoute(d).contact(lineage)
@@ -4238,21 +4482,32 @@ def merchantScheduleRoute(d):
     protected, plot = merchantProtectedControls(d), sevenSunsNoPlotCredit(d)
     merchantConversation(d, lineage, (1, 5, 11, 12))
     trace = merchantTraceCursor(d)
+    before_first_replacement = trace["sequence"]
     merchantAwaitReplacement(d, lineage, trace)
     for name in SEVEN_SUNS_MERCHANT_LINEAGES[:2]:
         merchantReplacement(d, name, *snapshots[name])
     for name in SEVEN_SUNS_MERCHANT_LINEAGES[2:]:
         d.test.assertEqual(snapshots[name][0], d.object(name)["__handle__"])
     travel(d, "AR0602")
-    merchantAwaitReplacement(d, SEVEN_SUNS_MERCHANT_LINEAGES[2], trace)
+    merchantAwaitReplacement(d, SEVEN_SUNS_MERCHANT_LINEAGES[2], merchantTraceCursor(d))
     for name in SEVEN_SUNS_MERCHANT_LINEAGES[2:]:
         merchantReplacement(d, name, *snapshots[name])
     d.test.assertEqual(protected, merchantProtectedControls(d))
     merchantNoOldCredit(d, plot)
+    replacements = [
+        {"area": row["area"], "turn": row["turn"], "count": row["replaced"]}
+        for row in readNewNativeTrace(d.trace_path, {}, before_first_replacement)
+        if row.get("event") == "seven_suns_merchants_settle" and row["replaced"]
+    ]
+    d.test.assertEqual(
+        ["AR0601", "AR0601", "AR0602", "AR0602"],
+        [row["area"] for row in replacements for _ in range(row["count"])],
+    )
     d.check(
         SEVEN_SUNS_MERCHANT_PREFIX + "fourLineageScheduling",
         True,
         areas=["AR0601", "AR0602"],
+        coordinatorTrace=replacements,
         actualRows=merchantState(d),
     )
 
@@ -4266,7 +4521,8 @@ def merchantSharedGlobalRoute(d):
     warning_state, warning_owned = sevenSunsReceipt(d), sevenSunsOwned(d, warning)
     d.test.assertEqual(1, sevenSunsGlobal(d, "AskedForTour"))
     lineage = SEVEN_SUNS_MERCHANT_LINEAGES[0]
-    planner.contact(lineage)
+    d.test.assertEqual(currentArea(d), currentArea(d, d.object(lineage)))
+    d.navigateTo(lineage, adjacent=True)
     merchantConversation(d, lineage, (0, 3))
     merchantConversation(d, lineage, (14, 17))
     d.test.assertEqual(1, sevenSunsGlobal(d, "AskedForTour"))
@@ -4318,11 +4574,12 @@ def sevenSunsMerchantCases():
     sources = SOURCES + ("tests/fixtures/baldurs_gate_seven_suns_merchants.json",)
     cases = []
     for index, (entry, path) in enumerate(SEVEN_SUNS_MERCHANT_PATHS):
+        reveals = path[-1] in (12, 17, 21, 22, 23)
         branches = SEVEN_SUNS_MERCHANT_COMMON + (SEVEN_SUNS_MERCHANT_PREFIX + "path." + "_".join(map(str, path)),)
         branches += tuple(SEVEN_SUNS_MERCHANT_PREFIX + "edge." + str(edge) for edge in path)
         branches += tuple(
             SEVEN_SUNS_MERCHANT_PREFIX + name
-            for name in (("replacementOwned", "noOldCredit") if path[-1] in (12, 17, 21, 22, 23) else ("nonReveal",))
+            for name in (("replacementOwned", "noOldCredit") if reveals else ("nonReveal",))
         )
         cases.append(
             RouteCase(
@@ -4337,6 +4594,7 @@ def sevenSunsMerchantCases():
                 sources=sources,
                 duration_seconds=1200,
                 isolated_gui=True,
+                collect_combat_loot=reveals,
             )
         )
     for suffix, callback, branch in (
@@ -4356,6 +4614,7 @@ def sevenSunsMerchantCases():
                 sources=sources,
                 duration_seconds=1200,
                 isolated_gui=True,
+                collect_combat_loot=suffix in ("floor-scheduling", "shared-globals", "combat-persistence"),
             )
         )
     return tuple(cases)
@@ -4443,7 +4702,39 @@ def sevenSunsDeathSnapshot(d, expected):
     return document
 
 
+def sevenSunsLootOwnership(d, rewards):
+    def possessions(owner):
+        bag, gear = d.call(owner, "getItems"), d.call(owner, "getEquipped")
+        items = {item["__handle__"]: item for item in [*bag, *gear.values()] if item}
+        return Counter((d.call(item, "getName"), d.call(item, "getTypeId")) for item in items.values())
+
+    player_items = possessions(d.player)
+    clock = d.object("cityClock")
+    for reward in rewards:
+        lineage = reward["defeated"]["name"]
+        corpse = d.call(clock, "getObjectProperty", "plugin_cityCorpse_" + lineage)
+        d.test.assertIsNotNone(corpse)
+        d.test.assertEqual(0, d.call(corpse, "getGold"))
+        corpse_items = possessions(corpse)
+        dropped = Counter((item["name"], item["typeId"]) for item in reward["items"])
+        for item, count in dropped.items():
+            d.test.assertEqual((count, 0), (player_items[item], corpse_items[item]))
+        if lineage in SEVEN_SUNS_MERCHANT_LINEAGES:
+            stock = merchantRow(d, lineage)["stock"]
+            d.test.assertEqual(stock["outcome"]["gold"], reward["ownedGold"])
+            expected_drops = Counter()
+            for item in stock["owned"]:
+                identity = (item["name"], item["resourceId"])
+                if item["undroppable"]:
+                    d.test.assertEqual((0, 1), (player_items[identity], corpse_items[identity]))
+                else:
+                    expected_drops[identity] += 1
+            d.test.assertEqual(expected_drops, dropped)
+
+
 def sevenSunsFiveDeathRoute(d):
+    from tests.gameplay_branch_driver import readNewNativeTrace
+
     start(d)
     d.assertNativeCombatOutcomes()
     first_combat_sequence = d._combat_trace_seq
@@ -4454,12 +4745,16 @@ def sevenSunsFiveDeathRoute(d):
     merchantConversation(d, first, (1, 5, 11, 12))
     sevenSunsDeathSnapshot(d, ())
     expected = []
+    all_rewards = []
     floors = (
         ("AR0601", SEVEN_SUNS_MERCHANT_LINEAGES[:2], "firstFloorTwo"),
         ("AR0602", SEVEN_SUNS_MERCHANT_LINEAGES[2:], "secondFloorFour"),
         ("AR0603", ("cityAr0603Actor2",), "basementFive"),
     )
     for area, names, branch in floors:
+        before_xp = d.call(d.player, "getNumericProperty", "exp")
+        before_gold = d.gold()
+        before_sequence = d._combat_trace_seq
         travel(d, area)
         if area != "AR0603":
             merchantRevealForFloor(d, area)
@@ -4477,13 +4772,32 @@ def sevenSunsFiveDeathRoute(d):
         witness = sevenSunsDeathSnapshot(d, expected)
         d.test.assertEqual({"AR0601": 2, "AR0602": 4, "AR0603": 5}[area], len(witness["lineages"]))
         earned = resources(d)
+        records = readNewNativeTrace(d.trace_path, {}, before_sequence)
+        awards = [
+            row["delta"]
+            for row in records
+            if row["event"] == "experience_changed" and row["actor"].get("isPlayer") is True
+        ]
+        rewards = [
+            row for row in records if row["event"] == "reward_granted" and row["recipient"].get("isPlayer") is True
+        ]
+        d.test.assertCountEqual(names, [row["defeated"]["name"] for row in rewards])
+        panels = [row for row in records if row["event"] == "gui_panel_opened" and row.get("panel") == "lootPanel"]
+        d.test.assertEqual(len(rewards), len(panels))
+        d.test.assertEqual(before_gold + sum(row["ownedGold"] for row in rewards), earned[0])
+        d.test.assertEqual([420] * len(names), awards)
+        d.test.assertEqual(before_xp + sum(awards), earned[1])
+        sevenSunsLootOwnership(d, rewards)
+        all_rewards.extend(rewards)
         d.test.assertEqual(witness, sevenSunsDeathSnapshot(d, expected))
         d.test.assertEqual(earned, resources(d), "Witness queries grant no extra rewards")
-        d.check(SEVEN_SUNS_DEATH_PREFIX + branch, True, witness=witness, sourceScope="counter-only")
+        d.check(SEVEN_SUNS_DEATH_PREFIX + branch, True, witness=witness, experienceAwards=awards, rewards=rewards)
         if len(expected) in (2, 5):
             d.saveAndReload("city-seven-suns-deaths-" + str(len(expected)))
+            d.enableIsolatedGui()
             d.test.assertEqual(witness, sevenSunsDeathSnapshot(d, expected))
             d.test.assertEqual(earned, resources(d), "Reload preserves fight-earned resources without extra rewards")
+            sevenSunsLootOwnership(d, all_rewards)
     final = sevenSunsDeathSnapshot(d, SEVEN_SUNS_DEATH_LINEAGES)
     earned = resources(d)
     trace = merchantTraceCursor(d)
@@ -4491,6 +4805,7 @@ def sevenSunsFiveDeathRoute(d):
         merchantNaturalTurn(d, trace)
         d.test.assertEqual(final, sevenSunsDeathSnapshot(d, SEVEN_SUNS_DEATH_LINEAGES))
         d.test.assertEqual(earned, resources(d), "Repeated ordinary turns must not duplicate death credit or rewards")
+    sevenSunsLootOwnership(d, all_rewards)
     d.check(
         SEVEN_SUNS_DEATH_PREFIX + "durableNoDuplicate",
         True,
@@ -4511,6 +4826,7 @@ CASES += (
         sources=SOURCES + ("tests/fixtures/baldurs_gate_seven_suns_merchants.json",),
         duration_seconds=1200,
         isolated_gui=True,
+        collect_combat_loot=True,
     ),
 )
 for _owner, _method in (

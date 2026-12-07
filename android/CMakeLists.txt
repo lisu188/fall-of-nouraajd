@@ -26,20 +26,15 @@ endif ()
 list(PREPEND CMAKE_PREFIX_PATH "${GAME_ANDROID_DEPENDENCY_PREFIX}")
 list(APPEND CMAKE_FIND_ROOT_PATH "${GAME_ANDROID_DEPENDENCY_PREFIX}")
 
+set(CMAKE_MAP_IMPORTED_CONFIG_DEBUG Release)
+set(CMAKE_MAP_IMPORTED_CONFIG_RELWITHDEBINFO Release)
+set(CMAKE_MAP_IMPORTED_CONFIG_MINSIZEREL Release)
+
 set(PYBIND11_NOPYTHON ON)
 find_package(pybind11 CONFIG REQUIRED)
-find_package(SDL2 CONFIG QUIET)
-if (NOT SDL2_FOUND AND NOT TARGET SDL2::SDL2)
-    find_package(SDL2 REQUIRED)
-endif ()
-find_package(SDL2_image CONFIG QUIET)
-if (NOT SDL2_image_FOUND AND NOT TARGET SDL2_image::SDL2_image)
-    find_package(SDL2_image REQUIRED)
-endif ()
-find_package(SDL2_ttf CONFIG QUIET)
-if (NOT SDL2_ttf_FOUND AND NOT TARGET SDL2_ttf::SDL2_ttf)
-    find_package(SDL2_ttf REQUIRED)
-endif ()
+find_package(SDL3 3.2.12 CONFIG REQUIRED COMPONENTS SDL3-shared)
+find_package(SDL3_image 3.2 CONFIG REQUIRED COMPONENTS SDL3_image-shared)
+find_package(SDL3_ttf 3.2 CONFIG REQUIRED COMPONENTS SDL3_ttf-shared)
 
 add_library(game_android_python SHARED IMPORTED GLOBAL)
 set_target_properties(game_android_python PROPERTIES
@@ -61,28 +56,7 @@ file(GLOB_RECURSE GAME_ANDROID_SRC CONFIGURE_DEPENDS
     "${GAME_REPOSITORY_ROOT}/src/*.h"
 )
 
-set(SDL2_ANDROID_LIBS ${SDL2_LIBRARY})
-if (TARGET SDL2::SDL2)
-    set(SDL2_ANDROID_LIBS SDL2::SDL2)
-endif ()
-
-set(SDL2_ANDROID_MAIN_LIBS ${SDL2MAIN_LIBRARY})
-if (TARGET SDL2::SDL2main)
-    set(SDL2_ANDROID_MAIN_LIBS SDL2::SDL2main)
-endif ()
-if (NOT SDL2_ANDROID_MAIN_LIBS)
-    message(FATAL_ERROR "Android SDL2 package must provide SDL2::SDL2main or SDL2MAIN_LIBRARY")
-endif ()
-
-set(SDL2_IMAGE_ANDROID_LIBS ${SDL2_IMAGE_LIBRARY})
-if (TARGET SDL2_image::SDL2_image)
-    set(SDL2_IMAGE_ANDROID_LIBS SDL2_image::SDL2_image)
-endif ()
-
-set(SDL2_TTF_ANDROID_LIBS ${SDL2_TTF_LIBRARY})
-if (TARGET SDL2_ttf::SDL2_ttf)
-    set(SDL2_TTF_ANDROID_LIBS SDL2_ttf::SDL2_ttf)
-endif ()
+set(SDL3_ANDROID_LIBS SDL3::SDL3-shared SDL3_image::SDL3_image-shared SDL3_ttf::SDL3_ttf-shared)
 
 add_library(main SHARED ${GAME_ANDROID_SRC})
 target_compile_features(main PRIVATE cxx_std_26)
@@ -95,12 +69,10 @@ target_include_directories(main PRIVATE
     "${GAME_REPOSITORY_ROOT}/vstd"
     "${GAME_REPOSITORY_ROOT}/random-dungeon-generator"
     "${GAME_ANDROID_PYTHON_INCLUDE_DIR}"
-    "${SDL2_INCLUDE_DIR}"
-    "${SDL2_IMAGE_INCLUDE_DIR}"
-    "${SDL2_TTF_INCLUDE_DIR}"
 )
 target_compile_definitions(main PRIVATE
     GAME_CORE_BUILD
+    VSTD_USE_SDL3=1
     BOOST_ALLOW_DEPRECATED_HEADERS
     BOOST_BIND_GLOBAL_PLACEHOLDERS
 )
@@ -113,10 +85,7 @@ target_compile_options(main PRIVATE
 target_link_libraries(main PRIVATE
     game_android_python
     pybind11::headers
-    ${SDL2_ANDROID_LIBS}
-    ${SDL2_ANDROID_MAIN_LIBS}
-    ${SDL2_IMAGE_ANDROID_LIBS}
-    ${SDL2_TTF_ANDROID_LIBS}
+    ${SDL3_ANDROID_LIBS}
     simdjson_android
     ${CMAKE_DL_LIBS}
 )

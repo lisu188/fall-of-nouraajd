@@ -23,6 +23,8 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "core/CJson.h"
 #include "core/CLoader.h"
 #include "core/CMap.h"
+#include "core/CNavigation.h"
+#include "core/CNavigationFlow.h"
 #include "core/CSerialization.h"
 #include "core/CStats.h"
 #include "core/CTypeRegistration.h"
@@ -720,6 +722,129 @@ void test_target_controller_concurrent_requests_extend_and_reuse_shared_flow() {
     expect_true(performance_guard::targetFlowCacheSize() == 1,
                 "concurrent requests after a topology change must repair one retained field");
     performance_guard::clearTargetFlowCache();
+}
+
+void testNativePursuitBatchesMapTurnsWithoutReplacingCustomControllers() {
+    class CustomTargetController : public CTargetController {
+      public:
+        int calls = 0;
+        vstd::task<Coords> controlAsync(std::shared_ptr<CCreature> creature) override {
+            ++calls;
+            co_return creature->getCoords();
+        }
+    };
+
+    auto game = std::make_shared<CGame>();
+    auto map = open_tile_map(game, 300, 1);
+    auto target = std::make_shared<CMapObject>();
+    target->setGame(game);
+    target->setName("batchTarget");
+    target->setCoords(Coords(0, 0, 0));
+    map->addObject(target);
+    std::vector<std::shared_ptr<CCreature>> chasers;
+    std::vector<Coords> scalarSteps;
+    for (int index = 1; index <= 16; ++index) {
+        auto chaser = creature_at(index * 8, 0, 0);
+        chaser->setGame(game);
+        chaser->setName("batchChaser" + std::to_string(index));
+        chaser->setLevel(1);
+        chaser->setHp(1);
+        chaser->setNpc(true);
+        auto controller = std::make_shared<CTargetController>();
+        controller->setTarget(target->getName());
+        chaser->setController(controller);
+        map->addObject(chaser);
+        chasers.push_back(chaser);
+        scalarSteps.push_back(resolve_coords(controller->controlAsync(chaser)));
+    }
+    auto customActor = creature_at(139, 0, 0);
+    customActor->setGame(game);
+    customActor->setName("customBatchActor");
+    customActor->setLevel(1);
+    customActor->setHp(1);
+    customActor->setNpc(true);
+    auto custom = std::make_shared<CustomTargetController>();
+    custom->setTarget(target->getName());
+    customActor->setController(custom);
+    map->addObject(customActor);
+    auto guardedActor = [&](const std::string &name, int x, const std::string &targetName) {
+        auto actor = creature_at(x, 0, 0);
+        actor->setGame(game);
+        actor->setName(name);
+        actor->setLevel(1);
+        actor->setHp(1);
+        actor->setNpc(true);
+        auto controller = std::make_shared<CTargetController>();
+        controller->setTarget(targetName);
+        actor->setController(controller);
+        map->addObject(actor);
+        return actor;
+    };
+    auto distant = guardedActor("distantBatchActor", 299, target->getName());
+    auto missingTarget = guardedActor("missingBatchTarget", 200, "absentTarget");
+
+    std::vector<std::pair<long, long>> referenceCounts;
+    vstd::event_loop<>::instance()->runReady();
+    for (const auto &chaser : chasers)
+        referenceCounts.emplace_back(chaser.use_count(), chaser->getController().use_count());
+    auto expectReleasedRequests = [&] {
+        vstd::event_loop<>::instance()->runReady();
+        for (std::size_t index = 0; index < chasers.size(); ++index)
+            expect_true(chasers[index].use_count() == referenceCounts[index].first &&
+                            chasers[index]->getController().use_count() == referenceCounts[index].second,
+                        "completed shared-target batches must release every actor and controller request owner");
+    };
+
+    const auto service = map->getNavigationService();
+    const auto before = service->flowStatistics();
+    const auto searches = service->searchCount();
+    game_async::run(map->moveAsync(), game_async::WaitMode::PostedWork);
+    expectReleasedRequests();
+    const auto after = service->flowStatistics();
+    for (std::size_t index = 0; index < chasers.size(); ++index)
+        expect_true(chasers[index]->getCoords() == scalarSteps[index],
+                    "batched native map-turn pursuit must preserve individual weighted-flow steps");
+    expect_true(custom->calls == 1 && customActor->getCoords() == Coords(139, 0, 0),
+                "derived target-controller overrides must run instead of entering the native batch");
+    expect_true(distant->getCoords() == Coords(299, 0, 0) && missingTarget->getCoords() == Coords(200, 0, 0),
+                "batching must preserve the chase leash and missing-target stationary fallback");
+    expect_true(after.batchRequests == before.batchRequests + 1 && after.fieldsCreated == before.fieldsCreated &&
+                    after.expandedNodes == before.expandedNodes && service->searchCount() == searches,
+                "sixteen warm native chasers must share one batch without new fields, expansions, or A-star jobs");
+
+    bool movedTarget = false;
+    CMovementPresentation presentation;
+    presentation.beforeStep = [target, &movedTarget](std::shared_ptr<CMapObject>, Coords, Coords) -> vstd::task<void> {
+        if (!movedTarget) {
+            target->relocateWithoutMoveHooks(Coords(1, 0, 0));
+            movedTarget = true;
+        }
+        co_return;
+    };
+    game_async::run(map->movePresentedAsync(std::move(presentation)), game_async::WaitMode::PostedWork);
+    expectReleasedRequests();
+    for (std::size_t index = 0; index < chasers.size(); ++index)
+        expect_true(chasers[index]->getCoords() == Coords(scalarSteps[index].x - 1, 0, 0),
+                    "a target moving during commit must not cancel the accepted simultaneous pursuit plan");
+    expect_true(movedTarget && custom->calls == 2 && service->flowStatistics().batchRequests == after.batchRequests + 1,
+                "each later map phase must retain one native batch and the custom controller call");
+    std::cout << "Native pursuit batch: actors=" << chasers.size()
+              << " batches=" << after.batchRequests - before.batchRequests
+              << " expansions=" << after.expandedNodes - before.expandedNodes << "/0\n";
+    auto retained = std::allocate_shared<CTargetController::NativeBatch>(
+        CNavigationAllocator<CTargetController::NativeBatch>(service->budget()), service->budget(), map, target);
+    const auto origin = chasers.front()->getCoords();
+    retained->requests.push_back({chasers.front(),
+                                  std::static_pointer_cast<CTargetController>(chasers.front()->getController()), origin,
+                                  origin, 0});
+    game_async::run(CTargetController::controlNativeBatchAsync(retained), game_async::WaitMode::PostedWork);
+    expect_true(retained->completed && retained->isCurrent(),
+                "the shutdown fixture must first complete a current native pursuit batch");
+    game->getContext()->shutdown();
+    expect_true(!retained->isCurrent(), "a retained batch must fail closed after its navigation session shuts down");
+    game_async::run(CTargetController::controlNativeBatchAsync(retained), game_async::WaitMode::PostedWork);
+    expect_true(!retained->completed && retained->requests.front().step == origin,
+                "retrying a retained batch after shutdown must clear its previous accepted movement");
 }
 
 void test_player_controller_prefers_cheap_navigation_edge_over_expensive_band() {
@@ -2363,6 +2488,7 @@ int main() {
     test_npc_random_controller_prefers_longer_lower_cost_route();
     test_target_controller_flow_field_prefers_longer_lower_cost_route();
     test_target_controller_concurrent_requests_extend_and_reuse_shared_flow();
+    testNativePursuitBatchesMapTurnsWithoutReplacingCustomControllers();
     test_controller_connector_costs_agree_and_invalidate_flow();
     test_player_controller_prefers_cheap_navigation_edge_over_expensive_band();
     test_player_controller_approaches_portal_away_from_goal_for_shortest_route();

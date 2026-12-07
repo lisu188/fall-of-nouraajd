@@ -152,6 +152,7 @@ class CListView : public CProxyTargetGraphicsObject {
     int focusedIndex = -1;
     bool searchable = false;
     bool rows = false;
+    std::shared_ptr<fn::sdl::TextInputLease> textInputLease;
     bool searching = false;
     std::string filterText;
     std::shared_ptr<CButton> previousPageButton;

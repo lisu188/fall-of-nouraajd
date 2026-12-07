@@ -1976,7 +1976,7 @@ class ContentValidator:
                     table,
                     f"line {line_number}",
                     "unparseable gameplay type table row; rows must be one per line as "
-                    "FN_TYPE(Class, Bases...) or FN_WRAPPED(Class, Bases...)",
+                    "FN_TYPE(Class) or FN_WRAPPED(Class)",
                 )
                 continue
             if registered:

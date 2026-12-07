@@ -50,7 +50,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential gcc-15 g++-15 ninja-build ccache python3-dev pybind11-dev \
-            libboost-dev libsdl2-dev libsdl2-ttf-dev libsdl2-image-dev xvfb xauth valgrind
+            libboost-dev libsdl3-dev libsdl3-ttf-dev libsdl3-image-dev xvfb xauth valgrind
           python3 -m pip install -r requirements-dev.txt
           python3 -m pip install --upgrade cmake==4.3.1
       - name: Detect selected compiler cache metadata

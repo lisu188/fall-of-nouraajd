@@ -84,11 +84,11 @@ class CastleLandmarkCaptureTest(unittest.TestCase):
     def test_windows_always_uses_an_offscreen_software_renderer(self):
         with (
             mock.patch.object(capture.os, "name", "nt"),
-            mock.patch.dict(os.environ, {"SDL_VIDEODRIVER": "windows"}, clear=True),
+            mock.patch.dict(os.environ, {"SDL_VIDEO_DRIVER": "windows"}, clear=True),
         ):
             capture.ensureVirtualScreen()
-            self.assertEqual("dummy", os.environ["SDL_VIDEODRIVER"])
-            self.assertEqual("dummy", os.environ["SDL_AUDIODRIVER"])
+            self.assertEqual("dummy", os.environ["SDL_VIDEO_DRIVER"])
+            self.assertEqual("dummy", os.environ["SDL_AUDIO_DRIVER"])
             self.assertEqual("software", os.environ["SDL_RENDER_DRIVER"])
 
     def test_linux_launches_dedicated_xvfb_even_when_desktop_display_exists(self):
@@ -103,7 +103,7 @@ class CastleLandmarkCaptureTest(unittest.TestCase):
             self.assertEqual("/usr/bin/xvfb-run", executable)
             self.assertIn("--server-args=-screen 0 1920x1080x24", arguments)
             self.assertEqual("1", environment["GAME_CASTLE_VIRTUAL_SCREEN"])
-            self.assertEqual("x11", environment["SDL_VIDEODRIVER"])
+            self.assertEqual("x11", environment["SDL_VIDEO_DRIVER"])
 
 
 if __name__ == "__main__":

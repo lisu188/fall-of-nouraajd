@@ -145,6 +145,9 @@ class CNavigationService : public std::enable_shared_from_this<CNavigationServic
     void clearSessionCaches();
     CNavigationFlowResult nextStep(const std::shared_ptr<CMap> &map, const std::shared_ptr<CMapObject> &target,
                                    Coords start, Coords goal, std::int64_t turn);
+    void nextSteps(const std::shared_ptr<CMap> &map, const std::shared_ptr<CMapObject> &target,
+                   std::span<const Coords> starts, Coords goal, std::int64_t turn,
+                   std::span<CNavigationFlowResult> results, std::stop_token stop = {});
     void recordChange(const std::shared_ptr<CMap> &map, std::uint64_t epoch, std::optional<Coords> coords);
     std::optional<std::pmr::vector<Coords>> changesSince(const std::shared_ptr<CMap> &map, std::uint64_t oldEpoch,
                                                          std::uint64_t newEpoch) const;

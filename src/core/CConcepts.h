@@ -54,6 +54,33 @@ concept MetaRegisteredGameObject = GameObjectDerived<T> && requires {
 };
 
 template <typename T>
+concept OwnMetaRegisteredGameObject = MetaRegisteredGameObject<T> && requires {
+    typename clean_t<T>::meta_type;
+    requires std::same_as<clean_t<T>, typename clean_t<T>::meta_type>;
+};
+
+namespace detail {
+template <typename T> consteval bool hasRegisteredMetadataHierarchy() {
+    if constexpr (!OwnMetaRegisteredGameObject<T> || !requires { typename T::meta_base_type; }) {
+        return false;
+    } else {
+        using Base = typename T::meta_base_type;
+        if constexpr (std::same_as<Base, vstd::meta::empty>) {
+            return std::same_as<T, CGameObject>;
+        } else if constexpr (!std::same_as<Base, clean_t<Base>> || !GameObjectDerived<Base> || std::same_as<T, Base> ||
+                             !std::derived_from<T, Base>) {
+            return false;
+        } else {
+            return hasRegisteredMetadataHierarchy<Base>();
+        }
+    }
+}
+} // namespace detail
+
+template <typename T>
+concept MetaRegisteredGameObjectHierarchy = std::same_as<T, clean_t<T>> && detail::hasRegisteredMetadataHierarchy<T>();
+
+template <typename T>
 concept CoordsLike = requires(const clean_t<T> &coords) {
     { coords.x } -> std::convertible_to<int>;
     { coords.y } -> std::convertible_to<int>;
@@ -122,7 +149,9 @@ concept PathStepCost =
     std::convertible_to<std::invoke_result_t<const clean_t<F> &, const Coords &, const Coords &>, std::int64_t>;
 
 template <typename F>
-concept SdlStatusCallable = std::invocable<F &> && std::same_as<std::invoke_result_t<F &>, int>;
+concept SdlStatusCallable = std::invocable<F &> &&
+                            (std::same_as<std::invoke_result_t<F &>, int> ||
+                             std::same_as<std::invoke_result_t<F &>, bool>);
 
 template <typename F>
 concept SdlVoidCallable = std::invocable<F &> && std::same_as<std::invoke_result_t<F &>, void>;

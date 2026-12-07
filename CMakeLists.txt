@@ -20,6 +20,15 @@ endif ()
 
 project(fall-of-nouraajd)
 
+set(GAME_VSTD_SOURCE_DIR "${CMAKE_SOURCE_DIR}/vstd" CACHE PATH "Path to vstd headers")
+if (NOT EXISTS "${GAME_VSTD_SOURCE_DIR}/veventloop.h")
+    message(FATAL_ERROR "Initialize the vstd submodule before configuring.")
+endif ()
+file(STRINGS "${GAME_VSTD_SOURCE_DIR}/veventloop.h" GAME_VSTD_SDL3_SUPPORT REGEX "VSTD_USE_SDL3")
+if (NOT GAME_VSTD_SDL3_SUPPORT)
+    message(FATAL_ERROR "The vstd checkout must support the native SDL3 event loop.")
+endif ()
+
 include(cmake/ConfigureBuildPolicy.cmake)
 
 set(CMAKE_CXX_STANDARD 26)
@@ -69,18 +78,7 @@ list(REMOVE_DUPLICATES GAME_SRC)
 
 find_package(Python3 COMPONENTS Interpreter Development REQUIRED)
 find_package(pybind11 CONFIG REQUIRED)
-find_package(SDL2 CONFIG QUIET)
-if (NOT SDL2_FOUND AND NOT TARGET SDL2::SDL2)
-    find_package(SDL2 REQUIRED)
-endif ()
-find_package(SDL2_image CONFIG QUIET)
-if (NOT SDL2_image_FOUND AND NOT TARGET SDL2_image::SDL2_image)
-    find_package(SDL2_image REQUIRED)
-endif ()
-find_package(SDL2_ttf CONFIG QUIET)
-if (NOT SDL2_ttf_FOUND AND NOT TARGET SDL2_ttf::SDL2_ttf)
-    find_package(SDL2_ttf REQUIRED)
-endif ()
+include(cmake/ConfigureSDL.cmake)
 
 add_library(simdjson_vendor STATIC ${CMAKE_SOURCE_DIR}/third_party/simdjson/simdjson.cpp)
 target_compile_features(simdjson_vendor PUBLIC cxx_std_26)
@@ -96,20 +94,16 @@ function(configure_cpp_target target_name)
     )
     target_include_directories(${target_name} PRIVATE
         ${CMAKE_SOURCE_DIR}/src
-        ${CMAKE_SOURCE_DIR}/vstd
+        ${GAME_VSTD_SOURCE_DIR}
         ${CMAKE_SOURCE_DIR}/random-dungeon-generator
         ${Python3_INCLUDE_DIRS}
-        ${SDL2_INCLUDE_DIR}
-        ${SDL2_IMAGE_INCLUDE_DIR}
-        ${SDL2_TTF_INCLUDE_DIR}
     )
     target_compile_definitions(${target_name} PRIVATE
         BOOST_ALLOW_DEPRECATED_HEADERS
         BOOST_BIND_GLOBAL_PLACEHOLDERS
     )
-    if (WIN32)
-        target_compile_definitions(${target_name} PRIVATE SDL_MAIN_HANDLED)
-    endif ()
+    target_compile_definitions(${target_name} PRIVATE VSTD_USE_SDL3=1 SDL_MAIN_HANDLED)
+    target_link_libraries(${target_name} PRIVATE ${GAME_SDL_LIBS})
     if (CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
         target_compile_options(${target_name} PRIVATE /W3 /bigobj /permissive- /Zc:preprocessor /EHsc)
         if (CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
@@ -138,22 +132,6 @@ function(configure_cpp_target target_name)
     endif ()
 endfunction()
 
-set(SDL2_LIBS ${SDL2_LIBRARY})
-set(SDL2_EXECUTABLE_LIBS ${SDL2_LIBRARY})
-if (TARGET SDL2::SDL2)
-    set(SDL2_LIBS SDL2::SDL2)
-    set(SDL2_EXECUTABLE_LIBS SDL2::SDL2)
-endif ()
-
-set(SDL2_IMAGE_LIBS ${SDL2_IMAGE_LIBRARY})
-if (TARGET SDL2_image::SDL2_image)
-    set(SDL2_IMAGE_LIBS SDL2_image::SDL2_image)
-endif ()
-
-set(SDL2_TTF_LIBS ${SDL2_TTF_LIBRARY})
-if (TARGET SDL2_ttf::SDL2_ttf)
-    set(SDL2_TTF_LIBS SDL2_ttf::SDL2_ttf)
-endif ()
 
 set(GAME_CORE_SRC ${GAME_SRC})
 list(FILTER GAME_CORE_SRC EXCLUDE REGEX ".*/src/core/CModuleEntry\\.cpp$")
@@ -165,9 +143,7 @@ set(GAME_MODULE_SRC ${CMAKE_SOURCE_DIR}/src/core/CModuleEntry.cpp)
 set(GAME_CORE_LINK_LIBS
     Python3::Python
     pybind11::headers
-    ${SDL2_LIBS}
-    ${SDL2_IMAGE_LIBS}
-    ${SDL2_TTF_LIBS}
+    ${GAME_SDL_LIBS}
     simdjson_vendor
     ${CMAKE_DL_LIBS}
 )
@@ -705,6 +681,7 @@ configure_file(res/maps/castleGriffinCliff/script.py maps/castleGriffinCliff/scr
 configure_file(res/campaigns/longLiveTheQueen/sources/castleGriffinCliff.json campaigns/longLiveTheQueen/sources/castleGriffinCliff.json)
 
 configure_file(test.py test.py)
+configure_file(sdl_runtime.py sdl_runtime.py COPYONLY)
 configure_file(play.py play.py)
 configure_file(mcp.py mcp.py)
 configure_file(game_diagnostics.py game_diagnostics.py)
@@ -719,7 +696,7 @@ install(DIRECTORY res/images DESTINATION fall-of-nouraajd)
 install(DIRECTORY res/maps DESTINATION fall-of-nouraajd)
 install(DIRECTORY res/plugins DESTINATION fall-of-nouraajd)
 
-install(FILES res/game.py res/ui.py res/campaign.py res/narrative.py play.py mcp.py test.py game_diagnostics.py game_simulation.py quest_state.py DESTINATION fall-of-nouraajd)
+install(FILES res/game.py res/ui.py res/campaign.py res/narrative.py play.py mcp.py test.py sdl_runtime.py game_diagnostics.py game_simulation.py quest_state.py DESTINATION fall-of-nouraajd)
 
 if (WIN32)
     install(FILES play.bat DESTINATION fall-of-nouraajd)
@@ -795,7 +772,7 @@ function(add_game_unit_test target_name)
     configure_cpp_target(${target_name})
     target_link_libraries(${target_name} PRIVATE
         ${GAME_CORE_LINK_LIBS}
-        ${SDL2_EXECUTABLE_LIBS}
+        ${GAME_SDL_EXECUTABLE_LIBS}
     )
     if (NOT WIN32)
         target_link_libraries(${target_name} PRIVATE game_core)
@@ -937,7 +914,7 @@ add_library(random_map_test_objects OBJECT
     tests/unit/test_generated_names.cpp
 )
 configure_cpp_target(random_map_test_objects)
-target_link_libraries(random_map_test_objects PRIVATE ${GAME_CORE_LINK_LIBS} ${SDL2_EXECUTABLE_LIBS})
+target_link_libraries(random_map_test_objects PRIVATE ${GAME_CORE_LINK_LIBS} ${GAME_SDL_EXECUTABLE_LIBS})
 if (NOT WIN32)
     target_link_libraries(random_map_test_objects PRIVATE game_core)
 endif ()
@@ -957,7 +934,7 @@ endif ()
 configure_cpp_target(performance_guard_tests)
 target_link_libraries(performance_guard_tests PRIVATE
     ${GAME_CORE_LINK_LIBS}
-    ${SDL2_EXECUTABLE_LIBS}
+    ${GAME_SDL_EXECUTABLE_LIBS}
 )
 if (NOT WIN32)
     target_link_libraries(performance_guard_tests PRIVATE game_core)
@@ -1022,7 +999,7 @@ if (GAME_ENABLE_PCH)
         CONTENT "// Generated precompiled-header anchor.\n")
     add_library(game_test_pch OBJECT "${CMAKE_CURRENT_BINARY_DIR}/game_test_pch.cpp")
     configure_cpp_target(game_test_pch)
-    target_link_libraries(game_test_pch PRIVATE ${GAME_CORE_LINK_LIBS} ${SDL2_EXECUTABLE_LIBS})
+    target_link_libraries(game_test_pch PRIVATE ${GAME_CORE_LINK_LIBS} ${GAME_SDL_EXECUTABLE_LIBS})
     if (NOT WIN32)
         target_link_libraries(game_test_pch PRIVATE game_core)
     endif ()

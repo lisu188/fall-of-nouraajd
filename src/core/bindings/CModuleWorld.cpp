@@ -21,11 +21,13 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "object/CDialog.h"
 #include "core/CController.h"
 #include "core/CGame.h"
+#include "core/CGameContext.h"
 #include "core/CJsonUtil.h"
 #include "core/CMap.h"
 #include "core/CPythonOverrides.h"
 #include "gui/CAnimation.h"
 #include "gui/CGui.h"
+#include "gui/CSdlReadback.h"
 #include "gui/CLayout.h"
 #include "gui/object/CMapGraphicsObject.h"
 #include "gui/object/CMinimapGraphicsObject.h"
@@ -44,19 +46,9 @@ py::tuple read_gui_pixels(CGui &gui) {
         throw std::runtime_error("CGui has no SDL renderer");
     }
 
-    int width = 0;
-    int height = 0;
-    if (SDL_GetRendererOutputSize(renderer, &width, &height) != 0) {
-        throw std::runtime_error(std::string("SDL_GetRendererOutputSize failed: ") + SDL_GetError());
-    }
-
-    const int pitch = width * 4;
-    std::vector<unsigned char> pixels(static_cast<size_t>(pitch) * static_cast<size_t>(height));
-    if (SDL_RenderReadPixels(renderer, nullptr, SDL_PIXELFORMAT_RGBA32, pixels.data(), pitch) != 0) {
-        throw std::runtime_error(std::string("SDL_RenderReadPixels failed: ") + SDL_GetError());
-    }
-
-    return py::make_tuple(py::bytes(reinterpret_cast<const char *>(pixels.data()), pixels.size()), width, height);
+    const auto pixels = fn::sdl::readRendererRgba(renderer);
+    return py::make_tuple(py::bytes(reinterpret_cast<const char *>(pixels.bytes.data()), pixels.bytes.size()),
+                          pixels.width, pixels.height);
 }
 
 py::list map_get_objects(const std::shared_ptr<CMap> &map) {
@@ -159,8 +151,28 @@ void bindGraphicsAndWorld(py::module_ &m) {
             },
             "Return resolved runtime layout as (x, y, width, height).");
 
+    py::class_<vstd::task_handle<void>>(m, "CGuiMapTurn", "A turn started through the active game GUI.")
+        .def(
+            "poll",
+            [](const vstd::task_handle<void> &turn) {
+                if (!turn.finished())
+                    return false;
+                turn.get();
+                return true;
+            },
+            "Return true on completion, propagating any error from the turn.");
+
     py::class_<CGui, CGameGraphicsObject, std::shared_ptr<CGui>>(m, "CGui", "Game GUI root object.")
         .def("getGame", &CGui::getGame, "Return the owning game.")
+        .def(
+            "startMapTurn",
+            [](CGui &gui) {
+                auto game = gui.getGame();
+                if (!game || game->getGui().get() != &gui || !gui.isActive() || !game->getMap())
+                    throw std::logic_error("A live game GUI with an active map is required to start a turn");
+                return game->getContext()->spawnTask(gui.moveMapTurnAsync());
+            },
+            "Start one presented map turn and allow input while its panels are open.")
         .def("getUiPreferences", &CGui::getUiPreferences)
         .def("applyUiPreferences", &CGui::applyUiPreferences)
         .def("getUiScale", &CGui::getUiScale)

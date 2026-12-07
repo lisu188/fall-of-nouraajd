@@ -169,7 +169,7 @@ void CGameQuestPanel::scrollBy(long long delta) {
 }
 
 bool CGameQuestPanel::keyboardEvent(std::shared_ptr<CGui> gui, SDL_EventType type, SDL_Keycode key) {
-    if (type != SDL_KEYDOWN) {
+    if (type != SDL_EVENT_KEY_DOWN) {
         return true;
     }
     if (detailsViewport.w > 0) {

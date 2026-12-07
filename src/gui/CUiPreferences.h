@@ -61,7 +61,7 @@ inline bool validate(const json &value) {
             return false;
         auto code = SDL_GetKeyFromName(key.get<std::string>().c_str());
         if (code == SDLK_UNKNOWN || code == SDLK_TAB || code == SDLK_RETURN || code == SDLK_KP_ENTER ||
-            code == SDLK_m || !keys.insert(code).second)
+            code == SDLK_M || !keys.insert(code).second)
             return false;
     }
     return true;

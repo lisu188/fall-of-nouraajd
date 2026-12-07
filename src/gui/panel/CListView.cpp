@@ -120,11 +120,11 @@ void CListView::renderObject(std::shared_ptr<CGui> gui, std::shared_ptr<SDL_Rect
 }
 
 bool CListView::keyboardEvent(std::shared_ptr<CGui> gui, SDL_EventType type, SDL_Keycode key) {
-    if (!gui || !gui->isFocused(this) || type != SDL_KEYDOWN)
+    if (!gui || !gui->isFocused(this) || type != SDL_EVENT_KEY_DOWN)
         return false;
     if (searchable && key == SDLK_SLASH) {
         searching = true;
-        SDL_StartTextInput();
+        textInputLease = fn::sdl::TextInputLease::acquire(gui->getWindow());
         return true;
     }
     if (searching && key == SDLK_ESCAPE) {
@@ -132,7 +132,7 @@ bool CListView::keyboardEvent(std::shared_ptr<CGui> gui, SDL_EventType type, SDL
         filterText.clear();
         shift = 0;
         refreshAll();
-        SDL_StopTextInput();
+        textInputLease.reset();
         return true;
     }
     if (searching && key == SDLK_BACKSPACE) {
@@ -207,7 +207,7 @@ bool CListView::mouseWheelEvent(std::shared_ptr<CGui> gui, SDL_EventType type, i
 }
 
 bool CListView::mouseEvent(std::shared_ptr<CGui> gui, SDL_EventType type, int button, int x, int y) {
-    if (type == SDL_MOUSEBUTTONUP && button == SDL_BUTTON_LEFT && gui && gui->hasDragSession()) {
+    if (type == SDL_EVENT_MOUSE_BUTTON_UP && button == SDL_BUTTON_LEFT && gui && gui->hasDragSession()) {
         auto self = this->ptr<CListView>();
         const auto *session = gui->getDragSession();
         auto sourceList = vstd::cast<CListView>(session->sourceWidget.lock());
@@ -248,7 +248,7 @@ bool CListView::mouseEvent(std::shared_ptr<CGui> gui, SDL_EventType type, int bu
         // release was already consumed; preserve that.
         return true;
     }
-    if (type != SDL_MOUSEBUTTONDOWN || (button != SDL_BUTTON_LEFT && button != SDL_BUTTON_RIGHT)) {
+    if (type != SDL_EVENT_MOUSE_BUTTON_DOWN || (button != SDL_BUTTON_LEFT && button != SDL_BUTTON_RIGHT)) {
         return true;
     }
     int index = -1;
@@ -534,7 +534,7 @@ auto CListView::getArrowCallback(bool left) {
     std::weak_ptr<CListView> weakSelf = this->ptr<CListView>();
     return [weakSelf, left](std::shared_ptr<CGui> gui, SDL_EventType type, int button, int, int) {
         auto self = weakSelf.lock();
-        if (self && self->isAttachedToGui(gui) && type == SDL_MOUSEBUTTONDOWN && button == SDL_BUTTON_LEFT) {
+        if (self && self->isAttachedToGui(gui) && type == SDL_EVENT_MOUSE_BUTTON_DOWN && button == SDL_BUTTON_LEFT) {
             self->doShift(gui, left ? -1 : 1);
         }
         return true;
@@ -740,7 +740,7 @@ void CListView::addItem(const std::shared_ptr<CGui> &gui, std::list<std::shared_
     std::shared_ptr<CGameGraphicsObject> objectGraphic =
         itemAnimation->withCallback([weakSelf, sourceGraphic, itemIndex,
                                      object](std::shared_ptr<CGui> gui, SDL_EventType type, int button, int x, int y) {
-            if (type != SDL_MOUSEBUTTONDOWN) {
+            if (type != SDL_EVENT_MOUSE_BUTTON_DOWN) {
                 return false;
             }
             auto self = weakSelf.lock();
@@ -915,7 +915,7 @@ void CListView::restoreViewState(const ViewState &state) {
     focusedIndex = state.focusedIndex;
     filterText = state.query;
     if (searching) {
-        SDL_StopTextInput();
+        textInputLease.reset();
     }
     searching = false;
     refresh();

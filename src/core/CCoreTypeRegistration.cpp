@@ -173,29 +173,29 @@ void registerCustomValueTypes() {
 namespace type_registration {
 void registerCoreTypes() {
     CTypes::register_type<CGameObject>();
-    CTypes::register_type<CGame, CGameObject>();
-    CTypes::register_type<CMap, CGameObject>();
+    CTypes::register_type<CGame>();
+    CTypes::register_type<CMap>();
 
-    CTypes::register_type<CStats, CGameObject>();
-    CTypes::register_type<CDamage, CGameObject>();
+    CTypes::register_type<CStats>();
+    CTypes::register_type<CDamage>();
 
     registerCustomValueTypes();
 
-    CTypes::register_type<CListInt, CGameObject>();
+    CTypes::register_type<CListInt>();
     CTypes::registerPrimitiveType<CListInt, std::set<int>>();
-    CTypes::register_type<CListString, CGameObject>();
+    CTypes::register_type<CListString>();
     CTypes::registerPrimitiveType<CListString, std::set<std::string>>();
-    CTypes::register_type<CMapStringString, CGameObject>();
+    CTypes::register_type<CMapStringString>();
     CTypes::registerPrimitiveType<CMapStringString, std::map<std::string, std::string>>();
-    CTypes::register_type<CMapStringInt, CGameObject>();
+    CTypes::register_type<CMapStringInt>();
     CTypes::registerPrimitiveType<CMapStringInt, std::map<std::string, int>>();
-    CTypes::register_type<CMapIntString, CGameObject>();
+    CTypes::register_type<CMapIntString>();
     CTypes::registerPrimitiveType<CMapIntString, std::map<int, std::string>>();
-    CTypes::register_type<CMapIntInt, CGameObject>();
+    CTypes::register_type<CMapIntInt>();
     CTypes::registerPrimitiveType<CMapIntInt, std::map<int, int>>();
 
-    CTypes::register_type<CSlotConfig, CGameObject>();
-    CTypes::register_type<CSlot, CGameObject>();
-    CTypes::register_type<CScript, CGameObject>();
+    CTypes::register_type<CSlotConfig>();
+    CTypes::register_type<CSlot>();
+    CTypes::register_type<CScript>();
 }
 } // namespace type_registration
