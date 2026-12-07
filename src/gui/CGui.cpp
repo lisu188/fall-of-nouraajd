@@ -320,14 +320,17 @@ bool CGui::event(SDL_Event *event) {
         return false;
     }
     SDL_Event mappedEvent = *event;
-    if (event->type == SDL_TEXTINPUT) {
+    if (!fn::sdl::prepareWindowEvent(window.get(), renderer.get(), mappedEvent))
+        return false;
+    event = &mappedEvent;
+    if (event->type == SDL_EVENT_TEXT_INPUT) {
         if (auto list = vstd::cast<CListView>(focusedWidget.lock());
-            list && list->textInput(this->ptr<CGui>(), event->text.text))
+            list && list->textInput(this->ptr<CGui>(), fn::sdl::inputText(event->text)))
             return true;
     }
-    if (event->type == SDL_KEYDOWN || event->type == SDL_KEYUP) {
-        const auto key = event->key.keysym.sym;
-        if (event->type == SDL_KEYUP) {
+    if (event->type == SDL_EVENT_KEY_DOWN || event->type == SDL_EVENT_KEY_UP) {
+        const auto key = fn::sdl::keyCode(event->key);
+        if (event->type == SDL_EVENT_KEY_UP) {
             heldKeys.erase(key);
             if (suppressedKeys.erase(key))
                 return true;
@@ -344,31 +347,31 @@ bool CGui::event(SDL_Event *event) {
         for (const auto &child : getChildren())
             modal = modal || (child->isVisible() && child->getModal());
         if (!modal) {
-            mappedEvent.key.keysym.sym = remapKey(event->key.keysym.sym);
+            fn::sdl::setKeyCode(mappedEvent.key, remapKey(fn::sdl::keyCode(event->key)));
             event = &mappedEvent;
-            if (event->type == SDL_KEYDOWN && event->key.keysym.sym == SDLK_ESCAPE) {
+            if (event->type == SDL_EVENT_KEY_DOWN && fn::sdl::keyCode(event->key) == SDLK_ESCAPE) {
                 if (auto world = vstd::cast<CMapGraphicsObject>(findChild("CMapGraphicsObject")))
                     world->cancelTravel();
             }
         }
     }
-    if (event->type == SDL_WINDOWEVENT && event->window.event == SDL_WINDOWEVENT_SIZE_CHANGED) {
+    if (fn::sdl::windowResized(*event)) {
         handleWindowSizeChanged(event->window);
     }
-    if (event->type == SDL_MOUSEMOTION) {
+    if (event->type == SDL_EVENT_MOUSE_MOTION) {
         hoverSeen = false;
-        updateDragSession(event->motion.x, event->motion.y);
+        updateDragSession(fn::sdl::pixelCoordinate(event->motion.x), fn::sdl::pixelCoordinate(event->motion.y));
         if (hasPointerCapture()) {
             return dispatchPointerCaptureEvent(event);
         }
     }
-    if (event->type == SDL_MOUSEBUTTONUP) {
-        updateDragSession(event->button.x, event->button.y);
+    if (event->type == SDL_EVENT_MOUSE_BUTTON_UP) {
+        updateDragSession(fn::sdl::pixelCoordinate(event->button.x), fn::sdl::pixelCoordinate(event->button.y));
         if (!hasDragSession() && !hasPointerCapture()) {
             return CGameGraphicsObject::event(this->ptr<CGui>(), event);
         }
         const auto captured = pointerCapture.lock();
-        const bool releaseInsideCapture = isPointerInside(captured, event->button.x, event->button.y);
+        const bool releaseInsideCapture = isPointerInside(captured, fn::sdl::pixelCoordinate(event->button.x), fn::sdl::pixelCoordinate(event->button.y));
         const bool targetHandled =
             (hasDragSession() || releaseInsideCapture) ? CGameGraphicsObject::event(this->ptr<CGui>(), event) : false;
         const bool capturedHandled = releaseInsideCapture ? false : dispatchPointerCaptureEvent(event);
@@ -379,13 +382,13 @@ bool CGui::event(SDL_Event *event) {
         clearDragSession();
         return targetHandled || capturedHandled;
     }
-    if (event->type == SDL_WINDOWEVENT && event->window.event == SDL_WINDOWEVENT_LEAVE) {
+    if (fn::sdl::windowMouseLeave(*event)) {
         cancelDragSession();
         releasePointerCapture();
         clearDragSession();
     }
     const bool handled = CGameGraphicsObject::event(this->ptr<CGui>(), event);
-    if (event->type == SDL_MOUSEMOTION && !hoverSeen) {
+    if (event->type == SDL_EVENT_MOUSE_MOTION && !hoverSeen) {
         hoverObject.reset();
         hoverSource.reset();
     }
@@ -500,14 +503,14 @@ bool CGui::dispatchPointerCaptureEvent(SDL_Event *event) {
         return false;
     }
     auto rect = captured->getRect();
-    if (event->type == SDL_MOUSEMOTION) {
+    if (event->type == SDL_EVENT_MOUSE_MOTION) {
         return captured->mouseMotionEvent(this->ptr<CGui>(), static_cast<SDL_EventType>(event->type),
-                                          event->motion.x - rect->x, event->motion.y - rect->y, event->motion.xrel,
-                                          event->motion.yrel);
+                                          fn::sdl::pixelCoordinate(event->motion.x) - rect->x, fn::sdl::pixelCoordinate(event->motion.y) - rect->y, fn::sdl::motionDelta(event->motion.xrel),
+                                          fn::sdl::motionDelta(event->motion.yrel));
     }
-    if (event->type == SDL_MOUSEBUTTONUP || event->type == SDL_MOUSEBUTTONDOWN) {
+    if (event->type == SDL_EVENT_MOUSE_BUTTON_UP || event->type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
         return captured->mouseEvent(this->ptr<CGui>(), static_cast<SDL_EventType>(event->type), event->button.button,
-                                    event->button.x - rect->x, event->button.y - rect->y);
+                                    fn::sdl::pixelCoordinate(event->button.x) - rect->x, fn::sdl::pixelCoordinate(event->button.y) - rect->y);
     }
     return false;
 }
@@ -778,7 +781,7 @@ void CGui::releaseFocusFor(const std::shared_ptr<CGameGraphicsObject> &root) {
 }
 
 bool CGui::handleFocusKey(SDL_Event *event) {
-    if (event->type != SDL_KEYDOWN && event->type != SDL_KEYUP)
+    if (event->type != SDL_EVENT_KEY_DOWN && event->type != SDL_EVENT_KEY_UP)
         return false;
     auto self = this->ptr<CGui>();
     std::shared_ptr<CGameGraphicsObject> root = self;
@@ -786,8 +789,8 @@ bool CGui::handleFocusKey(SDL_Event *event) {
         if (child->isVisible() && child->getModal() && (root == self || child->getPriority() > root->getPriority()))
             root = child;
     }
-    const auto key = event->key.keysym.sym;
-    if (root != self && event->type == SDL_KEYDOWN && event->key.repeat &&
+    const auto key = fn::sdl::keyCode(event->key);
+    if (root != self && event->type == SDL_EVENT_KEY_DOWN && event->key.repeat &&
         (key == SDLK_RETURN || key == SDLK_KP_ENTER || key == SDLK_SPACE || (key >= SDLK_1 && key <= SDLK_9)))
         return true;
     std::vector<std::shared_ptr<CGameGraphicsObject>> focusable;
@@ -804,7 +807,7 @@ bool CGui::handleFocusKey(SDL_Event *event) {
     }
     if (auto list = vstd::cast<CListView>(focused);
         list && list->isSearching() && key >= SDLK_SPACE && key < SDLK_SCANCODE_MASK && key != SDLK_DELETE) {
-        // Printable keys belong to SDL_TEXTINPUT until search is dismissed, including
+        // Printable keys belong to SDL_EVENT_TEXT_INPUT until search is dismissed, including
         // letters which are also adventure shortcuts and Space which activates controls.
         return true;
     }
@@ -813,8 +816,8 @@ bool CGui::handleFocusKey(SDL_Event *event) {
         focused->keyboardEvent(self, static_cast<SDL_EventType>(event->type), key))
         return true;
     if (key == SDLK_TAB && !focusable.empty()) {
-        if (event->type == SDL_KEYDOWN) {
-            const bool backward = (event->key.keysym.mod & KMOD_SHIFT) != 0;
+        if (event->type == SDL_EVENT_KEY_DOWN) {
+            const bool backward = (fn::sdl::keyModifiers(event->key) & SDL_KMOD_SHIFT) != 0;
             auto found = std::find(focusable.begin(), focusable.end(), focused);
             const auto index = found == focusable.end() ? (backward ? 0 : -1) : std::distance(focusable.begin(), found);
             focusedWidget = focusable[(index + (backward ? -1 : 1) + focusable.size()) % focusable.size()];
@@ -826,7 +829,7 @@ bool CGui::handleFocusKey(SDL_Event *event) {
                     key == SDLK_PAGEDOWN || key == SDLK_HOME || key == SDLK_END)) {
         if (focused->keyboardEvent(self, static_cast<SDL_EventType>(event->type), key))
             return true;
-        if (vstd::cast<CWidget>(focused) && event->type == SDL_KEYDOWN &&
+        if (vstd::cast<CWidget>(focused) && event->type == SDL_EVENT_KEY_DOWN &&
             (key == SDLK_UP || key == SDLK_DOWN || key == SDLK_LEFT || key == SDLK_RIGHT) && !focusable.empty()) {
             auto index = std::distance(focusable.begin(), std::find(focusable.begin(), focusable.end(), focused));
             focusedWidget = focusable[(index + (key == SDLK_UP || key == SDLK_LEFT ? -1 : 1) + focusable.size()) %
