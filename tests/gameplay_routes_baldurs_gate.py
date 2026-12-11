@@ -2271,6 +2271,56 @@ def approachCitySpeakerUi(d, name, doorstep):
     d.test.assertEqual(1, sum(abs(a - b) for a, b in zip(d.coords(), d.coords(d.object(name)))))
 
 
+def maltzShop(d):
+    from tests.gameplay_branch_driver import readNewNativeTrace
+
+    start(d)
+    owner = "cityAr0803Actor1"
+    dialog_id = owner + "Dialog"
+    before = resources(d)
+    sold = "plugin_cityStockSold_STO1112_0"
+    d.test.assertEqual(0, d.number(sold))
+    for visit in (1, 2):
+        approachCitySpeakerUi(d, owner, (113, 177, 3))
+        gui = d.enableIsolatedGui()
+        dialog = d.call(d.game, "createObject", dialog_id)
+        d.test.assertEqual("STO1112", d.call(dialog, "getStringProperty", "sourceStore"))
+        sequence = merchantTraceCursor(d)["sequence"]
+        panel = d.call(d.call(d.game, "getGuiHandler"), "openDialog", dialog)
+        d.test.assertEqual(panel, d.nativePanel("CGameDialogPanel"))
+        d.call(panel, "keyboardEvent", gui, 768, 1073741905)
+        d.call(panel, "keyboardEvent", gui, 768, 13)
+        d.pump()
+        reader = d.nativePanel("CGameCampaignPanel")
+        d.test.assertEqual("Maltz", d.call(reader, "getTitle"))
+        d.test.assertEqual(d.call(dialog, "getStringProperty", "talkText"), d.call(reader, "getBody"))
+        d.call(reader, "keyboardEvent", gui, 768, 13)
+        d.pump()
+        d.test.assertIsNone(d.call(reader, "getParent"))
+        d.call(panel, "keyboardEvent", gui, 768, 1073741905)
+        d.call(panel, "keyboardEvent", gui, 768, 13)
+        d.pump()
+        events = readNewNativeTrace(d.trace_path, {}, sequence)
+        d.test.assertEqual(
+            [("ENTRY", "talk", "stock0"), ("stock0", "buyStoreSto11120", "stock0")],
+            [
+                (event["stateId"], event["action"], event["nextStateId"])
+                for event in events
+                if event.get("event") == "dialog_option_selected" and event.get("dialog", {}).get("typeId") == dialog_id
+            ],
+        )
+        d.call(panel, "keyboardEvent", gui, 768, 27)
+        d.pump()
+        d.test.assertIsNone(d.call(panel, "getParent"))
+        expected = (before[0] - visit * 7, before[1], before[2] + Counter({"AX1H01": visit}))
+        d.test.assertEqual(expected, resources(d))
+        d.test.assertEqual(visit, d.number(sold))
+        d.saveAndReload("maltz-weapon-purchase-" + str(visit))
+        d.test.assertEqual(visit, d.number(sold))
+        d.test.assertEqual(expected, resources(d))
+    d.check("baldursGate.maltz.shop", True, sourceDialogue="MALTZ.DLG", store="STO1112", sales=2, goldSpent=14)
+
+
 def fentenShellHistory(d):
     start(d)
     d.navigateTo("cityStart")
@@ -2857,6 +2907,16 @@ def custodyUi(d):
 
 CASES = (
     (
+        RouteCase(
+            "baldurs-gate-maltz-shop",
+            MAP,
+            (MAP,),
+            ("baldursGate.maltz.shop",),
+            maltzShop,
+            classes=("Warrior",),
+            sources=SOURCES,
+            isolated_gui=True,
+        ),
         RouteCase(
             "baldurs-gate-fenten-shells",
             MAP,
@@ -3624,7 +3684,10 @@ SOURCE_BRANCHES.update(
         "res/maps/baldursGate/script.py:BaldursGateQuest.isCompleted": ("baldursGate.quest.petrineRing.complete",),
         "res/maps/baldursGate/script.py:BaldursGateQuest.onComplete": ("baldursGate.quest.petrineRing.complete",),
         "res/maps/baldursGate/script.py:BaldursGateDeathTrigger.trigger": ("baldursGate.quest.bherenCat.complete",),
-        "res/maps/baldursGate/script.py:BaldursGateDialog.talk": ("baldursGate.quest.petrineRing.complete",),
+        "res/maps/baldursGate/script.py:BaldursGateDialog.talk": (
+            "baldursGate.quest.petrineRing.complete",
+            "baldursGate.maltz.shop",
+        ),
         "res/maps/baldursGate/script.py:BaldursGateDialog.attack": ("baldursGate.quest.bherenCat.complete",),
     }
 )
@@ -4836,3 +4899,7 @@ for _owner, _method in (
 ):
     _identity = "res/maps/baldursGate/script.py:" + _owner + "." + _method
     SOURCE_BRANCHES[_identity] = tuple(dict.fromkeys((*SOURCE_BRANCHES.get(_identity, ()), *SEVEN_SUNS_DEATH_BRANCHES)))
+
+for _method in ("canUseStoreSto1112", "buyStoreSto11120"):
+    _identity = "res/maps/baldursGate/script.py:BaldursGateDialog." + _method
+    SOURCE_BRANCHES[_identity] = (*SOURCE_BRANCHES.get(_identity, ()), "baldursGate.maltz.shop")

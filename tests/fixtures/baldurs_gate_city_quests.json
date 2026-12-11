@@ -2,6 +2,22 @@
   "schemaVersion": 1,
   "scope": "classic BG1 city Chapters5 and7; native adaptation",
   "originalParityEstablished": false,
+  "classicStoreDialogs": {
+    "MALTZ.DLG": {
+      "edition": "International original BG1 patch 1.1.4315",
+      "sha256": "182e4ff80334bd9fe649d989be399bac2e719119fc5b1fbbd35eeb62cdba1e53",
+      "size": 160,
+      "state": 0,
+      "transition": 0,
+      "textRef": 10085,
+      "entryCondition": "True()",
+      "action": "StartStore",
+      "store": "STO1112",
+      "customer": "LastTalkedToBy()",
+      "greeting": "Welcome. I'm Maltz. This place suits me well enough for a shop. What can I get for you?",
+      "sourceUrl": "https://www.forgottenwars.com/bg1/ar0800.htm"
+    }
+  },
   "runtimeSchema": {
     "questProperty": "cityClock.questDefinitions JSON",
     "actorSelectors": "label and optional area/creature",
