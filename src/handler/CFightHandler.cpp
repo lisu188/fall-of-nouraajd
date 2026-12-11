@@ -18,6 +18,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "CFightHandler.h"
 #include <limits>
 #include "core/CAsync.h"
+#include "core/CScopeExit.h"
 #include <algorithm>
 #include <exception>
 #include <functional>
@@ -131,19 +132,6 @@ bool CFightHandler::hasActiveCombatClaim(const std::shared_ptr<CCreature> &actor
     return CCombatParticipantGuard::isOwned(actor);
 }
 
-template <typename Callback> class DefeatScopeExit {
-  public:
-    explicit DefeatScopeExit(Callback callback) : callback(std::move(callback)) {}
-    DefeatScopeExit(const DefeatScopeExit &) = delete;
-    DefeatScopeExit &operator=(const DefeatScopeExit &) = delete;
-    DefeatScopeExit(DefeatScopeExit &&) = delete;
-    DefeatScopeExit &operator=(DefeatScopeExit &&) = delete;
-    ~DefeatScopeExit() noexcept { callback(); }
-
-  private:
-    Callback callback;
-};
-
 namespace {
 vstd::task<void> showDefeatOwnedAsync(std::weak_ptr<CGame> weakGame, std::weak_ptr<CMap> weakMap,
                                       std::weak_ptr<CCreature> weakPlayer,
@@ -183,6 +171,12 @@ struct effect_application_result {
 
 class FightControllerEndGuard {
   public:
+    FightControllerEndGuard() = default;
+    FightControllerEndGuard(const FightControllerEndGuard &) = delete;
+    FightControllerEndGuard &operator=(const FightControllerEndGuard &) = delete;
+    FightControllerEndGuard(FightControllerEndGuard &&) = delete;
+    FightControllerEndGuard &operator=(FightControllerEndGuard &&) = delete;
+
     ~FightControllerEndGuard() noexcept {
         try {
             endAll();
@@ -1513,7 +1507,7 @@ vstd::task<void> CFightHandler::resolveOwnedDefeatAsync(std::shared_ptr<CCreatur
     bool recoverySettled = false;
     b->defeatResolutionInProgress = true;
     ++a->activeDefeatRecipientCount;
-    DefeatScopeExit release([&] {
+    CScopeExit release([&] {
         b->defeatResolutionInProgress = false;
         --a->activeDefeatRecipientCount;
         if (!workStarted || (recoverySettled && admission->isCurrent())) {

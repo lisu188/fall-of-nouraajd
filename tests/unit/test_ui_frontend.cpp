@@ -28,6 +28,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "gui/CLayout.h"
 #include "gui/CTextManager.h"
 #include "gui/CUiArtwork.h"
+#include "gui/CSdlNativeResources.h"
 #include "gui/object/CWidget.h"
 #include "gui/panel/CGameCampaignBrowserPanel.h"
 #include "gui/panel/CGameCampaignPanel.h"
@@ -131,19 +132,18 @@ void testArtworkPreservesAspectAndReclaimsMissingImages() {
     expect_true(landscape.w == 900 && landscape.h == 450 && portrait.w == 250 && portrait.h == 500,
                 "authored artwork fits inside its bounds without distorting its aspect ratio");
     auto gui = std::make_shared<CGui>();
-    auto texture = SDL_CreateTexture(gui->getRenderContext().getRenderer(), SDL_PIXELFORMAT_RGBA8888,
-                                     SDL_TEXTUREACCESS_STATIC, 600, 1200);
+    const fn::sdl::TexturePtr texture(SDL_CreateTexture(gui->getRenderContext().getRenderer(), SDL_PIXELFORMAT_RGBA8888,
+                                                        SDL_TEXTUREACCESS_STATIC, 600, 1200));
     expect_true(texture != nullptr, "offscreen artwork fixture texture is available");
-    const auto wide = UiArtwork::layout(gui, texture, bounds, false);
+    const auto wide = UiArtwork::layout(gui, texture.get(), bounds, false);
     expect_true(wide.image.w > 0 && wide.image.x + wide.image.w < wide.text.x && wide.inset == 0,
                 "wide campaign artwork and readable text occupy separate columns");
-    const auto compact = UiArtwork::layout(gui, texture, bounds, true);
+    const auto compact = UiArtwork::layout(gui, texture.get(), bounds, true);
     expect_true(compact.image.h <= bounds.h / 4 && compact.inset > compact.image.h && compact.text.w == bounds.w,
                 "compact artwork becomes a modest thumbnail above full-width scrolling text");
     const auto missing = UiArtwork::layout(gui, nullptr, bounds, false);
     expect_true(missing.image.w == 0 && missing.text.w == bounds.w && missing.inset == 0,
                 "missing artwork returns all available space to the text");
-    SDL_DestroyTexture(texture);
 
     auto browser = std::make_shared<CGameCampaignBrowserPanel>();
     browser->configureChoices("Campaign", CGameCampaignBrowserPanel::parseChoices(R"([

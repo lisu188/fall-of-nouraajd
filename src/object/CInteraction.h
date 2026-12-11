@@ -36,7 +36,7 @@ class CInteraction : public CGameObject {
   public:
     CInteraction();
 
-    ~CInteraction();
+    ~CInteraction() override;
 
     void onAction(std::shared_ptr<CCreature> first, std::shared_ptr<CCreature> second);
 

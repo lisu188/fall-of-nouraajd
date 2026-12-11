@@ -50,6 +50,9 @@ class RenderClipGuard {
         }
     }
 
+    RenderClipGuard(const RenderClipGuard &) = delete;
+    RenderClipGuard &operator=(const RenderClipGuard &) = delete;
+
     ~RenderClipGuard() {
         if (!renderer || !enabled || !ready) {
             return;

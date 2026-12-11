@@ -1,6 +1,6 @@
 /*
 fall-of-nouraajd c++ dark fantasy game
-Copyright (C) 2025  Andrzej Lis
+Copyright (C) 2025-2026  Andrzej Lis
 
 This program is free software: you can redistribute it and/or modify
         it under the terms of the GNU General Public License as published by
@@ -26,15 +26,15 @@ class CBuilding : public CMapObject, public CVisitable {
   public:
     CBuilding();
 
-    virtual ~CBuilding();
+    ~CBuilding() override;
 
     bool isEnabled();
 
     void setEnabled(bool enabled);
 
-    virtual void onEnter(std::shared_ptr<CGameEvent>) override;
+    void onEnter(std::shared_ptr<CGameEvent>) override;
 
-    virtual void onLeave(std::shared_ptr<CGameEvent>) override;
+    void onLeave(std::shared_ptr<CGameEvent>) override;
 
   protected:
     bool enabled = true;

@@ -19,6 +19,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "core/CGame.h"
 #include "core/CAsync.h"
+#include "core/CScopeExit.h"
 #include "core/CGameContext.h"
 #include "core/CMap.h"
 #include "core/CPlaytestTrace.h"
@@ -29,16 +30,6 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 namespace {
 constexpr const char *DEFAULT_PLAYER_RACE_ID = "human";
-
-class QuestCheckGuard {
-  public:
-    explicit QuestCheckGuard(bool &checking) : checking(checking) { checking = true; }
-
-    ~QuestCheckGuard() { checking = false; }
-
-  private:
-    bool &checking;
-};
 
 std::string questId(const std::shared_ptr<CQuest> &quest) {
     if (!quest) {
@@ -77,7 +68,8 @@ vstd::task<void> CPlayer::checkQuestsAsync() {
         if (self->checkingQuests) {
             co_return;
         }
-        QuestCheckGuard checkGuard(self->checkingQuests);
+        self->checkingQuests = true;
+        CScopeExit checkGuard([&self] { self->checkingQuests = false; });
         const auto stop = co_await vstd::thisTaskStopToken();
         auto owner = self->getGame();
         auto context = owner ? owner->getContext() : nullptr;

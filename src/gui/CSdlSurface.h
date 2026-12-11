@@ -21,6 +21,12 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "gui/CSdlNativeResources.h"
 
 namespace fn::sdl {
+using SurfaceLock = std::unique_ptr<SDL_Surface, ResourceDeleter<SDL_Surface, SDL_UnlockSurface>>;
+
+[[nodiscard]] inline SurfaceLock lockSurface(SDL_Surface &surface) {
+    return SurfaceLock(SDL_LockSurface(&surface) ? &surface : nullptr);
+}
+
 inline SurfacePtr createRgbaSurface(int width, int height) {
     return SurfacePtr(SDL_CreateSurface(width, height, SDL_PIXELFORMAT_RGBA32));
 }

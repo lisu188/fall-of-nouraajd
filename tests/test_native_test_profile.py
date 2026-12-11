@@ -749,8 +749,7 @@ class NativeTestProfileSourceTest(unittest.TestCase):
         settle = source.split("const auto settle_result = [&](CFightResult value) {", 1)[1].split("return value;", 1)[0]
         self.assertLess(settle.index("certifyCleanup();"), settle.index("ownedParticipants->settleDefeatAdmission();"))
         self.assertIn("std::optional<CGameContext::UnsafeOperationLease> defeatAdmission;", source)
-        self.assertIn("DefeatScopeExit(const DefeatScopeExit &) = delete;", source)
-        self.assertIn("DefeatScopeExit(DefeatScopeExit &&) = delete;", source)
+        self.assertIn("CScopeExit release([&]", owned)
 
     def testDefeatRacesExerciseRealRewardRemovalAndShutdownCallbacks(self):
         source = (ROOT / "tests/unit/test_handler.cpp").read_text(encoding="utf-8")

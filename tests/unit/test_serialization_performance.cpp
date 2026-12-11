@@ -50,6 +50,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -104,6 +105,26 @@ struct TrackedJsonMap {
     const CopyTrackedJson &operator[](const std::string &key) const { return values.at(key); }
     const auto &items() const { return values; }
 };
+
+void testJsonTextInputsAreBorrowed() {
+    struct TrackedText {
+        const std::string &text;
+        int copies = 0;
+        operator std::string_view() const { return text; }
+        operator std::string() {
+            ++copies;
+            return text;
+        }
+    };
+    const std::string document = std::string(8190, ' ') + "{}";
+    TrackedText input{document};
+    expect_true(CJsonUtil::parse_expected(input).has_value(), "JSON parsing must accept borrowed input");
+    expect_true(CJsonUtil::from_string(input) != nullptr, "the shared JSON wrapper must accept borrowed input");
+    expect_true(CJsonUtil::preview_json(input, 3) == "   ...", "diagnostics must use the requested prefix");
+    std::cout << "[performance] JSON input bytes=" << document.size() << " copies=" << input.copies
+              << " copyBudget=0\n";
+    expect_true(input.copies == 0, "JSON text helpers must accept the view without copying the input");
+}
 
 void testJsonMapClassificationHasZeroEntryCopies() {
     constexpr int entries = 32;
@@ -1021,6 +1042,7 @@ void testOwnedSaveEnvelopesHaveZeroNestedGraphCopies() {
 } // namespace
 
 void run_serialization_performance_tests() {
+    testJsonTextInputsAreBorrowed();
     testJsonMapClassificationHasZeroEntryCopies();
     testSerializationProgressRecordBudget();
     testTypedCodecWorkIsBoundedPerOperation();
