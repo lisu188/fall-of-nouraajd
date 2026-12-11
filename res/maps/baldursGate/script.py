@@ -375,12 +375,23 @@ def load(self, context):
     def hasCityCharm(actor):
         from game import CEffect
 
-        return any(
-            isinstance(effect, CEffect)
-            and CEffect.hasTag(effect, "cityPoisonCharmed")
-            and CEffect.getNumericProperty(effect, "timeLeft") > 0
-            for effect in CCreature.getEffects(actor)
-        )
+        for effect in CCreature.getEffects(actor):
+            if not isinstance(effect, CEffect) or CEffect.getTypeId(effect) != "cityCharmEffect":
+                continue
+            area = CCreature.getStringProperty(actor, "simulationRegion") or CCreature.getStringProperty(
+                actor, "sourceArea"
+            )
+            game_map = CCreature.getMap(actor)
+            if (
+                area
+                and game_map
+                and area == CEffect.getStringProperty(effect, "plugin_cityCharmArea")
+                and CEffect.getNumericProperty(effect, "timeLeft") > 0
+                and CEffect.getNumericProperty(effect, "plugin_cityCharmExpiresAt")
+                > game_map.getNumericProperty("plugin_cityTicks")
+            ):
+                return True
+        return False
 
     class NativePoisonPort:
         def __init__(self, coordinator, binding, state):

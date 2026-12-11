@@ -536,10 +536,16 @@ def buildLedger(
             }
             row["prerequisites"]["charmedReply"] = "The speaking patrol member has an active charm effect."
             row["gaps"].append("Original FFHUNT.DLG edge ordering and live item-to-dialogue casting remain unverified.")
+            row["nativeConversion"]["charm"] = {
+                "effect": "cityCharmEffect",
+                "expiresAt": "plugin_cityCharmExpiresAt",
+                "sourceArea": "plugin_cityCharmArea",
+            }
             custody = config.get("cityCustody", {})
             if (
                 targets
                 and custody.get("class") == "BaldursGateCustody"
+                and config.get("cityCharmEffect", {}).get("class") == "CEffect"
                 and {"conversation", "condition"} <= methods.get("BaldursGateCustody", set())
             ):
                 row["implementation"].update(status="partial", callbacks=["conversation", "condition"])

@@ -146,8 +146,7 @@ class NativeScroll(NativeObject):
 
 
 class NativeEffect(NativeObject):
-    def hasTag(self, name):
-        return name in self.properties.get("tags", ())
+    pass
 
 
 class Creature(NativeObject):
@@ -441,20 +440,24 @@ class BaldursGateCustodySourceTest(unittest.TestCase):
         self.assertFalse(portal.usable())
 
     def testPatrolTalkSelectsCharmOnlyFromAnActiveEffectOnTheSpeaker(self):
-        for active, tag, duration, stored_flag, other_owner in (
-            (True, "cityPoisonCharmed", 1, False, False),
-            (False, "cityPoisonCharmed", 0, True, False),
-            (False, "someOtherEffect", 3, True, False),
-            (False, "cityPoisonCharmed", 2, True, True),
+        for active, kind, duration, deadline, area, other_owner in (
+            (True, "cityCharmEffect", 1, 21, "AR0800", False),
+            (False, "cityCharmEffect", 0, 21, "AR0800", False),
+            (False, "someOtherEffect", 3, 21, "AR0800", False),
+            (False, "cityCharmEffect", 2, 20, "AR0800", False),
+            (False, "cityCharmEffect", 2, 21, "AR1100", False),
+            (False, "cityCharmEffect", 2, 21, "AR0800", True),
         ):
-            with self.subTest(tag=tag, duration=duration, other_owner=other_owner):
+            with self.subTest(kind=kind, duration=duration, deadline=deadline, area=area, other_owner=other_owner):
                 m = Fixture()
                 guard = m.installCustody()
                 effect = NativeEffect()
-                effect.properties.update(tags=[tag], timeLeft=duration)
+                effect.kind = kind
+                effect.properties.update(timeLeft=duration, plugin_cityCharmArea=area, plugin_cityCharmExpiresAt=deadline)
                 holder = m.player if other_owner else guard
                 holder.properties["effects"] = [effect]
-                guard.setBoolProperty("plugin_cityCharmed", stored_flag)
+                m.world.setNumericProperty("plugin_cityTicks", 20)
+                guard.setBoolProperty("plugin_cityCharmed", not active)
                 states = m.owner.data()["dialogues"]["FFHUNT"]
                 flow = m.dialog(guard).talkFlow()
                 try:
@@ -483,6 +486,10 @@ class BaldursGateCustodySourceTest(unittest.TestCase):
         self.assertEqual(["Myself", "STATE_CHARMED"], [arg["symbol"] for arg in state["conditions"][0]["args"]])
         self.assertEqual("partial", row["implementation"]["status"])
         self.assertEqual("pending", row["testStatus"]["native"])
+        config = json.loads((ROOT / "res/maps/baldursGate/config.json").read_bytes())
+        key = row["nativeConversion"]["charm"]["effect"]
+        self.assertEqual("CEffect", config[key]["class"])
+        self.assertEqual(0, config[key]["properties"]["plugin_cityCharmExpiresAt"])
 
     def testExistingTalkDelegatesActualCustodyConversation(self):
         m = self.model
