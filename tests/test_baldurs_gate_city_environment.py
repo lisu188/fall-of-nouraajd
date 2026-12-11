@@ -385,6 +385,63 @@ class BaldursGateCityEnvironmentTest(unittest.TestCase):
 
 
 class BaldursGateCityEnvironmentAssetTest(unittest.TestCase):
+
+    def testSundriesArtMatchesOneAuditedEntranceAndItsSourceFootprint(self):
+        source = readJson(ROOT / "tests/fixtures/baldurs_gate_city_source.json")["areas"]["AR0800"]
+        provenance = readJson(ROOT / "docs/art/baldurs_gate_sundries_landmark.json")
+        (landmark,) = readJson(ROOT / "res/maps/baldursGate/data/landmarkArtwork.json")
+        self.assertEqual(source["sha256"], provenance["eastAreSha256"])
+        self.assertEqual(source["wedSha256"], provenance["eastDayWedSha256"])
+        self.assertEqual(source["searchMap"]["sha256"], provenance["eastSearchMapSha256"])
+        region = source["regions"][5]
+        self.assertEqual(
+            ("Door0703", "AR0703", [997, 1896, 1048, 1995]),
+            (region["name"], region["destination"], region["bounding_box"]),
+        )
+        rows = builder.rowsFromRuns(source["searchMap"])
+        width, height = landmark["width"], landmark["height"]
+        left, top = landmark["origin"]
+        columns = range(left, left + width)
+        grid = []
+        for y in range(top, top + height):
+            grid.append(
+                "".join(
+                    (
+                        "#"
+                        if all(
+                            v in builder.BLOCKED_TERRAINS
+                            for row in rows[y * 64 // 12 : ((y + 1) * 64 + 11) // 12]
+                            for v in row[x * 4 : (x + 1) * 4]
+                        )
+                        else "."
+                    )
+                    for x in columns
+                )
+            )
+        self.assertEqual(
+            [
+                "...####...",
+                ".########.",
+                "##########",
+                "##########",
+                "##########",
+                "##########",
+                ".#########",
+                "...#####..",
+            ],
+            grid,
+        )
+        self.assertEqual([width] * height, [len(row) for row in landmark["rows"]])
+        expected = {
+            f"r{y}c{x}.png" for y, row in enumerate(landmark["rows"]) for x, bit in enumerate(row) if bit == "1"
+        }
+        folder = ROOT / "res" / landmark["folder"]
+        self.assertEqual(expected, {p.name for p in folder.iterdir()})
+        for filename in expected:
+            data = (folder / filename).read_bytes()
+            self.assertEqual(b"\x89PNG\r\n\x1a\n", data[:8])
+            self.assertEqual((64).to_bytes(4, "big") * 2, data[16:24], filename)
+
     def testPromptManifestMatchesEverySelectedPng(self):
         manifest = readJson(ROOT / "docs/art/baldurs_gate_city_environment_prompts.json")
         self.assertEqual(1, manifest["schemaVersion"])

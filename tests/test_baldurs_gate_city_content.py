@@ -1945,6 +1945,49 @@ class BaldursGateCityContentTest(unittest.TestCase):
         self.assertEqual(0, model.player.getNumericProperty("exp"))
         self.assertEqual([], model.player.getQuests())
 
+    def testEastWardLandmarkRestoresOnlyReviewedTileArtAndPreservesTheEntrance(self):
+        manifest_path = ROOT / "res/maps/baldursGate/data/landmarkArtwork.json"
+        (landmark,) = json.loads(manifest_path.read_bytes())
+        model = CityModel()
+        portal = model.createObject("BaldursGatePortal")
+        portal.setStringProperty("name", landmark["portal"])
+        portal.setStringProperty("sourceRegion", "AR0800#region6")
+        portal.setStringProperty("destinationArea", "AR0703")
+        model.game_map.addObject(portal)
+        portal.moveTo(169, 94, 0)
+        model.clock.setStringProperty("areaAtlas", json.dumps({"AR0800": {"bounds": [154, 64, 0, 69, 52]}}))
+        provider = Mock()
+        provider.load.return_value = manifest_path.read_text(encoding="utf-8")
+        model.getResourcesProvider = lambda: provider
+        tiles = {}
+
+        def tileAt(x, y, z):
+            point = (x, y, z)
+            if point not in tiles:
+                tile = model.createObject("CTile")
+                tile.setStringProperty("animation", "ordinary")
+                tile.setBoolProperty("canStep", point == (169, 94, 0))
+                tile.setNumericProperty("movementCost", 7)
+                tiles[point] = tile
+            return tiles[point]
+
+        model.game_map.getTile = tileAt
+        expected = {
+            (161 + x, 87 + y, 0): landmark["folder"] + f"/r{y}c{x}"
+            for y, row in enumerate(landmark["rows"])
+            for x, bit in enumerate(row)
+            if bit == "1"
+        }
+        model.clock.installEastWardLandmark()
+        self.assertEqual(expected, {point: tile.getStringProperty("animation") for point, tile in tiles.items()})
+        self.assertEqual(74, len(tiles))
+        self.assertTrue(all(tile.getNumericProperty("movementCost") == 7 for tile in tiles.values()))
+        self.assertEqual({(169, 94, 0)}, {point for point, tile in tiles.items() if tile.getBoolProperty("canStep")})
+        self.assertEqual("AR0703", portal.getStringProperty("destinationArea"))
+        self.assertEqual(169, portal.getCoords().x)
+        model.clock.installEastWardLandmark()
+        provider.load.assert_called_once_with("maps/baldursGate/data/landmarkArtwork.json")
+
     def testPalacePortalRequiresSwitchesThenLockAndLaterInvitation(self):
         model = CityModel(agility=12)
         portal = model.createObject("BaldursGatePortal")

@@ -51,6 +51,23 @@ An optional earlier-history choice supplies two identified shells at the gate. E
 possession. This choice records imported inventory without awarding a quest or claiming an outside hunt.
 The native acceptance route is `baldurs-gate-fenten-shells` for the Inquisitor.
 
+### Sorcerous Sundries on the East Ward map
+
+The East Ward's sixth travel region, `Door0703`, leads into Sorcerous Sundries. The classic
+walkthrough identifies the same ground floor as `AR0703` and places the shop at marker 4.
+The installed `AR0800.WED` records a curved upper wall broken into several occlusion
+polygons. The `AR0800SR` search map has an isolated group of 66 blocked native cells beside
+the entrance, between local columns 7–16 and rows 23–30. Other East Ward buildings share
+blocked ground. The scenario assigns this individual landmark by its audited entrance.
+[Classic East Ward map](https://www.forgottenwars.com/bg1/maps/x_0800.jpg) and
+[East Ward walkthrough](https://www.forgottenwars.com/bg1/ar0800.htm).
+
+The original rotunda artwork is adapted to that 10-by-8-cell rectangle. Its 74 nonempty
+image pieces sit on the existing city tile materials. First entry and verified save loading
+apply only the tiles' animation property. The entrance, foreground actors, fog, pathfinding
+and saved tile properties retain their existing handling. The area fingerprints and asset
+provenance are recorded in `docs/art/baldurs_gate_sundries_landmark.json`.
+
 ### Original patch evidence
 
 The international BG1 1.1.4315 patch contains 45 resources in the audited city closure, including 18 dialogues,
