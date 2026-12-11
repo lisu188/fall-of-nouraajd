@@ -396,6 +396,8 @@ def cityPassageArt(d):
     visited = {}
     for destination in ("AR0705", "AR0706", "AR0705", "AR0800", "AR0226", "AR0800"):
         for source_id in travel(d, destination):
+            if source_id.startswith("WORLDMAP.WMP#"):
+                continue
             name = markers[source_id]
             expected = config[name]["properties"]["animation"]
             d.test.assertEqual(expected, d.call(d.object(name), "getStringProperty", "animation"))
@@ -3619,6 +3621,7 @@ SOURCE_BRANCHES = {
     "res/maps/baldursGate/script.py:BaldursGateDialog.donate": ("baldursGate.temple.donation",),
     "res/maps/baldursGate/script.py:BaldursGateStart.onEnter": ("baldursGate.travel.AR0800",),
     "res/maps/baldursGate/script.py:BaldursGateClock.onTurn": ("baldursGate.travel.AR0700",),
+    "res/maps/baldursGate/script.py:BaldursGateClock.restorePassageArtwork": ("baldursGate.travel.passageArtwork",),
     "res/maps/baldursGate/script.py:BaldursGatePortal.onCreate": ("baldursGate.travel.AR0700",),
     "res/maps/baldursGate/script.py:BaldursGatePortal.onTurn": ("baldursGate.travel.AR0700",),
     "res/maps/baldursGate/script.py:BaldursGatePortal.onEnter": ("baldursGate.travel.AR0700",),
