@@ -1233,7 +1233,9 @@ def load(self, context):
             return "Arrest and escape grant no gold, experience, or equipment."
 
         def getHint(self):
-            return "Speak to the people in the headquarters; the cell door starts open."
+            if world(self).getStringProperty("plugin_cityCustodyState") == "jailed":
+                return "Speak to the other prisoners in the headquarters."
+            return "Avoid a fight with the Flaming Fist patrols."
 
         def onComplete(self):
             pass
@@ -1277,9 +1279,12 @@ def load(self, context):
                 ),
                 name,
             )
-            return self.custodyCall(binding, binding["map"], "getObjectByName", native_id) or self.custodyCall(
-                binding, self, "getObjectProperty", "plugin_cityActor_" + native_id
-            )
+            registered = self.custodyCall(binding, binding["map"], "getObjectByName", native_id)
+            if registered:
+                return registered
+            retained = optionalObjectProperty(self, "plugin_cityActor_" + native_id)
+            self.requireCustodyBinding(binding)
+            return retained
 
         def globalValue(self, name, scope, binding=None):
             binding = binding if binding is not None else self.captureCustodyBinding()

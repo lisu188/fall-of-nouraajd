@@ -569,21 +569,43 @@ class BaldursGateCustodySourceTest(unittest.TestCase):
         self.assertEqual(before, (m.player.getNumericProperty("gold"), m.player.getNumericProperty("exp")))
         self.assertEqual([item], m.player.getItems())
         self.assertEqual([11754, 6538, 6537], m.stored("plugin_cityCustodyJournal", []))
+        self.assertIn("headquarters", m.player.quests[0].getHint())
         objective = m.player.quests[0].getObjective()
         for phrase in ("surrendered", "sentenced", "claims his place"):
             self.assertIn(phrase, objective)
+
+    def testSurrenderCreatesMissingEscortsWhenNativeOptionalPropertiesAreAbsent(self):
+        m = self.model
+        guard = m.installCustody()
+        original_getter = m.owner.getObjectProperty
+
+        def nativeGetter(key):
+            if key not in m.owner.properties:
+                raise IndexError("property not found: " + key)
+            return original_getter(key)
+
+        m.owner.getObjectProperty = nativeGetter
+        self.assertIsNone(m.owner.participant("FLAME1"))
+        m.runDialogue(guard, ["0", "5"])
+        escort = m.owner.participant("FLAME1")
+        self.assertEqual("cityCustodyEscortFlame1", escort.getName())
+        self.assertIs(escort, m.owner.getObjectProperty("plugin_cityActor_cityCustodyEscortFlame1"))
+        self.assertEqual("jailed", m.world.getStringProperty("plugin_cityCustodyState"))
 
     def testOriginalJournalMigrationKeepsForeignRecordsAndCoalescesOnlyKnownAliases(self):
         m = self.model
         m.installCustody()
         old = [26843, 11755, 32175, 26844, 26845, 26846, 26847, 26841, 26842, 27317, 27461, 27461]
         m.world.setStringProperty("plugin_cityCustodyJournal", json.dumps(old))
-        m.owner.restoreOriginalJournal()
+        m.clock.ensureCitySourceKillXp = lambda: True
+        list(m.clock.resumeAfterVerifiedLoadFlow())
         actual = [11755, 32175, 11754, 11753, 7088, 6539, 6537, 6538, 27317, 27461, 27461]
         self.assertEqual(actual, m.stored("plugin_cityCustodyJournal", []))
         self.assertEqual(1, len(m.player.quests))
         quest = m.player.quests[0]
         initial = quest.getObjective()
+        self.assertIn("Flaming Fist patrols", quest.getHint())
+        self.assertNotIn("cell", quest.getHint())
         for phrase in ("charmed guard", "surrendered", "refused arrest", "Neb says", "Shar-Teel", "claims his place", "hang"):
             self.assertEqual(1, initial.count(phrase))
         # Surviving original and legacy identities still address the same journal entry.
