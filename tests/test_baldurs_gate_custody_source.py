@@ -91,6 +91,12 @@ class NativeGameObject:
     setBoolProperty = setStringProperty
     setObjectProperty = setStringProperty
 
+    def getHp(self):
+        return self.hp
+
+    def getLevel(self):
+        return self.properties.get("level", 0)
+
     def isAlive(self):
         return self.hp > 0
 
@@ -1326,6 +1332,34 @@ class BaldursGateCustodySourceTest(unittest.TestCase):
         self.assertIs(actor, m.owner.getObjectProperty("plugin_cityActor_" + name))
         self.assertEqual([actor], initialized)
         self.assertEqual(name, actor.getTypeId())
+
+    def testFreshEscortReceivesItsInitialHealthOnlyWhenAddedToTheMap(self):
+        for health, level, heals, succeeds in ((0, 0, True, True), (0, 1, True, False), (-1, 0, True, False), (0, 0, False, False)):
+            with self.subTest(health=health, level=level, heals=heals):
+                m = Fixture()
+                name = self.freshCustodyEscort(m)
+                create, register = m.game.createObject, m.world.addObject
+
+                def factory(key):
+                    actor = create(key)
+                    actor.hp = health
+                    actor.setNumericProperty("level", level)
+                    return actor
+
+                def add(actor):
+                    if heals:
+                        actor.hp = 10
+                    register(actor)
+
+                m.game.createObject, m.world.addObject = factory, add
+                actor, error = self.callCustodyWithoutLeakingError(lambda: m.owner.spawnActor(name))
+                if succeeds:
+                    self.assertIsNone(error)
+                    self.assertTrue(actor.isAlive())
+                    self.assertIs(actor, m.owner.participant(name))
+                else:
+                    self.assertIsInstance(error, m.owner.CustodyBindingChanged)
+                    self.assertIsNone(m.owner.getObjectProperty("plugin_cityActor_" + name))
 
     def testFactoryConstructorRebindStopsPlacementAndRegistration(self):
         for fault in ("world", "generation", "foreignGame", "wrongType", "alreadyRegistered"):
