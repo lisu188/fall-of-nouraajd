@@ -820,7 +820,7 @@ def addDucalCaptive(source, facts, config, place, usablePosition):
         states=[
             state(
                 "ENTRY",
-                "A captive works at the forge.",
+                "The captive looks up.",
                 option(0, "Speak.", "FORGE", condition="canSpeakDucalCaptive"),
                 option(1, "Speak.", "CHARMED", condition="canSpeakCharmedDucalCaptive"),
                 option(2, "Inspect possessions.", "ENTRY", action="showInventory"),
@@ -830,7 +830,7 @@ def addDucalCaptive(source, facts, config, place, usablePosition):
             ),
             state(
                 "FORGE",
-                "The heat is unbearable. Did you come to get us out?",
+                "The heat from the forge is unbearable. Have you come to free us?",
                 option(0, "No. Stay at your post.", "WORK"),
                 option(1, "You're free. You can leave.", "FREE"),
             ),

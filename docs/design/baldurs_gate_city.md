@@ -475,8 +475,10 @@ body/stock/reward conversion and the original Scar outcome conditions remain ope
 
 ### Ducal Palace basement
 
-The official original 1.1.4315 patch places a fourth actor, SLAVE4, beside the forge at
-(996, 278) in AR0111. The first chest has lock difficulty 100. The supporting Enhanced
+The official original 1.1.4315 patch places a fourth actor, SLAVE4, at (996, 278) in AR0111.
+His original English line 4420 mentions the heat of a forge and asks for rescue. The matching
+coordinates in the installed Enhanced Edition background show an enclosed stone room.
+The original room furnishings remain unverified. The first chest has lock difficulty 100. The supporting Enhanced
 Edition area omits this captive and sets the lock to 90. The city uses the patched
 placement and lock, including on first basement access from older saves. A fresh chest
 rejects both picking and bashing even when the hero qualifies for ordinary checks.
@@ -492,8 +494,8 @@ Its output contains no executable bytes or dialogue text.
 The Cloakwood workers' starting-history choice controls the captive's presence. In the
 supporting scripts, paying the mine leader sets FREESLAV and the captive's separate
 script removes him. Recording this as outside history grants no city quest credit and
-costs no starting gold. While the captive remains, either reply at the forge allows
+costs no starting gold. While the captive remains, either ordinary reply allows
 another conversation. Even telling him he can leave grants no item or reward and leaves
-him at the forge. A live charm effect selects his separate charmed reply. The source
+him in the basement. A live charm effect selects his separate charmed reply. The source
 ledger tracks the unattached warning state, the supporting creature and dialogue records,
 and the outstanding alarm, flight and hostile AI branches individually.

@@ -58,6 +58,19 @@ def withoutAppearance(document, config, geometry, dialogs):
         "class": "CEffect",
         "properties": {"label": "Charmed", "plugin_cityCharmArea": "", "plugin_cityCharmExpiresAt": 0},
     }
+    # Reconstruct the frozen dialogue before the patched English forge reference was restored.
+    captive = config["cityAr0111Actor4Dialog"]["properties"]["states"]
+    lines = {row["properties"]["stateId"]: row["properties"] for row in captive}
+    for state, current, previous in (
+        ("ENTRY", "The captive looks up.", "A captive works at the forge."),
+        (
+            "FORGE",
+            "The heat from the forge is unbearable. Have you come to free us?",
+            "The heat is unbearable. Did you come to get us out?",
+        ),
+    ):
+        assert lines[state]["text"] == current
+        lines[state]["text"] = previous
     normalizeFloorMaterials(document, config, geometry)
     normalizeEnvironmentAnimations(config)
     normalizeDoorAnimations(config)
@@ -66,7 +79,6 @@ def withoutAppearance(document, config, geometry, dialogs):
     for row in sourceActors(config).values():
         row["properties"].pop("animation", None)
     return {"map": document, "config": config, "geometry": geometry, "dialogs": dialogs}
-
 
 
 def withoutItemNameRestoration(value):
