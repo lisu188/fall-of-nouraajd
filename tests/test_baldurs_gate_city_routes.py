@@ -2168,6 +2168,7 @@ class BaldursGateCityRoutesTest(unittest.TestCase):
                 "baldurs-gate-history-helped",
                 "baldurs-gate-history-killed",
                 "baldurs-gate-seven-suns-five-deaths",
+                "baldurs-gate-voleta-maze-warning",
             }
             | {case.id for case in routes.sevenSunsWarningCases()}
             | {case.id for case in routes.sevenSunsMerchantCases()}
@@ -2212,6 +2213,20 @@ class BaldursGateCityRoutesTest(unittest.TestCase):
             self.assertIs(
                 case.id in generated_ids or case.run.keywords["key"] in routes.sevenSunsUiQuestIds(), case.isolated_gui
             )
+
+    def testVoletaNativeRouteMatchesEveryIndexedClassicChoice(self):
+        quest = next(row for row in routes.documents()["quests"] if row["id"] == "voletaMaze")
+        expected = tuple(
+            tuple("EXIT" if option["next"] is None else option["next"] for option in state["choices"])
+            for state in quest["classicDialogue"]["states"]
+        )
+        self.assertEqual(expected, routes.VOLETA_GRAPH)
+        self.assertEqual(14, len(set(routes.VOLETA_EDGES)))
+        plans = {case.id: case for case in routes.CASES}
+        case = plans["baldurs-gate-voleta-maze-warning"]
+        self.assertEqual(routes.VOLETA_BRANCHES, case.branches)
+        self.assertTrue(case.isolated_gui)
+        self.assertTrue(plans["baldurs-gate-quest-voletaMaze-hear"].isolated_gui)
 
     def testCityHasNaturalRoutePlansForAllFiveExistingHeroClasses(self):
         self.assertEqual(set(PLAYER_CLASSES), {hero for case in routes.CASES for hero in case.classes})

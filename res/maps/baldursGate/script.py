@@ -2393,6 +2393,15 @@ def load(self, context):
             return stage(self, self.getStringProperty("questKey")) in ("completed", "failed", "refused")
 
         def getObjective(self):
+            if (
+                self.getStringProperty("questKey") == "voletaMaze"
+                and world(self).getNumericProperty("plugin_cityVoletaJournal") == 11735
+            ):
+                return (
+                    "The thieves use the maze as a false escape route. The undead tend it, and jellies clean it, "
+                    "perhaps bound long ago by a thief who knew magic. It leads to the Undercity, an older settlement "
+                    "beneath Baldur's Gate. Only the dead are said to remain there."
+                )
             if self.getStringProperty("questKey") == "fentenShells":
                 journal = world(self).getNumericProperty("plugin_cityFentenJournal")
                 if journal == 15751:
@@ -2406,6 +2415,8 @@ def load(self, context):
             return row.get("title", self.getStringProperty("description")) + ": " + stage(self, row.get("id", ""))
 
         def getReward(self):
+            if self.getStringProperty("questKey") == "voletaMaze":
+                return "No reward."
             source_row = clock(self).poisonQuestPresentation(self.getStringProperty("questKey"))
             if source_row is not None:
                 return source_row["reward"]
@@ -2616,6 +2627,15 @@ def load(self, context):
             return here.z == there.z and abs(here.x - there.x) + abs(here.y - there.y) <= 1
 
         def canAcceptQuest(self, key):
+            if key == "voletaMaze":
+                actor = self.actor()
+                return (
+                    self.canInteract()
+                    and actor.getStringProperty("sourceArea") == "AR0146"
+                    and actor.getStringProperty("sourceActor") == "AR0146#actor8"
+                    and actor.getStringProperty("sourceCreature") == "VOLETA"
+                    and actor.getStringProperty("sourceDialogue") == "VOLETA"
+                )
             if key == "cythandriaDiary":
                 return False
             if clock(self).getBoolProperty("plugin_cityPoisonSourceEnabled") and key in (
@@ -2641,6 +2661,9 @@ def load(self, context):
         def acceptQuest(self, key):
             if not self.canAcceptQuest(key):
                 return False
+            if key == "voletaMaze":
+                # All three opening replies continue the dialogue without a journal entry.
+                return True
             row = quest(self, key)
             freezeHistory(self)
             seedRewardStock(self, self.actor())
@@ -2666,6 +2689,8 @@ def load(self, context):
             return True
 
         def canQuestOutcome(self, key, outcome_key):
+            if key == "voletaMaze":
+                return outcome_key == "hear" and self.canAcceptQuest(key)
             if clock(self).getBoolProperty("plugin_cityPoisonSourceEnabled") and key in (
                 "marekPoison",
                 "lothanderGeas",
@@ -2692,6 +2717,8 @@ def load(self, context):
         def performQuestOutcome(self, key, outcome_key):
             if not self.canQuestOutcome(key, outcome_key):
                 return False
+            if key == "voletaMaze" and world(self).getNumericProperty("plugin_cityVoletaJournal") == 11735:
+                return True
             row = quest(self, key)
             outcome = firstMatch(entry for entry in row["outcomes"] if entry["id"] == outcome_key)
             effects = outcome.get("effects", {})
@@ -2713,6 +2740,15 @@ def load(self, context):
                 world(self).setBoolProperty("plugin_cityOutcome_" + key + "_" + outcome_key, True)
                 if outcome.get("terminal", True):
                     setStage(self, key, "completed")
+            if key == "voletaMaze":
+                player = hero(self)
+                quest_id = questId(key)
+                entries = (*player.getQuests(), *player.getCompletedQuests())
+                if not any(entry.getTypeId() == quest_id for entry in entries):
+                    player.addQuest(quest_id)
+                world(self).setNumericProperty("plugin_cityVoletaJournal", 11735)
+                yield uiRequest("gui.checkQuests", player)
+                return True
             yield uiRequest("gui.checkQuests", hero(self))
             clock(self).spawnActors()
             clock(self).applySchedules()

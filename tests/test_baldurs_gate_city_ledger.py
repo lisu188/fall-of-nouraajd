@@ -24,6 +24,7 @@ WARNING_PATH = "tests/fixtures/baldurs_gate_seven_suns_warning.json"
 DOPMER_PATH = "tests/fixtures/baldurs_gate_seven_suns_merchants.json"
 STOCK_PATH = "tests/fixtures/baldurs_gate_seven_suns_stock.json"
 FENTEN_STATE_IDS = {f"FENTEN.DLG:classicState{state}" for state in range(6)}
+VOLETA_EDGE_IDS = {f"VOLETA.DLG:classicTransition{edge}" for edge in range(14)}
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -70,6 +71,8 @@ def expectedIds(source, quests, warning=None, dopmer=None, stock=None, *, poison
     for quest in quests["quests"]:
         if quest["id"] == "fentenShells":
             result.update(FENTEN_STATE_IDS)
+        if quest["id"] == "voletaMaze":
+            result.update(VOLETA_EDGE_IDS)
         result.add(f"quest:{quest['id']}:accept")
         result.update(f"quest:{quest['id']}:{choice['id']}" for choice in quest["outcomes"])
     if tamoko is not None:
@@ -1047,8 +1050,8 @@ class BaldursGateSevenSunsWarningLedgerTest(unittest.TestCase):
         updated = buildLedger(source, quests, {}, "", warning=self.warning)
         old_ids = {row["id"] for row in original["entries"]}
         new_ids = {row["id"] for row in updated["entries"]}
-        self.assertEqual(7472, len(old_ids - FENTEN_STATE_IDS))
-        self.assertEqual(7501, len(new_ids - FENTEN_STATE_IDS))
+        self.assertEqual(7472, len(old_ids - FENTEN_STATE_IDS - VOLETA_EDGE_IDS))
+        self.assertEqual(7501, len(new_ids - FENTEN_STATE_IDS - VOLETA_EDGE_IDS))
         self.assertTrue(old_ids < new_ids)
         self.assertEqual(expectedIds(source, quests, self.warning), new_ids)
         self.assertEqual(29, len(self.warningRows(updated)))
@@ -1223,8 +1226,8 @@ class BaldursGateClock:
         updated = buildLedger(self.full_source, self.full_quests, {}, "", warning=self.warning, dopmer=self.dopmer)
         before = {row["id"]: row for row in original["entries"]}
         after = {row["id"]: row for row in updated["entries"]}
-        self.assertEqual(7501, len(before.keys() - FENTEN_STATE_IDS))
-        self.assertEqual(7549, len(after.keys() - FENTEN_STATE_IDS))
+        self.assertEqual(7501, len(before.keys() - FENTEN_STATE_IDS - VOLETA_EDGE_IDS))
+        self.assertEqual(7549, len(after.keys() - FENTEN_STATE_IDS - VOLETA_EDGE_IDS))
         self.assertEqual(before, {key: after[key] for key in before})
         self.assertEqual(expectedIds(self.full_source, self.full_quests, self.warning, self.dopmer), set(after))
         rows = self.dopmerRows(updated)
@@ -1502,7 +1505,7 @@ class BaldursGateClock:
         )
         before = {row["id"]: row for row in original["entries"]}
         after = {row["id"]: row for row in updated["entries"]}
-        self.assertEqual(7552, len(after.keys() - FENTEN_STATE_IDS))
+        self.assertEqual(7552, len(after.keys() - FENTEN_STATE_IDS - VOLETA_EDGE_IDS))
         self.assertEqual(before, {key: after[key] for key in before})
         self.assertEqual(
             expectedIds(self.full_source, self.full_quests, self.warning, self.dopmer, self.stock), set(after)
@@ -1631,6 +1634,17 @@ class BaldursGateCityLedgerFixtureTest(unittest.TestCase):
             tamoko=cls.tamoko,
             tamoko_routes=cls.tamoko_routes,
         )
+
+    def testVoletaMapsAllOriginalTransitionsToThePlacedThiefAndTerminalJournal(self):
+        rows = {r["id"]: r for r in self.ledger["entries"] if r["id"] in VOLETA_EDGE_IDS}
+        self.assertEqual(VOLETA_EDGE_IDS, rows.keys())
+        for edge in range(14):
+            row = rows[f"VOLETA.DLG:classicTransition{edge}"]
+            self.assertEqual("AR0146#actor8", row["prerequisites"]["actor"])
+            self.assertEqual(["cityAr0146Actor8Dialog"], row["implementation"]["targets"])
+            self.assertEqual({"journal": 11735} if edge == 12 else {}, row["effects"])
+            self.assertEqual(["baldurs-gate-voleta-maze-warning_Warrior"], row["testStatus"]["nativeCases"])
+            self.assertEqual("pending", row["testStatus"]["native"])
 
     def testSavedLedgerCoversEverySourceObligationAndMatchesCurrentInputs(self):
         self.assertEqual(

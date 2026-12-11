@@ -725,6 +725,28 @@ def layoutAreas(areas):
     return width, height, result
 
 
+def voletaDialogStates(classic, utilities):
+    states = []
+    for index, row in enumerate(classic["states"]):
+        options = []
+        for number, reply in enumerate(row["choices"]):
+            destination = reply["next"]
+            props = {"text": reply["text"], "nextStateId": "EXIT" if destination is None else f"STATE{destination}"}
+            if index == 0:
+                props.update(condition="canAcceptVoletaMaze", action="acceptVoletaMaze")
+            if reply.get("journal") == 11735:
+                props.update(condition="canQuestVoletaMazeHear", action="questVoletaMazeHear")
+            options.append(definition("CDialogOption", number=number, **props))
+        if index == 0:
+            for option in utilities:
+                option["properties"]["number"] = len(options)
+                options.append(option)
+        states.append(
+            definition("CDialogState", stateId=f"STATE{index}" if index else "ENTRY", text=row["text"], options=options)
+        )
+    return states
+
+
 def compileCity(source, quests=None):
     quests = quests or json.loads(QUESTS.read_text(encoding="utf-8"))
     source = copy.deepcopy(source)
@@ -1305,6 +1327,14 @@ def compileCity(source, quests=None):
                 states=[definition("CDialogState", stateId="ENTRY", text=props["label"], options=options)]
                 + shop_states,
             )
+            if props["sourceActor"] == "AR0146#actor8" and props["sourceDialogue"] == "VOLETA":
+                classic = next(row["classicDialogue"] for row in quests["quests"] if row["id"] == "voletaMaze")
+                town_actions = [
+                    option
+                    for option in options
+                    if option["properties"].get("action") in ("showInventory", "pickPocket", "attack", None)
+                ]
+                config[name + "Dialog"]["properties"]["states"] = voletaDialogStates(classic, town_actions)
             if not config[name + "Dialog"]["properties"]["questIds"]:
                 del config[name + "Dialog"]["properties"]["questIds"]
         for index, container in enumerate(area["containers"], 1):

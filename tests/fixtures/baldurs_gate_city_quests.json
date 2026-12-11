@@ -3318,11 +3318,7 @@
           "area": "AR0146"
         }
       ],
-      "acceptConditions": {
-        "flags": [
-          "palaceCleared"
-        ]
-      },
+      "acceptConditions": {},
       "acceptEffects": {},
       "outcomes": [
         {
@@ -3332,7 +3328,8 @@
           "effects": {
             "flags": {
               "voletaWarned": true
-            }
+            },
+            "journal": 11735
           },
           "terminal": true
         }
@@ -3340,8 +3337,159 @@
       "sources": [
         "https://www.forgottenwars.com/bg1/ar0146.htm"
       ],
-      "sourceStatus": "classic-guide-supported; original-data parity pending",
-      "acceptanceGaps": []
+      "sourceStatus": "Patched original dialogue and English talk table verified. The maze entrance has separate travel prerequisites.",
+      "acceptanceGaps": [
+        "The installed EE actor script initiates the first conversation on sight after a short wait. Exact original script scheduling and the native automatic greeting require separate verification."
+      ],
+      "classicDialogue": {
+        "patch": "BG1 international 1.1.4315",
+        "resource": "VOLETA.DLG",
+        "sha256": "42492a57619c219735b7c15a7bfd559388f0677f5889ce6a09303f42840e1b21",
+        "englishTlkSha256": "5dcbcbab5df9f808b42d0d1ffa88e63ce264f0aeb3f8682f4da2e7d661635678",
+        "entryTrigger": "True()",
+        "states": [
+          {
+            "line": 10833,
+            "text": "Who sent you? If you serve the man who struck me, may the spirits who built this maze take you all.",
+            "choices": [
+              {
+                "transition": 0,
+                "reply": 10836,
+                "next": 1,
+                "text": "Enough. Did Sarevok pass this way?"
+              },
+              {
+                "transition": 1,
+                "reply": 10838,
+                "next": 3,
+                "text": "You're hurt. Who did this?"
+              },
+              {
+                "transition": 2,
+                "reply": 10839,
+                "next": 2,
+                "text": "I mean you no harm. I'm after Sarevok."
+              }
+            ]
+          },
+          {
+            "line": 10834,
+            "text": "Yes, he came through! I was out of his way and he cut me anyway. He's dragging a mage along. Let's see how they fare against the traps.",
+            "choices": [
+              {
+                "transition": 3,
+                "reply": 10837,
+                "next": 4,
+                "text": "Where does this passage go?"
+              },
+              {
+                "transition": 4,
+                "reply": 10842,
+                "next": 5,
+                "text": "I can look after myself."
+              }
+            ]
+          },
+          {
+            "line": 10835,
+            "text": "Then good hunting. He could have passed without touching me. I hope the traps catch him and that mage he hauled away.",
+            "choices": [
+              {
+                "transition": 5,
+                "reply": 10849,
+                "next": 6,
+                "text": "Will you guide me past the traps?"
+              },
+              {
+                "transition": 6,
+                "reply": 10850,
+                "next": 5,
+                "text": "Traps or no traps, I'll catch them."
+              }
+            ]
+          },
+          {
+            "line": 10840,
+            "text": "Sarevok. I recognized him from a little business of mine at the Iron Throne. He was in a hurry. I'll live. Go after him with my blessing.",
+            "choices": [
+              {
+                "transition": 7,
+                "reply": 10845,
+                "next": 6,
+                "text": "Can you show me the way to him?"
+              },
+              {
+                "transition": 8,
+                "reply": 10846,
+                "next": 5,
+                "text": "Keep your blessing. He won't get away."
+              }
+            ]
+          },
+          {
+            "line": 10843,
+            "text": "You'd follow him? The guild uses this place as a false escape route. It reaches the Undercity, so they say. I've never seen anyone come out. The dead and the jellies see to that. Go on. I need a moment.",
+            "choices": [
+              {
+                "transition": 9,
+                "reply": 11730,
+                "next": 8,
+                "text": "What lies at the far end of the maze?"
+              }
+            ]
+          },
+          {
+            "line": 10844,
+            "text": "Brave words. I'd like to see you put an end to Sarevok, but I'll wait here. No one has made it through this maze alive. The dead who built it still tend it, and jellies keep it clean.",
+            "choices": [
+              {
+                "transition": 10,
+                "reply": 11729,
+                "next": 8,
+                "text": "What lies at the far end of the maze?"
+              }
+            ]
+          },
+          {
+            "line": 10848,
+            "text": "Me, guide you? I haven't seen a soul get out alive. You can try your luck with the dead who tend the passages and the jellies that clean them. I'll stay and get my breath back.",
+            "choices": [
+              {
+                "transition": 11,
+                "reply": 11727,
+                "next": 8,
+                "text": "What lies at the far end of the maze?"
+              }
+            ]
+          },
+          {
+            "line": 11733,
+            "text": "Just see that Sarevok answers for this.",
+            "choices": [
+              {
+                "transition": 12,
+                "reply": null,
+                "next": null,
+                "text": "Continue.",
+                "journal": 11735
+              }
+            ]
+          },
+          {
+            "line": 11734,
+            "text": "They say another city stood here before Baldur's Gate. Its ruins are still down there. Ask a scholar if you want its history. All I've heard of living there now are the dead.",
+            "choices": [
+              {
+                "transition": 13,
+                "reply": 10029,
+                "next": 7,
+                "text": "I understand. Rest here."
+              }
+            ]
+          }
+        ],
+        "editionDifference": "EE adds journal 27505 on all six replies in states 1, 2 and 3. The original writes only 11735 on the terminal transition from state 7."
+      }
     },
     {
       "id": "winskiMaze",

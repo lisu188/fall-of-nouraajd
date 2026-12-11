@@ -380,6 +380,91 @@ class BaldursGateCityContentTest(unittest.TestCase):
             "notStarted", model.game_map.getStringProperty("plugin_cityQuest_fentenShells") or "notStarted"
         )
 
+    def testVoletaOriginalChoicesKeepTheirOrderAndOnlyTheFarewellRecordsHerWarning(self):
+        config = json.loads((ROOT / "res/maps/baldursGate/config.json").read_bytes())
+        dialog = config["cityAr0146Actor8Dialog"]["properties"]
+        classic = next(row["classicDialogue"] for row in DOCUMENT["quests"] if row["id"] == "voletaMaze")
+        self.assertEqual("42492a57619c219735b7c15a7bfd559388f0677f5889ce6a09303f42840e1b21", classic["sha256"])
+        self.assertEqual(
+            [10833, 10834, 10835, 10840, 10843, 10844, 10848, 11733, 11734],
+            [state["line"] for state in classic["states"]],
+        )
+        edges = [edge for state in classic["states"] for edge in state["choices"]]
+        self.assertEqual(list(range(14)), [edge["transition"] for edge in edges])
+        self.assertEqual(
+            [10836, 10838, 10839, 10837, 10842, 10849, 10850, 10845, 10846, 11730, 11729, 11727, None, 10029],
+            [edge["reply"] for edge in edges],
+        )
+        self.assertEqual([(12, 11735)], [(edge["transition"], edge["journal"]) for edge in edges if "journal" in edge])
+        states = {row["properties"]["stateId"]: row["properties"] for row in dialog["states"]}
+        expected = [[1, 3, 2], [4, 5], [6, 5], [6, 5], [8], [8], [8], [None], [7]]
+        self.assertEqual({"ENTRY", *(f"STATE{i}" for i in range(1, 9))}, states.keys())
+        for index, destinations in enumerate(expected):
+            state = states["ENTRY" if index == 0 else f"STATE{index}"]
+            options = [opt["properties"] for opt in state["options"]]
+            replies = options[: len(destinations)]
+            self.assertEqual(list(range(len(replies))), [opt["number"] for opt in replies])
+            self.assertEqual(
+                ["EXIT" if dst is None else f"STATE{dst}" for dst in destinations],
+                [opt["nextStateId"] for opt in replies],
+            )
+            if index == 0:
+                self.assertEqual(
+                    {"showInventory", "pickPocket", "attack", None},
+                    {opt.get("action") for opt in options[len(replies) :]},
+                )
+            else:
+                self.assertEqual(len(replies), len(options))
+            if index == 7:
+                self.assertEqual("questVoletaMazeHear", replies[0]["action"])
+            else:
+                self.assertNotIn("questVoletaMazeHear", [opt.get("action") for opt in replies])
+
+    def testVoletaWarningPersistsOnceAndCanBeHeardAgainAfterOldOrNewCompletion(self):
+        for prior in ("", "active", "completed"):
+            with self.subTest(prior=prior):
+                model = CityModel()
+                actor = model.actor(
+                    "Voleta Stiletto",
+                    "AR0146",
+                    sourceActor="AR0146#actor8",
+                    sourceCreature="VOLETA",
+                    sourceDialogue="VOLETA",
+                )
+                dialog = model.dialog(actor)
+                actor.setStringProperty("sourceCreature", "IMPOSTOR")
+                self.assertFalse(dialog.canAcceptVoletaMaze())
+                self.assertFalse(dialog.questVoletaMazeHear())
+                actor.setStringProperty("sourceCreature", "VOLETA")
+                game_map = model.game_map
+                key = "cityVoletaMazeQuest"
+                if prior:
+                    model.player.addQuest(key)
+                    game_map.setStringProperty("plugin_cityQuest_voletaMaze", prior)
+                    model.player.checkQuests()
+                before = model.player.getGold(), model.player.getNumericProperty("exp"), set(model.player.items)
+                self.assertTrue(dialog.acceptVoletaMaze())
+                self.assertEqual(prior, game_map.getStringProperty("plugin_cityQuest_voletaMaze"))
+                self.assertEqual(0, game_map.getNumericProperty("plugin_cityVoletaJournal"))
+                self.assertTrue(dialog.questVoletaMazeHear())
+                self.assertTrue(dialog.acceptVoletaMaze())
+                self.assertTrue(dialog.questVoletaMazeHear())
+                self.assertEqual(11735, game_map.getNumericProperty("plugin_cityVoletaJournal"))
+                self.assertEqual("completed", game_map.getStringProperty("plugin_cityQuest_voletaMaze"))
+                self.assertTrue(game_map.getBoolProperty("plugin_cityFlag_voletaWarned"))
+                self.assertEqual(1, len(model.player.getCompletedQuests()))
+                self.assertFalse(model.player.getQuests())
+                entry = next(iter(model.player.getCompletedQuests()))
+                self.assertIn("Undercity", entry.getObjective())
+                self.assertIn("jellies", entry.getObjective())
+                self.assertEqual("No reward.", entry.getReward())
+                self.assertEqual(
+                    before, (model.player.getGold(), model.player.getNumericProperty("exp"), set(model.player.items))
+                )
+                model.player.moveTo(20, 20, 0)
+                self.assertFalse(dialog.canAcceptVoletaMaze())
+                self.assertFalse(dialog.questVoletaMazeHear())
+
     def testFentenUsesFirstReactionBeforeCheckingThePartyShells(self):
         for reaction, expected in ((6, "departed"), (7, "ordinary"), (11, "ordinary"), (12, "favorable")):
             with self.subTest(reaction=reaction):
