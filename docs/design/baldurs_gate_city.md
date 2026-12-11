@@ -128,6 +128,17 @@ Acceptance requires the complete declared source/interaction manifest, focused r
 
 ## Generated district content
 
+The city atlas and portal descriptions use a location and floor for each of the 196 interiors.
+Named houses use the documented resident or encounter; ordinary houses use the ward and the
+house number on that ward's classic walkthrough. For example, AR0004 and AR0005 are Bheren's
+two floors; AR1101 and AR1102 are Wiven's. A house number is a wayfinding label. Doors keep
+their own lock state. [North](https://www.forgottenwars.com/bg1/ar0200.htm) ·
+[Southwest](https://www.forgottenwars.com/bg1/ar1100.htm) · [Classic city plan and district guides](https://www.forgottenwars.com/bg1/city_plan.htm)
+
+The floor assignments were cross-checked against the original city area codes. Bheren's name
+uses the BHEREN actor and district walkthrough spelling. [Area-code index](https://gibberlings3.github.io/iesdp/appendices/area_lists/bg1aref.htm)
+
+
 `python scripts/build_baldurs_gate_city.py` compiles the factual fixture into the standalone `baldursGate` resources. `--check` verifies deterministic output without rewriting it. The nine exterior wards occupy the ground level; the other 203 source areas occupy disconnected regions on four additional levels. Each source travel trigger or world-map link retains its identity, direction and target entrance. Collision adjustments and safe arrival positions are recorded in `tests/fixtures/baldurs_gate_city_geometry.json`.
 
 The current adaptation contains 56 authored quest/interaction definitions and three labelled outside-city excursions. Ordinary actors, containers, shops and minor interiors are included in the atlas, but their presence does not imply that every original conversation or script has been implemented. Static source corpses remain noncombat containers. Chapter-seven departure scripts park surviving first-visit actors without awarding death rewards. Aldeth, Tamoko and Narlen share one persistent actor and one inventory across their source scenes.
