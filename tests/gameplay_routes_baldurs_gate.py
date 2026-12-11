@@ -5317,5 +5317,5 @@ for _gap, _ledger_id, _helpers, _reason in (
         "implementationStatus": "partial",
         "callbacks": _helpers,
         "nativeCases": [],
-        "reason": _reason,
+        "reason": "Native outcome validation pending. " + _reason,
     }

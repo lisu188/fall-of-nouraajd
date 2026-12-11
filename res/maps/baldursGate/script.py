@@ -677,9 +677,16 @@ def load(self, context):
                 game_map.setNumericProperty("plugin_cityNadineJournal", 15780)
             if current == "completed":
                 name = "cityAr0715Actor1"
-                mother = game_map.getObjectByName(name) or optionalObjectProperty(registry, "plugin_cityParked_" + name)
+                active = game_map.getObjectByName(name)
+                mother = active or optionalObjectProperty(registry, "plugin_cityParked_" + name)
                 if mother:
                     mother.setBoolProperty("plugin_cityDeparted", True)
+                if active:
+                    registry.setObjectProperty("plugin_cityParked_" + name, active)
+                    parked = read(registry, "plugin_cityParkedActors", [])
+                    if name not in parked:
+                        write(registry, "plugin_cityParkedActors", parked + [name])
+                    game_map.removeObject(active)
             game_map.setBoolProperty("plugin_cityNadineQuestRestored", True)
             return
 
@@ -9058,6 +9065,7 @@ def load(self, context):
         def resumeAfterVerifiedLoad(self):
             if not self.ensureCitySourceKillXp():
                 return
+            restoreNadineQuest(self)
             self.restoreLegacyItemNames()
             self.installViewAreas()
             for name in ("cityAr0111Door1", "cityAr0200Door12"):

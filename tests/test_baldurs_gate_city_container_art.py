@@ -155,4 +155,4 @@ class BaldursGateContainerArtworkTest(unittest.TestCase):
                         for y in (0, image.height - 1):
                             self.assertEqual(0, alpha.getpixel((x, y)))
             hashes.add(hashlib.sha256(path.read_bytes()).hexdigest())
-        self.assertEqual(9, len(hashes))
+        self.assertEqual(len({path for path in EXPECTED.values() if path.startswith(LOCAL)}), len(hashes))

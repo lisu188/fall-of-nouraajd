@@ -2170,6 +2170,11 @@ class BaldursGateCityRoutesTest(unittest.TestCase):
                 "baldurs-gate-history-helped",
                 "baldurs-gate-history-killed",
                 "baldurs-gate-seven-suns-five-deaths",
+                "baldurs-gate-degrodel-ring-name",
+                "baldurs-gate-nadine-refused",
+                "baldurs-gate-nadine-ordinary",
+                "baldurs-gate-nadine-favorable",
+                "baldurs-gate-nadine-stolen-reward",
             }
             | {case.id for case in routes.sevenSunsWarningCases()}
             | {case.id for case in routes.sevenSunsMerchantCases()}

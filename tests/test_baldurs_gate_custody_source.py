@@ -175,6 +175,9 @@ class CompactGame:
     def getMap(self):
         return self.fixture.world
 
+    def getResourcesProvider(self):
+        return SimpleNamespace(load=lambda path: (ROOT / "res" / path).read_text(encoding="utf-8"))
+
     def getMapBindingEpoch(self):
         return self.map_epoch
 

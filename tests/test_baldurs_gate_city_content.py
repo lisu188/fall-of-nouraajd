@@ -242,7 +242,8 @@ class CityModel:
         self.clock.setStringProperty("name", "cityClock")
         self.game_map.addObject(self.clock)
         self.clock.setStringProperty("questDefinitions", json.dumps(DOCUMENT))
-        self.clock.setStringProperty("areaAtlas", json.dumps({"AR0100": {"bounds": [0, 0, 0, 100, 100]}}))
+        area = {"label": "Northwest District", "classification": "district", "bounds": [0, 0, 0, 100, 100]}
+        self.clock.setStringProperty("areaAtlas", json.dumps({"AR0100": area}))
         for row in DOCUMENT["quests"]:
             self.resources[namespace["questId"](row["id"])] = {
                 "class": "BaldursGateQuest",
@@ -636,8 +637,15 @@ class BaldursGateCityContentTest(unittest.TestCase):
         model.resources["cityClock"] = {"properties": {"questDefinitions": json.dumps(DOCUMENT)}}
         model.game_map.setStringProperty("plugin_cityQuest_nadineEuric", "completed")
         before = (model.player.getGold(), model.player.getNumericProperty("exp"), tuple(model.player.items))
-        model.clock.applySchedules()
-        model.clock.applySchedules()
+        self.assertFalse(model.game_map.getBoolProperty("plugin_cityNadineQuestRestored"))
+        self.assertIs(mother, model.game_map.getObjectByName(mother.getName()))
+        tick = model.game_map.getNumericProperty("plugin_cityTicks")
+        list(model.clock.resumeAfterVerifiedLoadFlow())
+        list(model.clock.resumeAfterVerifiedLoadFlow())
+        self.assertEqual(tick, model.game_map.getNumericProperty("plugin_cityTicks"))
+        self.assertIs(mother, model.clock.getObjectProperty("plugin_cityParked_" + mother.getName()))
+        parked = decodeCityData(model.clock.getStringProperty("plugin_cityParkedActors"))
+        self.assertEqual(1, parked.count(mother.getName()))
         self.assertTrue(model.game_map.getBoolProperty("plugin_cityNadineQuestRestored"))
         self.assertEqual(15780, model.game_map.getNumericProperty("plugin_cityNadineJournal"))
         self.assertIsNone(model.game_map.getObjectByName(mother.getName()))
