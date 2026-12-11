@@ -31,14 +31,15 @@ class GameplayBranchDriverTest(unittest.TestCase):
         driver = self.driver()
         driver.requireIsolatedGui = Mock()
         driver.engine = Mock(return_value="loop")
-        driver.nativePanel = Mock(return_value="dialog")
+        driver.nativePanel = Mock(side_effect=["dialog", None, None, "loot"])
         turn = {"__handle__": "turn"}
-        driver.call = Mock(side_effect=[turn, False, None, True, None, True])
+        driver.call = Mock(side_effect=[turn, False, None, True, None, False, None, driver.player, True, None, True])
 
-        driver._movePresentedTurn("gui", collect_loot=False, city_dialogs=True)
+        driver._movePresentedTurn("gui", city_dialogs=True)
 
         self.assertIn(unittest.mock.call("dialog", "keyboardEvent", "gui", 768, 27), driver.call.call_args_list)
-        driver.nativePanel.assert_called_once_with("CGameDialogPanel", required=False)
+        self.assertIn(unittest.mock.call("loot", "keyboardEvent", "gui", 768, 13), driver.call.call_args_list)
+        self.assertIn({"nativeLootCollected": True}, driver.actions)
         self.assertIn({"nativeCityContactDismissed": True}, driver.actions)
         driver.harness._mcp_tool.assert_called_once_with(None, "engine_release_handles", {"handles": ["turn"]})
 
@@ -75,11 +76,11 @@ class GameplayBranchDriverTest(unittest.TestCase):
 
                 driver.call = call
                 if owner == "player":
-                    driver._movePresentedTurn("gui", collect_loot=True, city_dialogs=False)
+                    driver._movePresentedTurn("gui")
                     self.assertIn({"nativeLootCollected": True}, driver.actions)
                 else:
                     with self.assertRaises(AssertionError):
-                        driver._movePresentedTurn("gui", collect_loot=True, city_dialogs=False)
+                        driver._movePresentedTurn("gui")
                     self.assertFalse(completed)
                 driver.harness._mcp_tool.assert_called_once_with(None, "engine_release_handles", {"handles": ["turn"]})
                 driver.nativePanel.assert_called_once_with("CGameLootPanel", required=False)
