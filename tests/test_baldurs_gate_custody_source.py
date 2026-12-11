@@ -145,8 +145,14 @@ class NativeScroll(NativeObject):
         return False
 
 
+class NativeEffect(NativeObject):
+    def hasTag(self, name):
+        return name in self.properties.get("tags", ())
+
+
 class Creature(NativeObject):
-    pass
+    def getEffects(self):
+        return self.properties.get("effects", ())
 
 
 class Player(Creature):
@@ -260,6 +266,7 @@ class Fixture:
             "CBuilding": NativeObject,
             "CScrollBase": NativeScroll,
             "CCreature": Creature,
+            "CEffect": NativeEffect,
             "CGameObject": NativeObject,
             "CGame": CompactGame,
             "CMap": CompactMap,
@@ -432,6 +439,50 @@ class BaldursGateCustodySourceTest(unittest.TestCase):
         portal.setNumericProperty("targetX", 2)
         m.world.setStringProperty("plugin_cityCustodyState", "hearing")
         self.assertFalse(portal.usable())
+
+    def testPatrolTalkSelectsCharmOnlyFromAnActiveEffectOnTheSpeaker(self):
+        for active, tag, duration, stored_flag, other_owner in (
+            (True, "cityPoisonCharmed", 1, False, False),
+            (False, "cityPoisonCharmed", 0, True, False),
+            (False, "someOtherEffect", 3, True, False),
+            (False, "cityPoisonCharmed", 2, True, True),
+        ):
+            with self.subTest(tag=tag, duration=duration, other_owner=other_owner):
+                m = Fixture()
+                guard = m.installCustody()
+                effect = NativeEffect()
+                effect.properties.update(tags=[tag], timeLeft=duration)
+                holder = m.player if other_owner else guard
+                holder.properties["effects"] = [effect]
+                guard.setBoolProperty("plugin_cityCharmed", stored_flag)
+                states = m.owner.data()["dialogues"]["FFHUNT"]
+                flow = m.dialog(guard).talkFlow()
+                try:
+                    opening = next(flow)
+                    self.assertEqual("showReader", opening["operation"])
+                    self.assertEqual(states[int(active)]["text"], opening["args"][-1])
+                    if active:
+                        self.assertEqual("gui.checkQuests", flow.send(None)["operation"])
+                        trace = m.stored("plugin_cityCustodyTrace", [])
+                        self.assertEqual((1, 3), (trace[-1]["state"], trace[-1]["edge"]))
+                        self.assertEqual("", m.world.getStringProperty("plugin_cityCustodyState"))
+                    else:
+                        self.assertEqual("choose", flow.send(None)["operation"])
+                finally:
+                    flow.close()
+
+    def testCharmedPatrolLedgerLinksTheSourceStateAndBothClassicTextRecords(self):
+        ledger = json.loads((ROOT / "tests/fixtures/baldurs_gate_city_ledger.json").read_bytes())
+        row = next(entry for entry in ledger["entries"] if entry["id"] == "FFHUNT.DLG:behavior")
+        facts = row["facts"]["charm"]
+        source = boundedFixture()
+        state = source["dialogues"]["FFHUNT"][facts["eeDialogueState"]]
+        self.assertEqual(source["sourceFingerprints"]["FFHUNT.DLG"]["sha256"], row["evidence"][0]["sha256"])
+        self.assertEqual(state["strref"], facts["originalEnglishReply"])
+        self.assertEqual(11755, facts["originalEnglishJournal"])
+        self.assertEqual(["Myself", "STATE_CHARMED"], [arg["symbol"] for arg in state["conditions"][0]["args"]])
+        self.assertEqual("partial", row["implementation"]["status"])
+        self.assertEqual("pending", row["testStatus"]["native"])
 
     def testExistingTalkDelegatesActualCustodyConversation(self):
         m = self.model

@@ -372,6 +372,16 @@ def load(self, context):
     poison_compiled = {}
     poison_live_actors = {}
 
+    def hasCityCharm(actor):
+        from game import CEffect
+
+        return any(
+            isinstance(effect, CEffect)
+            and CEffect.hasTag(effect, "cityPoisonCharmed")
+            and CEffect.getNumericProperty(effect, "timeLeft") > 0
+            for effect in CCreature.getEffects(actor)
+        )
+
     class NativePoisonPort:
         def __init__(self, coordinator, binding, state):
             self.clock, self.binding, self.state = coordinator, binding, state
@@ -418,15 +428,7 @@ def load(self, context):
 
         def actor(self, identity):
             actor = self.resolve(identity)
-            from game import CEffect
-
-            # Only a real active native effect can satisfy STATE_CHARMED. No dialogue/debug boolean qualifies.
-            charmed = any(
-                self.native.hasTag(effect, "cityPoisonCharmed")
-                and self.native.getNumericProperty(effect, "timeLeft") > 0
-                for effect in CCreature.getEffects(actor)
-                if isinstance(effect, CEffect)
-            )
+            charmed = hasCityCharm(actor)
             row = self.state["actors"][identity]
             return {
                 "resource": row["resource"],
@@ -1285,8 +1287,10 @@ def load(self, context):
                 return alive < args[0]
             if op == "RandomNum":
                 return roll == args[1]
-            if op == "StateCheck":
-                return self.custodyCall(binding, actor, "getBoolProperty", "plugin_cityCharmed")
+            if op == "StateCheck" and args == [{"symbol": "Myself"}, {"symbol": "STATE_CHARMED"}]:
+                charmed = hasCityCharm(actor)
+                self.requireCustodyBinding(binding)
+                return charmed
             raise ValueError("Unaudited custody condition: " + op)
 
         def spawnActor(self, native_id, binding=None):
