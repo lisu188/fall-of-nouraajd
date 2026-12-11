@@ -64,6 +64,18 @@ class BaldursGateCityRoutesTest(unittest.TestCase):
         self.assertEqual("AR0619", path[-1]["to"])
         self.assertIn((202, 97, 3), streets)
         self.assertNotIn((203, 97, 3), streets)  # Fenten is reached from the adjacent empty floor.
+
+    def testJailRouteCanReachNebWithoutSteppingOntoHisBlockingDialog(self):
+        data = routes.documents()
+        custody = decodeCityData(data["config"]["cityCustody"]["properties"]["custodyDefinitions"])
+        origin = tuple(custody["jail"]["partyPositions"][0])
+        bounds = data["geometry"]["atlas"]["AR0607"]["bounds"]
+        walkable, portals = routes.cityMovementCells(avoid_interactions=True)
+        path = routes.cityApproachPath(origin, routes.NEB_JAIL_APPROACH, bounds, walkable, portals)
+        self.assertEqual(routes.NEB_JAIL_APPROACH, path[-1])
+        self.assertEqual(1, sum(abs(a - b) for a, b in zip(path[-1], (151, 73, 3))))
+        self.assertNotIn((151, 73, 3), walkable)
+
     def testCityTravelTargetAliasesPreservePlannerRoutesAndRejectDisagreement(self):
         geometry = routes.documents()["geometry"]
         walkable, portals = routes.cityMovementCells()
