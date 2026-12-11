@@ -9069,6 +9069,8 @@ def load(self, context):
             if not self.ensureCitySourceKillXp():
                 return
             restoreNadineQuest(self)
+            if currentArea(self) == "AR0111":
+                self.settleDucalCaptive()
             self.restoreLegacyItemNames()
             self.installViewAreas()
             for name in ("cityAr0111Door1", "cityAr0200Door12"):

@@ -554,8 +554,12 @@ class BaldursGateCityContentTest(unittest.TestCase):
             contents="city-json:[]",
         )
         city.game_map.addObject(chest)
-        city.game_map.setStringProperty("activeSimulationRegion", "AR0111")
-        city.clock.settleDucalCaptive()
+        city.clock.setStringProperty("areaAtlas", json.dumps(documents()["geometry"]["atlas"]))
+        list(city.clock.resumeAfterVerifiedLoadFlow())
+        self.assertEqual(90, chest.getNumericProperty("sourceLockDifficulty"))
+        self.assertIsNone(city.game_map.getObjectByName(actor_id))
+        city.player.moveTo(131, 63, 1)
+        list(city.clock.resumeAfterVerifiedLoadFlow())
         actor = city.game_map.getObjectByName(actor_id)
         self.assertIsNotNone(actor)
         self.assertEqual(100, chest.getNumericProperty("sourceLockDifficulty"))
@@ -563,7 +567,7 @@ class BaldursGateCityContentTest(unittest.TestCase):
         self.assertFalse(chest.getBoolProperty("locked"))
         self.assertTrue(chest.getBoolProperty("looted"))
         self.assertEqual("city-json:[]", chest.getStringProperty("contents"))
-        city.clock.settleDucalCaptive()
+        list(city.clock.resumeAfterVerifiedLoadFlow())
         self.assertIs(actor, city.game_map.getObjectByName(actor_id))
         dialog = city.dialog(actor)
         self.assertTrue(dialog.canSpeakDucalCaptive())
@@ -597,6 +601,23 @@ class BaldursGateCityContentTest(unittest.TestCase):
         self.assertFalse(chest.getBoolProperty("locked"))
         self.assertEqual("city-json:[]", chest.getStringProperty("contents"))
         self.assertIsNone(city.game_map.getObjectByName("cityAr0111Actor4"))
+
+    def testLoadedBasementDoesNotPlaceTheCaptiveOnTheHero(self):
+        from tests.gameplay_routes_baldurs_gate import documents
+
+        city = CityModel()
+        actor_id = "cityAr0111Actor4"
+        city.resources[actor_id] = documents()["config"][actor_id]
+        city.clock.setStringProperty("areaAtlas", json.dumps(documents()["geometry"]["atlas"]))
+        city.player.moveTo(141, 52, 1)
+        list(city.clock.resumeAfterVerifiedLoadFlow())
+        self.assertIsNone(city.game_map.getObjectByName(actor_id))
+        self.assertFalse(city.game_map.getBoolProperty("plugin_cityDucalCaptiveSettled"))
+        city.player.moveTo(141, 53, 1)
+        city.clock.settleDucalCaptive()
+        actor = city.game_map.getObjectByName(actor_id)
+        self.assertEqual((141, 52, 1), (actor.getCoords().x, actor.getCoords().y, actor.getCoords().z))
+        self.assertTrue(city.game_map.getBoolProperty("plugin_cityDucalCaptiveSettled"))
 
     def testDucalCaptiveReleaseAndRecordedDeathDoNotRematerialize(self):
         from tests.gameplay_routes_baldurs_gate import documents
