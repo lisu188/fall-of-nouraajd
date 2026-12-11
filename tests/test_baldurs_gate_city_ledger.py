@@ -632,6 +632,7 @@ class BaldursGateCityLedgerUnitTest(unittest.TestCase):
         return buildLedger(
             *inputs,
             warning=readJson(ROOT / WARNING_PATH),
+            original_palace=readJson(ROOT / ledger_builder.PALACE_ORIGINAL_PATH),
             dopmer=readJson(ROOT / DOPMER_PATH),
             stock=readJson(ROOT / STOCK_PATH),
             routes=(ROOT / "tests/gameplay_routes_baldurs_gate.py").read_text(encoding="utf-8"),
