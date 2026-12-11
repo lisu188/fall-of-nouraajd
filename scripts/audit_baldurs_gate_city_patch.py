@@ -130,6 +130,33 @@ def readCityMembers(directory, references):
     return members
 
 
+def tickDialogueStates(dialogue):
+    """Report facts about the original choices and departure without exporting dialogue text."""
+    states = []
+    for index, state in enumerate(dialogue["states"]):
+        trigger = scriptTokens(state["trigger"])
+        if trigger != (["True", "(", ")"] if index == 0 else None):
+            raise reader.AuditError("Unexpected Tick entry condition")
+        edges = []
+        first = state["first_transition"]
+        for slot in range(first, first + state["transition_count"]):
+            edge = dialogue["transitions"][slot]
+            terminal = edge["next_state"] is None
+            if (
+                edge["trigger"]
+                or edge["journal_strref"] is not None
+                or edge["flags"] != (12 if terminal else 1)
+                or edge["next_dialogue"] != ("" if terminal else "TICK")
+                or scriptTokens(edge["action"]) != (["EscapeArea", "(", ")"] if terminal else None)
+            ):
+                raise reader.AuditError("Unexpected Tick transition")
+            edges.append(
+                {"edge": slot, "replyRef": edge["text_strref"], "nextState": edge["next_state"], "escapeArea": terminal}
+            )
+        states.append({"state": index, "speakerRef": state["text_strref"], "edges": edges})
+    return states
+
+
 def compareResource(name, classic, index, reference):
     stem, ext = name.split(".")
     enhanced, _ = index.read(stem, ext, "base")
@@ -137,7 +164,10 @@ def compareResource(name, classic, index, reference):
         raise reader.AuditError(f"EE base differs from the city source inventory for {name}")
     row = {"classicSha256": reader.sha256(classic), "eeSha256": reference["sha256"], "byteEqual": classic == enhanced}
     if ext == "DLG":
-        row["dialogue"] = compareDialogue(readDialogue(classic), readDialogue(enhanced))
+        original_dialogue = readDialogue(classic)
+        row["dialogue"] = compareDialogue(original_dialogue, readDialogue(enhanced))
+        if name == "TICK.DLG":
+            row["classicStates"] = tickDialogueStates(original_dialogue)
     elif ext in PARSERS:
         old, new = PARSERS[ext](classic)[0], PARSERS[ext](enhanced)[0]
         row["changedParsedFields"] = sorted(

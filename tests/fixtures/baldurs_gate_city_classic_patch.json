@@ -5308,7 +5308,99 @@
           9
         ],
         "changedStates": []
-      }
+      },
+      "classicStates": [
+        {
+          "state": 0,
+          "speakerRef": 18864,
+          "edges": [
+            {
+              "edge": 0,
+              "replyRef": 18865,
+              "nextState": 1,
+              "escapeArea": false
+            },
+            {
+              "edge": 1,
+              "replyRef": 18866,
+              "nextState": 4,
+              "escapeArea": false
+            }
+          ]
+        },
+        {
+          "state": 1,
+          "speakerRef": 18867,
+          "edges": [
+            {
+              "edge": 2,
+              "replyRef": 18868,
+              "nextState": 2,
+              "escapeArea": false
+            },
+            {
+              "edge": 3,
+              "replyRef": 18869,
+              "nextState": 3,
+              "escapeArea": false
+            }
+          ]
+        },
+        {
+          "state": 2,
+          "speakerRef": 18870,
+          "edges": [
+            {
+              "edge": 4,
+              "replyRef": null,
+              "nextState": null,
+              "escapeArea": true
+            }
+          ]
+        },
+        {
+          "state": 3,
+          "speakerRef": 18871,
+          "edges": [
+            {
+              "edge": 5,
+              "replyRef": null,
+              "nextState": null,
+              "escapeArea": true
+            }
+          ]
+        },
+        {
+          "state": 4,
+          "speakerRef": 18872,
+          "edges": [
+            {
+              "edge": 6,
+              "replyRef": 18873,
+              "nextState": 3,
+              "escapeArea": false
+            },
+            {
+              "edge": 7,
+              "replyRef": 18874,
+              "nextState": 5,
+              "escapeArea": false
+            }
+          ]
+        },
+        {
+          "state": 5,
+          "speakerRef": 18875,
+          "edges": [
+            {
+              "edge": 8,
+              "replyRef": null,
+              "nextState": null,
+              "escapeArea": true
+            }
+          ]
+        }
+      ]
     },
     "TREMAI.DLG": {
       "classicSha256": "950375cf79a8fcb77ad5df595b15369a60f52da6fcf165f5f04597437c164fa6",
