@@ -8868,10 +8868,34 @@ def load(self, context):
                     "epoch": binding["epoch"],
                 }
 
+        def restoreInteriorLabels(self):
+            if self.getBoolProperty("plugin_cityInteriorLabelsCurrent"):
+                return
+            names = read(self.getGame().createObject("cityInteriorLabels"), "areaNames", {})
+            atlas = read(self, "areaAtlas", {})
+            atlas_changed = False
+            for code, defaults in names.items():
+                area = atlas.get(code)
+                if area and area.get("label") == code:
+                    area["label"] = defaults["label"]
+                    atlas_changed = True
+                for name in defaults["portals"]:
+                    portal = self.getMap().getObjectByName(name)
+                    if (
+                        portal
+                        and portal.getStringProperty("destinationArea") == code
+                        and portal.getStringProperty("label") == "Passage to " + code
+                    ):
+                        portal.setStringProperty("label", "Passage to " + defaults["label"])
+            if atlas_changed:
+                write(self, "areaAtlas", atlas)
+            self.setBoolProperty("plugin_cityInteriorLabelsCurrent", True)
+
         @resumableHook
         def resumeAfterVerifiedLoad(self):
             if not self.ensureCitySourceKillXp():
                 return
+            self.restoreInteriorLabels()
             if self.getBoolProperty("plugin_cityPoisonSourceEnabled"):
                 self.poisonInitializeSource()
             if False:

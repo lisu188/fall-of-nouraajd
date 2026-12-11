@@ -1515,8 +1515,20 @@ def compileCity(source, quests=None):
         "BaldursGateStart", canStep=True, animation="images/misc/signpost", alwaysSimulate=True
     )
     place("cityStart", entry)
+    interior_labels = {
+        code: {"label": row["label"], "portals": []}
+        for code, row in areas_metadata.items()
+        if row["classification"] == "interior" and row["label"] != code
+    }
+    for link in links:
+        if link["to"] in interior_labels:
+            interior_labels[link["to"]]["portals"].append(link["object"])
+    config["cityInteriorLabels"] = definition(
+        "CGameObject", areaNames=json.dumps(interior_labels, separators=(",", ":"))
+    )
     config["cityClock"] = definition(
         "BaldursGateClock",
+        plugin_cityInteriorLabelsCurrent=True,
         canStep=True,
         animation="images/ambient/street_lantern",
         alwaysSimulate=True,
