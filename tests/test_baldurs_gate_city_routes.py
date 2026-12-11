@@ -252,6 +252,28 @@ class BaldursGateCityRoutesTest(unittest.TestCase):
                 test.assertIn("cityQuinnDaggerQuest", {quest.getTypeId() for quest in model.player.getQuests()})
                 test.assertEqual("", model.game_map.getStringProperty("plugin_cityQuest_bherenCat"))
 
+    def testPlannerAppliesPalaceAdmissionOnlyToTheNorthernStreetEntrance(self):
+        data = routes.documents()
+        links = [row for row in data["geometry"]["connections"] if row["to"] == "AR0108"]
+        expected = {"AR0200#region13": False, "AR0109#region2": True, "AR0109#region4": True, "AR0111#region1": True}
+        driver = mock.Mock(test=self)
+        driver.flag.return_value = False
+
+        def verify_links(origin, source, destination, connections, allowed, *args, **kwargs):
+            actual = {data["config"][row["object"]]["properties"]["sourceRegion"]: allowed(row) for row in links}
+            self.assertEqual(expected, actual)
+            return ()
+
+        with (
+            mock.patch.object(routes, "currentArea", return_value="AR0108"),
+            mock.patch.object(routes, "cityTravelPath", side_effect=verify_links),
+            mock.patch.object(routes, "resources", return_value=(0, 0, Counter())),
+        ):
+            for phase in (5, 7):
+                with self.subTest(phase=phase):
+                    driver.number.return_value = phase
+                    routes.travel(driver, "AR0108", movement_cells=(set(), set()))
+
     def testSameDistrictTargetTravelUsesTheAuditedReachableSewerReentry(self):
         from unittest.mock import patch
 
@@ -265,7 +287,7 @@ class BaldursGateCityRoutesTest(unittest.TestCase):
             return (
                 properties.get("phaseMin", 5) <= 5 <= properties.get("phaseMax", 7)
                 and not properties.get("requiredFlag")
-                and link["to"] != "AR0108"
+                and properties.get("sourceRegion") != "AR0200#region13"
             )
 
         args = (origin, "AR0300", "AR0300", geometry["connections"], allowed, geometry["atlas"], walkable, portals)

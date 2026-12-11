@@ -397,7 +397,7 @@ def buildLedger(
                     gaps.append(
                         "Non-travel region triggers, including traps and information points, require authored behavior."
                     )
-                add(
+                entry = add(
                     source_id,
                     singular,
                     [evidence(f"{prefix}/{family}/{index}", sha256, area_id + ".ARE")],
@@ -430,6 +430,23 @@ def buildLedger(
                     ),
                     gaps=gaps,
                 )
+                if source_id in {"AR0200#region13", "AR0109#region2", "AR0109#region4", "AR0111#region1"}:
+                    street = source_id == "AR0200#region13"
+                    entry["nativeConversion"]["palaceAdmission"] = (
+                        "Courtyard access in chapter 5; invitation in chapter 7." if street else "Unrestricted internal stairs."
+                    )
+                    entry["implementation"]["callbacks"] = ["BaldursGatePortal.usable", "BaldursGatePortal.publishEdge"]
+                    entry["testStatus"]["modelCases"] = [
+                        "testPalacePortalRequiresSwitchesThenLockAndLaterInvitation"
+                        if street
+                        else "testPalaceInternalReturnsRemainUsableWithoutCourtyardAccessOrInvitation",
+                        "testPlannerAppliesPalaceAdmissionOnlyToTheNorthernStreetEntrance",
+                    ]
+                    if not street:
+                        entry["editionDifferences"].append(
+                            f"The patched original and EE {area_id}.ARE travel regions and doors agree. "
+                            "See the area comparison in baldurs_gate_city_classic_patch.json."
+                        )
 
     for index, link in enumerate(source.get("worldMapLinks", [])):
         source_id = f"WORLDMAP.WMP#cityLink{index + 1}"
