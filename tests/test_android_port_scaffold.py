@@ -48,7 +48,7 @@ class AndroidPortScaffoldTest(unittest.TestCase):
         if cmake is None:
             self.skipTest("CMake is required for Android package-discovery regression")
         source = (ROOT / "android/CMakeLists.txt").read_text(encoding="utf-8")
-        discovery = source[source.index("get_filename_component(") : source.index("add_library(game_android_python")]
+        discovery = source[source.index("get_filename_component(") : source.index("add_library(simdjson_android")]
         with tempfile.TemporaryDirectory(prefix="nouraajd-android-packages-") as temporary:
             project = Path(temporary)
             prefix = project / "target dependencies"
@@ -95,7 +95,8 @@ class AndroidPortScaffoldTest(unittest.TestCase):
                 f'set(GAME_ANDROID_PYTHON_INCLUDE_DIR "{python_include.as_posix()}" CACHE PATH "Fixture headers")\n'
                 f'set(GAME_ANDROID_PYTHON_LIBRARY "{python_library.as_posix()}" CACHE FILEPATH "Fixture library")\n'
                 + discovery
-                + "\n"
+                + '\nfile(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/python-$<CONFIG>.txt" '
+                'CONTENT "$<TARGET_FILE:game_android_python>")\n'
                 + "".join(
                     f'if (NOT TARGET {target})\nmessage(FATAL_ERROR "Missing target package: {target}")\nendif ()\n'
                     for targets in packages.values()
@@ -111,14 +112,30 @@ class AndroidPortScaffoldTest(unittest.TestCase):
                 'message(STATUS "Android target packages resolved without host fallback")\n',
                 encoding="utf-8",
             )
-            completed = subprocess.run(
-                [cmake, "-S", str(project), "-B", str(project / "build")],
-                capture_output=True,
-                text=True,
-                timeout=60,
-            )
-            self.assertEqual(0, completed.returncode, completed.stdout + completed.stderr)
-            self.assertIn("Android target packages resolved without host fallback", completed.stdout)
+            build = project / "build"
+            configurations = ("Debug", "Release", "RelWithDebInfo", "MinSizeRel")
+            for config in configurations:
+                with self.subTest(config=config):
+                    resolved = build / f"python-{config}.txt"
+                    # Multi-config generators write all four results in the first configure.
+                    if not resolved.is_file():
+                        completed = subprocess.run(
+                            [
+                                cmake,
+                                "-S",
+                                str(project),
+                                "-B",
+                                str(build),
+                                f"-DCMAKE_BUILD_TYPE={config}",
+                                f"-DCMAKE_CONFIGURATION_TYPES={';'.join(configurations)}",
+                            ],
+                            capture_output=True,
+                            text=True,
+                            timeout=60,
+                        )
+                        self.assertEqual(0, completed.returncode, completed.stdout + completed.stderr)
+                        self.assertIn("Android target packages resolved without host fallback", completed.stdout)
+                    self.assertEqual(python_library, Path(resolved.read_text(encoding="utf-8")))
 
     def testAndroidCmakeRequiresTheGameCxx26Standard(self):
         source = (ROOT / "android/CMakeLists.txt").read_text(encoding="utf-8")
