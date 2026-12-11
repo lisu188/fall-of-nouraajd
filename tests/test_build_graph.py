@@ -276,6 +276,34 @@ class SharedCompilationGraphTest(unittest.TestCase):
         source = (ROOT / relative).resolve()
         return [entry for entry in self.commands if Path(entry["file"]).resolve() == source]
 
+    def testNativeCtestProcessesUseIsolatedSdlDrivers(self):
+        registry = json.loads(
+            subprocess.check_output(["ctest", "--test-dir", str(self.build), "--show-only=json-v1"], text=True)
+        )
+        tests = {t["name"]: {p["name"]: p["value"] for p in t["properties"]} for t in registry["tests"]}
+        names = [
+            "for_unit_tests.core_unit_tests",
+            "for_unit_tests.handler_unit_tests",
+            "for_unit_tests.monster_balance_unit_tests",
+            "for_unit_tests.octobogz_hunt_balance",
+            "performance.performance_guard_tests",
+        ]
+        if sys.platform.startswith("linux"):
+            names += ["for_unit_tests.map_unit_tests", "for_unit_tests.map_loader_race_unit_tests"]
+        for name in names:
+            with self.subTest(name=name):
+                environment = tests[name].get("ENVIRONMENT", [])
+                for setting in ("SDL_VIDEO_DRIVER=dummy", "SDL_AUDIO_DRIVER=dummy", "SDL_RENDER_DRIVER=software"):
+                    self.assertIn(setting, environment)
+                if os.name == "nt":
+                    self.assertTrue(any(value.startswith("PYTHONHOME=") for value in environment))
+        if os.name == "nt":
+            primary = tests["for_unit_tests.monster_balance_unit_tests"]
+            alias = tests["for_unit_tests.octobogz_hunt_balance"]
+            self.assertEqual(primary.get("ENVIRONMENT_MODIFICATION"), alias.get("ENVIRONMENT_MODIFICATION"))
+        profile_environment = tests["for_unit_tests.native_test_profile_contracts"]["ENVIRONMENT"]
+        self.assertTrue(any(value.startswith("GAME_NATIVE_TEST_PROFILE_FIXTURE=") for value in profile_environment))
+
     def testFocusedJsonChecksRemainInTheProjectedGraph(self):
         commands = self.commandsFor("tests/json/JsonParseRegression.cpp")
         self.assertEqual(1, len(commands), "The projected graph must configure the focused JSON regression target")
