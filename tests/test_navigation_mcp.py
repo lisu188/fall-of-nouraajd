@@ -26,16 +26,21 @@ class NavigationCallbackTest(unittest.TestCase):
             owner_thread = threading.get_ident()
             factory_threads = []
             worker_callback = threading.Event()
-            main_callbacks = []
+            main_callback = threading.Event()
+            overlap = {}
             observing_move = False
             def makeMountain():
                 caller = threading.get_ident()
                 if observing_move:
                     factory_threads.append(caller)
-                    if caller == owner_thread:
-                        main_callbacks.append(worker_callback.wait(5))
-                    else:
+                    # Rendezvous on the first factory call from each controller. A callback
+                    # that only runs after the other controller returns cannot satisfy this.
+                    if caller == owner_thread and not main_callback.is_set():
+                        main_callback.set()
+                        overlap['owner'] = worker_callback.wait(5)
+                    elif caller != owner_thread and not worker_callback.is_set():
                         worker_callback.set()
+                        overlap['worker'] = main_callback.wait(5)
                 # A supported Python factory can release the GIL. It must not
                 # retain the map mutex while another controller queries tiles.
                 time.sleep(.001)
@@ -76,7 +81,9 @@ class NavigationCallbackTest(unittest.TestCase):
             assert (player.getCoords().x, player.getCoords().y, player.getCoords().z) == (1, 1, 0)
             assert factory_threads, 'The route must actually exercise the dynamic fallback factory'
             assert any(thread != owner_thread for thread in factory_threads), factory_threads
-            assert main_callbacks and all(main_callbacks), 'Synchronous controller must overlap worker callbacks'
+            assert overlap == {'owner': True, 'worker': True}, (
+                'Synchronous controller must overlap worker callbacks', overlap
+            )
             ranged_coords = range_actor.getCoords()
             assert ranged_coords.z == 0
             assert max(abs(ranged_coords.x - 6), abs(ranged_coords.y - 3)) <= 1
