@@ -981,7 +981,7 @@ class GameplayBranchDriver:
         )
         return True
 
-    def _movePresentedTurn(self, gui, *, collect_loot, city_dialogs):
+    def _movePresentedTurn(self, gui, *, city_dialogs=False):
         self.requireIsolatedGui()
         loop = self.engine("event_loop.instance")
         turn = self.call(gui, "startMapTurn")
@@ -996,7 +996,7 @@ class GameplayBranchDriver:
                         self.test.assertTrue(self.call(panel, "keyboardEvent", gui, 768, 27))
                         self.test.assertIsNone(self.call(panel, "getParent"))
                         self.record({"nativeCityContactDismissed": True}, replay=True)
-                loot = self.nativePanel("CGameLootPanel", required=False) if collect_loot else None
+                loot = self.nativePanel("CGameLootPanel", required=False)
                 if loot is not None:
                     self.test.assertEqual(self.player, self.call(loot, "getObjectProperty", "creature"))
                     self.test.assertTrue(self.call(loot, "keyboardEvent", gui, 768, 13))
@@ -1025,7 +1025,7 @@ class GameplayBranchDriver:
         if gui is None:
             self.call(self.game_map, "move")
         else:
-            self._movePresentedTurn(gui, collect_loot=self.case.collect_combat_loot, city_dialogs=city_dialogs)
+            self._movePresentedTurn(gui, city_dialogs=city_dialogs)
         self.pump()
         self._captureHuntMovement(origin, self.coords())
         self.turns += 1
