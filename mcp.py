@@ -179,6 +179,7 @@ MCP_ALLOWED_HANDLE_METHODS = {
         "equipItem",
         "getActions",
         "getEffectiveInteractions",
+        "getEffectiveInteractions",
         "getArchetypeClassId",
         "getArchetypeClassLabel",
         "getArchetypeRaceId",

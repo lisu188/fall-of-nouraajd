@@ -4839,7 +4839,7 @@ for _owner, _method in (
 
 CHARM_PERSON_PREFIX = "baldursGate.charmPerson."
 CHARM_PERSON_BRANCHES = tuple(
-    CHARM_PERSON_PREFIX + key for key in ("paid", "cancel", "resists", "charmed", "reload", "expires")
+    CHARM_PERSON_PREFIX + key for key in ("paid", "cancel", "resists", "charmed", "attack", "reload", "expires")
 )
 
 
@@ -4914,14 +4914,17 @@ def charmPersonRoute(d):
     def charm(target):
         return [e for e in d.call(d.object(target), "getEffects") if d.call(e, "getTypeId") == "cityCharmEffect"]
 
+    def restore(slot):
+        d.game_map = d.player = None
+        d.game = d.engine("CGameLoader.loadGame")
+        d.engine("CGameLoader.loadSavedGame", d.game, slot)
+        d.refresh()
+
     # Two mutually exclusive outcomes from a legitimately purchased scroll and save.
     # Reload advances no quest, restores the exact paid inventory, and leaves each new d20 roll to the engine.
     for desired, target in ((False, seller), (True, "cityAr0703Actor1")):
         for attempt in range(24):
-            d.game_map = d.player = None
-            d.game = d.engine("CGameLoader.loadGame")
-            d.engine("CGameLoader.loadSavedGame", d.game, slot)
-            d.refresh()
+            restore(slot)
             d.test.assertEqual(paid, resources(d))
             d.test.assertEqual(1, d.number(stock))
             if target != seller:
@@ -4939,14 +4942,21 @@ def charmPersonRoute(d):
     deadline = d.call(effect, "getNumericProperty", "plugin_cityCharmExpiresAt")
     d.test.assertEqual(17, deadline - d.number("plugin_cityTicks"))
     d.test.assertEqual("AR0703", d.call(effect, "getStringProperty", "plugin_cityCharmArea"))
-    d.saveAndReload("charmed-ordulinian")
+    active_slot = d._slot("charmed-ordulinian")
+    d.test.assertTrue(d.engine("CMapLoader.saveWithResult", d.game_map, active_slot))
+    actions = d.call(d.player, "getEffectiveInteractions")
+    attack = next(action for action in actions if d.call(action, "getTypeId") == "Attack")
+    d.call(d.player, "useAction", attack, d.object(target))
+    d.pump()
+    d.check(CHARM_PERSON_PREFIX + "attack", not charm(target), target=target)
+    restore(active_slot)
     restored = charm(target)
     d.check(
         CHARM_PERSON_PREFIX + "reload",
         len(restored) == 1 and d.call(restored[0], "getNumericProperty", "plugin_cityCharmExpiresAt") == deadline,
         deadline=deadline,
     )
-    travel(d, "AR0700")
+    travel(d, "AR0800")
     d.test.assertTrue(charm(target), "Leaving a stationary charmed target must preserve the effect until its deadline")
     d.waitTurns(17, lambda: d.number("plugin_cityTicks") >= deadline)
     d.check(CHARM_PERSON_PREFIX + "expires", not charm(target), deadline=deadline, ticks=d.number("plugin_cityTicks"))
@@ -4966,3 +4976,4 @@ CASES += (
     ),
 )
 SOURCE_BRANCHES["res/maps/baldursGate/script.py:BaldursGateCharmPersonScroll.onUse"] = CHARM_PERSON_BRANCHES
+SOURCE_BRANCHES["res/maps/baldursGate/script.py:BaldursGateCharmBreakTrigger.trigger"] = (CHARM_PERSON_PREFIX + "attack",)
