@@ -19,6 +19,8 @@ POISON_DIALOGUE = ROOT / "tests/fixtures/baldurs_gate_city_poison_dialogue.json"
 POISON_FOLLOWUP = ROOT / "tests/fixtures/baldurs_gate_city_poison_followup.json"
 POISON_TEXT = ROOT / "tests/fixtures/baldurs_gate_city_poison_semantic.json"
 MERCHANT_STOCK_SOURCE = ROOT / "tests/fixtures/baldurs_gate_seven_suns_stock.json"
+PALACE_SOURCE = ROOT / "tests/fixtures/baldurs_gate_palace_scene_audit.json"
+PALACE_ASSASSINS = ("GDOPP7", "GDOPP71", "GDOPP72", "GDOPP73", "GDOPP74", "GDOPP75")
 CHEST_SOURCE = ROOT / "tests/fixtures/baldurs_gate_city_chests.json"
 try:
     from scripts.build_baldurs_gate_city_dialogs import prepareStores, questDialogRows, storeDialogRows
@@ -342,6 +344,8 @@ def applyCityItemAppearances(source, config):
 
 def cityActorAppearance(properties, source, appearances):
     code = properties["sourceCreature"]
+    if code in PALACE_ASSASSINS:
+        return CITY_APPEARANCE_PREFIX + "doppelganger"
     creature = source["creatures"][code]
     if code not in appearances:
         raise ValueError("Unaudited City appearance for " + code)
@@ -574,6 +578,45 @@ def protectCityDefinitions(document):
         elif isinstance(row, list):
             pending.extend(row)
     return document
+
+
+def addPalaceAssassins(config):
+    audit = json.loads(PALACE_SOURCE.read_text(encoding="utf-8"))
+    for shape in audit["transformations"]:
+        (replacement,) = shape["replacements"]
+        code = replacement["creature"]
+        disguise = config[identity("AR0108 Script Actor " + shape["disguise"])]["properties"]
+        creature = audit["creatureMetadata"][code]
+        if replacement["opcode"] != 151 or replacement["mode"] != 0 or code != creature["death_variable"]:
+            raise ValueError("Palace replacement identity changed: " + code)
+        properties = copy.deepcopy(config["cityAr0603Actor2"]["properties"])
+        properties.update(
+            label="Greater doppelganger",
+            sourceArea="AR0108",
+            simulationRegion="AR0108",
+            sourceActor=disguise["sourceSpawnFact"] + "/" + shape["spell"],
+            sourceCreature=code,
+            sourceDisguise=shape["disguise"],
+            sourceSchedule=disguise["sourceSchedule"],
+            phaseMin=7,
+            phaseMax=7,
+            sourceKillXp=creature["kill_xp"],
+            gold=creature["gold"],
+            sourceItemSlots=json.dumps(creature["itemSlots"], separators=(",", ":")),
+            sourceInventory=json.dumps(
+                [
+                    dict(item, sourceIndex=index)
+                    for index, item in enumerate(creature["items"])
+                    if item["item"] != "RNDTRE05"
+                ],
+                separators=(",", ":"),
+            ),
+            pendingTreasure="RNDTRE05",
+        )
+        properties["baseStats"]["properties"]["stamina"] = math.ceil(creature["hit_points"] / 7)
+        config[identity("Palace " + code)] = definition("CCreature", **properties)
+    if {row["replacements"][0]["creature"] for row in audit["transformations"]} != set(PALACE_ASSASSINS):
+        raise ValueError("Palace transformations must bind the six audited death variables")
 
 
 def sevenSunsMerchantProperties(name, creature, source_creature):
@@ -1593,6 +1636,7 @@ def compileCity(source, quests=None):
         json.loads(POISON_TEXT.read_text(encoding="utf-8")),
         usablePosition,
     )
+    addPalaceAssassins(config)
     document["assets"] = sorted(
         applyCityAppearances(source, config)
         + applyCityEnvironmentAppearances(source, config)

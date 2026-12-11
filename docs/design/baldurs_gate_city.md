@@ -217,6 +217,20 @@ The encoding changes only structured text, leaving native references and typed p
 whose metadata was already coerced into native object collections cannot be reconstructed or safely reseeded by
 this repair. Focused source/model checks and deferred native loading/save probes remain separate evidence classes.
 
+## Palace combatants
+
+The six AR0108 disguises have individual identities. The city replaces NOBLPA with GDOPP7 and NOBLPA1 through
+NOBLPA5 with GDOPP71 through GDOPP75 at the six actors' current positions. All six use the city's doppelganger art.
+The surviving duke's evidence choice requires each named replacement's death record and corpse. An older active save
+may already contain the first hostile impostor's corpse. That verified death carries forward once without granting
+experience or loot again. The other five must still be defeated.
+
+The installed replacement records specify 58 HP, 4,000 kill XP, three fixed equipment entries and a random-treasure
+table reference. Current native stamina maps 58 source HP to 63 maximum HP. The unresolved random-treasure table has
+no collectible placeholder. Original transformation spell bytes, ceremony timing, protected-duke combat and the
+Sarevok/Winski sequence remain open. The classic guide corroborates the transformation and the need to protect
+the dukes. [Dudleyville, Chapter 7](https://www.forgottenwars.com/bg1/ar0200b.htm)
+
 ## Bounded palace source audits
 
 The palace audit fixtures are factual development metadata from installed BG1EE

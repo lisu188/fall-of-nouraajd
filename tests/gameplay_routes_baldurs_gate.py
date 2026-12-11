@@ -750,6 +750,97 @@ def finishAlatosBetrayal(d, witness):
     }
 
 
+PALACE_ASSASSINS = {"cityPalaceGdopp7" + suffix: "GDOPP7" + suffix for suffix in ("", "1", "2", "3", "4", "5")}
+PALACE_WITNESSES = tuple(
+    "baldursGate.palace." + key
+    for key in ("sixRevealed", "sixVictories", "exactRewards", "persistentCorpses", "survivingDuke")
+)
+
+
+def palaceCorpses(d):
+    clock = d.object("cityClock")
+    deaths = read(d, d.game_map, "plugin_cityDeaths", {})
+    result = {}
+    for name, code in PALACE_ASSASSINS.items():
+        if name not in deaths:
+            d.test.assertIsNotNone(d.object(name, required=False), ("No living actor or recorded death", name))
+            continue
+        corpse = d.call(clock, "getObjectProperty", "plugin_cityCorpse_" + name)
+        d.test.assertIsNotNone(corpse)
+        d.test.assertIsNone(d.object(name, required=False))
+        d.test.assertFalse(d.call(corpse, "isAlive"))
+        d.test.assertEqual((name, name), (d.call(corpse, "getName"), d.call(corpse, "getTypeId")))
+        d.test.assertEqual(code, d.call(corpse, "getStringProperty", "sourceCreature"))
+        d.test.assertEqual("AR0108", d.call(corpse, "getStringProperty", "sourceArea"))
+        d.test.assertEqual(("AR0108", code), (deaths[name]["area"], deaths[name]["creature"]))
+        possessions = {
+            d.call(item, "getName"): d.call(item, "getStringProperty", "plugin_citySourceItem")
+            for item in d.call(corpse, "getItems")
+        }
+        d.test.assertCountEqual(("S1-12", "MAGE04", "MAGE06"), possessions.values())
+        result[name] = possessions
+    return result
+
+
+def palaceBattle(d):
+    from tests.gameplay_branch_driver import readNewNativeTrace
+
+    witness = PALACE_WITNESSES[0] in d.case.branches
+    before = resources(d)
+    d.assertNativeCombatOutcomes()
+    initial_seq = last_seq = d._combat_trace_seq
+    if not any(d.object(name, required=False) for name in PALACE_ASSASSINS):
+        d.tick()
+    if not witness:
+        for name in PALACE_ASSASSINS:
+            if d.object(name, required=False):
+                nativeVictory(d, name)
+        return
+    clock = d.object("cityClock")
+    for name, code in PALACE_ASSASSINS.items():
+        actor = d.object(name)
+        d.test.assertTrue(d.call(actor, "isAlive"))
+        d.test.assertFalse(d.call(actor, "isNpc"))
+        d.test.assertEqual(
+            (name, code), (d.call(actor, "getTypeId"), d.call(actor, "getStringProperty", "sourceCreature"))
+        )
+        d.test.assertEqual(4000, d.call(actor, "getNumericProperty", "sourceKillXp"))
+        original = "NOBLPA" + code.removeprefix("GDOPP7")
+        d.test.assertEqual(original, d.call(actor, "getStringProperty", "sourceDisguise"))
+        d.test.assertTrue(d.call(clock, "getBoolProperty", "plugin_cityPalaceTransformed_" + original))
+        d.test.assertIsNone(d.object("cityAr0108ScriptActorNoblpa" + code.removeprefix("GDOPP7"), required=False))
+    d.check(PALACE_WITNESSES[0], True, replacements=PALACE_ASSASSINS)
+    awards, rewards = [], []
+    saved = False
+    for name in PALACE_ASSASSINS:
+        if d.object(name, required=False):
+            nativeVictory(d, name)
+        records = readNewNativeTrace(d.trace_path, {}, last_seq)
+        if records:
+            last_seq = records[-1]["seq"]
+        awards.extend(x["delta"] for x in records if x["event"] == "experience_changed" and x["actor"].get("isPlayer"))
+        rewards.extend(x for x in records if x["event"] == "reward_granted" and x["recipient"].get("isPlayer"))
+        corpses = palaceCorpses(d)
+        if not saved and 0 < len(corpses) < len(PALACE_ASSASSINS):
+            d.saveAndReload("palace-partial-battle")
+            d.test.assertEqual(corpses, palaceCorpses(d))
+            d.assertNativeCombatOutcomes()
+            last_seq = d._combat_trace_seq
+            saved = True
+    for name in PALACE_ASSASSINS:
+        d.test.assertIsNotNone(d.playerVictoryAgainst(MAP, name, after_seq=initial_seq), name)
+    d.test.assertCountEqual(PALACE_ASSASSINS, (x["defeated"]["name"] for x in rewards))
+    d.test.assertEqual([4000] * len(PALACE_ASSASSINS), awards)
+    d.test.assertEqual(before[1] + sum(awards), resources(d)[1])
+    d.test.assertEqual(before[0] + sum(row["ownedGold"] for row in rewards), resources(d)[0])
+    d.test.assertCountEqual(PALACE_ASSASSINS, corpses)
+    d.test.assertEqual(len(PALACE_ASSASSINS) * 3, len({identity for stock in corpses.values() for identity in stock}))
+    d.check(PALACE_WITNESSES[1], True, defeated=[row["defeated"]["name"] for row in rewards], afterSeq=initial_seq)
+    d.check(PALACE_WITNESSES[2], True, awards=awards, gold=resources(d)[0] - before[0])
+    d.saveAndReload("palace-six-assassins")
+    d.check(PALACE_WITNESSES[3], palaceCorpses(d) == corpses, stock=corpses, savedDuringBattle=saved)
+
+
 class QuestRoute:
     """Finite dependency planner whose only mutations are normal movement and authored choices."""
 
@@ -1165,7 +1256,12 @@ class QuestRoute:
                 self.contact(name)
                 for _ in range(outcome["conditions"]["minTalks"]):
                     self.d.choose(name + "Dialog", "talk")
-            self.conditions(outcome.get("conditions", {}))
+            if key == "ducalPalace" and outcome.get("conditions", {}).get("palaceAssassinsDefeated"):
+                palaceBattle(self.d)
+                if not any(self.d.flag("plugin_cityFlag_" + flag) for flag in ("assassinsExposed", "eltanSafe")):
+                    self.item({"item": "SCRL3F"})
+            else:
+                self.conditions(outcome.get("conditions", {}))
             if (key, outcome["id"]) in {("narlenRogueStone", "complete"), ("narlenLookout", "officerKilled")}:
                 travel(self.d, "AR0153")
                 names = [
@@ -1216,6 +1312,18 @@ class QuestRoute:
                 tamokoFinalNativeChoice(self.d, name, choices, outcome_key=outcome["id"])
             else:
                 self.d.choose(name + "Dialog", action)
+            if key == "ducalPalace" and PALACE_WITNESSES[4] in self.d.case.branches:
+                actor = self.d.object(name)
+                self.d.check(
+                    PALACE_WITNESSES[4],
+                    self.d.call(actor, "isAlive")
+                    and self.d.flag("plugin_cityFlag_palaceCleared")
+                    and state(self.d, key) == "completed",
+                    duke=self.d.call(actor, "getStringProperty", "sourceCreature"),
+                    proofItem=before[2]["SCRL3F"],
+                    assassinsExposed=self.d.flag("plugin_cityFlag_assassinsExposed"),
+                    eltanSafe=self.d.flag("plugin_cityFlag_eltanSafe"),
+                )
             if delivery_before is not None:
                 self.d.test.assertEqual(
                     (delivery_before[0] - 1, delivery_before[1]),
@@ -1921,7 +2029,7 @@ def generatedQuestCases():
                     "baldurs-gate-quest-" + quest["id"] + "-" + outcome["id"],
                     MAP,
                     (MAP,),
-                    (prefix,),
+                    (prefix, *PALACE_WITNESSES) if quest["id"] == "ducalPalace" else (prefix,),
                     partial(questRoute, key=quest["id"], outcome_key=outcome["id"]),
                     classes=(hero,),
                     race=(
@@ -4836,3 +4944,5 @@ for _owner, _method in (
 ):
     _identity = "res/maps/baldursGate/script.py:" + _owner + "." + _method
     SOURCE_BRANCHES[_identity] = tuple(dict.fromkeys((*SOURCE_BRANCHES.get(_identity, ()), *SEVEN_SUNS_DEATH_BRANCHES)))
+
+SOURCE_BRANCHES["res/maps/baldursGate/script.py:BaldursGateClock.revealPalaceAssassins"] = PALACE_WITNESSES[:4]
