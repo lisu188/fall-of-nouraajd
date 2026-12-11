@@ -986,6 +986,11 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_game_unit_test(resource_unit_tests tests/unit/test_resource.cpp)
 endif ()
 
+# Isolate every registered engine test, including alternate invocations of the same executable.
+get_property(game_runtime_tests DIRECTORY PROPERTY TESTS)
+set_property(TEST ${game_runtime_tests} APPEND PROPERTY ENVIRONMENT
+    "SDL_VIDEO_DRIVER=dummy" "SDL_AUDIO_DRIVER=dummy" "SDL_RENDER_DRIVER=software")
+
 add_subdirectory(tests/json)
 list(APPEND GAME_UNIT_TEST_TARGETS json_parse_regression)
 add_dependencies(performance_guard_tests json_parse_regression)
