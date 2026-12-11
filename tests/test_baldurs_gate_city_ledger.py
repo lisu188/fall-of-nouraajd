@@ -24,7 +24,7 @@ WARNING_PATH = "tests/fixtures/baldurs_gate_seven_suns_warning.json"
 DOPMER_PATH = "tests/fixtures/baldurs_gate_seven_suns_merchants.json"
 STOCK_PATH = "tests/fixtures/baldurs_gate_seven_suns_stock.json"
 SCAR_AUDIENCE_IDS = {
-    "SCAR.DLG:audience:" + name for name in ("bridge", "withdraw", "report", "sewerOffer", "outside", "death")
+    "SCAR.DLG:audience:" + name for name in ("bridge", "withdraw", "report", "failedClearance", "sewerOffer", "outside", "death")
 }
 FENTEN_STATE_IDS = {f"FENTEN.DLG:classicState{state}" for state in range(6)}
 

@@ -519,14 +519,21 @@ def buildLedger(
                 "report",
                 [8, 10, 11],
                 ["report shapeshifters and stop"],
-                "CheckedSevenSuns 2; 2000 gold and 5000 XP; ScarMission 5",
+                "CheckedSevenSuns 2; 4000 gold and 5000 XP for stopping; ScarMission 5",
                 ["report"],
             ),
             (
+                "failedClearance",
+                [14, 15, 26],
+                ["report failure to clear the Seven Suns"],
+                "2000 gold, zero XP; clearance remains unsolved; Scar offers the sewer investigation",
+                ["sewerOffer"],
+            ),
+            (
                 "sewerOffer",
-                [26, 28, 29],
-                ["decline the new assignment"],
-                "ScarMission 5; no advance or sewer completion",
+                [26, 28, 29, 30],
+                ["decline immediately", "hear and decline", "hear and accept"],
+                "Declining sets ScarMission 5 with no advance. Accepting pays a 300 gold advance.",
                 ["sewerOffer"],
             ),
             (
@@ -570,7 +577,8 @@ def buildLedger(
                 ],
                 gaps=[
                     "Original 1.1.4315 English TLK corroborates speech. The original compiled DLG and area scripts are unavailable.",
-                    "BGT gives zero gold for no findings and 5000 XP with the shapeshifter report. EE gives 2000 gold and 1000 XP respectively.",
+                    "The classic guide pays 4000 gold and 5000 XP for declining clearance after the initial report. BGT pays 2000/5000 and EE pays 2000/1000.",
+                    "No findings pays nothing in BGT and 2000 gold in EE. The classic guide corroborates the 2000 gold payment for failed clearance.",
                     "A contemporary guide reports direct access before Scar. Its underlying original spawn predicate remains unresolved.",
                 ],
             )

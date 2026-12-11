@@ -67,7 +67,7 @@ class ScarAudienceTest(unittest.TestCase):
         self.world.setStringProperty("plugin_citySourceGlobals", json.dumps({"GLOBAL": {"CheckedSevenSuns": 2}}))
         gold, exp = self.city.player.getGold(), self.city.player.getNumericProperty("exp")
         self.assertTrue(dialog.scarAnswer("reportAndStop"))
-        self.assertEqual(gold + 2000, self.city.player.getGold())
+        self.assertEqual(gold + 4000, self.city.player.getGold())
         self.assertEqual(exp + 5000, self.city.player.getNumericProperty("exp"))
         self.assertFalse(dialog.scarAnswer("reportAndStop"))
         self.assertEqual("completed", self.world.getStringProperty("plugin_cityQuest_scarSevenSuns"))
@@ -77,6 +77,29 @@ class ScarAudienceTest(unittest.TestCase):
         self.assertTrue(dialog.scarAnswer("declineSewers"))
         self.assertFalse(dialog.canAcceptQuest("scarSewers"))
         self.assertFalse(self.world.getStringProperty("plugin_cityQuest_scarSewers"))
+
+    def testFailedClearancePaysOnceAndOffersSewerAssignmentImmediatelyOrOnReturn(self):
+        for final_answer, brief in (("declineSewers", False), ("declineSewers", True), ("acceptSewerJob", True)):
+            with self.subTest(final_answer=final_answer, brief=brief):
+                self.makeCity()
+                dialog = self.city.dialog(self.scar)
+                self.world.setStringProperty("plugin_cityQuest_scarDoppelgangers", "active")
+                gold, exp = self.city.player.getGold(), self.city.player.getNumericProperty("exp")
+                self.assertFalse(dialog.canAcceptQuest("scarSewers"))
+                self.assertTrue(dialog.scarAnswer("failedClearance"))
+                self.assertFalse(dialog.scarAnswer("failedClearance"))
+                dialog = self.city.dialog(self.scar)
+                self.assertEqual("closedUnsolved", self.world.getStringProperty("plugin_cityQuest_scarDoppelgangers"))
+                if brief:
+                    self.assertTrue(dialog.scarAnswer("hearSewerJob"))
+                    self.assertFalse(dialog.scarAnswer("hearSewerJob"))
+                self.assertTrue(dialog.scarAnswer(final_answer))
+                self.assertFalse(dialog.scarAnswer(final_answer))
+                accepted = final_answer == "acceptSewerJob"
+                self.assertEqual(gold + 2000 + (300 if accepted else 0), self.city.player.getGold())
+                self.assertEqual(exp, self.city.player.getNumericProperty("exp"))
+                self.assertEqual("active" if accepted else "", self.world.getStringProperty("plugin_cityQuest_scarSewers"))
+                self.assertEqual(0 if accepted else 5, self.world.getNumericProperty("plugin_cityScarMission"))
 
     def testScarDeathRequiresRealIdentityAndUpstairsArrivalAndIsConsumedOnce(self):
         decoy = self.city.actor("Scar", "AR0607", sourceCreature="SCAR")

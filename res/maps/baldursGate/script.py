@@ -2400,6 +2400,8 @@ def load(self, context):
                 and stage(self, "scarSevenSuns") == "closedUnsolved"
             ):
                 return "I told Scar I had no findings. He asked me to meet him outside the Flaming Fist headquarters."
+            if self.getStringProperty("questKey") == "scarDoppelgangers" and stage(self, "scarDoppelgangers") == "closedUnsolved":
+                return "I reported that the shapeshifters remained in the Seven Suns."
             if self.getStringProperty("questKey") == "fentenShells":
                 journal = world(self).getNumericProperty("plugin_cityFentenJournal")
                 if journal == 15751:
@@ -2662,8 +2664,16 @@ def load(self, context):
                     if any(key.casefold() == "checkedsevensuns" and value == 2 for key, value in source.items()):
                         replies["reportAndStop"] = "Shapeshifters have taken over. I want to discuss the Iron Throne."
                     return replies
-                if stage(self, "scarDoppelgangers") == "completed" and stage(self, "scarSewers") == "notStarted":
-                    return {"declineSewers": "I cannot take on the missing citizens investigation."}
+                clearance = stage(self, "scarDoppelgangers")
+                if clearance == "active":
+                    return {"failedClearance": "I could not clear the shapeshifters from the Seven Suns."}
+                if clearance in ("completed", "closedUnsolved") and stage(self, "scarSewers") == "notStarted":
+                    replies = {"declineSewers": "I cannot take on the missing citizens investigation."}
+                    if game_map.getBoolProperty("plugin_cityScarSewerBriefing"):
+                        replies["acceptSewerJob"] = "I will investigate the disappearances beneath the city."
+                    else:
+                        replies["hearSewerJob"] = "Tell me about the missing citizens."
+                    return replies
             if area != "AR1100" or mission not in (5, 6, 8):
                 return {}
             if game_map.getBoolProperty("plugin_cityScarWarning"):
@@ -2674,10 +2684,18 @@ def load(self, context):
             if answer not in self.scarChoices():
                 return False
             game_map = world(self)
-            if answer in ("noFindings", "reportAndStop", "declineSewers"):
+            if answer == "failedClearance":
+                if not applyEffects(self, {"gold": 2000}, self.actor()):
+                    return False
+                setStage(self, "scarDoppelgangers", "closedUnsolved")
+            elif answer == "hearSewerJob":
+                game_map.setBoolProperty("plugin_cityScarSewerBriefing", True)
+            elif answer == "acceptSewerJob":
+                return self.acceptQuest("scarSewers")
+            elif answer in ("noFindings", "reportAndStop", "declineSewers"):
                 if answer == "reportAndStop":
                     row = quest(self, "scarSevenSuns")["outcomes"][0]
-                    if not applyEffects(self, row["effects"], self.actor()):
+                    if not applyEffects(self, dict(row["effects"], gold=4000), self.actor()):
                         return False
                     game_map.setBoolProperty("plugin_cityOutcome_scarSevenSuns_complete", True)
                     setStage(self, "scarSevenSuns", "completed")
@@ -2726,13 +2744,19 @@ def load(self, context):
                     question = "Have you changed your mind about meeting the duke?"
                 elif mission in (5, 8):
                     question = "Duke Eltan wants to discuss the Iron Throne. Shall I take you to him?"
+                elif "acceptSewerJob" in self.scarChoices():
+                    question = "People have disappeared near the sewers. I can advance you three hundred gold. Will you go?"
+                elif "hearSewerJob" in self.scarChoices():
+                    question = "Citizens have gone missing. Will you hear the details?"
                 else:
                     question = "What news do you bring?"
                 rows = [{"id": key, "label": text} for key, text in self.scarChoices().items()]
                 answer = yield uiRequest("choose", flowGame(game), question, rows, "Reply", "Leave")
                 if game.getMapBindingEpoch() != epoch or self.actor() is not actor or not self.scarAnswer(answer):
                     return False
-                if answer == "refuse":
+                if answer == "failedClearance":
+                    yield uiRequest("gui.checkQuests", hero(self))
+                if answer in ("refuse", "failedClearance", "hearSewerJob"):
                     continue
                 if answer in ("reportAndStop", "noFindings"):
                     yield uiRequest("gui.checkQuests", hero(self))
@@ -2767,9 +2791,11 @@ def load(self, context):
                 world(self).getNumericProperty("plugin_cityScarMission") in (5, 6, 7, 8)
             ):
                 return False
-            return row.get("phase", 5) <= phase <= row.get("phaseMax", 7) and applyCondition(
-                self, row.get("acceptConditions", {})
-            )
+            if not row.get("phase", 5) <= phase <= row.get("phaseMax", 7):
+                return False
+            if key == "scarSewers" and stage(self, "scarDoppelgangers") == "closedUnsolved":
+                return True
+            return applyCondition(self, row.get("acceptConditions", {}))
 
         def acceptQuest(self, key):
             if not self.canAcceptQuest(key):

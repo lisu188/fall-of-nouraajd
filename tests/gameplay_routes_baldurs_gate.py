@@ -4889,11 +4889,18 @@ def scarAudienceRoute(d, *, origin):
         travel(d, "AR0608", movement_cells=cityMovementCells(avoid_interactions=True))
         d.test.assertEqual(2, d.number("plugin_cityScarKilled"))
     elif origin == "sewerOffer":
-        ScarAudienceQuestRoute(d).settle("scarDoppelgangers", "complete")
         approachCitySpeakerUi(d, scar, (159, 82, 3))
-        before = resources(d)[:2]
-        d.chooseUi(scar + "Dialog", "talk", selected_id="declineSewers")
-        d.test.assertEqual(before, resources(d)[:2])
+        d.chooseUi(scar + "Dialog", "acceptScarSevenSuns", immediate=True)
+        merchant = "cityAr0601Actor1"
+        ScarAudienceQuestRoute(d).contact(merchant)
+        merchantPrerequisiteTalk(d, merchant)
+        approachCitySpeakerUi(d, scar, (159, 82, 3))
+        d.chooseUi(scar + "Dialog", "questScarSevenSunsComplete", immediate=True)
+        d.chooseUi(scar + "Dialog", "acceptScarDoppelgangers", immediate=True)
+        gold, exp = resources(d)[:2]
+        d.chooseUi(scar + "Dialog", "talk", dialogue_choices=["failedClearance", "hearSewerJob", "declineSewers"])
+        d.test.assertEqual((gold + 2000, exp), resources(d)[:2])
+        d.test.assertEqual("closedUnsolved", state(d, "scarDoppelgangers"))
         d.test.assertEqual("notStarted", state(d, "scarSewers"))
         d.test.assertEqual(5, d.number("plugin_cityScarMission"))
     else:
@@ -4911,7 +4918,7 @@ def scarAudienceRoute(d, *, origin):
         d.chooseUi(scar + "Dialog", "talk", selected_id=answer)
         if origin == "report":
             d.test.assertEqual("completed", state(d, "scarSevenSuns"))
-            d.test.assertEqual((gold + 2000, exp + 5000), resources(d)[:2])
+            d.test.assertEqual((gold + 4000, exp + 5000), resources(d)[:2])
         else:
             d.test.assertEqual("closedUnsolved", state(d, "scarSevenSuns"))
             d.test.assertEqual((gold, exp), resources(d)[:2])
