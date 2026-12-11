@@ -17,6 +17,7 @@ from unittest.mock import patch
 from scripts import build_baldurs_gate_city as builder
 from tests.city_item_art_review import normalizeItemAnimations
 from tests.test_baldurs_gate_city_environment import normalizeEnvironmentAnimations
+from tests.test_baldurs_gate_city_passages import normalizePassageAnimations
 from tests.city_material_review import normalizeFloorMaterials
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -50,6 +51,7 @@ def withoutAppearance(document, config, geometry, dialogs):
     document, config = deepcopy(document), deepcopy(config)
     document.pop("assets", None)
     normalizeFloorMaterials(document, config, geometry)
+    normalizePassageAnimations(config)
     normalizeEnvironmentAnimations(config)
     normalizeItemAnimations(config)
     for row in sourceActors(config).values():
@@ -314,7 +316,7 @@ class BaldursGateCityAppearanceTest(unittest.TestCase):
         assets = self.document.get("assets")
         self.assertIsInstance(assets, list)
         self.assertEqual(41, sum(row["path"].startswith("images/npc/") for row in assets))
-        self.assertEqual(73, len(assets))
+        self.assertEqual(76, len(assets))
         cmake_source = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
         match = re.search(r"(?ms)^function\(stage_map_declared_assets map_name\).*?^endfunction\(\)", cmake_source)
         self.assertIsNotNone(match)
@@ -336,7 +338,7 @@ class BaldursGateCityAppearanceTest(unittest.TestCase):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 data = (
                     (MAP_ROOT / row["path"]).read_bytes()
-                    if row["path"].startswith(("images/items/", "images/interactions/"))
+                    if row["path"].startswith(("images/items/", "images/interactions/", "images/passages/", "data/"))
                     else payload
                 )
                 target.write_bytes(data)
@@ -354,7 +356,7 @@ class BaldursGateCityAppearanceTest(unittest.TestCase):
             staged_root = staged / "maps/baldursGate"
             self.assertEqual(
                 set(row["path"] for row in assets),
-                {p.relative_to(staged_root).as_posix() for p in staged_root.rglob("*.png")},
+                {p.relative_to(staged_root).as_posix() for p in staged_root.rglob("*") if p.is_file()},
             )
             for row in assets:
                 self.assertEqual(

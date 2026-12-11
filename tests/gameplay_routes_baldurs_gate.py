@@ -385,6 +385,34 @@ def visit(d, actor, action="talk"):
     return d.choose(actor + "Dialog", action)
 
 
+def cityPassageArt(d):
+    start(d)
+    config = documents()["config"]
+    markers = {
+        row["properties"]["sourceRegion"]: name
+        for name, row in config.items()
+        if row.get("class") == "BaldursGatePortal" and row["properties"].get("sourceRegion")
+    }
+    visited = {}
+    for destination in ("AR0705", "AR0706", "AR0705", "AR0800", "AR0226", "AR0800"):
+        for source_id in travel(d, destination):
+            name = markers[source_id]
+            expected = config[name]["properties"]["animation"]
+            d.test.assertEqual(expected, d.call(d.object(name), "getStringProperty", "animation"))
+            visited[name] = expected
+    expected_art = {
+        "maps/baldursGate/images/passages/stoneThreshold",
+        "maps/baldursGate/images/passages/sewerGrate",
+        "images/buildings/stairs_up",
+        "images/buildings/stairs_down",
+    }
+    d.test.assertTrue(expected_art <= set(visited.values()), visited)
+    d.saveAndReload("city-passage-art")
+    for name, expected in visited.items():
+        d.test.assertEqual(expected, d.call(d.object(name), "getStringProperty", "animation"))
+    d.check("baldursGate.travel.passageArtwork", currentArea(d) == "AR0800", portalAnimations=visited)
+
+
 def cityTour(d):
     start(d)
     region_document = read(d, d.object("cityClock"), "regionDefinitions", {})
@@ -2879,6 +2907,16 @@ CASES = (
             sources=SOURCES,
             duration_seconds=600,
             isolated_gui=True,
+        ),
+        RouteCase(
+            "baldurs-gate-passage-art",
+            MAP,
+            (MAP,),
+            ("baldursGate.travel.passageArtwork",),
+            cityPassageArt,
+            classes=("Warrior",),
+            sources=SOURCES,
+            duration_seconds=600,
         ),
         RouteCase(
             "baldurs-gate-tour",
