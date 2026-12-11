@@ -54,6 +54,7 @@ def selectedCode(source):
         "write",
         "definitions",
         "quest",
+        "restoreNadineQuest",
         "stage",
         "setStage",
         "matches",

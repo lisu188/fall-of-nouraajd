@@ -18,6 +18,11 @@ else:
     from .build_baldurs_gate_tamoko_ledger import TAMOKO_PATH, TAMOKO_ROUTES_PATH, buildTamokoObligations
 
 try:
+    from scripts.build_baldurs_gate_ducal_captive_ledger import CAPTIVE_PATH, addCaptiveObligations
+except ModuleNotFoundError:
+    from build_baldurs_gate_ducal_captive_ledger import CAPTIVE_PATH, addCaptiveObligations
+
+try:
     from scripts.build_baldurs_gate_poison_ledger import POISON_PATH, buildPoisonObligations
 except ModuleNotFoundError:
     from build_baldurs_gate_poison_ledger import POISON_PATH, buildPoisonObligations
@@ -113,6 +118,7 @@ def buildLedger(
     followup=None,
     tamoko=None,
     tamoko_routes="",
+    captive=None,
 ):
     """All obligations originate in source rows, never in the set of implemented objects."""
     entries = []
@@ -706,6 +712,43 @@ def buildLedger(
                     ),
                 )
                 entry["testStatus"]["nativeCases"] = native_cases[state]
+        if row["id"] == "nadineEuric" and "classicDialogue" in row:
+            classic = row["classicDialogue"]
+            ordinary = "baldurs-gate-nadine-ordinary_Warrior"
+            favorable = "baldurs-gate-nadine-favorable_Sorcerer"
+            stolen = "baldurs-gate-nadine-stolen-reward_Assasin"
+            cases = (
+                ["baldurs-gate-nadine-refused_Warrior"],
+                [ordinary, favorable, stolen],
+                [ordinary, favorable, stolen],
+                [ordinary],
+                [],
+                [],
+                [favorable, stolen],
+            )
+            for state, facts in enumerate(classic["states"]):
+                entry = add(
+                    f"NADIN.DLG:classicState{state}",
+                    "dialogueBehavior",
+                    [
+                        evidence(
+                            f"/quests/{index}/classicDialogue/states/{state}",
+                            classic["sha256"],
+                            "NADIN.DLG",
+                            quest=True,
+                        )
+                    ],
+                    area="AR0715",
+                    facts={"edition": classic["patch"], "state": state, "edge": state, **facts},
+                    targets=selectTargets(row["givers"]),
+                    callbacks=["talk", "nadineConversation"],
+                    gaps=(
+                        ["Unreachable from dialogue in the original patched resource."]
+                        if state == 5
+                        else ["Integrated native validation and owner acceptance pending."]
+                    ),
+                )
+                entry["testStatus"]["nativeCases"] = cases[state]
         key = row["id"][:1].upper() + row["id"][1:]
         choices = [
             (
@@ -788,6 +831,8 @@ def buildLedger(
         addStockItemObligations(source, config, stock, add)
 
     addSevenSunsDeathObligation(source, config, methods, add, script=script)
+    if captive is not None:
+        addCaptiveObligations(captive, config, methods, add)
 
     entries.sort(key=lambda row: row["id"])
     return {
@@ -798,6 +843,7 @@ def buildLedger(
         "acceptanceReady": False,
         "inputs": {
             SOURCE_PATH: fingerprint(source),
+            **({CAPTIVE_PATH: fingerprint(captive)} if captive is not None else {}),
             QUEST_PATH: fingerprint(quests),
             CONFIG_PATH: fingerprint(config),
             SCRIPT_PATH: hashlib.sha256(script.encode()).hexdigest(),
@@ -903,6 +949,7 @@ def validateLedger(ledger, expected=None, require_mapped=False, require_acceptan
         for proof in row.get("evidence", []):
             if not proof.get("pointer", "").startswith("/") or proof.get("fixture") not in {
                 SOURCE_PATH,
+                CAPTIVE_PATH,
                 QUEST_PATH,
                 TAMOKO_PATH,
                 POISON_PATH,
@@ -912,6 +959,8 @@ def validateLedger(ledger, expected=None, require_mapped=False, require_acceptan
                 STOCK_PATH,
             }:
                 problems.append("Invalid source pointer: " + key)
+            if proof.get("fixture") == CAPTIVE_PATH and CAPTIVE_PATH not in ledger.get("inputs", {}):
+                problems.append("Missing palace captive input fingerprint: " + key)
             if proof.get("fixture") == WARNING_PATH and WARNING_PATH not in ledger.get("inputs", {}):
                 problems.append("Missing warning input fingerprint: " + key)
             if proof.get("fixture") == DOPMER_PATH and DOPMER_PATH not in ledger.get("inputs", {}):
@@ -960,6 +1009,7 @@ def main(argv=None):
         tamoko_routes=(ROOT / TAMOKO_ROUTES_PATH).read_text(encoding="utf-8"),
         poison=readJson(ROOT / POISON_PATH),
         followup=readJson(ROOT / FOLLOWUP_PATH),
+        captive=readJson(ROOT / CAPTIVE_PATH),
         warning=readJson(ROOT / WARNING_PATH) if (ROOT / WARNING_PATH).is_file() else None,
         dopmer=readJson(ROOT / DOPMER_PATH) if (ROOT / DOPMER_PATH).is_file() else None,
         stock=readJson(ROOT / STOCK_PATH) if (ROOT / STOCK_PATH).is_file() else None,

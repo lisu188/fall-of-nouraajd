@@ -68,7 +68,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "native_crash_diagnostics.h"
 #endif
 
-#include <SDL.h>
+#include <SDL3/SDL.h>
 #include <pybind11/embed.h>
 #include <algorithm>
 #include <atomic>
@@ -4076,7 +4076,7 @@ void testOwnedDefeatPresentationFollowsSuccessfulControllerCleanup() {
             expect_true(panel && panel->getSelectedId() == "continue",
                         "the real dispatcher must attach its actual native stable-choice panel");
             if (panel) {
-                panel->keyboardEvent(game->getGui(), SDL_KEYDOWN, SDLK_RETURN);
+                panel->keyboardEvent(game->getGui(), SDL_EVENT_KEY_DOWN, SDLK_RETURN);
                 expect_true(pumpHandlerUntil([&] { return !game->getGui()->findChild("CGameCampaignBrowserPanel"); }),
                             "real keyboard acknowledgement must detach the browser");
             }
@@ -4118,7 +4118,7 @@ void testPublicDefeatPreservesItsIndependentPostedPresentation() {
     auto panel =
         std::dynamic_pointer_cast<CGameCampaignBrowserPanel>(game->getGui()->findChild("CGameCampaignBrowserPanel"));
     if (panel) {
-        panel->keyboardEvent(game->getGui(), SDL_KEYDOWN, SDLK_RETURN);
+        panel->keyboardEvent(game->getGui(), SDL_EVENT_KEY_DOWN, SDLK_RETURN);
     }
     controller->end(player, winner);
     vstd::event_loop<>::instance()->runReady();
@@ -4172,8 +4172,8 @@ void test_fight_handler_reports_invalid_result_metadata() {
 }
 
 void test_fight_handler_reports_cancelled_quit_event() {
-    expect_true(SDL_InitSubSystem(SDL_INIT_EVENTS) == 0, "SDL event subsystem should initialize for quit events");
-    SDL_FlushEvent(SDL_QUIT);
+    expect_true(SDL_InitSubSystem(SDL_INIT_EVENTS), "SDL event subsystem should initialize for quit events");
+    SDL_FlushEvent(SDL_EVENT_QUIT);
 
     for (bool afterSuspension : {false, true}) {
         auto loop = vstd::event_loop<>::instance();
@@ -4186,9 +4186,9 @@ void test_fight_handler_reports_cancelled_quit_event() {
             std::dynamic_pointer_cast<NoProgressFightController>(defender->getFightController());
 
         SDL_Event quit_event{};
-        quit_event.type = SDL_QUIT;
+        quit_event.type = SDL_EVENT_QUIT;
         auto pushQuit = [quit_event]() mutable {
-            expect_true(SDL_PushEvent(&quit_event) == 1, "SDL_QUIT event should be queued for cancellation coverage");
+            expect_true(SDL_PushEvent(&quit_event), "SDL_EVENT_QUIT event should be queued for cancellation coverage");
         };
         if (afterSuspension) {
             loop->invoke(pushQuit);
@@ -4197,9 +4197,9 @@ void test_fight_handler_reports_cancelled_quit_event() {
         }
 
         const auto result = CFightHandler::fightManyResult(attacker, {defender});
-        SDL_FlushEvent(SDL_QUIT);
+        SDL_FlushEvent(SDL_EVENT_QUIT);
 
-        expect_true(result.outcome == CFightOutcome::Cancelled, "queued SDL_QUIT should report cancelled combat");
+        expect_true(result.outcome == CFightOutcome::Cancelled, "queued SDL_EVENT_QUIT should report cancelled combat");
         expect_true(afterSuspension ? result.rounds <= 1 : result.rounds == 0,
                     "quit cancellation must retain the original pre-turn and next-round bounds");
         expect_true(!afterSuspension || loop->quitRequested(),
@@ -4241,8 +4241,8 @@ void test_fight_handler_ends_original_started_controllers() {
     expect_controller_lifecycle(defeated_controller->replacement, 0, 0,
                                 "victory cleanup should not end a replacement controller that was never started");
 
-    expect_true(SDL_InitSubSystem(SDL_INIT_EVENTS) == 0, "SDL event subsystem should initialize for quit events");
-    SDL_FlushEvent(SDL_QUIT);
+    expect_true(SDL_InitSubSystem(SDL_INIT_EVENTS), "SDL event subsystem should initialize for quit events");
+    SDL_FlushEvent(SDL_EVENT_QUIT);
     auto cancel_game = load_empty_game();
     auto cancel_attacker = add_test_creature(cancel_game, "unitOriginalEndCancelAttacker");
     auto cancel_defender = add_test_creature(cancel_game, "unitOriginalEndCancelDefender", 1, 0);
@@ -4250,11 +4250,11 @@ void test_fight_handler_ends_original_started_controllers() {
     cancel_defender->setFightController(cancel_defender_controller);
 
     SDL_Event quit_event{};
-    quit_event.type = SDL_QUIT;
-    expect_true(SDL_PushEvent(&quit_event) == 1, "SDL_QUIT event should be queued for replacement cleanup coverage");
+    quit_event.type = SDL_EVENT_QUIT;
+    expect_true(SDL_PushEvent(&quit_event), "SDL_EVENT_QUIT event should be queued for replacement cleanup coverage");
 
     const auto cancelled = CFightHandler::fightManyResult(cancel_attacker, {cancel_defender});
-    SDL_FlushEvent(SDL_QUIT);
+    SDL_FlushEvent(SDL_EVENT_QUIT);
 
     expect_true(cancelled.outcome == CFightOutcome::Cancelled,
                 "controller replacement cancellation fixture should report cancellation");
@@ -4280,7 +4280,7 @@ void test_fight_handler_ends_original_started_controllers() {
 }
 
 void test_fight_handler_reports_cancelled_closed_fight_panel() {
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
 
     auto game = load_empty_game();
@@ -4326,7 +4326,7 @@ void test_fight_handler_reports_cancelled_closed_fight_panel() {
 }
 
 void test_player_fight_controller_returns_cancelled_when_attached_fight_panel_cancels() {
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
 
     auto game = load_empty_game();
@@ -4364,7 +4364,7 @@ void test_player_fight_controller_returns_cancelled_when_attached_fight_panel_ca
 }
 
 void test_fight_handler_returns_cancelled_when_player_control_cancels() {
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
 
     auto game = load_empty_game();
@@ -5484,7 +5484,7 @@ void test_playtest_trace_environment_targets_and_fallback_ids() {
     expect_true(!CPlaytestTrace::drain().empty(), "stderr trace target should still keep buffered records");
 
     const auto tracePath =
-        std::filesystem::temp_directory_path() / ("playtest-trace-unit-" + std::to_string(SDL_GetTicks64()) + ".jsonl");
+        std::filesystem::temp_directory_path() / ("playtest-trace-unit-" + std::to_string(SDL_GetTicks()) + ".jsonl");
     CPlaytestTrace::configure(true, tracePath.generic_string());
     CPlaytestTrace::record("file_target");
     std::ifstream stream(tracePath);

@@ -64,7 +64,6 @@ class BaldursGateCityRoutesTest(unittest.TestCase):
         self.assertEqual("AR0619", path[-1]["to"])
         self.assertIn((202, 97, 3), streets)
         self.assertNotIn((203, 97, 3), streets)  # Fenten is reached from the adjacent empty floor.
-
     def testCityTravelTargetAliasesPreservePlannerRoutesAndRejectDisagreement(self):
         geometry = routes.documents()["geometry"]
         walkable, portals = routes.cityMovementCells()
@@ -2158,7 +2157,10 @@ class BaldursGateCityRoutesTest(unittest.TestCase):
         self.assertEqual(
             {
                 "baldurs-gate-native-inventory",
+                "baldurs-gate-palace-basement-door",
+                "baldurs-gate-north-ward-door",
                 "baldurs-gate-native-failed-theft",
+                "baldurs-gate-ducal-captive-held",
                 "baldurs-gate-native-trading",
                 "baldurs-gate-native-companion-inventory",
                 "baldurs-gate-native-custody",
@@ -2168,6 +2170,11 @@ class BaldursGateCityRoutesTest(unittest.TestCase):
                 "baldurs-gate-history-helped",
                 "baldurs-gate-history-killed",
                 "baldurs-gate-seven-suns-five-deaths",
+                "baldurs-gate-degrodel-ring-name",
+                "baldurs-gate-nadine-refused",
+                "baldurs-gate-nadine-ordinary",
+                "baldurs-gate-nadine-favorable",
+                "baldurs-gate-nadine-stolen-reward",
             }
             | {case.id for case in routes.sevenSunsWarningCases()}
             | {case.id for case in routes.sevenSunsMerchantCases()}

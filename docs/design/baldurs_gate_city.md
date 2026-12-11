@@ -19,6 +19,12 @@ python scripts/build_baldurs_gate_source_fixture.py --game-root "C:\Program File
 
 The general auditor retains its existing Candlekeep invocation. Use `--scope city --area AR0800` with `scripts/audit_candlekeep_source.py` to audit the bounded city dependency closure. Audit output belongs outside the original installation and outside resource configuration directories.
 
+## Nadine and Euric
+
+Nadine lives downstairs in AR0715. Her seven dialogue states are present in the international BG1 1.1.4315 patch. A first reaction below 7 consumes her introductory refusal. A first reaction of 7 or higher starts journal entry 15780 and transfers the amulet she owns. Until delivery she reminds the player to find her son. After delivery a reaction from 7 to 11 earns 300 XP, and a reaction of 12 or higher earns 400 XP. Both rewards require Euric to have survived and grant one local reputation point. Nadine gives her remaining necklace and leaves. A stolen necklace stays with its current owner.
+
+At the southeastern inn in AR1306, Euric recognizes one AMUL14 carried by the hero or a living recruited companion once his mother has asked for help. Handing it over earns 1,100 XP once. The original English talk table contains Euric’s greeting, two delivery lines and later greeting. The installed EE base supplies his state order and party-item action. Original English entry 15244 acknowledges delivery. The international 1.1.4315 executable rejects EE's action 204. It implements the older party-item action 116, but the original dialogue resource is still needed to identify Euric's action and where the amulet went. EE assigns journals 27301 on acceptance, 27051 on delivery, and 27302 on completion. All three are beyond the original patch talk table’s 22,186 entries. The scenario uses Nadine’s original 15780 and updates the existing quest objective on delivery. Original EURIC.DLG and its journal behavior remain outstanding. [Central district walkthrough](https://www.forgottenwars.com/bg1/ar0700.htm) and [southeastern district walkthrough](https://www.forgottenwars.com/bg1/ar1300.htm).
+
 ## Disabled poison source foundation
 
 The city builder stages seven retained poison dialogue graphs, including TENYA2: 84 states, 135 transitions and
@@ -466,3 +472,30 @@ MCP route requires a fresh native victory against every counted actor, checkpoin
 and later ordinary turns. The route is pending until executed against the exact
 staged binary. Pre-transformation lethal attacks, attack-attempt timing, the basement
 body/stock/reward conversion and the original Scar outcome conditions remain open.
+
+### Ducal Palace basement
+
+The official original 1.1.4315 patch places a fourth actor, SLAVE4, at (996, 278) in AR0111.
+His original English line 4420 mentions the heat of a forge and asks for rescue. The matching
+coordinates in the installed Enhanced Edition background show an enclosed stone room.
+The original room furnishings remain unverified. The first chest has lock difficulty 100. The supporting Enhanced
+Edition area omits this captive and sets the lock to 90. The city uses the patched
+placement and lock, including on first basement access from older saves. A fresh chest
+rejects both picking and bashing even when the hero qualifies for ordinary checks.
+An older save retains gold or items already removed from the chest. The original
+patched BGMain.exe reads the ARE lock field at offset 0x26 into the container's
+field at 0x4C8. The lockpick and bash actions each branch to failure when this field
+is 100 or greater. The original English dialog.tlk identifies the respective failure
+messages as 16518 and 9914. The development auditor reproduces these field reads,
+branch targets, feedback table entries and string fingerprints from the original
+patch with `--classic-engine` and `--classic-tlk` alongside the area and EE root.
+Its output contains no executable bytes or dialogue text.
+
+The Cloakwood workers' starting-history choice controls the captive's presence. In the
+supporting scripts, paying the mine leader sets FREESLAV and the captive's separate
+script removes him. Recording this as outside history grants no city quest credit and
+costs no starting gold. While the captive remains, either ordinary reply allows
+another conversation. Even telling him he can leave grants no item or reward and leaves
+him in the basement. A live charm effect selects his separate charmed reply. The source
+ledger tracks the unattached warning state, the supporting creature and dialogue records,
+and the outstanding alarm, flight and hostile AI branches individually.

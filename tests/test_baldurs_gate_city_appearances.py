@@ -16,7 +16,8 @@ from unittest.mock import patch
 
 from scripts import build_baldurs_gate_city as builder
 from tests.city_item_art_review import normalizeItemAnimations
-from tests.test_baldurs_gate_city_environment import normalizeEnvironmentAnimations
+from tests.test_baldurs_gate_city_container_art import normalizeContainerAnimations
+from tests.test_baldurs_gate_city_environment import normalizeDoorAnimations, normalizeEnvironmentAnimations
 from tests.city_material_review import normalizeFloorMaterials
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -24,6 +25,10 @@ MAP_ROOT = ROOT / "res/maps/baldursGate"
 PREFIX = "maps/baldursGate/images/npc/"
 # Reviewed Fenten dialogue, Harbor delivery consumption and the independent Tamoko source dialogue union.
 GAMEPLAY_SHA256_WITH_SEVEN_SUNS = "92886760d2bc896e419c81ae354718c8482c6a3947e1ef778d40c7dc636d8aad"
+GAMEPLAY_SHA256 = "71d2dff59214ca3a47fbbb8be6142aeac94031015289bc02b6248466beee01df"
+GAMEPLAY_SHA256_BEFORE_ITEM_NAMES = "f46b02e45a954e65ed98a2073007157e57ca71e7e9cfc62d72d64f9749ae2b6e"
+GAMEPLAY_SHA256_WITHOUT_DUCAL_CAPTIVE = "9021ba6d1dd1c69d970ee597f4386f7b1785ad2268084cc5b4b40dfba05b0912"
+GAMEPLAY_SHA256_BEFORE_HARBOR_DELIVERY = "0911bc7fc8fa49de9ddae742ff9a885ec62fdeb0311a27a20a5d2bca28582c95"
 
 
 def readJson(path):
@@ -49,12 +54,89 @@ def sourceActors(config):
 def withoutAppearance(document, config, geometry, dialogs):
     document, config = deepcopy(document), deepcopy(config)
     document.pop("assets", None)
+    assert config.pop("cityCharmEffect") == {
+        "class": "CEffect",
+        "properties": {"label": "Charmed", "plugin_cityCharmArea": "", "plugin_cityCharmExpiresAt": 0},
+    }
+    # Reconstruct the frozen dialogue before the patched English forge reference was restored.
+    captive = config["cityAr0111Actor4Dialog"]["properties"]["states"]
+    lines = {row["properties"]["stateId"]: row["properties"] for row in captive}
+    for state, current, previous in (
+        ("ENTRY", "The captive looks up.", "A captive works at the forge."),
+        (
+            "FORGE",
+            "The heat from the forge is unbearable. Have you come to free us?",
+            "The heat is unbearable. Did you come to get us out?",
+        ),
+    ):
+        assert lines[state]["text"] == current
+        lines[state]["text"] = previous
     normalizeFloorMaterials(document, config, geometry)
     normalizeEnvironmentAnimations(config)
+    normalizeDoorAnimations(config)
+    normalizeContainerAnimations(config)
     normalizeItemAnimations(config)
     for row in sourceActors(config).values():
         row["properties"].pop("animation", None)
     return {"map": document, "config": config, "geometry": geometry, "dialogs": dialogs}
+
+
+def withoutItemNameRestoration(value):
+    previous = deepcopy(value)
+    config = previous["config"]
+    assert config["cityClock"]["properties"].pop("plugin_cityItemNamesCurrent") is True
+    for code, label in (
+        ("GHOUL1", "Ghoul Touch"),
+        ("MAGE04", "Ring"),
+        ("MAGE06", "Ring"),
+        ("REGHP2", "Ring"),
+        ("SW1H11", "Flame Blade"),
+    ):
+        item = config["cityItem" + code.capitalize()]["properties"]
+        assert (item["plugin_citySourceItem"], item["label"]) == (code, label)
+        item["label"] = code
+    return previous
+
+
+def withoutDucalCaptive(value):
+    previous = deepcopy(value)
+    assert previous["config"].pop("cityAr0111Actor4")["properties"]["sourceCreature"] == "SLAVE4"
+    previous["config"].pop("cityAr0111Actor4Dialog")
+    lock = previous["config"]["cityAr0111Container1"]["properties"]
+    assert (lock["sourceLockDifficulty"], lock["forbidPicking"], lock["forbidForcing"]) == (100, True, True)
+    lock.update(sourceLockDifficulty=90, forbidPicking=False, forbidForcing=False)
+    removed = 0
+    for layer in previous["map"]["layers"]:
+        if layer.get("type") == "objectgroup":
+            before = len(layer["objects"])
+            layer["objects"] = [obj for obj in layer["objects"] if obj["name"] != "cityAr0111Actor4"]
+            removed += before - len(layer["objects"])
+    assert removed == 1
+    previous["map"]["nextobjectid"] -= 1
+    start = previous["dialogs"]["cityStartDialog"]["properties"]["states"][0]["properties"]
+    before = len(start["options"])
+    start["options"] = [
+        row
+        for row in start["options"]
+        if row["properties"].get("action") not in ("historyCloakwoodWorkersHeld", "historyCloakwoodWorkersFreed")
+    ]
+    assert before - len(start["options"]) == 2
+    return previous
+
+
+def withoutHarborDelivery(value):
+    previous = deepcopy(value)
+    properties = previous["config"]["cityClock"]["properties"]
+    quests = json.loads(properties["questDefinitions"].removeprefix("city-json:"))
+    delivery = next(row for row in quests["quests"] if row["id"] == "rescueEltan")
+    complete = next(row for row in delivery["outcomes"] if row["id"] == "complete")
+    assert complete["effects"]["takeItems"] == [{"anyOf": ["MISC55"], "count": 1, "consume": True}]
+    del complete["effects"]["takeItems"][0]["consume"]
+    assert delivery["acceptanceGaps"].pop() == (
+        "Delivery consumes the portable body; source journals, EltanMove/BroughtEltan and the returned Duke remain pending."
+    )
+    properties["questDefinitions"] = "city-json:" + json.dumps(quests, separators=(",", ":"))
+    return previous
 
 
 class BaldursGateCityAppearanceTest(unittest.TestCase):
@@ -75,6 +157,8 @@ class BaldursGateCityAppearanceTest(unittest.TestCase):
             self.config["cityItemBook08"]["properties"]["animation"],
         )
         config = deepcopy(self.config)
+        normalizeDoorAnimations(config)
+        normalizeContainerAnimations(config)
         normalizeItemAnimations(config)
         classes = {name: row["class"] for name, row in config.items()}
         self.assertEqual("BaldursGateUnderstandingTome", classes["cityItemBook08"])
@@ -90,15 +174,17 @@ class BaldursGateCityAppearanceTest(unittest.TestCase):
         chest = "maps/baldursGate/images/interactions/woodenChest"
         door = "maps/baldursGate/images/interactions/closedDoor"
         swapped = deepcopy(self.config)
+        normalizeDoorAnimations(swapped)
+        normalizeContainerAnimations(swapped)
         swapped["cityAr0006Container1"]["properties"]["animation"] = "images/misc/chest"
         swapped["cityAr0004Container1"]["properties"]["animation"] = chest
         with self.assertRaisesRegex(ValueError, "chest identities"):
             normalizeItemAnimations(swapped)
         swapped = deepcopy(self.config)
         source_door = next(row for row in swapped.values() if row["class"] == "BaldursGateDoor")
-        source_door["properties"]["animation"] = door
-        with self.assertRaisesRegex(ValueError, "Unreviewed city interaction"):
-            normalizeItemAnimations(swapped)
+        source_door["properties"].update(open=True, animation=door)
+        with self.assertRaisesRegex(ValueError, "Unexpected reviewed City door"):
+            normalizeDoorAnimations(swapped)
 
     def testNamedActorsUseAuditedRolesInsteadOfOneSharedHumanSprite(self):
         expected = {
@@ -189,10 +275,11 @@ class BaldursGateCityAppearanceTest(unittest.TestCase):
 
     def testOnlySourceActorAppearanceAndDeclaredAssetsDifferFromFrozenGameplay(self):
         actors = sourceActors(self.config)
-        self.assertEqual(1327, len(actors.keys() - {"citySevenSunsRevealedDoppss"}))
+        self.assertEqual(1327, len(actors.keys() - {"citySevenSunsRevealedDoppss", "cityAr0111Actor4"}))
+        self.assertEqual("SLAVE4", actors["cityAr0111Actor4"]["properties"]["sourceCreature"])
         self.assertEqual(PREFIX + "doppelganger", actors["citySevenSunsRevealedDoppss"]["properties"]["animation"])
         self.assertEqual(
-            GAMEPLAY_SHA256_WITH_SEVEN_SUNS,
+            GAMEPLAY_SHA256,
             digest(withoutAppearance(self.document, self.config, self.geometry, self.dialogs)),
             "Actor identity, ownership, stats, placement, schedules, quests, dialogue and collision must remain intact",
         )
@@ -215,20 +302,17 @@ class BaldursGateCityAppearanceTest(unittest.TestCase):
         untouched = self.config.keys() - sourceActors(self.config).keys()
         self.assertEqual({key: before[key] for key in untouched}, {key: config[key] for key in untouched})
 
+    def testFiveReviewedNamesAndTheMigrationMarkerReconstructThePreviousGameplay(self):
+        current = withoutAppearance(self.document, self.config, self.geometry, self.dialogs)
+        self.assertEqual(GAMEPLAY_SHA256_BEFORE_ITEM_NAMES, digest(withoutItemNameRestoration(current)))
+
+    def testDucalCaptiveAndOriginalLockAreTheOnlyPalaceGameplayChanges(self):
+        current = withoutAppearance(self.document, self.config, self.geometry, self.dialogs)
+        self.assertEqual(GAMEPLAY_SHA256_WITHOUT_DUCAL_CAPTIVE, digest(withoutDucalCaptive(current)))
+
     def testHarborDeliveryExtendsFrozenGameplayOnlyAtAuditedConsumption(self):
-        baseline = withoutAppearance(self.document, self.config, self.geometry, self.dialogs)
-        properties = baseline["config"]["cityClock"]["properties"]
-        quests = json.loads(properties["questDefinitions"].removeprefix("city-json:"))
-        delivery = next(row for row in quests["quests"] if row["id"] == "rescueEltan")
-        complete = next(row for row in delivery["outcomes"] if row["id"] == "complete")
-        self.assertEqual([{"anyOf": ["MISC55"], "count": 1, "consume": True}], complete["effects"]["takeItems"])
-        del complete["effects"]["takeItems"][0]["consume"]
-        self.assertEqual(
-            "Delivery consumes the portable body; source journals, EltanMove/BroughtEltan and the returned Duke remain pending.",
-            delivery["acceptanceGaps"].pop(),
-        )
-        properties["questDefinitions"] = "city-json:" + json.dumps(quests, separators=(",", ":"))
-        self.assertEqual("7c6146fb23ed3469a4694b012d0cf5039779f601036864015bfadd723847e133", digest(baseline))
+        current = withoutAppearance(self.document, self.config, self.geometry, self.dialogs)
+        self.assertEqual(GAMEPLAY_SHA256_BEFORE_HARBOR_DELIVERY, digest(withoutHarborDelivery(current)))
 
     def testAppearanceCoverageIsCompleteStableAndIndependentOfInputOrdering(self):
         apply = self.requireAppearanceHelper()
@@ -237,7 +321,7 @@ class BaldursGateCityAppearanceTest(unittest.TestCase):
         self.assertEqual(425, len(codes))
         self.assertEqual(len(codes), len(set(codes)))
         self.assertEqual(
-            {row["properties"]["sourceCreature"] for row in sourceActors(self.config).values()}, set(codes)
+            {row["properties"]["sourceCreature"] for row in sourceActors(self.config).values()}, set(codes) | {"SLAVE4"}
         )
         source = deepcopy(self.source)
         source["creatures"] = dict(reversed(list(source["creatures"].items())))
@@ -314,7 +398,7 @@ class BaldursGateCityAppearanceTest(unittest.TestCase):
         assets = self.document.get("assets")
         self.assertIsInstance(assets, list)
         self.assertEqual(41, sum(row["path"].startswith("images/npc/") for row in assets))
-        self.assertEqual(73, len(assets))
+        self.assertEqual(84, len(assets))
         cmake_source = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
         match = re.search(r"(?ms)^function\(stage_map_declared_assets map_name\).*?^endfunction\(\)", cmake_source)
         self.assertIsNotNone(match)
@@ -336,7 +420,7 @@ class BaldursGateCityAppearanceTest(unittest.TestCase):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 data = (
                     (MAP_ROOT / row["path"]).read_bytes()
-                    if row["path"].startswith(("images/items/", "images/interactions/"))
+                    if row["path"].startswith(("images/items/", "images/interactions/", "data/"))
                     else payload
                 )
                 target.write_bytes(data)
@@ -354,7 +438,7 @@ class BaldursGateCityAppearanceTest(unittest.TestCase):
             staged_root = staged / "maps/baldursGate"
             self.assertEqual(
                 set(row["path"] for row in assets),
-                {p.relative_to(staged_root).as_posix() for p in staged_root.rglob("*.png")},
+                {p.relative_to(staged_root).as_posix() for p in staged_root.rglob("*") if p.is_file()},
             )
             for row in assets:
                 self.assertEqual(
@@ -374,8 +458,13 @@ class BaldursGateCityAppearanceAssetTest(unittest.TestCase):
             if row["path"].startswith(("images/items/", "images/interactions/"))
         }
         expected = {row["path"].removeprefix("res/maps/baldursGate/"): row for row in manifest["assets"]}
-        self.assertEqual(paths, expected.keys())
-        self.assertEqual(8, len(paths))
+        extra = {"images/interactions/openDoor.png"} | {
+            animation.removeprefix("maps/baldursGate/") + ".png"
+            for animation in builder.CONTAINER_ANIMATIONS.values()
+            if animation.startswith(builder.INTERACTION_ART)
+        }
+        self.assertEqual(paths, set(expected) | extra)
+        self.assertEqual(8, len(expected))
         self.assertEqual(8, len({row["sha256"] for row in expected.values()}))
         for name, record in expected.items():
             with self.subTest(name=name):

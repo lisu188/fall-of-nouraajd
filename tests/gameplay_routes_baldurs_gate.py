@@ -387,6 +387,12 @@ def visit(d, actor, action="talk"):
 
 def cityTour(d):
     start(d)
+
+    def checkView(area_id):
+        area = documents()["geometry"]["atlas"][area_id]
+        view = d.call(d.game_map, "getViewAreaAt", d.call(d.player, "getCoords"))
+        d.test.assertEqual([area["label"], area["bounds"]], view, ("Current city view", area_id))
+
     region_document = read(d, d.object("cityClock"), "regionDefinitions", {})
     candidate = next(
         (
@@ -411,6 +417,7 @@ def cityTour(d):
     )
     for area_id in WARDS:
         traversed = travel(d, area_id)
+        checkView(area_id)
         d.check(
             "baldursGate.travel." + area_id,
             area_id in read(d, d.game_map, "plugin_cityVisitedAreas", []),
@@ -418,10 +425,12 @@ def cityTour(d):
         )
     for area_id in ("AR0705", "AR0706", "AR0002"):
         travel(d, area_id)
+        checkView(area_id)
         d.check("baldursGate.interior." + area_id, currentArea(d) == area_id)
     visited = read(d, d.game_map, "plugin_cityVisitedAreas", [])
     regions = read(d, d.game_map, "plugin_cityRegionVisits", {})
     d.saveAndReload("city-nine-wards-and-interiors")
+    checkView("AR0002")
     d.test.assertEqual(visited, read(d, d.game_map, "plugin_cityVisitedAreas", []))
     d.test.assertEqual(regions, read(d, d.game_map, "plugin_cityRegionVisits", {}))
     travel(d, "AR0800")
@@ -599,18 +608,33 @@ def openContainer(d, name, *, forced=False):
 
 def ownership(d):
     start(d)
-    openContainer(d, "cityAr0800Container1")
-    openContainer(d, "cityAr0800Container2")
+    d.test.assertTrue(d.call(d.game_map, "getBoolProperty", "plugin_cityContainerArtworkInstalled"))
+    containers = {
+        "cityAr0800Container1": "woodenBarrel",
+        "cityAr0800Container2": "woodenBarrel",
+        "cityAr0800Container12": "shippingCrate",
+    }
+    for name, appearance in containers.items():
+        d.test.assertEqual(
+            "maps/baldursGate/images/interactions/" + appearance, d.call(d.object(name), "getStringProperty", "animation")
+        )
+        openContainer(d, name)
     before = resources(d)
     d.saveAndReload("city-source-loot")
     travel(d, "AR0700")
     travel(d, "AR0800")
-    visit(d, "cityAr0800Container1", "open")
-    visit(d, "cityAr0800Container2", "open")
+    for name, appearance in containers.items():
+        visit(d, name, "open")
+        owner = d.object(name)
+        d.test.assertEqual(
+            "maps/baldursGate/images/interactions/" + appearance, d.call(owner, "getStringProperty", "animation")
+        )
+        d.test.assertEqual([], read(d, owner, "contents", []))
+        d.test.assertTrue(d.call(owner, "getBoolProperty", "looted"))
     d.check(
         "baldursGate.ownership.exactLootAndReload",
         before == resources(d),
-        sourceIds=("AR0800#container1", "AR0800#container2"),
+        sourceIds=("AR0800#container1", "AR0800#container2", "AR0800#container12"),
     )
 
 
@@ -2156,23 +2180,175 @@ def excursionRoute(d, key, choice_key):
     )
 
 
-def palaceAndTrap(d):
+def ducalCaptive(d, *, freed):
+    from tests.gameplay_branch_driver import readNewNativeTrace
+
     start(d)
+    d.navigateTo("cityStart")
+    history = "historyCloakwoodWorkers" + ("Freed" if freed else "Held")
+    initial = resources(d)
+    d.choose("cityStartDialog", history)
+    d.test.assertEqual(initial, resources(d))
+    d.choose("cityStartDialog", "finishHistoryChoices")
     planner = QuestRoute(d)
+    for index, word in ((1, "One"), (2, "Two")):
+        switch = "cityPalaceSwitch" + str(index)
+        planner.contact(switch)
+        d.choose(switch + "Dialog", "pressPalaceSwitch" + word)
+    travel(d, "AR0111")
+    d.test.assertEqual("AR0111", currentArea(d))
+    name = "cityAr0111Actor4"
+    chest_name = "cityAr0111Container1"
+    chest_dialog = chest_name + "Dialog"
+    planner.contact(chest_name)
+    chest = d.object(chest_name)
+    d.test.assertEqual(100, d.call(chest, "getNumericProperty", "sourceLockDifficulty"))
+    d.test.assertTrue(d.call(chest, "getBoolProperty", "forbidPicking"))
+    d.test.assertTrue(d.flag("plugin_cityDucalCaptiveSettled"))
+    before_chest = resources(d)
+    source_contents = read(d, chest, "contents", [])
+    d.test.assertEqual(9560, next(sourceQuantity(row) for row in source_contents if row["item"] == "MISC07"))
+    method, stat, threshold = ("unlock", "agility", "lockAgility") if freed else ("force", "strength", "forceStrength")
+    ability = d.call(d.call(d.player, "getStats"), "getNumericProperty", stat)
+    d.test.assertGreaterEqual(ability, d.call(chest, "getNumericProperty", threshold))
+    d.test.assertTrue(d.call(chest, "getBoolProperty", "forbidForcing"))
+    d.test.assertFalse(d.condition(chest_dialog, "canUnlock" if freed else "canForce"))
+    for action in (method, "open"):
+        d.choose(chest_dialog, action)
+    d.test.assertTrue(d.call(chest, "getBoolProperty", "locked"))
+    d.test.assertEqual(before_chest, resources(d))
+    d.saveAndReload("city-palace-mine-history")
+    restored_chest = d.object(chest_name)
+    d.test.assertEqual(before_chest, resources(d))
+    d.test.assertTrue(d.call(restored_chest, "getBoolProperty", "locked"))
+    d.test.assertFalse(d.call(restored_chest, "getBoolProperty", "looted"))
+    d.test.assertEqual(source_contents, read(d, restored_chest, "contents", []))
+    d.check(
+        "baldursGate.palace.originalLockPickingRefused" if freed else "baldursGate.palace.originalLockBashingRefused",
+        True,
+        sourceId="AR0111#container1",
+        stat=stat,
+        ability=ability,
+        goldDelta=0,
+    )
+    expected_history = "freed" if freed else "held"
+    d.test.assertEqual(expected_history, read(d, d.game_map, "plugin_cityHistory", {})["cloakwoodWorkers"])
+    actor = d.object(name, required=False)
+    if freed:
+        d.test.assertIsNone(actor)
+        d.test.assertNotIn(name, read(d, d.game_map, "plugin_cityDeaths", {}))
+        d.check("baldursGate.palace.captiveFreed", True, actor=name, history=expected_history)
+        return
+    d.test.assertIsNotNone(actor)
+    planner.contact(name)
+    dialog_id = name + "Dialog"
+    d.test.assertTrue(d.condition(dialog_id, "canSpeakDucalCaptive"))
+    d.test.assertFalse(d.condition(dialog_id, "canSpeakCharmedDucalCaptive"))
+    before = resources(d), d.questNames(), d.questNames(completed=True), d.coords(actor)
+    gui = d.enableIsolatedGui()
+    for reply, terminal in ((0, "WORK"), (1, "FREE")):
+        dialog = d.call(d.game, "createObject", dialog_id)
+        handler = d.call(d.game, "getGuiHandler")
+        d.assertNativeCombatOutcomes()
+        after = d._combat_trace_seq
+        panel = d.call(handler, "openDialog", dialog)
+        d.test.assertEqual(panel, d.nativePanel("CGameDialogPanel"))
+        for key in (1, reply + 1, 1):
+            d.call(panel, "keyboardEvent", gui, 768, ord(str(key)))
+            d.pump()
+        d.test.assertIsNone(d.call(panel, "getParent"))
+        choices = [
+            row
+            for row in readNewNativeTrace(d.trace_path, {}, after)
+            if row.get("event") == "dialog_option_selected" and row.get("dialog", {}).get("typeId") == dialog_id
+        ]
+        d.test.assertEqual(
+            [("ENTRY", 0, "FORGE"), ("FORGE", reply, terminal), (terminal, 0, "EXIT")],
+            [(row["stateId"], row["optionNumber"], row["nextStateId"]) for row in choices],
+        )
+        d.test.assertEqual(
+            before, (resources(d), d.questNames(), d.questNames(completed=True), d.coords(d.object(name)))
+        )
+    d.saveAndReload("city-palace-captive-both-replies")
+    d.test.assertEqual(before, (resources(d), d.questNames(), d.questNames(completed=True), d.coords(d.object(name))))
+    d.test.assertNotIn(name, read(d, d.game_map, "plugin_cityDeaths", {}))
+    d.check("baldursGate.palace.captiveReplies", True, actor=name, states=["WORK", "FREE"], history=expected_history)
+
+
+def pressPalaceSwitches(d, planner):
     for index in (1, 2):
         planner.contact("cityPalaceSwitch" + str(index))
         d.choose("cityPalaceSwitch" + str(index) + "Dialog", "pressPalaceSwitch" + ("One" if index == 1 else "Two"))
     d.test.assertTrue(d.flag("plugin_cityFlag_palaceCourtyardOpen"))
+
+
+def checkDoorState(d, name, source, opened):
+    door = d.object(name)
+    d.test.assertEqual(source, d.call(door, "getStringProperty", "sourceDoor"))
+    d.test.assertIs(opened, d.call(door, "getBoolProperty", "open"))
+    animation = "maps/baldursGate/images/interactions/" + ("openDoor" if opened else "closedDoor")
+    d.test.assertEqual(animation, d.call(door, "getStringProperty", "animation"))
+    d.test.assertTrue(d.call(door, "getBoolProperty", "canStep"))
+
+
+def cityDoorUi(d, *, basement):
+    start(d)
+    planner = QuestRoute(d)
+    if basement:
+        pressPalaceSwitches(d, planner)
+    name, source = ("cityAr0111Door1", "AR0111#door1") if basement else ("cityAr0200Door12", "AR0200#door12")
+    planner.contact(name)
+    owner = d.object(name)
+    dialog = name + "Dialog"
+    d.test.assertEqual(basement, d.call(owner, "getBoolProperty", "locked"))
+    d.test.assertEqual(basement, d.call(owner, "getBoolProperty", "forbidClosing"))
+    checkDoorState(d, name, source, False)
+    initial = resources(d)
+    selected = []
+
+    def choose(action):
+        selected.append(d.chooseUi(dialog, action, dialogue_choices=(), dialogue_dialog_ids=()))
+
+    if basement:
+        choose("open")
+        checkDoorState(d, name, source, False)
+        d.test.assertTrue(d.call(owner, "getBoolProperty", "locked"))
+        d.test.assertTrue(d.condition(dialog, "canUnlock"))
+        choose("unlock")
+        d.test.assertFalse(d.call(owner, "getBoolProperty", "locked"))
+    choose("open")
+    checkDoorState(d, name, source, True)
+    d.saveAndReload("city-door-open-" + name)
+    checkDoorState(d, name, source, True)
+    choose("close")
+    checkDoorState(d, name, source, basement)
+    d.saveAndReload("city-door-close-attempt-" + name)
+    checkDoorState(d, name, source, basement)
+    d.test.assertFalse(d.call(d.object(name), "getBoolProperty", "locked"))
+    d.test.assertEqual(initial, resources(d))
+    branch = "baldursGate.doors." + ("palaceLockedOneWay" if basement else "northWardUi")
+    d.check(branch, True, sourceId=source, selections=selected, openAfterClose=basement)
+
+
+def palaceAndTrap(d):
+    start(d)
+    planner = QuestRoute(d)
+    pressPalaceSwitches(d, planner)
     travel(d, "AR0108")
     d.check("baldursGate.palace.twoSwitches", currentArea(d) == "AR0108")
-    planner.contact("cityAr0200Door12")
-    dialog = "cityAr0200Door12Dialog"
+    door_name = "cityAr0200Door12"
+    planner.contact(door_name)
+    dialog = door_name + "Dialog"
+    checkDoorState(d, door_name, "AR0200#door12", False)
     if d.condition(dialog, "canUnlock"):
         d.choose(dialog, "unlock")
     d.choose(dialog, "open")
-    d.test.assertTrue(d.call(d.object("cityAr0200Door12"), "getBoolProperty", "open"))
+    checkDoorState(d, door_name, "AR0200#door12", True)
+    d.saveAndReload("city-open-north-ward-door")
+    checkDoorState(d, door_name, "AR0200#door12", True)
     d.choose(dialog, "close")
-    d.check("baldursGate.doors.openAndClose", not d.call(d.object("cityAr0200Door12"), "getBoolProperty", "open"))
+    checkDoorState(d, door_name, "AR0200#door12", False)
+    d.check("baldursGate.doors.openAndClose", True, sourceDoor="AR0200#door12", restoredOpenState=True)
     planner.contact("cityAr0803Container1")
     d.test.assertTrue(d.condition("cityAr0803Container1Dialog", "canDisarm"))
     hp = d.call(d.player, "getHp")
@@ -2587,6 +2763,34 @@ def book08DisabledUse(d):
     )
 
 
+def degrodelRingName(d):
+    start(d)
+    name = "cityAr0161Actor1"
+    QuestRoute(d).contact(name)
+    ring_names, readers = [], []
+    for visit in range(2):
+        if visit:
+            d.saveAndReload("degrodel-ring-name")
+        owner = d.object(name)
+        d.test.assertEqual("DEGROD", d.call(owner, "getStringProperty", "sourceCreature"))
+        bag = d.call(owner, "getItems")
+        equipment = d.call(owner, "getEquipped").values()
+        (ring,) = [
+            item
+            for item in (*bag, *equipment)
+            if item and d.call(item, "getStringProperty", "plugin_citySourceItem") == "MAGE04"
+        ]
+        d.test.assertEqual("Ring", d.call(ring, "getStringProperty", "label"))
+        d.test.assertTrue(d.call(ring, "getBoolProperty", "plugin_cityUnidentified"))
+        d.test.assertTrue(d.call(ring, "getBoolProperty", "plugin_cityUndroppable"))
+        lines = inventoryReaderLines(d, owner)
+        d.test.assertIn("Ring x1", lines)
+        d.test.assertNotIn("MAGE04 x1", lines)
+        readers.append(d.chooseUi(name + "Dialog", "showInventory", reader_title="Degrodel", reader_lines=lines))
+        ring_names.append(d.call(ring, "getName"))
+    d.check("baldursGate.items.degrodelRingName", ring_names[0] == ring_names[1], item=ring_names[0], readers=readers)
+
+
 def inventoryUi(d, *, failed=False):
     start(d)
     name = "cityAr0800Actor73"  # Niklos's authored backpack holds a Potion of Master Thievery.
@@ -2858,6 +3062,27 @@ def custodyUi(d):
 CASES = (
     (
         RouteCase(
+            "baldurs-gate-ducal-captive-held",
+            MAP,
+            (MAP,),
+            ("baldursGate.palace.captiveReplies", "baldursGate.palace.originalLockBashingRefused"),
+            partial(ducalCaptive, freed=False),
+            classes=("Warrior",),
+            sources=SOURCES,
+            duration_seconds=600,
+            isolated_gui=True,
+        ),
+        RouteCase(
+            "baldurs-gate-ducal-captive-freed",
+            MAP,
+            (MAP,),
+            ("baldursGate.palace.captiveFreed", "baldursGate.palace.originalLockPickingRefused"),
+            partial(ducalCaptive, freed=True),
+            classes=("Wayfarer",),
+            sources=SOURCES,
+            duration_seconds=600,
+        ),
+        RouteCase(
             "baldurs-gate-fenten-shells",
             MAP,
             (MAP,),
@@ -3041,6 +3266,29 @@ CASES = (
 
 CASES += (
     RouteCase(
+        "baldurs-gate-palace-basement-door",
+        MAP,
+        (MAP,),
+        ("baldursGate.doors.palaceLockedOneWay",),
+        partial(cityDoorUi, basement=True),
+        classes=("Assasin",),
+        race="wandererRace",
+        sources=SOURCES,
+        duration_seconds=900,
+        isolated_gui=True,
+    ),
+    RouteCase(
+        "baldurs-gate-north-ward-door",
+        MAP,
+        (MAP,),
+        ("baldursGate.doors.northWardUi",),
+        partial(cityDoorUi, basement=False),
+        classes=("Warrior",),
+        sources=SOURCES,
+        duration_seconds=600,
+        isolated_gui=True,
+    ),
+    RouteCase(
         "baldurs-gate-temple-utilities",
         MAP,
         (MAP,),
@@ -3125,6 +3373,16 @@ CASES += (
         race="wandererRace",
         sources=SOURCES,
         duration_seconds=300,
+        isolated_gui=True,
+    ),
+    RouteCase(
+        "baldurs-gate-degrodel-ring-name",
+        MAP,
+        (MAP,),
+        ("baldursGate.items.degrodelRingName",),
+        degrodelRingName,
+        classes=("Warrior",),
+        sources=SOURCES,
         isolated_gui=True,
     ),
 )
@@ -3559,9 +3817,24 @@ SOURCE_BRANCHES = {
         "baldursGate.fenten.classicShellLot",
     ),
     "res/maps/baldursGate/script.py:BaldursGateDialog.canBringAnkhegShells": ("baldursGate.fenten.classicShellLot",),
+    "res/maps/baldursGate/script.py:BaldursGateDialog.canSpeakCharmedDucalCaptive": ("baldursGate.palace.captiveReplies",),
+    "res/maps/baldursGate/script.py:BaldursGateDialog.canSpeakDucalCaptive": ("baldursGate.palace.captiveReplies",),
+    "res/maps/baldursGate/script.py:BaldursGateDialog.historyCloakwoodWorkersHeld": (
+        "baldursGate.palace.captiveReplies",
+    ),
+    "res/maps/baldursGate/script.py:BaldursGateDialog.historyCloakwoodWorkersFreed": (
+        "baldursGate.palace.captiveFreed",
+    ),
+    "res/maps/baldursGate/script.py:BaldursGateDialog.canChooseCloakwoodWorkersHistory": (
+        "baldursGate.palace.captiveReplies",
+        "baldursGate.palace.captiveFreed",
+    ),
     "res/maps/baldursGate/script.py:BaldursGateUnderstandingTome.onUse": ("baldursGate.book08.disabledUseNoMutation",),
     "res/maps/baldursGate/script.py:BaldursGateCustodyQuest.isCompleted": ("baldursGate.custody.escapeNoReward",),
-    "res/maps/baldursGate/script.py:BaldursGateDialog.showInventory": ("baldursGate.inventory.nativeReader",),
+    "res/maps/baldursGate/script.py:BaldursGateDialog.showInventory": (
+        "baldursGate.inventory.nativeReader",
+        "baldursGate.items.degrodelRingName",
+    ),
     "res/maps/baldursGate/script.py:BaldursGateDialog.pickPocket": (
         "baldursGate.theft.nativeSucceeded",
         "baldursGate.theft.nativeFailed",
@@ -3580,6 +3853,7 @@ SOURCE_BRANCHES = {
     "res/maps/baldursGate/script.py:BaldursGateDialog.requestJalanthaAudience": ("baldursGate.temple.audience",),
     "res/maps/baldursGate/script.py:BaldursGateDialog.donate": ("baldursGate.temple.donation",),
     "res/maps/baldursGate/script.py:BaldursGateStart.onEnter": ("baldursGate.travel.AR0800",),
+    "res/maps/baldursGate/script.py:BaldursGateClock.onCreate": ("baldursGate.travel.AR0700",),
     "res/maps/baldursGate/script.py:BaldursGateClock.onTurn": ("baldursGate.travel.AR0700",),
     "res/maps/baldursGate/script.py:BaldursGatePortal.onCreate": ("baldursGate.travel.AR0700",),
     "res/maps/baldursGate/script.py:BaldursGatePortal.onTurn": ("baldursGate.travel.AR0700",),
@@ -3647,7 +3921,11 @@ SOURCE_BRANCHES.update(
     {
         "res/maps/baldursGate/script.py:BaldursGateDialog.pressPalaceSwitchOne": ("baldursGate.palace.twoSwitches",),
         "res/maps/baldursGate/script.py:BaldursGateDialog.pressPalaceSwitchTwo": ("baldursGate.palace.twoSwitches",),
-        "res/maps/baldursGate/script.py:BaldursGateDialog.close": ("baldursGate.doors.openAndClose",),
+        "res/maps/baldursGate/script.py:BaldursGateDialog.close": (
+            "baldursGate.doors.openAndClose",
+            "baldursGate.doors.palaceLockedOneWay",
+            "baldursGate.doors.northWardUi",
+        ),
         "res/maps/baldursGate/script.py:BaldursGateDialog.disarm": ("baldursGate.traps.disarmed",),
         "res/maps/baldursGate/script.py:BaldursGateDialog.cityInterlude": (
             "baldursGate.quest.cythandriaDiary.complete",
@@ -4836,3 +5114,208 @@ for _owner, _method in (
 ):
     _identity = "res/maps/baldursGate/script.py:" + _owner + "." + _method
     SOURCE_BRANCHES[_identity] = tuple(dict.fromkeys((*SOURCE_BRANCHES.get(_identity, ()), *SEVEN_SUNS_DEATH_BRANCHES)))
+
+
+NADINE = "cityAr0715Actor1"
+EURIC = "cityAr1306Actor7"
+NADINE_QUEST = "cityNadineEuricQuest"
+NADINE_REACTIONS = {"ordinary": "Warrior", "favorable": "Sorcerer", "refused": "Warrior", "stolen-reward": "Assasin"}
+NADINE_DOORSTEPS = {NADINE: (89, 159, 3), EURIC: (198, 75, 4), "cityAr0002Actor1": (11, 9, 1)}
+
+
+def nadineTalk(d, actor, *lines):
+    title = "Nadine" if actor == NADINE else "Euric"
+    approachCitySpeakerUi(d, actor, NADINE_DOORSTEPS[actor])
+    witness = d.chooseUi(actor + "Dialog", "talk", dialogue_choices=[])
+    d.test.assertEqual([{"kind": "nativeReader", "title": title, "body": line} for line in lines], witness["panels"])
+
+
+def nadineItems(d, actor):
+    amulets = {}
+    for name, item in alatosOwnedItems(d, actor).items():
+        code = d.call(item, "getStringProperty", "plugin_citySourceItem")
+        if code in {"AMUL14", "AMUL01"}:
+            d.test.assertNotIn(code, amulets, "Duplicate Nadine quest amulet in the same inventory")
+            d.test.assertEqual(1, d.call(item, "getNumericProperty", "plugin_cityQuantity"))
+            amulets[code] = (name, item["__handle__"])
+    return amulets
+
+
+def nadineSocial(d):
+    return d.call(d.call(d.player, "getStats"), "getNumericProperty", "intelligence") + d.number("plugin_cityStanding")
+
+
+def nadineRefusal(d, initial):
+    # The Warrior can lose standing through failed attempts witnessed in Nadine's house.
+    for _ in range(5):
+        if nadineSocial(d) < 7:
+            break
+        previous = d.number("plugin_cityStanding")
+        d.chooseUi(NADINE + "Dialog", "pickPocket", selected_id=initial["AMUL14"][0])
+        d.test.assertEqual(previous - 2, d.number("plugin_cityStanding"))
+        d.test.assertEqual(initial, nadineItems(d, d.object(NADINE)))
+    d.test.assertLess(nadineSocial(d), 7)
+    nadineTalk(d, NADINE, "I need someone I can trust to help my family. I'll look elsewhere.")
+    d.test.assertTrue(d.call(d.object(NADINE), "getBoolProperty", "plugin_cityNadineRefusedHelp"))
+    d.saveAndReload("nadine-refused")
+    temple = "cityAr0002Actor1"
+    approachCitySpeakerUi(d, temple, NADINE_DOORSTEPS[temple])
+    for _ in range(5):
+        if nadineSocial(d) >= 7:
+            break
+        previous = d.number("plugin_cityStanding")
+        d.chooseUi(temple + "Dialog", "donate", dialogue_choices=[], dialogue_dialog_ids=[])
+        d.test.assertEqual(previous + 1, d.number("plugin_cityStanding"))
+    d.test.assertGreaterEqual(nadineSocial(d), 7)
+    nadineTalk(d, NADINE, "Nadine has nothing more to ask of you.")
+    d.test.assertEqual("notStarted", state(d, "nadineEuric"))
+    d.test.assertNotIn(NADINE_QUEST, d.questNames())
+    d.test.assertEqual(0, d.number("plugin_cityNadineJournal"))
+    d.test.assertFalse(nadineItems(d, d.player))
+    d.test.assertEqual(
+        {k: v[0] for k, v in initial.items()}, {k: v[0] for k, v in nadineItems(d, d.object(NADINE)).items()}
+    )
+    d.check("baldursGate.nadine.refused", True, sourceActor="AR0715#actor1", restoredStanding=nadineSocial(d))
+
+
+def nadineRoute(d, *, outcome):
+    start(d)
+    approachCitySpeakerUi(d, NADINE, NADINE_DOORSTEPS[NADINE])
+    original = nadineItems(d, d.object(NADINE))
+    d.test.assertEqual({"AMUL01", "AMUL14"}, set(original))
+    d.test.assertFalse(nadineItems(d, d.player))
+    if outcome == "refused":
+        nadineRefusal(d, original)
+        return
+    stolen = outcome == "stolen-reward"
+    if stolen:
+        d.chooseUi(NADINE + "Dialog", "pickPocket", selected_id=original["AMUL01"][0])
+        d.test.assertEqual({"AMUL01": original["AMUL01"]}, nadineItems(d, d.player))
+        d.test.assertNotIn("AMUL01", nadineItems(d, d.object(NADINE)))
+    social = nadineSocial(d)
+    d.test.assertGreaterEqual(social, 7)
+    d.test.assertEqual(outcome in {"favorable", "stolen-reward"}, social >= 12)
+    nadineTalk(d, EURIC, "I haven't done anything. Leave me alone.")
+    before = resources(d)
+    nadineTalk(d, NADINE, "My youngest son, Euric, has run away again. Please find him and give him this amulet.")
+    d.test.assertEqual("active", state(d, "nadineEuric"))
+    d.test.assertIn(NADINE_QUEST, d.questNames())
+    d.test.assertEqual(15780, d.number("plugin_cityNadineJournal"))
+    d.test.assertEqual(original["AMUL14"], nadineItems(d, d.player)["AMUL14"])
+    d.test.assertNotIn("AMUL14", nadineItems(d, d.object(NADINE)))
+    d.test.assertEqual((before[0], before[1], before[2] + Counter({"AMUL14": 1})), resources(d))
+    accepted = resources(d)
+    nadineTalk(d, NADINE, "Have you found Euric? He still needs his amulet.")
+    d.test.assertEqual(accepted, resources(d))
+    d.saveAndReload("nadine-accepted")
+    d.test.assertEqual(15780, d.number("plugin_cityNadineJournal"))
+    restored = nadineItems(d, d.player)["AMUL14"]
+    d.test.assertEqual(original["AMUL14"][0], restored[0])
+    nadineTalk(
+        d, EURIC, "What's that amulet? Is it for me?", "My mother sent you, didn't she? All right, I'll wear it."
+    )
+    d.test.assertTrue(d.flag("plugin_cityFlag_euricAmuletGiven"))
+    d.test.assertEqual(restored, nadineItems(d, d.object(EURIC))["AMUL14"])
+    d.test.assertNotIn("AMUL14", nadineItems(d, d.player))
+    d.test.assertEqual((accepted[0], accepted[1] + 1100, accepted[2] - Counter({"AMUL14": 1})), resources(d))
+    delivered = resources(d)
+    nadineTalk(d, EURIC, "Tell my mother I'm doing well when you see her.")
+    d.test.assertEqual(delivered, resources(d))
+    approachCitySpeakerUi(d, NADINE, NADINE_DOORSTEPS[NADINE])
+    reward_owner = d.player if stolen else d.object(NADINE)
+    necklace = nadineItems(d, reward_owner)["AMUL01"]
+    d.test.assertEqual(original["AMUL01"][0], necklace[0])
+    favorable = nadineSocial(d) >= 12
+    d.test.assertEqual(outcome in {"favorable", "stolen-reward"}, favorable)
+    standing = d.number("plugin_cityStanding")
+    nadineTalk(d, NADINE, "Thank you for finding him. He'll come home in his own time. Take this necklace.")
+    d.test.assertEqual(standing + 1, d.number("plugin_cityStanding"))
+    expected_items = delivered[2] if stolen else delivered[2] + Counter({"AMUL01": 1})
+    d.test.assertEqual((delivered[0], delivered[1] + (400 if favorable else 300), expected_items), resources(d))
+    d.test.assertEqual(necklace, nadineItems(d, d.player)["AMUL01"])
+    d.test.assertEqual("completed", state(d, "nadineEuric"))
+    d.test.assertIn(NADINE_QUEST, d.questNames(completed=True))
+    d.test.assertNotIn(NADINE_QUEST, d.questNames())
+    d.test.assertIsNone(d.object(NADINE, required=False))
+    finished = resources(d)
+    d.saveAndReload("nadine-completed")
+    d.test.assertIsNone(d.object(NADINE, required=False))
+    d.test.assertEqual(necklace[0], nadineItems(d, d.player)["AMUL01"][0])
+    nadineTalk(d, EURIC, "Tell my mother I'm doing well when you see her.")
+    d.test.assertEqual(restored[0], nadineItems(d, d.object(EURIC))["AMUL14"][0])
+    d.test.assertEqual(finished, resources(d))
+    d.check(
+        "baldursGate.nadine." + outcome,
+        True,
+        journal=15780,
+        deliveryXp=1100,
+        returnXp=400 if favorable else 300,
+        necklaceStolen=stolen,
+    )
+
+
+CASES += tuple(
+    RouteCase(
+        "baldurs-gate-nadine-" + outcome,
+        MAP,
+        (MAP,),
+        ("baldursGate.nadine." + outcome,),
+        partial(nadineRoute, outcome=outcome),
+        classes=(hero,),
+        sources=SOURCES,
+        duration_seconds=900,
+        isolated_gui=True,
+    )
+    for outcome, hero in NADINE_REACTIONS.items()
+)
+for _method, _outcomes in (
+    ("talk", NADINE_REACTIONS),
+    ("nadineConversation", NADINE_REACTIONS),
+    ("euricConversation", ("ordinary", "favorable", "stolen-reward")),
+    ("acceptNadineEuric", ("ordinary", "favorable", "stolen-reward")),
+    ("canQuestNadineEuricDeliver", ("ordinary", "favorable", "stolen-reward")),
+    ("canQuestNadineEuricComplete", ("ordinary",)),
+    ("canQuestNadineEuricFavorable", ("favorable", "stolen-reward")),
+):
+    _source = "res/maps/baldursGate/script.py:BaldursGateDialog." + _method
+    SOURCE_BRANCHES[_source] = tuple(
+        dict.fromkeys((*SOURCE_BRANCHES.get(_source, ()), *("baldursGate.nadine." + outcome for outcome in _outcomes)))
+    )
+
+# Current-save reloads and the player's own AMUL14 have native routes. Older quest definitions and
+# the companion's ownership path need different starting conditions and independent witnesses.
+for _gap, _ledger_id, _helpers, _reason in (
+    (
+        "legacyCompletedSave",
+        "quest:nadineEuric:complete",
+        ("restoreNadineQuest",),
+        "A pre-change completed city save must restore its definition and journal without repeating the reward.",
+    ),
+    (
+        "companionAmulet",
+        "quest:nadineEuric:deliver",
+        ("itemShares", "releaseReward", "takeItems"),
+        "Transfer AMUL14 from a recruited companion to Euric and verify that exact instance after reload.",
+    ),
+    (
+        "unfavorableAfterDelivery",
+        "NADIN.DLG:classicState3",
+        ("nadineConversation", "canQuestOutcome"),
+        "Return with a living Euric and reaction below seven after delivery, then recover standing and collect once.",
+    ),
+    (
+        "euricDeadBeforeReward",
+        "NADIN.DLG:classicState6",
+        ("nadineConversation", "canQuestOutcome"),
+        "Verify the dead-Euric reward lockout after delivery at both ordinary and favorable reactions.",
+    ),
+):
+    PENDING_GAMEPLAY_OBLIGATIONS["baldursGate.nadine." + _gap] = {
+        "map": MAP,
+        "sourceId": _ledger_id,
+        "ledger": "tests/fixtures/baldurs_gate_city_ledger.json",
+        "implementationStatus": "partial",
+        "callbacks": _helpers,
+        "nativeCases": [],
+        "reason": "Native outcome validation pending. " + _reason,
+    }
