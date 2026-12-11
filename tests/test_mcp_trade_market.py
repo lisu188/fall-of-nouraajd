@@ -6,6 +6,7 @@
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 import weakref
 
 import mcp
@@ -379,17 +380,17 @@ class McpTradeMarketContractTest(unittest.TestCase):
         self.assertEqual({"getResolvedRect", "mouseEvent"}, surface["CButton"])
         self.assertEqual({"getObject"}, surface["CAnimation"])
 
-        class Graphics:
+        class CGameGraphicsObject:
             def __init__(self, kind):
                 self.kind = kind
 
             def getType(self):
                 return self.kind
 
-        server = mcp.EngineMcpServer(ROOT, ROOT / "unused-native-build")
-        server._game_module = type("Bindings", (), {"CGameGraphicsObject": Graphics})
-        self.assertIn("mouseEvent", server._allowed_handle_methods_for(Graphics("CButton")))
-        self.assertNotIn("mouseEvent", server._allowed_handle_methods_for(Graphics("CGameDialogPanel")))
+        with patch.dict(mcp.sys.modules, {"_game": SimpleNamespace(CGameGraphicsObject=CGameGraphicsObject)}):
+            admitted = mcp.EngineMcpServer._allowed_handle_methods_for
+            self.assertIn("mouseEvent", admitted(CGameGraphicsObject("CButton")))
+            self.assertNotIn("mouseEvent", admitted(CGameGraphicsObject("CGameDialogPanel")))
 
     def testOnlyTheReadOnlyGetterIsAddedToTheExistingHandlerSurface(self):
         self.assertIn("getRequestedTradeMarket", mcp.MCP_ALLOWED_HANDLE_METHODS["CGuiHandler"])

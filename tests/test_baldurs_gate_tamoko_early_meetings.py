@@ -50,6 +50,8 @@ def selectedCode(source):
         "hero",
         "clock",
         "custody",
+        "charmEffects",
+        "endCharm",
         "read",
         "write",
         "definitions",
@@ -229,10 +231,17 @@ class SourceCreature(SourceObject):
     def __init__(self, game, name, **values):
         super().__init__(game, name, hp=70, phaseMin=7, phaseMax=7, **values)
         self.items, self.quests, self.completed = [], [], []
+        self.effects = set()
         self.gold, self.exp = 37, 43
 
     def isNpc(self):
         return self.getBoolProperty("npc")
+
+    def getEffects(self):
+        return self.effects.copy()
+
+    def setEffects(self, effects):
+        self.effects = set(effects)
 
     def isAlive(self):
         return self.getNumericProperty("hp") > 0
@@ -1407,9 +1416,12 @@ class BaldursGateTamokoEarlyMeetingTest(unittest.TestCase):
         next(flow)
         # Exercise the actual authored attack callback; history/crime are model leaves here.
         f.dialog.canInteract = lambda: True
+        unrelated = SourceObject(f.actor.getGame(), "unrelatedEffect")
+        f.actor.setEffects({unrelated, SourceObject(f.actor.getGame(), "cityCharmEffect")})
         with self.assertRaises(StopIteration) as attack:
             next(f.dialog.attack())
         self.assertTrue(attack.exception.value)
+        self.assertEqual({unrelated}, f.actor.getEffects())
         self.assertFalse(f.actor.isNpc())
         self.assertEqual("cityHostile", f.actor.getStringProperty("affiliation"))
         before = f.snapshot()

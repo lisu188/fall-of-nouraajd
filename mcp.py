@@ -179,7 +179,6 @@ MCP_ALLOWED_HANDLE_METHODS = {
         "equipItem",
         "getActions",
         "getEffectiveInteractions",
-        "getEffectiveInteractions",
         "getArchetypeClassId",
         "getArchetypeClassLabel",
         "getArchetypeRaceId",
@@ -2863,15 +2862,17 @@ class EngineMcpServer:
         methods.sort(key=lambda item: item["name"])
         return methods
 
-    def _allowed_handle_methods_for(self, value: Any) -> set[str]:
+    @staticmethod
+    def _allowed_handle_methods_for(value: Any) -> set[str]:
         methods: set[str] = set()
         for cls in getattr(type(value), "__mro__", (type(value),)):
             class_name = getattr(cls, "__name__", "")
             methods.update(MCP_ALLOWED_HANDLE_METHODS.get(class_name, set()))
         # CButton has a native type identity but no separate Python wrapper.
-        graphics = getattr(self._game_module, "CGameGraphicsObject", None)
-        if type(value) is graphics and graphics.getType(value) == "CButton":
-            methods.update(MCP_ALLOWED_HANDLE_METHODS["CButton"])
+        if type(value).__name__ == "CGameGraphicsObject":
+            graphics = getattr(sys.modules.get("_game"), "CGameGraphicsObject", None)
+            if type(value) is graphics and graphics.getType(value) == "CButton":
+                methods.update(MCP_ALLOWED_HANDLE_METHODS["CButton"])
         return methods
 
     def _serialize_result(
