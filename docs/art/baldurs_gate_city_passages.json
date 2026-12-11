@@ -18,10 +18,10 @@
     },
     {
       "path": "images/passages/stoneThreshold.png",
-      "sha256": "36ab0a16490511230cf1913852046d1288919bd769bf696c74c221f70ef908f2",
+      "sha256": "453a91f92b26d430b1da8710721e996bfaa7e1bccc6835cf44b2887b1f7701fb",
       "size": [1254, 1254],
-      "bytes": 2296534,
-      "brief": "Two plain stone jambs support an oak lintel over a threshold. Omit door leaves and hardware so the marker works across passage and lock states."
+      "bytes": 1410442,
+      "brief": "Two plain stone jambs support an oak lintel over a threshold. Omit door leaves and hardware so the marker works across passage and lock states. Regenerated with a wider transparent margin for a clear silhouette at map scale."
     }
   ]
 }
