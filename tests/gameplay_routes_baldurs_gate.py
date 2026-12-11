@@ -4868,13 +4868,33 @@ def scarAudienceRoute(d, *, origin):
         d.test.assertIsNone(d.object(duke, required=False))
         travel(d, "AR0608", movement_cells=cityMovementCells(avoid_interactions=True))
         d.test.assertEqual(2, d.number("plugin_cityScarKilled"))
+    elif origin == "sewerOffer":
+        QuestRoute(d).settle("scarDoppelgangers", "complete")
+        approachCitySpeakerUi(d, scar, (159, 82, 3))
+        before = resources(d)[:2]
+        d.chooseUi(scar + "Dialog", "talk", selected_id="declineSewers")
+        d.test.assertEqual(before, resources(d)[:2])
+        d.test.assertEqual("notStarted", state(d, "scarSewers"))
+        d.test.assertEqual(5, d.number("plugin_cityScarMission"))
     else:
         approachCitySpeakerUi(d, scar, (159, 82, 3))
         d.chooseUi(scar + "Dialog", "acceptScarSevenSuns", immediate=True)
-        before = resources(d)[:2]
-        d.chooseUi(scar + "Dialog", "talk", selected_id="noFindings")
-        d.test.assertEqual("closedUnsolved", state(d, "scarSevenSuns"))
-        d.test.assertEqual(before, resources(d)[:2])
+        if origin == "report":
+            merchant = SEVEN_SUNS_WARNING_ACTOR
+            x, y, z = d.coords(d.object(merchant))
+            approachCitySpeakerUi(d, merchant, (x + 1, y, z))
+            d.chooseUi(merchant + "Dialog", "talk", dialogue_choices=["0", "7"])
+            d.test.assertEqual([0, 7, 9], sevenSunsReceipt(d)["edges"])
+            approachCitySpeakerUi(d, scar, (159, 82, 3))
+        gold, exp = resources(d)[:2]
+        answer = "reportAndStop" if origin == "report" else "noFindings"
+        d.chooseUi(scar + "Dialog", "talk", selected_id=answer)
+        if origin == "report":
+            d.test.assertEqual("completed", state(d, "scarSevenSuns"))
+            d.test.assertEqual((gold + 2000, exp + 5000), resources(d)[:2])
+        else:
+            d.test.assertEqual("closedUnsolved", state(d, "scarSevenSuns"))
+            d.test.assertEqual((gold, exp), resources(d)[:2])
         d.test.assertEqual(5, d.number("plugin_cityScarMission"))
     if origin != "killed":
         approachCitySpeakerUi(d, scar, (29, 149, 0))
@@ -4914,7 +4934,7 @@ def scarAudienceRoute(d, *, origin):
     )
 
 
-for _origin in ("denied", "declined", "nothing", "killed"):
+for _origin in ("denied", "declined", "nothing", "report", "sewerOffer", "killed"):
     CASES += (
         RouteCase(
             "baldurs-gate-scar-audience-" + _origin,

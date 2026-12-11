@@ -520,14 +520,14 @@ def buildLedger(
                 [8, 10, 11],
                 ["report shapeshifters and stop"],
                 "CheckedSevenSuns 2; 2000 gold and 5000 XP; ScarMission 5",
-                [],
+                ["report"],
             ),
             (
                 "sewerOffer",
                 [26, 28, 29],
                 ["decline the new assignment"],
                 "ScarMission 5; no advance or sewer completion",
-                [],
+                ["sewerOffer"],
             ),
             (
                 "outside",

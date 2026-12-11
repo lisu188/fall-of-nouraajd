@@ -1290,8 +1290,7 @@ def compileCity(source, quests=None):
                     )
             options = options[:1] + authored + utilities + options[1:]
             if name == "cityAr0607ScriptActorScar" and actor["creature"] == "SCAR":
-                options.insert(
-                    1,
+                options.append(
                     definition(
                         "CDialogOption",
                         text="Accept Scar's introduction to Duke Eltan.",
@@ -1646,8 +1645,6 @@ def compileDialogs(config, quests):
             ]
         elif class_id == "BaldursGateStart":
             choices = [
-                ("Earlier history: I denied involvement at Nashkel when Scar asked.", "historyScarDenied", "ENTRY"),
-                ("Earlier history: I turned down Scar's offer at the bridge.", "historyScarDeclined", "ENTRY"),
                 ("Earlier history: I helped Aldeth in Cloakwood.", "historyAldethHelped", "ENTRY"),
                 ("Earlier history: Aldeth died in Cloakwood.", "historyAldethKilled", "ENTRY"),
                 ("Earlier history: I helped Tenya.", "historyTenyaHelped", "ENTRY"),
@@ -1677,8 +1674,6 @@ def compileDialogs(config, quests):
         for option in options:
             if option["properties"].get("action") == "finishHistoryChoices":
                 option["properties"]["condition"] = "canFinishHistoryChoices"
-            elif option["properties"].get("action") in ("historyScarDenied", "historyScarDeclined"):
-                option["properties"]["condition"] = "canRecordScarHistory"
             elif option["properties"].get("action") == "historyBringAnkhegShells":
                 option["properties"]["condition"] = "canBringAnkhegShells"
             elif option["properties"].get("action") == "cityInterlude":
@@ -1696,6 +1691,14 @@ def compileDialogs(config, quests):
                 )
             )
         options.append(definition("CDialogOption", text="Return to exploration.", nextStateId="EXIT"))
+        if class_id == "BaldursGateStart":
+            options.extend(
+                definition("CDialogOption", text=label, action=action, condition="canRecordScarHistory", nextStateId="ENTRY")
+                for label, action in (
+                    ("Earlier history: I denied involvement at Nashkel when Scar asked.", "historyScarDenied"),
+                    ("Earlier history: I turned down Scar's offer at the bridge.", "historyScarDeclined"),
+                )
+            )
         for number, option in enumerate(options):
             option["properties"]["number"] = number
         dialogs[name + "Dialog"] = definition(

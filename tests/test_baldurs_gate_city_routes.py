@@ -2171,6 +2171,8 @@ class BaldursGateCityRoutesTest(unittest.TestCase):
                 "baldurs-gate-scar-audience-denied",
                 "baldurs-gate-scar-audience-declined",
                 "baldurs-gate-scar-audience-nothing",
+                "baldurs-gate-scar-audience-report",
+                "baldurs-gate-scar-audience-sewerOffer",
                 "baldurs-gate-scar-audience-killed",
             }
             | {case.id for case in routes.sevenSunsWarningCases()}
