@@ -54,6 +54,10 @@ def sourceActors(config):
 def withoutAppearance(document, config, geometry, dialogs):
     document, config = deepcopy(document), deepcopy(config)
     document.pop("assets", None)
+    assert config.pop("cityCharmEffect") == {
+        "class": "CEffect",
+        "properties": {"label": "Charmed", "plugin_cityCharmArea": "", "plugin_cityCharmExpiresAt": 0},
+    }
     normalizeFloorMaterials(document, config, geometry)
     normalizeEnvironmentAnimations(config)
     normalizeDoorAnimations(config)

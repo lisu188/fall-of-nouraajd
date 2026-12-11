@@ -372,6 +372,27 @@ def load(self, context):
     poison_compiled = {}
     poison_live_actors = {}
 
+    def hasCityCharm(actor):
+        from game import CEffect
+
+        for effect in CCreature.getEffects(actor):
+            if not isinstance(effect, CEffect) or CEffect.getTypeId(effect) != "cityCharmEffect":
+                continue
+            area = CCreature.getStringProperty(actor, "simulationRegion") or CCreature.getStringProperty(
+                actor, "sourceArea"
+            )
+            game_map = CCreature.getMap(actor)
+            if (
+                area
+                and game_map
+                and area == CEffect.getStringProperty(effect, "plugin_cityCharmArea")
+                and CEffect.getNumericProperty(effect, "timeLeft") > 0
+                and CEffect.getNumericProperty(effect, "plugin_cityCharmExpiresAt")
+                > game_map.getNumericProperty("plugin_cityTicks")
+            ):
+                return True
+        return False
+
     class NativePoisonPort:
         def __init__(self, coordinator, binding, state):
             self.clock, self.binding, self.state = coordinator, binding, state
@@ -2695,15 +2716,7 @@ def load(self, context):
                 return ""
             if read(world(self), "plugin_cityHistory", {}).get("cloakwoodWorkers") == "freed":
                 return ""
-            from game import CEffect
-
-            charmed = any(
-                isinstance(effect, CEffect)
-                and effect.hasTag("cityPoisonCharmed")
-                and effect.getNumericProperty("timeLeft") > 0
-                for effect in actor.getEffects()
-            )
-            return "CHARMED" if charmed else "FORGE"
+            return "CHARMED" if hasCityCharm(actor) else "FORGE"
 
         def canSpeakDucalCaptive(self):
             return self.ducalCaptiveState() == "FORGE"

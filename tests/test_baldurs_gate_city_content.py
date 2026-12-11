@@ -571,12 +571,21 @@ class BaldursGateCityContentTest(unittest.TestCase):
         self.assertIs(actor, city.game_map.getObjectByName(actor_id))
         dialog = city.dialog(actor)
         self.assertTrue(dialog.canSpeakDucalCaptive())
-        active = city.effect_type(city, "charm", timeLeft=2, tags=["cityPoisonCharmed"])
-        actor.setEffects([active])
-        self.assertTrue(dialog.canSpeakCharmedDucalCaptive())
-        self.assertFalse(dialog.canSpeakDucalCaptive())
-        active.setNumericProperty("timeLeft", 0)
-        self.assertTrue(dialog.canSpeakDucalCaptive())
+        city.game_map.setNumericProperty("plugin_cityTicks", 20)
+        for effect_id, area, deadline, turns, expected in (
+            ("cityCharmEffect", "AR0111", 21, 1, True),
+            ("cityCharmEffect", "AR0111", 20, 1, False),
+            ("cityCharmEffect", "AR0111", 21, 0, False),
+            ("cityCharmEffect", "AR0100", 21, 1, False),
+            ("otherEffect", "AR0111", 21, 1, False),
+        ):
+            with self.subTest(effect=effect_id, area=area, deadline=deadline, turns=turns):
+                active = city.effect_type(
+                    city, effect_id, timeLeft=turns, plugin_cityCharmArea=area, plugin_cityCharmExpiresAt=deadline
+                )
+                actor.setEffects([active])
+                self.assertEqual(expected, dialog.canSpeakCharmedDucalCaptive())
+                self.assertEqual(not expected, dialog.canSpeakDucalCaptive())
         city.player.moveTo(0, 0, 0)
         self.assertFalse(dialog.canSpeakDucalCaptive())
 
