@@ -362,6 +362,20 @@ class CityModel:
 
 
 class BaldursGateCityContentTest(unittest.TestCase):
+    def testCityFrameUsesTheAuthoredNameAtCreationAndAfterVerifiedLoad(self):
+        model = CityModel()
+        authored = json.loads((ROOT / "res/maps/baldursGate/map.json").read_text(encoding="utf-8"))
+        title = authored["properties"]["label"]
+        self.assertEqual("Baldur's Gate", title)
+        model.clock.onCreate(None)
+        self.assertEqual(title, model.game_map.getStringProperty("label"))
+        model.game_map.setStringProperty("label", "")
+        list(model.clock.resumeAfterVerifiedLoadFlow())
+        self.assertEqual(title, model.game_map.getStringProperty("label"))
+        model.game_map.setStringProperty("label", "Custom save label")
+        list(model.clock.resumeAfterVerifiedLoadFlow())
+        self.assertEqual("Custom save label", model.game_map.getStringProperty("label"))
+
     def testFentenStartingShellsAreOptionalWriteOnceAndRollBackOnFailedDelivery(self):
         model = CityModel()
         start = model.createObject("BaldursGateStart")

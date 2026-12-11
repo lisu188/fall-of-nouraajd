@@ -8107,8 +8107,11 @@ def load(self, context):
     @register(context)
     class BaldursGateClock(CBuilding):
         def installViewAreas(self):
+            game_map = self.getMap()
+            if not game_map.getStringProperty("label"):
+                game_map.setStringProperty("label", "Baldur's Gate")
             areas = read(self, "areaAtlas", {})
-            self.getMap().setViewAreas(
+            game_map.setViewAreas(
                 [
                     (
                         entry["label"] if entry["label"] != area else f"{entry['classification'].capitalize()} {area}",
