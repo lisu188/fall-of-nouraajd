@@ -2762,6 +2762,9 @@ def custodyInventory(d, owner):
     return identities, equipped
 
 
+NEB_JAIL_APPROACH = (151, 72, 3)
+
+
 def custodyUi(d):
     start(d)
     planner = QuestRoute(d)
@@ -2822,7 +2825,7 @@ def custodyUi(d):
     d.test.assertEqual(inventory, custodyInventory(d, d.player))
 
     neb = "cityAr0607Actor2"
-    planner.contact(neb)
+    approachCitySpeakerUi(d, neb, NEB_JAIL_APPROACH)
     d.chooseUi(neb + "Dialog", "talk", dialogue_choices=["2", "5"])
     d.test.assertIn(7088, read(d, d.game_map, "plugin_cityCustodyJournal", []))
     d.test.assertIn("Neb says Duke Eltan is ill and Scar is dead.", journalText())
