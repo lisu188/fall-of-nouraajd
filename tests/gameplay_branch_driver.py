@@ -981,7 +981,7 @@ class GameplayBranchDriver:
         )
         return True
 
-    def _moveWithCombatLoot(self, gui):
+    def _movePresentedTurn(self, gui, *, collect_loot, city_dialogs):
         self.requireIsolatedGui()
         loop = self.engine("event_loop.instance")
         turn = self.call(gui, "startMapTurn")
@@ -990,13 +990,19 @@ class GameplayBranchDriver:
                 if self.call(turn, "poll"):
                     return
                 self.call(loop, "run")
-                loot = self.nativePanel("CGameLootPanel", required=False)
+                if city_dialogs:
+                    panel = self.nativePanel("CGameDialogPanel", required=False)
+                    if panel is not None:
+                        self.test.assertTrue(self.call(panel, "keyboardEvent", gui, 768, 27))
+                        self.test.assertIsNone(self.call(panel, "getParent"))
+                        self.record({"nativeCityContactDismissed": True}, replay=True)
+                loot = self.nativePanel("CGameLootPanel", required=False) if collect_loot else None
                 if loot is not None:
                     self.test.assertEqual(self.player, self.call(loot, "getObjectProperty", "creature"))
                     self.test.assertTrue(self.call(loot, "keyboardEvent", gui, 768, 13))
                     self.test.assertIsNone(self.call(loot, "getParent"))
                     self.record({"nativeLootCollected": True}, replay=True)
-            self.test.fail("Combat turn did not finish within 600 display frames")
+            self.test.fail("Presented map turn did not finish within 600 display frames")
         finally:
             self.harness._mcp_tool(self.session, "engine_release_handles", {"handles": [turn["__handle__"]]})
 
@@ -1014,11 +1020,12 @@ class GameplayBranchDriver:
         if recovery:
             recovery()
         beforeAmbientCaveTurn(self)
-        gui = self.call(self.game, "getGui") if self.case.collect_combat_loot else None
+        city_dialogs = self.map_name == "baldursGate" and self.case.isolated_gui
+        gui = self.call(self.game, "getGui") if city_dialogs or self.case.collect_combat_loot else None
         if gui is None:
             self.call(self.game_map, "move")
         else:
-            self._moveWithCombatLoot(gui)
+            self._movePresentedTurn(gui, collect_loot=self.case.collect_combat_loot, city_dialogs=city_dialogs)
         self.pump()
         self._captureHuntMovement(origin, self.coords())
         self.turns += 1
