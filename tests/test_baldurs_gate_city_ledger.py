@@ -639,6 +639,7 @@ class BaldursGateCityLedgerUnitTest(unittest.TestCase):
             followup=followup,
             tamoko=tamoko,
             tamoko_routes=(ROOT / TAMOKO_ROUTES_PATH).read_text(encoding="utf-8") if tamoko is not None else "",
+            classic_patch=readJson(ROOT / ledger_builder.PATCH_PATH),
         )
 
     def testFixedDeathCounterAddsOnlyOneAndPreservesEveryOtherSavedEntryExactly(self):
