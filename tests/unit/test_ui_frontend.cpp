@@ -21,6 +21,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "core/CGameContext.h"
 #include "core/CJsonUtil.h"
 #include "core/CMap.h"
+#include "core/CScopeExit.h"
 #include "core/CStats.h"
 #include "core/CTypeRegistration.h"
 #include "core/CTypes.h"
@@ -227,11 +228,21 @@ void testNamedSaveInputEditingAndCancellation() {
     expect_true(browser->getInputText() == "Before the gate", "typing replaces the selected suggestion");
     browser->keyboardEvent(nullptr, SDL_EVENT_KEY_DOWN, SDLK_BACKSPACE);
     expect_true(browser->getInputText() == "Before the gat", "Backspace edits the current input");
-    browser->appendInput("e");
+    {
+        const CScopeExit restoreModifiers([previous = SDL_GetModState()] noexcept { SDL_SetModState(previous); });
+        SDL_SetModState(SDL_KMOD_NONE);
+        browser->keyboardEvent(nullptr, SDL_EVENT_KEY_DOWN, SDLK_A);
+        browser->appendInput("e");
+        expect_true(browser->getInputText() == "Before the gate", "A without Ctrl keeps the existing name");
+        SDL_SetModState(SDL_KMOD_LCTRL);
+        browser->keyboardEvent(nullptr, SDL_EVENT_KEY_DOWN, SDLK_A);
+        browser->appendInput("At the tower");
+        expect_true(browser->getInputText() == "At the tower", "typing after Ctrl+A replaces the whole name");
+    }
     browser->appendInput("\ninvalid");
-    expect_true(browser->getInputText() == "Before the gate", "control characters cannot enter a single-line name");
+    expect_true(browser->getInputText() == "At the tower", "control characters cannot enter a single-line name");
     browser->clickSelect(nullptr);
-    expect_true(browser->awaitChoice() == "Before the gate", "save name is returned only on confirmation");
+    expect_true(browser->awaitChoice() == "At the tower", "save name is returned only on confirmation");
     browser->configureTextInput("Save", "Name", "");
     browser->clickSelect(nullptr);
     expect_true(!browser->hasChoice(), "empty names cannot confirm");
