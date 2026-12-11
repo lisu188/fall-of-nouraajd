@@ -415,7 +415,7 @@ void testNarrowFrontendKeepsChoicesAndPreviewOnKeyboardPages() {
         {{"warrior", "Warrior", "Health 20", true}},
         {{"human", "Human", "Balanced", true}, {"river", "River folk", "Agility +1", true}});
     renderBrowser(browser, gui, std::make_shared<SDL_Rect>(SDL_Rect{0, 0, 900, 676}));
-    expect_true(browser->isCompactLayout() && browser->getActivePage(),
+    expect_true(browser->isCompactLayout() && browser->getActivePage() == 0,
                 "narrow character creation presents one readable region at a time");
     browser->keyboardEvent(gui, SDL_EVENT_KEY_DOWN, SDLK_TAB);
     browser->keyboardEvent(gui, SDL_EVENT_KEY_DOWN, SDLK_DOWN);
