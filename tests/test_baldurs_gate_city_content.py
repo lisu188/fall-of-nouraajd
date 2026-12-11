@@ -354,6 +354,68 @@ class CityModel:
 
 
 class BaldursGateCityContentTest(unittest.TestCase):
+
+    def charmPersonModel(self):
+        model = CityModel()
+        config = json.loads((ROOT / "res/maps/baldursGate/config.json").read_text(encoding="utf-8"))
+        model.resources.update({key: config[key] for key in ("cityItemScrl69", "cityCharmEffect")})
+        model.player.setStringProperty("classId", "Sorcerer")
+        target = model.actor("Flaming Fist", sourceCreature="FLAM7")
+        target.moveTo(2, 0, 0)
+        model.game_map.getObjectsAtCoords = lambda cell: [
+            actor for actor in model.game_map.getObjects() if actor.getCoords() == cell
+        ]
+        model.game_map.canStep = lambda cell: True
+        api = model.namespace["__builtins__"]["__import__"]("game")
+        api.randint = Mock()
+        model.gui.showChoice.return_value = target.getName()
+        return model, target, api
+
+    def testCharmPersonRequiresACasterVisibleHumanoidAndConfirmedTarget(self):
+        model, target, api = self.charmPersonModel()
+        item = model.item("SCRL69")
+        event = SimpleNamespace(getCause=lambda: model.player)
+        model.player.setStringProperty("classId", "Warrior")
+        self.assertFalse(item.onUse(event))
+        model.player.setStringProperty("classId", "Sorcerer")
+        for code, position, blocked in (("CATP", 2, False), ("FLAM7", 7, False), ("FLAM7", 2, True)):
+            target.setStringProperty("sourceCreature", code)
+            target.moveTo(position, 0, 0)
+            model.game_map.canStep = lambda cell: not blocked
+            self.assertFalse(item.onUse(event))
+        model.game_map.canStep = lambda cell: True
+        model.gui.showChoice.return_value = ""
+        self.assertFalse(item.onUse(event))
+        model.gui.showChoice.side_effect = lambda *args: (target.moveTo(8, 0, 0), target.getName())[1]
+        self.assertFalse(item.onUse(event))
+        self.assertIn(item, model.player.getItems())
+        self.assertFalse(target.getEffects())
+        api.randint.assert_not_called()
+
+    def testCharmPersonSavingThrowConsumptionExpiryAndNonstacking(self):
+        model, target, api = self.charmPersonModel()
+        event = SimpleNamespace(getCause=lambda: model.player)
+        profiles = decodeCityData(model.resources["cityItemScrl69"]["properties"]["plugin_cityCharmProfiles"])
+        self.assertEqual(16, profiles["FLAM7"][0])
+        api.randint.side_effect = [13, 12, 12]
+        for expected in (0, 1, 1):
+            item = model.item("SCRL69")
+            self.assertTrue(item.onUse(event))
+            self.assertNotIn(item, model.player.getItems())
+            self.assertEqual(expected, len(target.getEffects()))
+            if expected:
+                effect = target.getEffects()[0]
+                self.assertEqual("cityCharmEffect", effect.getTypeId())
+                self.assertEqual(17, effect.getNumericProperty("duration"))
+                self.assertEqual("AR0100", effect.getStringProperty("plugin_cityCharmArea"))
+                # Mirror CEffect.setDuration for the lightweight source-callback double.
+                effect.setNumericProperty("timeLeft", 17)
+        model.clock.advanceTicks(16)
+        self.assertEqual(1, len(target.getEffects()))
+        model.clock.advanceTicks(1)
+        self.assertEqual([], target.getEffects())
+        self.assertFalse(model.game_map.getBoolProperty("nativeCombatFacts"))
+
     def testFentenStartingShellsAreOptionalWriteOnceAndRollBackOnFailedDelivery(self):
         model = CityModel()
         start = model.createObject("BaldursGateStart")
