@@ -23,6 +23,9 @@ from scripts.build_baldurs_gate_poison_followup_ledger import FOLLOWUP_PATH
 WARNING_PATH = "tests/fixtures/baldurs_gate_seven_suns_warning.json"
 DOPMER_PATH = "tests/fixtures/baldurs_gate_seven_suns_merchants.json"
 STOCK_PATH = "tests/fixtures/baldurs_gate_seven_suns_stock.json"
+SCAR_AUDIENCE_IDS = {
+    "SCAR.DLG:audience:" + name for name in ("bridge", "withdraw", "report", "sewerOffer", "outside", "death")
+}
 FENTEN_STATE_IDS = {f"FENTEN.DLG:classicState{state}" for state in range(6)}
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -35,6 +38,8 @@ def readJson(path):
 def expectedIds(source, quests, warning=None, dopmer=None, stock=None, *, poison=None, followup=None, tamoko=None):
     """Enumerate audited records independently from implementation/config mapping."""
     result = set()
+    if "SCAR.DLG" in source.get("references", {}):
+        result.update(SCAR_AUDIENCE_IDS)
     for area_id, area in source["areas"].items():
         if area.get("rest_interruptions"):
             result.add(area_id + ":restInterruptions")
@@ -1047,8 +1052,8 @@ class BaldursGateSevenSunsWarningLedgerTest(unittest.TestCase):
         updated = buildLedger(source, quests, {}, "", warning=self.warning)
         old_ids = {row["id"] for row in original["entries"]}
         new_ids = {row["id"] for row in updated["entries"]}
-        self.assertEqual(7472, len(old_ids - FENTEN_STATE_IDS))
-        self.assertEqual(7501, len(new_ids - FENTEN_STATE_IDS))
+        self.assertEqual(7472, len(old_ids - FENTEN_STATE_IDS - SCAR_AUDIENCE_IDS))
+        self.assertEqual(7501, len(new_ids - FENTEN_STATE_IDS - SCAR_AUDIENCE_IDS))
         self.assertTrue(old_ids < new_ids)
         self.assertEqual(expectedIds(source, quests, self.warning), new_ids)
         self.assertEqual(29, len(self.warningRows(updated)))
@@ -1223,8 +1228,8 @@ class BaldursGateClock:
         updated = buildLedger(self.full_source, self.full_quests, {}, "", warning=self.warning, dopmer=self.dopmer)
         before = {row["id"]: row for row in original["entries"]}
         after = {row["id"]: row for row in updated["entries"]}
-        self.assertEqual(7501, len(before.keys() - FENTEN_STATE_IDS))
-        self.assertEqual(7549, len(after.keys() - FENTEN_STATE_IDS))
+        self.assertEqual(7501, len(before.keys() - FENTEN_STATE_IDS - SCAR_AUDIENCE_IDS))
+        self.assertEqual(7549, len(after.keys() - FENTEN_STATE_IDS - SCAR_AUDIENCE_IDS))
         self.assertEqual(before, {key: after[key] for key in before})
         self.assertEqual(expectedIds(self.full_source, self.full_quests, self.warning, self.dopmer), set(after))
         rows = self.dopmerRows(updated)
@@ -1502,7 +1507,7 @@ class BaldursGateClock:
         )
         before = {row["id"]: row for row in original["entries"]}
         after = {row["id"]: row for row in updated["entries"]}
-        self.assertEqual(7552, len(after.keys() - FENTEN_STATE_IDS))
+        self.assertEqual(7552, len(after.keys() - FENTEN_STATE_IDS - SCAR_AUDIENCE_IDS))
         self.assertEqual(before, {key: after[key] for key in before})
         self.assertEqual(
             expectedIds(self.full_source, self.full_quests, self.warning, self.dopmer, self.stock), set(after)

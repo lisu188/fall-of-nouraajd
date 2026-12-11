@@ -47,7 +47,35 @@ def sourceActors(config):
 
 
 def withoutAppearance(document, config, geometry, dialogs):
-    document, config = deepcopy(document), deepcopy(config)
+    document, config, geometry, dialogs = deepcopy((document, config, geometry, dialogs))
+    # Verify the bounded Scar additions before comparing every older gameplay obligation.
+    points = {"street": [28, 149, 0], "hero": [176, 69, 3], "scar": [177, 69, 3], "duke": [173, 73, 3]}
+    props = config["cityClock"]["properties"]
+    assert json.loads(props.pop("scarAudienceLocations").removeprefix("city-json:")) == points
+    replacements = {
+        ("AR1100", (1568, 1439)): ([28, 148, 0], points["street"]),
+        ("AR0608", (387, 213)): ([176, 69, 3], points["scar"]),
+    }
+    for key, (initial, placed) in replacements.items():
+        needle = {
+            "area": key[0],
+            "source": list(key[1]),
+            "initial": tuple(initial),
+            "placed": tuple(placed),
+            "reason": "nearest unoccupied native walkable cell",
+        }
+        matches = [index for index, row in enumerate(geometry["placementAdaptations"]) if digest(row) == digest(needle)]
+        assert len(matches) == 1
+        geometry["placementAdaptations"].pop(matches[0])
+    for owner, name, actions in (
+        (dialogs, "cityStartDialog", {"historyScarDenied", "historyScarDeclined"}),
+        (config, "cityAr0607ScriptActorScarDialog", {"acceptScarAudience"}),
+    ):
+        options = owner[name]["properties"]["states"][0]["properties"]["options"]
+        assert {o["properties"].get("action") for o in options} >= actions
+        options[:] = [o for o in options if o["properties"].get("action") not in actions]
+        for number, option in enumerate(options):
+            option["properties"]["number"] = number
     document.pop("assets", None)
     normalizeFloorMaterials(document, config, geometry)
     normalizeEnvironmentAnimations(config)

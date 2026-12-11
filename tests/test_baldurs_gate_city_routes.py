@@ -2168,6 +2168,10 @@ class BaldursGateCityRoutesTest(unittest.TestCase):
                 "baldurs-gate-history-helped",
                 "baldurs-gate-history-killed",
                 "baldurs-gate-seven-suns-five-deaths",
+                "baldurs-gate-scar-audience-denied",
+                "baldurs-gate-scar-audience-declined",
+                "baldurs-gate-scar-audience-nothing",
+                "baldurs-gate-scar-audience-killed",
             }
             | {case.id for case in routes.sevenSunsWarningCases()}
             | {case.id for case in routes.sevenSunsMerchantCases()}

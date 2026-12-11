@@ -505,6 +505,78 @@ def buildLedger(
             ],
         )
 
+    if "SCAR.DLG" in source.get("references", {}):
+        for suffix, states, choices, effects, runs in (
+            (
+                "bridge",
+                [0, 1, 2, 3, 19],
+                ["deny Nashkel involvement", "decline Seven Suns"],
+                "ScarMission 8",
+                ["denied", "declined"],
+            ),
+            ("withdraw", [8, 9], ["no findings"], "ScarMission 5; no Seven Suns completion", ["nothing"]),
+            (
+                "report",
+                [8, 10, 11],
+                ["report shapeshifters and stop"],
+                "CheckedSevenSuns 2; 2000 gold and 5000 XP; ScarMission 5",
+                [],
+            ),
+            (
+                "sewerOffer",
+                [26, 28, 29],
+                ["decline the new assignment"],
+                "ScarMission 5; no advance or sewer completion",
+                [],
+            ),
+            (
+                "outside",
+                [18, 19, 20, 21, 22, 23, 24, 25],
+                ["accept", "reconsider", "persist", "return and accept"],
+                "Refusal leaves ScarMission 6. Escort moves companions upstairs and hands off at ScarMission 7.",
+                ["denied", "declined", "nothing"],
+            ),
+            (
+                "death",
+                [],
+                ["kill Scar and visit upstairs"],
+                "ScarKilled 1 then 2 when Duke Eltan is created",
+                ["killed"],
+            ),
+        ):
+            entry = add(
+                "SCAR.DLG:audience:" + suffix,
+                "dialogueBehavior",
+                [
+                    evidence("/references/" + name, source["references"][name].get("sha256", ""), name)
+                    for name in ("SCAR.DLG", "SCAR.BCS", "AR0608.BCS", "SCARCUT.BCS", "SCARCUT2.BCS")
+                    if name in source["references"]
+                ],
+                area={"bridge": "AR0800", "death": "AR0608", "outside": "AR1100"}.get(suffix, "AR0607"),
+                phase={"scenarioChapters": [5], "source": "first city visit"},
+                facts={
+                    "dialogueStates": states,
+                    "scope": "city audience introduction",
+                    "outsideHistory": "AR0900 bridge" if suffix == "bridge" else "",
+                },
+                choices=choices,
+                effects={"sourceToCity": effects},
+                targets=["cityAr0607ScriptActorScar", "cityAr0608ScriptActorDeltan"],
+                callbacks=["scarChoices", "scarAnswer", "observeScarArrival"],
+                urls=[
+                    "https://www.forgottenwars.com/bg1/ar0900b.htm",
+                    "https://www.forgottenwars.com/bg1/ar1100.htm",
+                    "https://github.com/Spellhold-Studios/BGT-WeiDU/blob/2432cac96b692f85ea1c84aeb8d3c3398b53b1ff/bgt/base/d_bg1/scar.d",
+                ],
+                gaps=[
+                    "Original 1.1.4315 English TLK corroborates speech. The original compiled DLG and area scripts are unavailable.",
+                    "BGT gives zero gold for no findings and 5000 XP with the shapeshifter report. EE gives 2000 gold and 1000 XP respectively.",
+                    "A contemporary guide reports direct access before Scar. Its underlying original spawn predicate remains unresolved.",
+                ],
+            )
+            entry["testStatus"]["nativeCases"] = ["baldurs-gate-scar-audience-" + route + "_Warrior" for route in runs]
+            entry["testStatus"]["modelTests"] = ["tests.test_baldurs_gate_scar_audience.ScarAudienceTest"]
+
     for resource, metadata in sorted(source.get("references", {}).items()):
         if resource.rsplit(".", 1)[-1] not in {"BCS", "DLG"}:
             continue

@@ -1289,6 +1289,17 @@ def compileCity(source, quests=None):
                         )
                     )
             options = options[:1] + authored + utilities + options[1:]
+            if name == "cityAr0607ScriptActorScar" and actor["creature"] == "SCAR":
+                options.insert(
+                    1,
+                    definition(
+                        "CDialogOption",
+                        text="Accept Scar's introduction to Duke Eltan.",
+                        action="acceptScarAudience",
+                        condition="canAcceptScarAudience",
+                        nextStateId="EXIT",
+                    ),
+                )
             if name == "cityAr0800ScriptActorTamoko" and actor["creature"] == "TAMOKO":
                 options = [option for option in options if option["properties"].get("action") != "talk"]
             for number, option in enumerate(options):
@@ -1506,6 +1517,19 @@ def compileCity(source, quests=None):
                 }
             )
 
+    # SCARCUT.BCS positions in AR0608 and AR1100.BCS' outside meeting point.
+    # Allocate these after ordinary entrances and objects to preserve their existing positions.
+    if "AR0608" in areas and "AR1100" in areas:
+        config["cityClock"]["properties"]["scarAudienceLocations"] = json.dumps(
+            {
+                "street": usablePosition("AR1100", [1568, 1439], reserve=True),
+                "hero": usablePosition("AR0608", [409, 206], reserve=True),
+                "scar": usablePosition("AR0608", [387, 213], reserve=True),
+                "duke": usablePosition("AR0608", [231, 470], reserve=True),
+            },
+            separators=(",", ":"),
+        )
+
     tile_set = copy.deepcopy(
         json.loads((ROOT / "res/maps/candlekeep/map.json").read_text(encoding="utf-8"))["tilesets"]
     )
@@ -1622,6 +1646,8 @@ def compileDialogs(config, quests):
             ]
         elif class_id == "BaldursGateStart":
             choices = [
+                ("Earlier history: I denied involvement at Nashkel when Scar asked.", "historyScarDenied", "ENTRY"),
+                ("Earlier history: I turned down Scar's offer at the bridge.", "historyScarDeclined", "ENTRY"),
                 ("Earlier history: I helped Aldeth in Cloakwood.", "historyAldethHelped", "ENTRY"),
                 ("Earlier history: Aldeth died in Cloakwood.", "historyAldethKilled", "ENTRY"),
                 ("Earlier history: I helped Tenya.", "historyTenyaHelped", "ENTRY"),
@@ -1651,6 +1677,8 @@ def compileDialogs(config, quests):
         for option in options:
             if option["properties"].get("action") == "finishHistoryChoices":
                 option["properties"]["condition"] = "canFinishHistoryChoices"
+            elif option["properties"].get("action") in ("historyScarDenied", "historyScarDeclined"):
+                option["properties"]["condition"] = "canRecordScarHistory"
             elif option["properties"].get("action") == "historyBringAnkhegShells":
                 option["properties"]["condition"] = "canBringAnkhegShells"
             elif option["properties"].get("action") == "cityInterlude":

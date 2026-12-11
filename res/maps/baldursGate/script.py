@@ -781,6 +781,8 @@ def load(self, context):
             visited.append(area)
             write(game_map, "plugin_cityVisitedAreas", visited)
         game_map.setStringProperty("activeSimulationRegion", area)
+        if area == "AR0608":
+            clock(obj).observeScarArrival(area)
 
     def applyCondition(obj, condition):
         game_map, player = world(obj), hero(obj)
@@ -2393,6 +2395,11 @@ def load(self, context):
             return stage(self, self.getStringProperty("questKey")) in ("completed", "failed", "refused")
 
         def getObjective(self):
+            if (
+                self.getStringProperty("questKey") == "scarSevenSuns"
+                and stage(self, "scarSevenSuns") == "closedUnsolved"
+            ):
+                return "I told Scar I had no findings. He asked me to meet him outside the Flaming Fist headquarters."
             if self.getStringProperty("questKey") == "fentenShells":
                 journal = world(self).getNumericProperty("plugin_cityFentenJournal")
                 if journal == 15751:
@@ -2615,6 +2622,123 @@ def load(self, context):
             here, there = player.getCoords(), actor.getCoords()
             return here.z == there.z and abs(here.x - there.x) + abs(here.y - there.y) <= 1
 
+        def canRecordScarHistory(self):
+            return self.canFinishHistoryChoices() and "scarBridge" not in read(world(self), "plugin_cityHistory", {})
+
+        def historyScarDenied(self):
+            return self.recordScarBridgeHistory("denied")
+
+        def historyScarDeclined(self):
+            return self.recordScarBridgeHistory("declined")
+
+        def recordScarBridgeHistory(self, history):
+            if history not in ("denied", "declined") or not self.recordHistory("scarBridge", history):
+                return False
+            world(self).setNumericProperty("plugin_cityScarMission", 8)
+            clock(self).moveScarOutside()
+            return True
+
+        def canAcceptScarAudience(self):
+            return "accept" in self.scarChoices()
+
+        def acceptScarAudience(self):
+            return self.scarAnswer("accept")
+
+        def scarChoices(self):
+            actor, game_map = self.actor(), world(self)
+            if (
+                not self.canInteract()
+                or actor.getName() != "cityAr0607ScriptActorScar"
+                or actor.getStringProperty("sourceCreature") != "SCAR"
+                or (game_map.getNumericProperty("plugin_cityPhase") or 5) != 5
+            ):
+                return {}
+            mission = game_map.getNumericProperty("plugin_cityScarMission")
+            area = actor.getStringProperty("sourceArea")
+            if area == "AR0607" and not mission:
+                if stage(self, "scarSevenSuns") == "active":
+                    replies = {"noFindings": "I learned nothing. Do you have another assignment?"}
+                    source = read(game_map, "plugin_citySourceGlobals", {}).get("GLOBAL", {})
+                    if any(key.casefold() == "checkedsevensuns" and value == 2 for key, value in source.items()):
+                        replies["reportAndStop"] = "Shapeshifters have taken over. I want to discuss the Iron Throne."
+                    return replies
+                if stage(self, "scarDoppelgangers") == "completed" and stage(self, "scarSewers") == "notStarted":
+                    return {"declineSewers": "I cannot take on the missing citizens investigation."}
+            if area != "AR1100" or mission not in (5, 6, 8):
+                return {}
+            if game_map.getBoolProperty("plugin_cityScarWarning"):
+                return {"accept": "I have reconsidered. Take me to Duke Eltan.", "persist": "My answer is still no."}
+            return {"accept": "Take me to Duke Eltan.", ("refuseAgain" if mission == 6 else "refuse"): "I decline."}
+
+        def scarAnswer(self, answer):
+            if answer not in self.scarChoices():
+                return False
+            game_map = world(self)
+            if answer in ("noFindings", "reportAndStop", "declineSewers"):
+                if answer == "reportAndStop":
+                    row = quest(self, "scarSevenSuns")["outcomes"][0]
+                    if not applyEffects(self, row["effects"], self.actor()):
+                        return False
+                    game_map.setBoolProperty("plugin_cityOutcome_scarSevenSuns_complete", True)
+                    setStage(self, "scarSevenSuns", "completed")
+                elif answer == "noFindings":
+                    setStage(self, "scarSevenSuns", "closedUnsolved")
+                game_map.setNumericProperty("plugin_cityScarMission", 5)
+                clock(self).moveScarOutside()
+            elif answer == "refuse":
+                game_map.setBoolProperty("plugin_cityScarWarning", True)
+            elif answer == "persist":
+                game_map.setBoolProperty("plugin_cityScarWarning", False)
+                game_map.setNumericProperty("plugin_cityScarMission", 6)
+            elif answer == "accept":
+                locations = clock(self).scarAudiencePoints()
+                duke = game_map.getObjectByName("cityAr0608ScriptActorDeltan")
+                if locations and not duke:
+                    clock(self).spawnActors("DELTAN", scar_escort=True)
+                    duke = game_map.getObjectByName("cityAr0608ScriptActorDeltan")
+                if not locations or not duke or not duke.isAlive():
+                    return False
+                game_map.setNumericProperty("plugin_cityScarMission", 7)
+                game_map.setBoolProperty("plugin_cityScarWarning", False)
+                for member in [hero(self), *companions(self)]:
+                    if (
+                        member
+                        and member.isAlive()
+                        and (member == hero(self) or game_map.getObjectByName(member.getName()) == member)
+                    ):
+                        if member != hero(self):
+                            member.setStringProperty("simulationRegion", "AR0608")
+                        member.relocateWithoutMoveHooks(Coords(*locations["hero"]))
+                clock(self).moveScarActor(self.actor(), "AR0608", locations["scar"])
+                clock(self).moveScarActor(duke, "AR0608", locations["duke"])
+                observeArea(self, "AR0608")
+            return True
+
+        def scarConversation(self):
+            game = self.getGame()
+            epoch, actor = game.getMapBindingEpoch(), self.actor()
+            while self.scarChoices():
+                mission = world(self).getNumericProperty("plugin_cityScarMission")
+                warning = world(self).getBoolProperty("plugin_cityScarWarning")
+                if warning:
+                    question = "The Iron Throne threatens the city. Will you reconsider?"
+                elif mission == 6:
+                    question = "Have you changed your mind about meeting the duke?"
+                elif mission in (5, 8):
+                    question = "Duke Eltan wants to discuss the Iron Throne. Shall I take you to him?"
+                else:
+                    question = "What news do you bring?"
+                rows = [{"id": key, "label": text} for key, text in self.scarChoices().items()]
+                answer = yield uiRequest("choose", flowGame(game), question, rows, "Reply", "Leave")
+                if game.getMapBindingEpoch() != epoch or self.actor() is not actor or not self.scarAnswer(answer):
+                    return False
+                if answer == "refuse":
+                    continue
+                if answer in ("reportAndStop", "noFindings"):
+                    yield uiRequest("gui.checkQuests", hero(self))
+                return True
+            return False
+
         def canAcceptQuest(self, key):
             if key == "cythandriaDiary":
                 return False
@@ -2634,6 +2758,15 @@ def load(self, context):
             if not any(matches(self.actor(), selector) for selector in row["givers"]):
                 return False
             phase = world(self).getNumericProperty("plugin_cityPhase") or 5
+            if key == "eltanIronThrone" and phase == 5 and self.actor().getName() == "cityAr0608ScriptActorDeltan":
+                return (
+                    world(self).getNumericProperty("plugin_cityScarKilled") == 2
+                    or world(self).getNumericProperty("plugin_cityScarMission") == 7
+                )
+            if key in ("scarSevenSuns", "scarDoppelgangers", "scarSewers") and (
+                world(self).getNumericProperty("plugin_cityScarMission") in (5, 6, 7, 8)
+            ):
+                return False
             return row.get("phase", 5) <= phase <= row.get("phaseMax", 7) and applyCondition(
                 self, row.get("acceptConditions", {})
             )
@@ -2713,6 +2846,9 @@ def load(self, context):
                 world(self).setBoolProperty("plugin_cityOutcome_" + key + "_" + outcome_key, True)
                 if outcome.get("terminal", True):
                     setStage(self, key, "completed")
+                    if key == "scarSewers" and self.actor().getName() == "cityAr0607ScriptActorScar":
+                        world(self).setNumericProperty("plugin_cityScarMission", 5)
+                        clock(self).moveScarOutside()
             yield uiRequest("gui.checkQuests", hero(self))
             clock(self).spawnActors()
             clock(self).applySchedules()
@@ -3041,6 +3177,8 @@ def load(self, context):
             write(world(self), "plugin_cityTalked", talked)
             count = actor.getNumericProperty("plugin_cityTalkCount") + 1
             actor.setNumericProperty("plugin_cityTalkCount", count)
+            if actor.getName() == "cityAr0607ScriptActorScar" and self.scarChoices():
+                return (yield from self.scarConversation())
             if actor.getStringProperty("sourceDialogue") == "FENTEN":
                 return (yield from self.fentenConversation(actor))
             yield uiRequest(
@@ -7892,6 +8030,12 @@ def load(self, context):
                 owner.poisonRecordDeath(actor)
             if not claim_once(game_map, "plugin_cityDeath_" + actor.getName()):
                 return
+            if (
+                actor.getName() == "cityAr0607ScriptActorScar"
+                and actor.getStringProperty("sourceCreature") == "SCAR"
+                and not game_map.getNumericProperty("plugin_cityScarKilled")
+            ):
+                game_map.setNumericProperty("plugin_cityScarKilled", 1)
             records = read(game_map, "plugin_cityDeaths", {})
             records[actor.getName()] = actorRecord(actor)
             write(game_map, "plugin_cityDeaths", records)
@@ -9338,7 +9482,7 @@ def load(self, context):
                 actor.setBoolProperty("plugin_cityHooksInstalled", True)
             seedRewardStock(self, actor)
 
-        def spawnActors(self, source_creature=""):
+        def spawnActors(self, source_creature="", *, scar_escort=False):
             spawned = read(self, "plugin_citySpawnedActors", [])
             phase = self.getMap().getNumericProperty("plugin_cityPhase") or 5
             canonical = {
@@ -9350,6 +9494,16 @@ def load(self, context):
                 if (
                     self.getBoolProperty("plugin_cityPoisonSourceEnabled")
                     and row.get("sourceCreature") in CRE_DIALOGUE_BINDINGS
+                ):
+                    continue
+                if (
+                    row["id"] == "cityAr0608ScriptActorDeltan"
+                    and not scar_escort
+                    and not (
+                        self.getMap().getNumericProperty("plugin_cityScarMission") == 7
+                        or self.getMap().getNumericProperty("plugin_cityScarKilled") == 2
+                        or stage(self, "eltanIronThrone") != "notStarted"
+                    )
                 ):
                     continue
                 if row.get("custodyRole"):
@@ -9390,6 +9544,36 @@ def load(self, context):
                     actor.setController(controller)
                 spawned.append(row["id"])
             write(self, "plugin_citySpawnedActors", spawned)
+
+        def scarAudiencePoints(self):
+            points = read(self, "scarAudienceLocations", {})
+            if not points:
+                # Clocks serialized before this scene retain their original property set.
+                points = read(self.getGame().createObject("cityClock"), "scarAudienceLocations", {})
+            return points
+
+        def moveScarActor(self, actor, area, point):
+            actor.relocateWithoutMoveHooks(Coords(*point))
+            actor.setStringProperty("sourceArea", area)
+            actor.setStringProperty("simulationRegion", area)
+
+        def moveScarOutside(self):
+            actor = self.getMap().getObjectByName("cityAr0607ScriptActorScar")
+            locations = self.scarAudiencePoints()
+            if locations and actor and actor.isAlive():
+                self.moveScarActor(actor, "AR1100", locations["street"])
+
+        def observeScarArrival(self, area):
+            game_map = self.getMap()
+            if area != "AR0608" or game_map.getNumericProperty("plugin_cityScarKilled") == 2:
+                return
+            killed = game_map.getNumericProperty("plugin_cityScarKilled")
+            if not killed:
+                record = read(game_map, "plugin_cityDeaths", {}).get("cityAr0607ScriptActorScar", {})
+                killed = record.get("creature") == "SCAR"
+            if killed and (game_map.getNumericProperty("plugin_cityPhase") or 5) == 5:
+                game_map.setNumericProperty("plugin_cityScarKilled", 2)
+                self.spawnActors("DELTAN")
 
         def sceneEligible(self, scene):
             phase = self.getMap().getNumericProperty("plugin_cityPhase") or 5
@@ -9549,6 +9733,20 @@ def load(self, context):
             if not self.getMap().getBoolProperty("plugin_cityInitialized"):
                 return
             game_map = self.getMap()
+            if (
+                not game_map.getNumericProperty("plugin_cityScarMission")
+                and stage(self, "scarSewers") == "completed"
+                and stage(self, "eltanIronThrone") == "notStarted"
+                and (game_map.getNumericProperty("plugin_cityPhase") or 5) == 5
+            ):
+                # Old archives can contain the completed sewer report and an unintroduced duke.
+                self.moveScarOutside()
+                game_map.setNumericProperty("plugin_cityScarMission", 5)
+            if (
+                game_map.getNumericProperty("plugin_cityScarKilled") == 1
+                and game_map.getStringProperty("activeSimulationRegion") == "AR0608"
+            ):
+                self.observeScarArrival("AR0608")
             start = game_map.getObjectByName("cityStart")
             if start:
                 point, origin = hero(self).getCoords(), start.getCoords()
