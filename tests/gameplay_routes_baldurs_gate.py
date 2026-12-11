@@ -4836,3 +4836,133 @@ for _owner, _method in (
 ):
     _identity = "res/maps/baldursGate/script.py:" + _owner + "." + _method
     SOURCE_BRANCHES[_identity] = tuple(dict.fromkeys((*SOURCE_BRANCHES.get(_identity, ()), *SEVEN_SUNS_DEATH_BRANCHES)))
+
+CHARM_PERSON_PREFIX = "baldursGate.charmPerson."
+CHARM_PERSON_BRANCHES = tuple(
+    CHARM_PERSON_PREFIX + key for key in ("paid", "cancel", "resists", "charmed", "reload", "expires")
+)
+
+
+def castPurchasedCharm(d, target_name, *, cancel=False):
+    gui = d.enableIsolatedGui()
+    panel = d.call(d.call(d.game, "getGuiHandler"), "openPanel", "inventoryPanel")
+    d.pump()
+    children = list(d.call(panel, "getChildren"))
+    view = button = None
+    while children and (view is None or button is None):
+        child = children.pop()
+        kind = d.call(child, "getType")
+        if kind == "CListView" and d.call(child, "getStringProperty", "collection") == "inventoryCollection":
+            view = child
+        elif kind == "CButton" and d.call(child, "getStringProperty", "click") == "useSelected":
+            button = child
+        children.extend(d.call(child, "getChildren"))
+    d.test.assertIsNotNone(view)
+    d.test.assertIsNotNone(button)
+    columns, rows = d.call(view, "getRuntimeGridSize", gui)
+    size = d.call(view, "getCellSize", gui)
+    scroll_cell = None
+    for y in range(rows):
+        for x in range(columns):
+            for graphic in d.call(view, "getProxiedObjects", gui, x, y):
+                if "Animation" not in graphic["__type__"]:
+                    continue
+                item = d.call(graphic, "getObject")
+                if item and d.call(item, "getTypeId") == "cityItemScrl69":
+                    scroll_cell = (x * size + size // 2, y * size + size // 2)
+                    break
+            if scroll_cell:
+                break
+        if scroll_cell:
+            break
+    d.test.assertIsNotNone(scroll_cell, "The paid scroll must occupy a visible bag cell")
+    for event in (0x401, 0x402):
+        d.call(view, "mouseEvent", gui, event, 1, *scroll_cell)
+    d.test.assertTrue(d.call(button, "getBoolProperty", "enabled"))
+    _, _, width, height = d.call(button, "getResolvedRect")
+    for event in (0x401, 0x402):
+        d.call(button, "mouseEvent", gui, event, 1, width // 2, height // 2)
+    d.pump()
+    chooser = d.nativePanel("CGameCampaignBrowserPanel")
+    if cancel:
+        d._cancelUiChoice(gui, chooser, ())
+    else:
+        d._chooseUiRow(gui, chooser, target_name)
+    d.call(panel, "keyboardEvent", gui, 768, 27)
+    d.pump()
+
+
+def charmPersonRoute(d):
+    start(d)
+    seller = "cityAr0703Actor2"
+    stock = "plugin_cityStockSold_STO0703_91"
+    QuestRoute(d).contact(seller)
+    before = resources(d)
+    d.choose(seller + "Dialog", "buyStoreSto070391")
+    paid = resources(d)
+    d.check(
+        CHARM_PERSON_PREFIX + "paid",
+        paid[0] == before[0] - 150 and paid[2]["SCRL69"] == before[2]["SCRL69"] + 1 and d.number(stock) == 1,
+        paid=before[0] - paid[0],
+        unitsSold=d.number(stock),
+    )
+    castPurchasedCharm(d, seller, cancel=True)
+    d.check(CHARM_PERSON_PREFIX + "cancel", resources(d) == paid)
+    slot = d._slot("charm-person-purchased")
+    d.test.assertTrue(d.engine("CMapLoader.saveWithResult", d.game_map, slot))
+
+    def charm(target):
+        return [e for e in d.call(d.object(target), "getEffects") if d.call(e, "getTypeId") == "cityCharmEffect"]
+
+    # Two mutually exclusive outcomes from a legitimately purchased scroll and save.
+    # Reload advances no quest, restores the exact paid inventory, and leaves each new d20 roll to the engine.
+    for desired, target in ((False, seller), (True, "cityAr0703Actor1")):
+        for attempt in range(24):
+            d.game_map = d.player = None
+            d.game = d.engine("CGameLoader.loadGame")
+            d.engine("CGameLoader.loadSavedGame", d.game, slot)
+            d.refresh()
+            d.test.assertEqual(paid, resources(d))
+            d.test.assertEqual(1, d.number(stock))
+            if target != seller:
+                QuestRoute(d).contact(target)
+            d.test.assertFalse(charm(target))
+            castPurchasedCharm(d, target)
+            d.test.assertEqual(before[2]["SCRL69"], resources(d)[2]["SCRL69"])
+            effects = charm(target)
+            if bool(effects) == desired:
+                break
+        else:
+            d.test.fail(("Native saving throw outcome did not occur within the replay budget", target, desired))
+        d.check(CHARM_PERSON_PREFIX + ("charmed" if desired else "resists"), True, target=target, paidRolls=attempt + 1)
+    effect = effects[0]
+    deadline = d.call(effect, "getNumericProperty", "plugin_cityCharmExpiresAt")
+    d.test.assertEqual(17, deadline - d.number("plugin_cityTicks"))
+    d.test.assertEqual("AR0703", d.call(effect, "getStringProperty", "plugin_cityCharmArea"))
+    d.saveAndReload("charmed-ordulinian")
+    restored = charm(target)
+    d.check(
+        CHARM_PERSON_PREFIX + "reload",
+        len(restored) == 1 and d.call(restored[0], "getNumericProperty", "plugin_cityCharmExpiresAt") == deadline,
+        deadline=deadline,
+    )
+    travel(d, "AR0700")
+    d.test.assertTrue(charm(target), "Leaving a stationary charmed target must preserve the effect until its deadline")
+    d.waitTurns(17, lambda: d.number("plugin_cityTicks") >= deadline)
+    d.check(CHARM_PERSON_PREFIX + "expires", not charm(target), deadline=deadline, ticks=d.number("plugin_cityTicks"))
+
+
+CASES += (
+    RouteCase(
+        "baldurs-gate-charm-person-scroll",
+        MAP,
+        (MAP,),
+        CHARM_PERSON_BRANCHES,
+        charmPersonRoute,
+        classes=("Sorcerer",),
+        sources=SOURCES + ("tests/fixtures/baldurs_gate_city_charm_person.json",),
+        duration_seconds=900,
+        isolated_gui=True,
+    ),
+)
+SOURCE_BRANCHES["res/maps/baldursGate/script.py:BaldursGateCharmPersonScroll.onUse"] = CHARM_PERSON_BRANCHES

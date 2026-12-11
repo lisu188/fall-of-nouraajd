@@ -10,9 +10,9 @@ from pathlib import Path
 import struct
 
 try:
-    from scripts.audit_candlekeep_source import ResourceIndex
+    from scripts.audit_candlekeep_source import ResourceIndex, parseArea
 except ModuleNotFoundError:
-    from audit_candlekeep_source import ResourceIndex
+    from audit_candlekeep_source import ResourceIndex, parseArea
 
 
 def sourceProfiles(source, index, classic_dir):
@@ -20,7 +20,25 @@ def sourceProfiles(source, index, classic_dir):
     groups = defaultdict(list)
     classic_hashes = {}
     gear = {}
-    for code, creature in sorted(source["creatures"].items()):
+    creatures = dict(source["creatures"])
+    added = {}
+    for area in sorted(source["areas"]):
+        area_path = originals.get(area + ".ARE")
+        if area_path is None:
+            continue
+        raw = area_path.read_bytes()
+        for ordinal, actor in enumerate(parseArea(raw)[0]["actors"], 1):
+            code = actor["creature"]
+            if not code or actor.get("embedded_creature") or code in creatures:
+                continue
+            fingerprint = hashlib.sha256(index.read(code, "CRE", "base")[0]).hexdigest()
+            creatures[code] = {"sha256": fingerprint}
+            added[code] = {
+                "originalActor": f"{area}#actor{ordinal}",
+                "originalAreaSha256": hashlib.sha256(raw).hexdigest(),
+                "eeBaseCreatureSha256": fingerprint,
+            }
+    for code, creature in sorted(creatures.items()):
         if creature.get("excludedAddition"):
             continue
         name = code + ".CRE"
@@ -68,6 +86,7 @@ def sourceProfiles(source, index, classic_dir):
             gear[code] = hashlib.sha256(data).hexdigest()
     return {
         "genuineClassicCreOverrides": classic_hashes,
+        "additionalOriginalPlacements": added,
         "protectionWhileEquipped": gear,
         "groups": [
             {"saveVsSpell": k[0], "magicResistance": k[1], "innateCharmImmunity": k[2], "creatures": v}

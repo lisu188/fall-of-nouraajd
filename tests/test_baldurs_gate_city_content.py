@@ -397,6 +397,7 @@ class BaldursGateCityContentTest(unittest.TestCase):
         event = SimpleNamespace(getCause=lambda: model.player)
         profiles = decodeCityData(model.resources["cityItemScrl69"]["properties"]["plugin_cityCharmProfiles"])
         self.assertEqual(16, profiles["FLAM7"][0])
+        self.assertEqual([19, 0, False], profiles["SLAVE4"])
         api.randint.side_effect = [13, 12, 12]
         for expected in (0, 1, 1):
             item = model.item("SCRL69")

@@ -13,6 +13,13 @@
     "SKELWA03.CRE": "51130057f8a87a333885b9451117b4352f07c2ce6eed0c9fdb43521d6ca259bc",
     "VOLTIN.CRE": "afddd690df471352cb1a7a255daff4656d347965fd6a7e5da7f1028354ef82e4"
   },
+  "additionalOriginalPlacements": {
+    "SLAVE4": {
+      "originalActor": "AR0111#actor4",
+      "originalAreaSha256": "f2c0a1ea7e53d3159b8812d9f45504ab6abcac2b00adf3a09059fe3ed6fa89d9",
+      "eeBaseCreatureSha256": "835b279052a6c33899dde32b2e24a44f8f5858aab1f048b8c0a71af5997a242a"
+    }
+  },
   "protectionWhileEquipped": {
     "IMOENHP1": "461ebfd0b9b38631501762feaea6fcda5b9714f4392ab302a7a2fe7bb9a72738",
     "MINHP1": "6c20586e23d025624e616039c1de4ca9721578700cdf80bd9a92f05746e94a6e",
@@ -664,6 +671,7 @@
         "SHOP08",
         "SHVERT",
         "SIRLOT",
+        "SLAVE4",
         "SUGAR",
         "TARTUS",
         "TICK",
