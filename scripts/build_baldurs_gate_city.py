@@ -1690,7 +1690,6 @@ def compileDialogs(config, quests):
                     nextStateId="ENTRY",
                 )
             )
-        options.append(definition("CDialogOption", text="Return to exploration.", nextStateId="EXIT"))
         if class_id == "BaldursGateStart":
             options.extend(
                 definition("CDialogOption", text=label, action=action, condition="canRecordScarHistory", nextStateId="ENTRY")
@@ -1699,6 +1698,7 @@ def compileDialogs(config, quests):
                     ("Earlier history: I turned down Scar's offer at the bridge.", "historyScarDeclined"),
                 )
             )
+        options.append(definition("CDialogOption", text="Return to exploration.", nextStateId="EXIT"))
         for number, option in enumerate(options):
             option["properties"]["number"] = number
         dialogs[name + "Dialog"] = definition(

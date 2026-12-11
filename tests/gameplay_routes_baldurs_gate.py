@@ -4850,6 +4850,16 @@ for _owner, _method in (
 SCAR_AUDIENCE_PREFIX = "baldursGate.scarAudience."
 
 
+class ScarAudienceQuestRoute(QuestRoute):
+    def contact(self, name):
+        actor = self.d.object(name)
+        x, y, z = self.d.coords(actor)
+        walkable, portals = cityMovementCells(avoid_interactions=True)
+        adjacents = ((x + 1, y, z), (x - 1, y, z), (x, y + 1, z), (x, y - 1, z))
+        doorstep = next(point for point in adjacents if point in walkable and point not in portals)
+        approachCitySpeakerUi(self.d, name, doorstep)
+
+
 def scarAudienceRoute(d, *, origin):
     start(d)
     scar, duke = "cityAr0607ScriptActorScar", "cityAr0608ScriptActorDeltan"
@@ -4862,6 +4872,16 @@ def scarAudienceRoute(d, *, origin):
         d.test.assertEqual(origin, read(d, d.game_map, "plugin_cityHistory", {})["scarBridge"])
         d.test.assertEqual(8, d.number("plugin_cityScarMission"))
     elif origin == "killed":
+        # Scar is a veteran officer. Recruit his opponents through normal city conversations.
+        d.navigateTo("cityStart")
+        historyDialogUi(d, "historyEldothJoined")
+        d.chooseUi("cityStartDialog", "encounterQuayle", immediate=True)
+        planner = ScarAudienceQuestRoute(d)
+        for name in ("cityCampaignNpc13", "cityCampaignNpc19", "cityCampaignNpc15"):
+            planner.contact(name)
+            d.chooseUi(name + "Dialog", "recruit", immediate=True)
+        d.test.assertEqual(4, len(read(d, d.object("cityClock"), "plugin_cityRoster", [])))
+        planner.contact(scar)
         nativeVictory(d, scar)
         d.test.assertEqual(1, d.number("plugin_cityScarKilled"))
         d.saveAndReload("scar-fallen-before-audience")
@@ -4869,7 +4889,7 @@ def scarAudienceRoute(d, *, origin):
         travel(d, "AR0608", movement_cells=cityMovementCells(avoid_interactions=True))
         d.test.assertEqual(2, d.number("plugin_cityScarKilled"))
     elif origin == "sewerOffer":
-        QuestRoute(d).settle("scarDoppelgangers", "complete")
+        ScarAudienceQuestRoute(d).settle("scarDoppelgangers", "complete")
         approachCitySpeakerUi(d, scar, (159, 82, 3))
         before = resources(d)[:2]
         d.chooseUi(scar + "Dialog", "talk", selected_id="declineSewers")

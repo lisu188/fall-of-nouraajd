@@ -355,8 +355,13 @@ class GameplayBranchDriver:
         self.call(panel, "keyboardEvent", gui, 768, 13)
         self.pump()
         witness = {"dialog": dialog_id, "action": action, "option": option["number"], "state": "ENTRY"}
+        closes_on_reply = immediate and option.get("nextStateId") == "EXIT"
         if immediate:
-            self.test.assertEqual(panel, self.nativePanel("CGameDialogPanel"))
+            if closes_on_reply:
+                self.test.assertIsNone(self.call(panel, "getParent"), "The selected EXIT reply must close its source")
+                self.test.assertIsNone(self.nativePanel("CGameDialogPanel", required=False))
+            else:
+                self.test.assertEqual(panel, self.nativePanel("CGameDialogPanel"))
             for nested_type in ("CGameCampaignPanel", "CGameCampaignBrowserPanel"):
                 self.test.assertIsNone(self.nativePanel(nested_type, required=False), "Unexpected nested interaction")
             witness["kind"] = "nativeImmediateReply"
@@ -401,8 +406,9 @@ class GameplayBranchDriver:
         ]
         self.test.assertEqual(1, len(selected), "The authored native dialog callback needs one exact input receipt")
         witness["nativeOptionSeq"] = selected[0]["seq"]
-        self.call(panel, "keyboardEvent", gui, 768, 27)
-        self.pump()
+        if not closes_on_reply:
+            self.call(panel, "keyboardEvent", gui, 768, 27)
+            self.pump()
         self.test.assertIsNone(self.call(panel, "getParent"), "Native interaction left its source modal open")
         for type_name in ("CGameDialogPanel", "CGameCampaignPanel", "CGameCampaignBrowserPanel"):
             self.test.assertIsNone(
