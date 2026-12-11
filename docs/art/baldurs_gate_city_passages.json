@@ -1,0 +1,27 @@
+{
+  "scope": "City passage markers",
+  "generationDate": "2026-12-11",
+  "generationTool": "OpenAI imagegen with transparent background",
+  "sourcePolicy": "Original illustrations for the native city map. Location, travel direction and artwork are reviewed separately.",
+  "originalArtworkParityEstablished": false,
+  "styleReferences": [
+    "res/maps/baldursGate/images/interactions/closedDoor.png",
+    "res/maps/baldursGate/images/tiles/sewerWalkway.png"
+  ],
+  "assets": [
+    {
+      "path": "images/passages/sewerGrate.png",
+      "sha256": "8148311a95399a4212bfa24ec53f718b14bc7a2a3e60550421c6fa2af6335393",
+      "size": [1536, 1024],
+      "bytes": 2048396,
+      "brief": "Five dark iron bars span an oval stone-rimmed street drain. The isolated grate should read at a 32-pixel map cell in the city's muted medieval palette."
+    },
+    {
+      "path": "images/passages/stoneThreshold.png",
+      "sha256": "36ab0a16490511230cf1913852046d1288919bd769bf696c74c221f70ef908f2",
+      "size": [1254, 1254],
+      "bytes": 2296534,
+      "brief": "Two plain stone jambs support an oak lintel over a threshold. Omit door leaves and hardware so the marker works across passage and lock states."
+    }
+  ]
+}
