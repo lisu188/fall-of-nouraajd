@@ -8871,7 +8871,7 @@ def load(self, context):
         def restoreInteriorLabels(self):
             if self.getBoolProperty("plugin_cityInteriorLabelsCurrent"):
                 return
-            names = read(self.getGame().createObject("cityInteriorLabels"), "areaNames", {})
+            names = read(self.getGame().createObject("cityInteriorLabels"), "plugin_cityInteriorNames", {})
             atlas = read(self, "areaAtlas", {})
             atlas_changed = False
             for code, defaults in names.items():

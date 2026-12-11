@@ -1524,7 +1524,7 @@ def compileCity(source, quests=None):
         if link["to"] in interior_labels:
             interior_labels[link["to"]]["portals"].append(link["object"])
     config["cityInteriorLabels"] = definition(
-        "CGameObject", areaNames=json.dumps(interior_labels, separators=(",", ":"))
+        "CGameObject", plugin_cityInteriorNames=json.dumps(interior_labels, separators=(",", ":"))
     )
     config["cityClock"] = definition(
         "BaldursGateClock",

@@ -94,7 +94,7 @@ class BaldursGateCityGeometryTest(unittest.TestCase):
             portal.setBoolProperty("locked", True)
             model.game_map.addObject(portal)
 
-        templates = decodeCityData(self.config["cityInteriorLabels"]["properties"]["areaNames"])
+        templates = decodeCityData(self.config["cityInteriorLabels"]["properties"]["plugin_cityInteriorNames"])
         lookups = sum(len(row["portals"]) for row in templates.values())
         self.assertEqual(331, lookups)
         with (
