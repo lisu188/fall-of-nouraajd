@@ -2214,6 +2214,43 @@ class BaldursGateCityRoutesTest(unittest.TestCase):
                 case.id in generated_ids or case.run.keywords["key"] in routes.sevenSunsUiQuestIds(), case.isolated_gui
             )
 
+    def testVoletaWaitsForHerPanelAndContactTurnDuringMazeSimulation(self):
+        for opening in (True, False):
+            with self.subTest(opening=opening):
+                driver = mock.Mock(test=self)
+                polls = 0
+
+                def call(owner, method):
+                    nonlocal polls
+                    if owner == "turn" and method == "poll":
+                        polls += 1
+                        return not opening and polls == 85
+                    self.assertEqual(("loop", "run"), (owner, method))
+
+                driver.call.side_effect = call
+                driver.nativePanel.side_effect = lambda *args, **kwargs: "voleta panel" if polls == 85 else None
+                panel = routes.waitForVoletaTurn(driver, "turn", "loop", opening=opening)
+                self.assertEqual("voleta panel" if opening else None, panel)
+                self.assertEqual(85, polls)
+
+    def testVoletaWaitRejectsACompletedTurnWithoutContact(self):
+        driver = mock.Mock(test=self)
+        driver.call.return_value = True
+        with self.assertRaisesRegex(AssertionError, "Contact finished before Voleta spoke"):
+            routes.waitForVoletaTurn(driver, "turn", "loop", opening=True)
+        driver.nativePanel.assert_not_called()
+
+    def testVoletaWaitExpiresIfTheMazeTurnStopsMakingProgress(self):
+        for opening, message in ((True, "did not open"), (False, "did not finish")):
+            with self.subTest(opening=opening):
+                driver = mock.Mock(test=self)
+                driver.call.return_value = False
+                driver.nativePanel.return_value = None
+                with mock.patch.object(routes, "monotonic", side_effect=[100, 100, 130]):
+                    with self.assertRaisesRegex(AssertionError, message):
+                        routes.waitForVoletaTurn(driver, "turn", "loop", opening=opening)
+                driver.call.assert_has_calls([mock.call("turn", "poll"), mock.call("loop", "run")])
+
     def testVoletaNativeRouteMatchesEveryIndexedClassicChoice(self):
         quest = next(row for row in routes.documents()["quests"] if row["id"] == "voletaMaze")
         expected = tuple(

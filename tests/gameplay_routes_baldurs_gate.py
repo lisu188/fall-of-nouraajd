@@ -3,9 +3,11 @@
 """City route plans. Only actual MCP movement/choice/combat receipts constitute gameplay evidence."""
 
 from collections import Counter, defaultdict, deque
+from contextlib import contextmanager
 from functools import lru_cache, partial
 import json
 from pathlib import Path
+from time import monotonic
 
 from scripts.build_baldurs_gate_city import decodeCityData
 from tests.gameplay_branch_types import RouteCase
@@ -4878,6 +4880,23 @@ def voletaRoute(d):
     voletaConversations(d)
 
 
+def waitForVoletaTurn(d, turn, loop, *, opening):
+    deadline = monotonic() + 30
+    while monotonic() < deadline:
+        finished = d.call(turn, "poll")
+        if opening:
+            d.test.assertFalse(finished, "Contact finished before Voleta spoke")
+            panel = d.nativePanel("CGameDialogPanel", required=False)
+            if panel:
+                return panel
+        elif finished:
+            return
+        d.call(loop, "run")
+    if opening:
+        d.test.fail("Stepping onto Voleta did not open her conversation")
+    d.test.fail("The contact turn did not finish after Voleta's panel closed")
+
+
 def voletaConversations(d, *, quest_only=False):
     from tests.gameplay_branch_driver import readNewNativeTrace
 
@@ -4904,76 +4923,67 @@ def voletaConversations(d, *, quest_only=False):
             d.test.assertIn(word, text)
         return text
 
-    def openConversation():
+    @contextmanager
+    def contact():
         d.navigateCoords(VOLETA_DOORSTEP)
         gui = d.enableIsolatedGui()
         d.test.assertIsNone(d.nativePanel("CGameDialogPanel", required=False))
         target = d.object(VOLETA_ACTOR)
         controller = d.call(d.player, "getController")
         d.call(controller, "setTarget", d.player, d.call(target, "getCoords"))
-        turn = d.call(gui, "startMapTurn")
         loop = d.engine("event_loop.instance")
-        for _ in range(60):
-            d.test.assertFalse(d.call(turn, "poll"), "Contact finished before Voleta spoke")
-            panel = d.nativePanel("CGameDialogPanel", required=False)
-            if panel:
-                dialog = d.call(panel, "getObjectProperty", "dialog")
-                d.test.assertEqual(dialog_id, d.call(dialog, "getTypeId"))
-                d.test.assertEqual(d.coords(target), d.coords())
-                return gui, panel, turn, loop
-            d.call(loop, "run")
-        d.test.fail("Stepping onto Voleta did not open her conversation")
-
-    def finishConversation(turn, loop):
+        turn = d.call(gui, "startMapTurn")
         try:
-            for _ in range(60):
-                if d.call(turn, "poll"):
-                    d.turns += 1
-                    d.pump()
-                    d.test.assertEqual(d.coords(d.object(VOLETA_ACTOR)), d.coords())
-                    return
-                d.call(loop, "run")
-            d.test.fail("The contact turn did not finish after Voleta's panel closed")
+            panel = waitForVoletaTurn(d, turn, loop, opening=True)
+            dialog = d.call(panel, "getObjectProperty", "dialog")
+            d.test.assertEqual(dialog_id, d.call(dialog, "getTypeId"))
+            d.test.assertEqual(d.coords(target), d.coords())
+            yield gui, panel
+            d.test.assertIsNone(d.call(panel, "getParent"))
+            waitForVoletaTurn(d, turn, loop, opening=False)
+            d.turns += 1
+            d.pump()
+            d.test.assertEqual(d.coords(d.object(VOLETA_ACTOR)), d.coords())
         finally:
             d.harness._mcp_tool(d.session, "engine_release_handles", {"handles": [turn["__handle__"]]})
 
     def follow(first, second, *, cancel=False):
-        gui, panel, turn, loop = openConversation()
         visited = []
-        source = 0
-        for choice in (first, second, 0, 0, 0):
-            if source == 7 and cancel:
-                d.call(panel, "keyboardEvent", gui, 768, 27)
+        with contact() as (gui, panel):
+            source = 0
+            for choice in (first, second, 0, 0, 0):
+                if source == 7 and cancel:
+                    d.call(panel, "keyboardEvent", gui, 768, 27)
+                    d.pump()
+                    d.test.assertIsNone(d.call(panel, "getParent"))
+                    break
+                destination = VOLETA_GRAPH[source][choice]
+                start_id = "ENTRY" if source == 0 else f"STATE{source}"
+                end_id = "EXIT" if destination == "EXIT" else f"STATE{destination}"
+                d.assertNativeCombatOutcomes()
+                after = d._combat_trace_seq
+                d.call(panel, "keyboardEvent", gui, 768, ord(str(choice + 1)))
                 d.pump()
-                d.test.assertIsNone(d.call(panel, "getParent"))
-                break
-            destination = VOLETA_GRAPH[source][choice]
-            start_id = "ENTRY" if source == 0 else f"STATE{source}"
-            end_id = "EXIT" if destination == "EXIT" else f"STATE{destination}"
-            d.assertNativeCombatOutcomes()
-            after = d._combat_trace_seq
-            d.call(panel, "keyboardEvent", gui, 768, ord(str(choice + 1)))
-            d.pump()
-            records = [
-                (row["stateId"], row["optionNumber"], row["nextStateId"])
-                for row in readNewNativeTrace(d.trace_path, {}, after)
-                if row.get("event") == "dialog_option_selected" and row.get("dialog", {}).get("typeId") == dialog_id
-            ]
-            d.test.assertEqual([(start_id, choice, end_id)], records)
-            key = VOLETA_PREFIX + f"edge.{source}.{choice}.{destination}"
-            if not quest_only and key not in d.branches:
-                d.check(key, True, selected=records[0])
-            visited.append(records[0])
-            source = destination
-        d.test.assertIsNone(d.call(panel, "getParent"))
-        finishConversation(turn, loop)
+                records = [
+                    (row["stateId"], row["optionNumber"], row["nextStateId"])
+                    for row in readNewNativeTrace(d.trace_path, {}, after)
+                    if row.get("event") == "dialog_option_selected" and row.get("dialog", {}).get("typeId") == dialog_id
+                ]
+                d.test.assertEqual([(start_id, choice, end_id)], records)
+                key = VOLETA_PREFIX + f"edge.{source}.{choice}.{destination}"
+                if not quest_only and key not in d.branches:
+                    d.check(key, True, selected=records[0])
+                visited.append(records[0])
+                source = destination
         return visited
 
     if quest_only:
         follow(0, 0)
         entry = archive()
         d.saveAndReload("voleta-hear")
-        d.check("baldursGate.quest.voletaMaze.hear", archive() == entry and before == resources(d), originalJournal=11735)
+        d.check(
+            "baldursGate.quest.voletaMaze.hear", archive() == entry and before == resources(d), originalJournal=11735
+        )
         return
 
     follow(0, 0, cancel=True)
