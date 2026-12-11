@@ -528,3 +528,33 @@ another conversation. Even telling him he can leave grants no item or reward and
 him at the forge. A live charm effect selects his separate charmed reply. The source
 ledger tracks the unattached warning state, the supporting creature and dialogue records,
 and the outstanding alarm, flight and hostile AI branches individually.
+
+## Eltan's Chapter 5 investigation report
+
+The English dialogue table supplied by the official 1.1.4315 patch retains both
+of Eltan's reports. Choice 1455 reports that the Iron Throne leaders are at
+Candlekeep. Choice 1456 adds that Rieltar has the evidence. Replies 1441 and
+1442 direct the party to the library with a valuable admission book and the
+promised reward. The classic table identifies Tuth's invitation as 8916 and
+names the book *History of the Nether Scrolls* at 16675. Thaldorn tells the
+party where Brunos and Rieltar went at 1461 and that Rieltar carries the
+evidence at 1462. The party may spare Thaldorn or turn him hostile. The two
+Merchant League letters about Shalak and Aldeth use 8923 and 8924.
+[Classic docks walkthrough](https://www.forgottenwars.com/bg1/ar1200.htm) ·
+[Classic Flaming Fist walkthrough](https://www.forgottenwars.com/bg1/ar1100.htm)
+
+In the installed base EE archives, DELTAN.DLG state 7 offers edge 19 when the
+party has SCRL3C and edge 20 when SearchIronThrone equals 1. Both terminal
+actions give 2,000 gold and transfer BOOK68 from Eltan. The party retains
+SCRL3C. Eltan's CRE contains one stealable copy of BOOK68. The search flag
+is set by entry to any of AR0616 (ground floor), AR0612, AR0613, AR0614 or
+AR0615, even before accepting the investigation. The city uses the persisted
+visit to any one of these areas. The basement and roof have no corresponding
+setter. The invitation is in AR0615 container 3. Either report can be chosen
+when both are available. Departure uses the scenario's existing interlude.
+
+The original patch includes the English text table (SHA-256
+`5dcbcbab5df9f808b42d0d1ffa88e63ce264f0aeb3f8682f4da2e7d661635678`).
+It omits DELTAN.DLG and these five area scripts. Their original executable
+conditions, alternative access to Eltan through Scar, and later dialogue
+branches still require an unmodified classic installation.

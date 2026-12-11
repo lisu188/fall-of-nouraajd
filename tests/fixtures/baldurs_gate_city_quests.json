@@ -2365,7 +2365,7 @@
       "phase": 5,
       "givers": [
         {
-          "label": "Duke Eltan",
+          "creature": "DELTAN",
           "area": "AR0608"
         }
       ],
@@ -2378,25 +2378,69 @@
       "outcomes": [
         {
           "id": "complete",
-          "text": "Complete: Eltan: investigate the Iron Throne",
+          "text": "Report that Rieltar has taken the evidence to Candlekeep.",
+          "conditions": {
+            "any": [
+              {
+                "visitedAreas": [
+                  "AR0616"
+                ]
+              },
+              {
+                "visitedAreas": [
+                  "AR0612"
+                ]
+              },
+              {
+                "visitedAreas": [
+                  "AR0613"
+                ]
+              },
+              {
+                "visitedAreas": [
+                  "AR0614"
+                ]
+              },
+              {
+                "visitedAreas": [
+                  "AR0615"
+                ]
+              }
+            ]
+          },
+          "effects": {
+            "gold": 2000,
+            "items": [
+              {
+                "item": "BOOK68",
+                "sourceOwned": true
+              }
+            ],
+            "flags": {
+              "cityInterludeReady": true
+            }
+          },
+          "terminal": true
+        },
+        {
+          "id": "invitation",
+          "text": "Report Tuth’s invitation to meet the Iron Throne leaders at Candlekeep.",
           "conditions": {
             "items": [
               {
-                "anyOf": [
-                  "SCRL2O"
-                ],
-                "count": 1
-              },
-              {
-                "anyOf": [
-                  "SCRL2P"
-                ],
+                "item": "SCRL3C",
                 "count": 1
               }
             ]
           },
           "effects": {
             "gold": 2000,
+            "items": [
+              {
+                "item": "BOOK68",
+                "sourceOwned": true
+              }
+            ],
             "flags": {
               "cityInterludeReady": true
             }
@@ -2405,12 +2449,16 @@
         }
       ],
       "sources": [
-        "https://www.forgottenwars.com/bg1/ar1100.htm"
+        "https://www.forgottenwars.com/bg1/ar1100.htm",
+        "https://www.forgottenwars.com/bg1/ar1200.htm",
+        "https://mikesrpgcenter.com/bgate/walkthrough.html"
       ],
-      "sourceStatus": "classic-guide-supported; original-data parity pending",
+      "sourceStatus": "Classic patch English text and classic guides corroborate both reports. Trigger and action identities use base EE resources.",
       "acceptanceGaps": [
-        "Exact revealing letter IDs require original-source confirmation before parity approval."
-      ]
+        "Compare the original DELTAN.DLG and AR0612–AR0616.BCS binaries with the installed base EE records.",
+        "Scar’s introduction and alternate access to Eltan, including Scar’s death, require a separate original-script audit."
+      ],
+      "phaseMax": 5
     },
     {
       "id": "cythandriaDiary",
