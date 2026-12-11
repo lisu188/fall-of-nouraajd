@@ -411,9 +411,7 @@ configure_file(res/maps/usurpergate/dialog.json maps/usurpergate/dialog.json)
 configure_file(res/maps/usurpergate/map.json maps/usurpergate/map.json)
 configure_file(res/maps/usurpergate/script.py maps/usurpergate/script.py)
 
-# Stage every map's declared map-local assets (see stage_map_declared_assets above). This is a
-# no-op for every map today because none declare an "assets" array; it activates automatically the
-# moment a map adds one.
+# Stage declared map-local files, including Baldur's Gate artwork and its saved-container appearance index.
 set(GAME_STAGED_MAPS
     nouraajd siege ritual vhulmarn kadath ninemarches sunderedmarch gravemoor
     hearthfall usurpergate test multilevel candlekeep baldursGate)
@@ -987,6 +985,11 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
         GAME_NATIVE_TEST_PROFILE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/coverage/native-test-profiles")
     add_game_unit_test(resource_unit_tests tests/unit/test_resource.cpp)
 endif ()
+
+# Isolate every registered engine test, including alternate invocations of the same executable.
+get_property(game_runtime_tests DIRECTORY PROPERTY TESTS)
+set_property(TEST ${game_runtime_tests} APPEND PROPERTY ENVIRONMENT
+    "SDL_VIDEO_DRIVER=dummy" "SDL_AUDIO_DRIVER=dummy" "SDL_RENDER_DRIVER=software")
 
 add_subdirectory(tests/json)
 list(APPEND GAME_UNIT_TEST_TARGETS json_parse_regression)
