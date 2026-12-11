@@ -47,7 +47,7 @@ def selectedSupport(path, names, namespace):
     exec(compile(ast.Module(body=nodes, type_ignores=[]), str(path), "exec"), namespace)
 
 
-class NativeObject:
+class NativeGameObject:
     def __init__(self):
         self.properties = {}
         self.game = None
@@ -65,9 +65,6 @@ class NativeObject:
 
     def getGame(self):
         return self.game
-
-    def getMap(self):
-        return self.game.getMap()
 
     def getName(self):
         return self.properties.get("name", "")
@@ -140,12 +137,17 @@ class NativeObject:
                 self.completed.append(quest)
 
 
+class NativeObject(NativeGameObject):
+    def getMap(self):
+        return self.game.getMap()
+
+
 class NativeScroll(NativeObject):
     def isDisposable(self):
         return False
 
 
-class NativeEffect(NativeObject):
+class NativeEffect(NativeGameObject):
     pass
 
 
@@ -266,7 +268,8 @@ class Fixture:
             "CScrollBase": NativeScroll,
             "CCreature": Creature,
             "CEffect": NativeEffect,
-            "CGameObject": NativeObject,
+            "CGameObject": NativeGameObject,
+            "CMapObject": NativeObject,
             "CGame": CompactGame,
             "CMap": CompactMap,
             "CPlayer": Player,
