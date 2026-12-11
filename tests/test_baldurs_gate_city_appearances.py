@@ -217,6 +217,9 @@ class BaldursGateCityAppearanceTest(unittest.TestCase):
 
     def testHarborDeliveryExtendsFrozenGameplayOnlyAtAuditedConsumption(self):
         baseline = withoutAppearance(self.document, self.config, self.geometry, self.dialogs)
+        liia = baseline["config"]["cityAr0108ScriptActorLiia"]["properties"]["baseStats"]["properties"]
+        self.assertEqual(8, liia["stamina"], "Patched-original Liia has 53 HP")
+        liia["stamina"] = 7  # The frozen harbor comparison predates the original palace vitality record.
         properties = baseline["config"]["cityClock"]["properties"]
         quests = json.loads(properties["questDefinitions"].removeprefix("city-json:"))
         delivery = next(row for row in quests["quests"] if row["id"] == "rescueEltan")

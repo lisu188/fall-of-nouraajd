@@ -1,0 +1,1179 @@
+{
+  "schemaVersion": 1,
+  "scope": "Four BG1 1.1.4315 international patch records compared with installed Enhanced Edition base resources",
+  "originalParityEstablished": false,
+  "creHpOffsets": {
+    "current": 36,
+    "maximum": 38
+  },
+  "opcodeNamesFrom": {
+    "edition": "Enhanced Edition base",
+    "sha256": {
+      "ACTION": "fb4b2c021fc4131d10863420a7bfda0e947bc86766e30edf6c4cabb38ccc2129",
+      "TRIGGER": "74072a62b4d27259759a81ce465226a67bc673a100c7a4aa8b0b7d89f7d44d30"
+    }
+  },
+  "original": {
+    "resources": {
+      "BELT.CRE": {
+        "bytes": 1156,
+        "sha256": "9e197a27b6572fbbb5a300022505b7d95e0c3562a7d93b0aee7f0bdce6b9feae"
+      },
+      "LIIA.CRE": {
+        "bytes": 1364,
+        "sha256": "f2e45f3b5a8c2ac1e51840f4e53d64105ffb800c1c7863cf53ded21cebf1fe41"
+      },
+      "SAREVO.DLG": {
+        "bytes": 4203,
+        "sha256": "3fa831af557e8bfbe7c56d52884fcf4eee1365aada336be6d97c1716c89be474"
+      },
+      "SAREVOK.BCS": {
+        "bytes": 4878,
+        "sha256": "5c2869aa7e276549e63f5ea72dfba39a2bc57d266ef2cea318f5f52eb2a30713"
+      }
+    },
+    "dukes": {
+      "BELT": {
+        "currentHp": 102,
+        "maxHp": 102,
+        "deathVariable": "Belt"
+      },
+      "LIIA": {
+        "currentHp": 53,
+        "maxHp": 53,
+        "deathVariable": "Liia"
+      }
+    },
+    "timerDialogue": [
+      {
+        "state": 10,
+        "transition": 11,
+        "lineStrref": 2318,
+        "actions": [
+          {
+            "op": "SetGlobal",
+            "args": [
+              "SarevokBehavior",
+              "GLOBAL",
+              4
+            ]
+          },
+          {
+            "op": "TriggerActivation",
+            "args": [
+              "Door0200",
+              {
+                "symbol": "FALSE"
+              }
+            ]
+          },
+          {
+            "op": "TriggerActivation",
+            "args": [
+              "Door0109a",
+              {
+                "symbol": "FALSE"
+              }
+            ]
+          },
+          {
+            "op": "TriggerActivation",
+            "args": [
+              "Door0109b",
+              {
+                "symbol": "FALSE"
+              }
+            ]
+          },
+          {
+            "op": "TriggerActivation",
+            "args": [
+              "Door0111",
+              {
+                "symbol": "FALSE"
+              }
+            ]
+          },
+          {
+            "op": "SetGlobalTimer",
+            "args": [
+              "SarevokRun",
+              "GLOBAL",
+              10
+            ]
+          },
+          {
+            "op": "Shout",
+            "args": [
+              2
+            ]
+          },
+          {
+            "op": "Enemy",
+            "args": []
+          }
+        ]
+      }
+    ],
+    "timerAndHpBlocks": [
+      {
+        "sourceId": "SAREVOK.BCS#block1",
+        "conditions": [
+          {
+            "sourceId": "SAREVOK.BCS#offset978",
+            "operation": "HPLT",
+            "integers": [
+              150,
+              0,
+              0,
+              0
+            ],
+            "strings": [
+              "",
+              ""
+            ],
+            "selectors": [
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  1,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              }
+            ],
+            "negated": false
+          }
+        ],
+        "actions": [
+          {
+            "sourceId": "SAREVOK.BCS#offset1050",
+            "operation": "ClearAllActions",
+            "integers": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "strings": [
+              "",
+              ""
+            ],
+            "selectors": [
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              },
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              },
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              }
+            ]
+          },
+          {
+            "sourceId": "SAREVOK.BCS#offset1170",
+            "operation": "SetGlobalTimer",
+            "integers": [
+              5,
+              0,
+              0,
+              0,
+              0
+            ],
+            "strings": [
+              "GLOBALDeathOfSarevok",
+              ""
+            ],
+            "selectors": [
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              },
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              },
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              }
+            ]
+          },
+          {
+            "sourceId": "SAREVOK.BCS#offset1310",
+            "operation": "MoveViewObject",
+            "integers": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "strings": [
+              "",
+              ""
+            ],
+            "selectors": [
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              },
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": "Sarevok"
+              },
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              }
+            ]
+          },
+          {
+            "sourceId": "SAREVOK.BCS#offset1436",
+            "operation": "StartDialog",
+            "integers": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "strings": [
+              "narrat2",
+              ""
+            ],
+            "selectors": [
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              },
+              {
+                "ids": [
+                  2,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              },
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              }
+            ]
+          }
+        ],
+        "semanticsEvaluated": false
+      },
+      {
+        "sourceId": "SAREVOK.BCS#block4",
+        "conditions": [
+          {
+            "sourceId": "SAREVOK.BCS#offset2605",
+            "operation": "See",
+            "integers": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "strings": [
+              "",
+              ""
+            ],
+            "selectors": [
+              {
+                "ids": [
+                  2,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              }
+            ],
+            "negated": false
+          },
+          {
+            "sourceId": "SAREVOK.BCS#offset2663",
+            "operation": "GlobalTimerExpired",
+            "integers": [
+              0,
+              0,
+              0,
+              0
+            ],
+            "strings": [
+              "SarevokRun",
+              "GLOBAL"
+            ],
+            "selectors": [
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              }
+            ],
+            "negated": false
+          },
+          {
+            "sourceId": "SAREVOK.BCS#offset2737",
+            "operation": "Global",
+            "integers": [
+              4,
+              0,
+              0,
+              0
+            ],
+            "strings": [
+              "GLOBALSarevokBehavior",
+              ""
+            ],
+            "selectors": [
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              }
+            ],
+            "negated": false
+          },
+          {
+            "sourceId": "SAREVOK.BCS#offset2816",
+            "operation": "Exists",
+            "integers": [
+              0,
+              1,
+              0,
+              0
+            ],
+            "strings": [
+              "",
+              ""
+            ],
+            "selectors": [
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": "Winski"
+              }
+            ],
+            "negated": true
+          }
+        ],
+        "actions": [
+          {
+            "sourceId": "SAREVOK.BCS#offset2892",
+            "operation": "CreateCreature",
+            "integers": [
+              0,
+              693,
+              578,
+              0,
+              0
+            ],
+            "strings": [
+              "WINSKI",
+              ""
+            ],
+            "selectors": [
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              },
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              },
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              }
+            ]
+          },
+          {
+            "sourceId": "SAREVOK.BCS#offset3020",
+            "operation": "TriggerActivation",
+            "integers": [
+              1,
+              0,
+              0,
+              0,
+              0
+            ],
+            "strings": [
+              "",
+              ""
+            ],
+            "selectors": [
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              },
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": "Door0200"
+              },
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              }
+            ]
+          },
+          {
+            "sourceId": "SAREVOK.BCS#offset3148",
+            "operation": "TriggerActivation",
+            "integers": [
+              1,
+              0,
+              0,
+              0,
+              0
+            ],
+            "strings": [
+              "",
+              ""
+            ],
+            "selectors": [
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              },
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": "Door0109a"
+              },
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              }
+            ]
+          },
+          {
+            "sourceId": "SAREVOK.BCS#offset3277",
+            "operation": "TriggerActivation",
+            "integers": [
+              1,
+              0,
+              0,
+              0,
+              0
+            ],
+            "strings": [
+              "",
+              ""
+            ],
+            "selectors": [
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              },
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": "Door0109b"
+              },
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              }
+            ]
+          },
+          {
+            "sourceId": "SAREVOK.BCS#offset3406",
+            "operation": "TriggerActivation",
+            "integers": [
+              1,
+              0,
+              0,
+              0,
+              0
+            ],
+            "strings": [
+              "",
+              ""
+            ],
+            "selectors": [
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              },
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": "Door0111"
+              },
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              }
+            ]
+          },
+          {
+            "sourceId": "SAREVOK.BCS#offset3534",
+            "operation": "StartCutSceneMode",
+            "integers": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "strings": [
+              "",
+              ""
+            ],
+            "selectors": [
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              },
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              },
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              }
+            ]
+          },
+          {
+            "sourceId": "SAREVOK.BCS#offset3654",
+            "operation": "StartCutScene",
+            "integers": [
+              0,
+              0,
+              0,
+              0,
+              0
+            ],
+            "strings": [
+              "EndCut01",
+              ""
+            ],
+            "selectors": [
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              },
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              },
+              {
+                "ids": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "name": ""
+              }
+            ]
+          }
+        ],
+        "semanticsEvaluated": false
+      }
+    ]
+  },
+  "enhancedEdition": {
+    "resources": {
+      "BELT.CRE": {
+        "bytes": 1348,
+        "sha256": "4e240a193b437247b079dc4775e5b8802a6894aaca52e8ba7d27b1a291b01fe6"
+      },
+      "LIIA.CRE": {
+        "bytes": 1712,
+        "sha256": "03f21ae79255f7c797bd1dd107c83ce6f694a30256c7817f0a14a3df0eafb26a"
+      },
+      "SAREVO.DLG": {
+        "bytes": 4885,
+        "sha256": "5c12f41a181ebf902e59ee12f937f9b27ebc557c47bf87d5883a854e150dbea6"
+      },
+      "SAREVOK.BCS": {
+        "bytes": 2270,
+        "sha256": "934dee237051b6fe127f4c536ec01babfb57c5be9c5ff30ba58ef5357dc5ea0a"
+      }
+    },
+    "dukes": {
+      "BELT": {
+        "currentHp": 102,
+        "maxHp": 102,
+        "deathVariable": "Belt"
+      },
+      "LIIA": {
+        "currentHp": 46,
+        "maxHp": 46,
+        "deathVariable": "Liia"
+      }
+    },
+    "timerDialogue": [
+      {
+        "state": 10,
+        "transition": 11,
+        "lineStrref": 2318,
+        "actions": [
+          {
+            "op": "SetGlobal",
+            "args": [
+              "SarevokBehavior",
+              "GLOBAL",
+              4
+            ]
+          },
+          {
+            "op": "TriggerActivation",
+            "args": [
+              "Door0200",
+              {
+                "symbol": "FALSE"
+              }
+            ]
+          },
+          {
+            "op": "TriggerActivation",
+            "args": [
+              "Door0109a",
+              {
+                "symbol": "FALSE"
+              }
+            ]
+          },
+          {
+            "op": "TriggerActivation",
+            "args": [
+              "Door0109b",
+              {
+                "symbol": "FALSE"
+              }
+            ]
+          },
+          {
+            "op": "TriggerActivation",
+            "args": [
+              "Door0111",
+              {
+                "symbol": "FALSE"
+              }
+            ]
+          },
+          {
+            "op": "SetGlobalTimer",
+            "args": [
+              "SarevokRun",
+              "GLOBAL",
+              {
+                "symbol": "TWO_MINUTES"
+              }
+            ]
+          },
+          {
+            "op": "Shout",
+            "args": [
+              2
+            ]
+          },
+          {
+            "op": "Enemy",
+            "args": []
+          },
+          {
+            "op": "AttackOneRound",
+            "args": [
+              {
+                "op": "NearestEnemyOf",
+                "args": [
+                  {
+                    "symbol": "Myself"
+                  }
+                ]
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "timerAndHpBlocks": []
+  },
+  "limitations": [
+    "The original patch omits AR0108, ENDCUT01 and the six disguise and replacement creature resources.",
+    "The value 10 is the literal timer argument; a conversion to native turns needs separate evidence.",
+    "Original SAREVOK.BCS has a separate HP-triggered dialogue. Its Winski extraction block tests the timer, behavior, visibility and Winski's absence."
+  ]
+}

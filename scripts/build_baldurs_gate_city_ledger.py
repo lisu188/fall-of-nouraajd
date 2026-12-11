@@ -50,6 +50,7 @@ SOURCE_PATH = "tests/fixtures/baldurs_gate_city_source.json"
 QUEST_PATH = "tests/fixtures/baldurs_gate_city_quests.json"
 CONFIG_PATH = "res/maps/baldursGate/config.json"
 SCRIPT_PATH = "res/maps/baldursGate/script.py"
+PALACE_ORIGINAL_PATH = "tests/fixtures/baldurs_gate_palace_original.json"
 OUTPUT_PATH = "tests/fixtures/baldurs_gate_city_ledger.json"
 ROUTES_PATH = "tests/gameplay_routes_baldurs_gate.py"
 STATUSES = {"missing", "planned", "partial", "excluded"}
@@ -113,6 +114,7 @@ def buildLedger(
     followup=None,
     tamoko=None,
     tamoko_routes="",
+    original_palace=None,
 ):
     """All obligations originate in source rows, never in the set of implemented objects."""
     entries = []
@@ -789,6 +791,40 @@ def buildLedger(
 
     addSevenSunsDeathObligation(source, config, methods, add, script=script)
 
+    if original_palace is not None:
+        original = original_palace["original"]
+        rows = {entry["id"]: entry for entry in entries}
+        records = (
+            ("BELT:creature", "BELT.CRE", "dukes/BELT"),
+            ("LIIA:creature", "LIIA.CRE", "dukes/LIIA"),
+            ("SAREVO.DLG:behavior", "SAREVO.DLG", "timerDialogue"),
+            ("SAREVOK.BCS:behavior", "SAREVOK.BCS", "timerAndHpBlocks"),
+        )
+        for key, resource, pointer in records:
+            if key not in rows:
+                continue
+            row = rows[key]
+            row["evidence"].append(
+                {
+                    "fixture": PALACE_ORIGINAL_PATH,
+                    "pointer": "/original/" + pointer,
+                    "resource": resource,
+                    "sha256": original["resources"][resource]["sha256"],
+                }
+            )
+            if resource.endswith(".CRE"):
+                duke = resource.split(".")[0]
+                hp = original["dukes"][duke]["maxHp"]
+                ee_hp = original_palace["enhancedEdition"]["dukes"][duke]["maxHp"]
+                row["editionDifferences"].append(f"Patched original maximum HP {hp}; EE base maximum HP {ee_hp}.")
+                row["nativeConversion"][
+                    "palaceVitality"
+                ] = "Ducal Palace base stamina is original maximum HP divided by seven, rounded up."
+            else:
+                row["gaps"].append(
+                    "Original timer and dialogue facts are audited; native extraction and cutscene parity remain open."
+                )
+
     entries.sort(key=lambda row: row["id"])
     return {
         "schemaVersion": 1,
@@ -798,6 +834,7 @@ def buildLedger(
         "acceptanceReady": False,
         "inputs": {
             SOURCE_PATH: fingerprint(source),
+            **({PALACE_ORIGINAL_PATH: fingerprint(original_palace)} if original_palace is not None else {}),
             QUEST_PATH: fingerprint(quests),
             CONFIG_PATH: fingerprint(config),
             SCRIPT_PATH: hashlib.sha256(script.encode()).hexdigest(),
@@ -910,8 +947,11 @@ def validateLedger(ledger, expected=None, require_mapped=False, require_acceptan
                 WARNING_PATH,
                 DOPMER_PATH,
                 STOCK_PATH,
+                PALACE_ORIGINAL_PATH,
             }:
                 problems.append("Invalid source pointer: " + key)
+            if proof.get("fixture") == PALACE_ORIGINAL_PATH and PALACE_ORIGINAL_PATH not in ledger.get("inputs", {}):
+                problems.append("Missing original palace input fingerprint: " + key)
             if proof.get("fixture") == WARNING_PATH and WARNING_PATH not in ledger.get("inputs", {}):
                 problems.append("Missing warning input fingerprint: " + key)
             if proof.get("fixture") == DOPMER_PATH and DOPMER_PATH not in ledger.get("inputs", {}):
@@ -958,6 +998,7 @@ def main(argv=None):
         (ROOT / SCRIPT_PATH).read_text(encoding="utf-8"),
         tamoko=readJson(ROOT / TAMOKO_PATH),
         tamoko_routes=(ROOT / TAMOKO_ROUTES_PATH).read_text(encoding="utf-8"),
+        original_palace=readJson(ROOT / PALACE_ORIGINAL_PATH) if (ROOT / PALACE_ORIGINAL_PATH).is_file() else None,
         poison=readJson(ROOT / POISON_PATH),
         followup=readJson(ROOT / FOLLOWUP_PATH),
         warning=readJson(ROOT / WARNING_PATH) if (ROOT / WARNING_PATH).is_file() else None,

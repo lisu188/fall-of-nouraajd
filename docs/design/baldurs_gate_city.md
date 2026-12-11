@@ -53,6 +53,14 @@ The native acceptance route is `baldurs-gate-fenten-shells` for the Inquisitor.
 
 ### Original patch evidence
 
+The international 1.1.4315 patch provides four palace records for a direct edition comparison. In the original CRE files, Belt has 102 current and maximum HP and Liia has 53. EE base retains Belt at 102 and places Liia at 46. The city projects original maximum HP into stamina by rounding HP divided by seven upward, giving Belt 15 and Liia 8.
+
+On a palace turn in an older save, living Liia receives the corrected base stamina once and retains the amount of damage already taken. Existing deaths remain recorded.
+
+Original `SAREVO.DLG` state 10 transition 11 sets `SarevokBehavior` to 4, closes four doors, starts the global `SarevokRun` timer at 10, shouts and turns hostile. Original `SAREVOK.BCS` block 4 requires an expired timer, behavior 4, a visible target and Winski's absence. It creates Winski at (693, 578), reopens the doors and starts `EndCut01`. Its separate block 1 tests HP below 150 and starts `narrat2`. Original cutscene contents, timer conversion into native turns and exhaustive scene parity remain open. The factual comparison reports both resource hashes and the staged EE opcode tables used for decoding.
+
+Run `python scripts/audit_baldurs_gate_palace.py --game-root <ee-installation> --original-override <patch-Override-directory> --output <new-report.json>` to regenerate the four-resource comparison saved in `tests/fixtures/baldurs_gate_palace_original.json`.
+
 The international BG1 1.1.4315 patch contains 45 resources in the audited city closure, including 18 dialogues,
 four areas, twelve creatures, nine items and two compiled scripts. The installer fingerprint matches the
 international release recorded by the historical PlayOnLinux installer. The executable was read as an archive.
