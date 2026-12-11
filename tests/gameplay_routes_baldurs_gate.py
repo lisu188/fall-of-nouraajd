@@ -137,6 +137,16 @@ def cityMovementCells(avoid_interactions=False):
     return frozenset(walkable - interactions), frozenset(portals)
 
 
+def cityTransitCells(d, destination=None):
+    if getattr(getattr(d, "case", None), "isolated_gui", False) is not True:
+        return cityMovementCells()
+    walkable, portals = cityMovementCells(avoid_interactions=True)
+    endpoints = {tuple(d.coords())}
+    if destination is not None:
+        endpoints.add(tuple(destination))
+    return walkable | (endpoints & cityMovementCells()[0]), portals
+
+
 def cityApproachParents(origin, bounds, walkable, portals):
     """Reach street cells and portal endpoints without continuing through a compulsory entrance."""
     origin = tuple(origin)
@@ -216,7 +226,7 @@ def approachCityObject(d, name, *, reenter=False, movement_cells=None):
     area_id, origin = currentArea(d), d.coords()
     target_object = d.object(name)
     target = d.coords(target_object)
-    walkable, portals = movement_cells or cityMovementCells()
+    walkable, portals = movement_cells or cityTransitCells(d, target)
     bounds = documents()["geometry"]["atlas"][area_id]["bounds"]
     initial_turns = d.turns
     budget = max(128, 4 * sum(abs(a - b) for a, b in zip(origin, target)) + 128)
@@ -268,7 +278,7 @@ def contactCityObject(d, name):
     area_id = currentArea(d)
     d.test.assertEqual(area_id, currentArea(d, actor), ("City contact target left its area", name))
     bounds = documents()["geometry"]["atlas"][area_id]["bounds"]
-    walkable, portals = cityMovementCells()
+    walkable, portals = cityTransitCells(d, target)
     if target not in cityApproachParents(origin, bounds, walkable, portals):
         travel(d, area_id, destination_point=target)
         actor = d.object(name, required=False)
@@ -339,7 +349,7 @@ def travel(d, destination, *, destination_point=None, target=None, movement_cell
         geometry["connections"],
         allowed,
         geometry["atlas"],
-        *(movement_cells or cityMovementCells()),
+        *(movement_cells or cityTransitCells(d, target if target is not None else destination_point)),
         **destination_options,
     )
     traversed = []
