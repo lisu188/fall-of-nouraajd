@@ -393,7 +393,13 @@ class GameplayBranchDriverTest(unittest.TestCase):
         driver.refresh = refresh
         driver._rawCall = rawCall
         driver.harness._mcp_tool.side_effect = release
-        driver.engine = Mock(return_value=True)
+
+        def engine(method, *args):
+            if method == "CGameLoader.loadGame":
+                return server._serialize_result(object())
+            return True
+
+        driver.engine = engine
         refresh()
         with patch("tests.gameplay_branch_driver.verifyJournals", return_value={}):
             for checkpoint in range(4):
@@ -402,6 +408,11 @@ class GameplayBranchDriverTest(unittest.TestCase):
                 roster.pop()
                 self.assertEqual(first[:-1], driver.call(driver.game_map, "getObjects"))
                 self.assertIn(first[-1]["__handle__"], server.handles)
+                if checkpoint == 3:
+                    # Even at capacity the replacement game must be able to acquire its first handle.
+                    remaining = mcp.MAX_MCP_HANDLES_PER_SESSION - len(server.handles)
+                    server._serialize_result([object() for _ in range(remaining)], include_handle_methods=False)
+                    self.assertEqual(len(server.handles), mcp.MAX_MCP_HANDLES_PER_SESSION)
                 driver.saveAndReload(str(checkpoint))
         self.assertEqual(4, driver.harness._mcp_tool.call_count)
         self.assertIn(persistent["__handle__"], server.handles)
