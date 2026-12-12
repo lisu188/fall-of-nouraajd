@@ -489,6 +489,13 @@ void test_map_direct_state_setters_notify_property_observers() {
                 "map navigation revision changes should notify property observers");
 }
 
+void testDialogOptionStartsWithTheDefaultPosition() {
+    CDialogOption option;
+    expect_true(option.getNumber() == 0, "a directly constructed dialog option starts at position zero");
+    option.setNumber(3);
+    expect_true(option.getNumber() == 3, "an authored dialog position overrides the default");
+}
+
 void test_game_object_get_map_prefers_owner_and_falls_back_to_active_map() {
     auto game = std::make_shared<CGame>();
     auto owning_map = std::make_shared<CMap>();
@@ -4349,6 +4356,7 @@ int main() {
     test_creature_direct_setters_notify_property_observers();
     test_player_quest_setters_notify_property_observers();
     test_map_direct_state_setters_notify_property_observers();
+    testDialogOptionStartsWithTheDefaultPosition();
     test_game_object_get_map_prefers_owner_and_falls_back_to_active_map();
     test_game_object_equivalent_value_covers_supported_property_types();
     test_game_object_property_helpers_and_owned_tile_movement();

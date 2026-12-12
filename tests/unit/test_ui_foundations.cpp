@@ -9,6 +9,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 #include "core/CTypes.h"
 #include "core/CStats.h"
 #include "core/CLoader.h"
+#include "gui/CAnimation.h"
 #include "gui/CGui.h"
 #include "gui/CLayout.h"
 #include "gui/CTextManager.h"
@@ -45,6 +46,17 @@ class WorldInputProbe : public CGameGraphicsObject {
 };
 
 namespace {
+void testDefaultConstructedGraphicsMetrics() {
+    CSelectionBox box;
+    CProxyGraphicsLayout layout;
+    expect_true(box.getThickness() == 0 && layout.getTileSize() == 0,
+                "default graphics metrics must match value-initialized factory objects");
+    box.setThickness(3);
+    layout.setTileSize(32);
+    expect_true(box.getThickness() == 3 && layout.getTileSize() == 32,
+                "explicit graphics metrics must take precedence");
+}
+
 void testPreferencesUseTheSdlEnvironmentOverride() {
     const auto *previous = SDL_getenv("GAME_UI_PREFERENCES_PATH");
     const std::string previousPath = previous ? previous : "";
@@ -361,6 +373,7 @@ int main() {
     type_registration::registerGuiAnimationTypes();
     CTypes::register_type_metadata<FocusTestPanel, CGamePanel, CGameGraphicsObject, CGameObject>();
     testPreferencesValidateBeforeApplying();
+    testDefaultConstructedGraphicsMetrics();
     testPreferencesUseTheSdlEnvironmentOverride();
     testFocusActivationAndRestoration();
     testHeldDismissalCannotReachTheNextPanelOrWorld();
