@@ -10,6 +10,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from scripts import analysis_commands, run_clang_tidy
 from scripts.run_clang_tidy import (
     GATED_CHECKS,
     TARGETS,
@@ -23,9 +24,80 @@ from scripts.run_clang_tidy import (
 
 
 class StaticAnalysisSourceSelectionTest(unittest.TestCase):
+    def testAndroidEngineShardsCoverEachSelectedUnitOnceWithoutIdleRunners(self):
+        for size, runners in ((0, 0), (1, 1), (26, 1), (27, 2), (104, 4), (105, 4)):
+            with self.subTest(size=size):
+                sources = [Path(f"src/{index}.cpp") for index in range(size)]
+                plan = run_clang_tidy.shardPlan(sources)
+                self.assertEqual(runners, len(plan))
+                shards = [run_clang_tidy.shardSources(sources, item["index"], item["count"]) for item in plan]
+                self.assertTrue(all(shards))
+                self.assertCountEqual(sources, [source for shard in shards for source in shard])
+        for index, count in ((-1, 1), (0, 0), (1, 1), (0, 2)):
+            with self.subTest(index=index, count=count), self.assertRaises(ValueError):
+                run_clang_tidy.shardSources([Path("src/a.cpp")], index, count)
+
+    def testAndroidEngineAnalysisUsesOnlyKnownVariantInputsOutsideApkJob(self):
+        root = Path(__file__).resolve().parents[1]
+        workflow = (root / ".github/workflows/android.yml").read_text(encoding="utf-8")
+        self.assertIn("  android-engine:", workflow)
+        assembly, engine = workflow.split("  android-engine:", 1)
+        self.assertIn("timeout-minutes: 90", assembly)
+        self.assertIn("--plan-shards", assembly)
+        self.assertIn("android/.deps/vcpkg_installed/arm64-android-dynamic/include", assembly)
+        self.assertIn("android/.deps/python-*-aarch64-linux-android/**/include/python3.*", assembly)
+        self.assertIn("android/app/.cxx/Debug/*/arm64-v8a/compile_commands.json", assembly)
+        self.assertIn("needs: build-arm64", engine)
+        self.assertIn("needs.build-arm64.outputs.engine-shards != '[]'", engine)
+        self.assertIn("--target android-engine", engine)
+        self.assertIn("--shard", engine)
+        self.assertNotIn("bootstrap-deps.sh", engine)
+        self.assertNotIn("assembleDebug", engine)
+
     def testIndependentEngineAndTestJobsCoverDesktopWithoutOverlap(self):
         self.assertEqual(set(TARGETS["desktop"]), set(TARGETS["engine"]) | set(TARGETS["unit"]))
         self.assertTrue(set(TARGETS["engine"]).isdisjoint(TARGETS["unit"]))
+
+    def testWindowsProfilesRestoreSuffixedBuildCachesAndValidatePartialHits(self):
+        workflows = Path(__file__).resolve().parents[1] / ".github" / "workflows"
+        job = (workflows / "static-analysis.yml").read_text(encoding="utf-8").split("  windows-profiles:", 1)[1]
+        key = next(line.strip().removeprefix("key: ") for line in job.splitlines() if line.strip().startswith("key: "))
+        producer = (workflows / "build.yml").read_text(encoding="utf-8")
+        producer_key = key.replace("x64-windows-release", "${{ env.VCPKG_TARGET_TRIPLET }}")
+        self.assertIn("key: " + producer_key, producer)
+        self.assertIn(
+            "key: ${{ steps.restore-vcpkg-installed.outputs.cache-primary-key }}-${{ github.run_id }}-${{ github.run_attempt }}",
+            producer,
+        )
+        self.assertIn(f"restore-keys: |\n            {key}-", job)
+        self.assertIn('if ($env:DEPS_HIT -ne "true")', job)
+
+    def testWindowsProfileSelectionFollowsTargetInputs(self):
+        ui = "scripts/ui_text_profile"
+        navigation = "scripts/navigation_profile"
+        profiles = {
+            ui: {f"{ui}/profile.cpp", f"{ui}/choice_profile.cpp"},
+            f"{navigation}/profile.cpp": {f"{navigation}/profile.cpp"},
+        }
+        both = ["ui", "navigation"]
+        with patch("scripts.run_clang_tidy.gitPaths", side_effect=lambda *args: profiles[args[-1]]):
+            for changed, expected in (
+                (None, both),
+                (set(), []),
+                ({"src/core/CGame.cpp", "tests/unit/Fixture.h", f"{navigation}/live-client.cpp"}, []),
+                ({f"{navigation}/callgrind.cpp", f"{ui}/choice_profile.cpp"}, ["ui"]),
+                ({f"{navigation}/profile.cpp"}, ["navigation"]),
+                ({f"{ui}/ProfileDisplay.h"}, ["ui"]),
+                ({f"{navigation}/CMakeLists.txt"}, ["navigation"]),
+                ({"src/core/CGame.h"}, both),
+                ({"third_party/simdjson/simdjson.h"}, both),
+                ({"cmake/triplets/x64-windows-release.cmake"}, both),
+                ({"vstd"}, both),
+                ({"scripts/run_clang_tidy.py"}, both),
+                ({".github/workflows/static-analysis.yml"}, both),
+            ):
+                with self.subTest(changed=changed):
+                    self.assertEqual(expected, run_clang_tidy.windowsProfileTargets(Path.cwd(), changed))
 
     def testWindowsProfileTargetsEnableSdlArchitectureProbe(self):
         # SDL3ConfigVersion.cmake uses try_compile on SDL_detect_arch.c before importing its targets.
@@ -98,6 +170,67 @@ class AnalysisGateTest(unittest.TestCase):
         self.database = self.root / "compile_commands.json"
         rows = [{"directory": str(self.root), "file": self.path, "command": "clang++ -c " + self.path}]
         self.database.write_text(json.dumps(rows), encoding="utf-8")
+
+    def testAndroidEngineAndHostUseTheRealVariantDatabaseWithoutOverlap(self):
+        host = "src/platform/android/Game.cpp"
+        probe = "android/tests/toolchain.cpp"
+        second = "src/gui/CGui.cpp"
+        variant = self.root / "android/app/.cxx/Debug/hash/arm64-v8a"
+        variant.mkdir(parents=True)
+        rows = []
+        for path in (self.path, second, host):
+            (self.root / path).parent.mkdir(parents=True, exist_ok=True)
+            (self.root / path).touch()
+            command = "clang++ --target=aarch64-linux-android28 -std=c++26 -c " + path
+            rows.append({"directory": str(self.root), "file": path, "command": command})
+        (variant / "compile_commands.json").write_text(json.dumps(rows), encoding="utf-8")
+        (self.root / probe).parent.mkdir(parents=True)
+        (self.root / probe).touch()
+        with patch.object(analysis_commands, "ROOT", self.root), patch.dict("os.environ", ANDROID_NDK_HOME="ndk"):
+            commands = analysis_commands.androidCommands()
+        self.assertEqual(rows, commands[:-1])
+        self.database.write_text(json.dumps(commands), encoding="utf-8")
+        with patch("scripts.run_clang_tidy.gitPaths", return_value={host, probe}):
+            self.assertCountEqual(
+                [self.root / host, self.root / probe], targetSources(self.database, self.root, "android", None)
+            )
+        engine = [self.source, self.root / second]
+        with patch("scripts.run_clang_tidy.gitPaths", return_value={self.path, second, host}):
+            for changed, expected in (
+                (None, engine),
+                ({self.path}, [self.source]),
+                ({host, probe, "res/config.json", "tests/unit/Fixture.h"}, []),
+                ({"src/core/CTest.h"}, engine),
+                ({"android/CMakeLists.txt"}, engine),
+                ({"android/bootstrap-deps.sh"}, engine),
+                ({"android/app/build.gradle.kts"}, engine),
+                ({".github/workflows/android.yml"}, engine),
+                ({"scripts/analysis_commands.py"}, engine),
+            ):
+                with self.subTest(changed=changed):
+                    self.assertEqual(expected, targetSources(self.database, self.root, "android-engine", changed))
+            self.database.write_text(json.dumps(rows[:1]), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "CGui.cpp"):
+                targetSources(self.database, self.root, "android-engine", {self.path})
+
+    def testWindowsProfileSelectionUsesOnlyChangedUnitsUnlessAnIncludedHeaderChanged(self):
+        ui = "scripts/ui_text_profile"
+        profile, choice = f"{ui}/profile.cpp", f"{ui}/choice_profile.cpp"
+        (self.root / ui).mkdir(parents=True)
+        rows = []
+        for path in (profile, choice):
+            (self.root / path).touch()
+            rows.append({"directory": str(self.root), "file": path, "command": "clang-cl /c " + path})
+        self.database.write_text(json.dumps(rows), encoding="utf-8")
+        with patch("scripts.run_clang_tidy.gitPaths", return_value={profile, choice}):
+            self.assertEqual(
+                [self.root / choice],
+                targetSources(self.database, self.root, "ui", {choice, "tests/unit/Fixture.h"}),
+            )
+            self.assertEqual(
+                [self.root / choice, self.root / profile],
+                targetSources(self.database, self.root, "ui", {f"{ui}/ProfileDisplay.h"}),
+            )
 
     def testMissingExpectedUnitFailsEvenWhenDiffWouldSelectNothing(self):
         for paths, pattern in (({self.path, "tests/unit/new.cpp"}, "new.cpp"), (set(), "missing expected")):

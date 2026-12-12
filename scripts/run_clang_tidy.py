@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 import subprocess
 import tempfile
@@ -16,6 +17,9 @@ from typing import Sequence
 
 ENGINE_PATHS = ("src", "native_plugins")
 UNIT_PATHS = ("tests/unit",)
+ANDROID_HOST = "src/platform/android"
+MAX_SHARDS = 4
+UNITS_PER_SHARD = 26
 TARGETS = {
     "desktop": ENGINE_PATHS + UNIT_PATHS,
     "engine": ENGINE_PATHS,
@@ -29,7 +33,17 @@ TARGETS = {
         "scripts/navigation_profile/live-client.cpp",
         "scripts/pursuit_profile",
     ),
-    "android": ("src/platform/android", "android/tests"),
+    "android": (ANDROID_HOST, "android/tests"),
+    "android-engine": ("src",),
+}
+WINDOWS_PROFILES = {"ui": "scripts/ui_text_profile/", "navigation": "scripts/navigation_profile/"}
+TARGET_INPUTS = {
+    **{
+        target: (directory, "cmake/", ".github/workflows/static-analysis.yml")
+        for target, directory in WINDOWS_PROFILES.items()
+    },
+    "android": ("android/", ".github/workflows/android.yml", "scripts/analysis_commands.py"),
+    "android-engine": ("android/", ".github/workflows/android.yml", "scripts/analysis_commands.py"),
 }
 SOURCE_ROOTS = frozenset(Path(path).parts[0] for paths in TARGETS.values() for path in paths)
 SOURCE_EXTENSIONS = frozenset({".cc", ".cpp", ".cxx"})
@@ -55,24 +69,6 @@ def projectSources(database: Path, repository: Path, changed: set[str] | None = 
 
     sources: set[Path] = set()
     root = repository.resolve()
-    if changed is not None and any(
-        Path(path).suffix.lower() in HEADER_EXTENSIONS | {".cmake"}
-        or Path(path).name
-        in {
-            "CMakeLists.txt",
-            ".clang-tidy",
-            "static-analysis.yml",
-            "android.yml",
-            "run_clang_tidy.py",
-            "analysis_commands.py",
-            "vcpkg.json",
-            "check-toolchain.sh",
-            "build.gradle.kts",
-        }
-        or path in {"vstd", "random-dungeon-generator"}
-        for path in changed
-    ):
-        changed = None
     for row in rows:
         if not isinstance(row, dict):
             continue
@@ -96,9 +92,31 @@ def projectSources(database: Path, repository: Path, changed: set[str] | None = 
             continue
         if source.suffix not in SOURCE_EXTENSIONS or not source.is_file():
             continue
-        if changed is None or relative.as_posix() in changed:
-            sources.add(source)
-    return sorted(sources)
+        sources.add(source)
+    return selectedSources(sources, root, changed)
+
+
+def selectedSources(sources: set[Path], repository: Path, changed: set[str] | None) -> list[Path]:
+    if changed is not None and any(
+        Path(path).suffix.lower() in HEADER_EXTENSIONS | {".cmake"}
+        or Path(path).name
+        in {
+            "CMakeLists.txt",
+            ".clang-tidy",
+            "static-analysis.yml",
+            "android.yml",
+            "run_clang_tidy.py",
+            "analysis_commands.py",
+            "vcpkg.json",
+            "check-toolchain.sh",
+            "bootstrap-deps.sh",
+            "build.gradle.kts",
+        }
+        or path in {"vstd", "random-dungeon-generator"}
+        for path in changed
+    ):
+        changed = None
+    return sorted(sources if changed is None else sources.intersection(repository / path for path in changed))
 
 
 def gitPaths(repository: Path, *args: str) -> set[str]:
@@ -106,16 +124,61 @@ def gitPaths(repository: Path, *args: str) -> set[str]:
     return set(result.rstrip("\0").split("\0")) if result else set()
 
 
-def targetSources(database: Path, repository: Path, target: str, changed: set[str] | None) -> list[Path]:
+def expectedSources(repository: Path, target: str) -> set[Path]:
     expected = {
         repository / path
         for path in gitPaths(repository, "ls-files", "-z", "--", *TARGETS[target])
         if Path(path).suffix in SOURCE_EXTENSIONS
+        and not (target == "android-engine" and path.startswith(ANDROID_HOST + "/"))
     }
+    if not expected:
+        raise ValueError(f"{target}: missing expected translation units in the checkout")
+    return expected
+
+
+def affectedSources(repository: Path, target: str, expected: set[Path], changed: set[str] | None) -> list[Path]:
+    if changed is not None and target in TARGET_INPUTS:
+        changed = {
+            path
+            for path in changed
+            if path.startswith((*TARGET_INPUTS[target], "src/", "third_party/simdjson/"))
+            or path
+            in {
+                ".clang-tidy",
+                "scripts/run_clang_tidy.py",
+                "vcpkg.json",
+                "vstd",
+                "random-dungeon-generator",
+            }
+        }
+    return selectedSources(expected, repository, changed)
+
+
+def windowsProfileTargets(repository: Path, changed: set[str] | None) -> list[str]:
+    return [
+        target
+        for target in WINDOWS_PROFILES
+        if affectedSources(repository, target, expectedSources(repository, target), changed)
+    ]
+
+
+def targetSources(database: Path, repository: Path, target: str, changed: set[str] | None) -> list[Path]:
+    expected = expectedSources(repository, target)
     missing = expected.difference(projectSources(database, repository))
-    if not expected or missing:
+    if missing:
         raise ValueError(f"{target}: missing expected translation units in {database}: {sorted(missing)}")
-    return sorted(expected.intersection(projectSources(database, repository, changed)))
+    return affectedSources(repository, target, expected, changed)
+
+
+def shardPlan(sources: list[Path]) -> list[dict[str, int]]:
+    count = min(MAX_SHARDS, math.ceil(len(sources) / UNITS_PER_SHARD))
+    return [{"index": index, "count": count} for index in range(count)]
+
+
+def shardSources(sources: list[Path], index: int, count: int) -> list[Path]:
+    if not 0 <= index < count <= len(sources):
+        raise ValueError(f"Invalid shard {index} of {count} for {len(sources)} selected units")
+    return sources[index::count]
 
 
 @dataclass(frozen=True, order=True)
@@ -252,13 +315,18 @@ def scan(
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--build-dir", type=Path, required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--build-dir", type=Path)
+    mode.add_argument("--list-windows-profiles", action="store_true", help="List affected profiles before setup")
     parser.add_argument("--repo-root", type=Path, default=Path(__file__).resolve().parent.parent)
     parser.add_argument("--report-dir", type=Path, default=Path("analysis-reports/clang-tidy"))
     parser.add_argument("--changed-base")
     parser.add_argument("--target", choices=tuple(TARGETS), default="desktop")
     parser.add_argument("--advisory", action="store_true", help="Run the broader report without comparing findings")
     parser.add_argument("--all", action="store_true", help="Scan every target source regardless of the diff")
+    shards = parser.add_mutually_exclusive_group()
+    shards.add_argument("--plan-shards", action="store_true", help="Print the affected target's CI matrix as JSON")
+    shards.add_argument("--shard", type=int, nargs=2, metavar=("INDEX", "COUNT"), help="Analyze one zero-based shard")
     parser.add_argument("--jobs", type=int, default=2)
     parser.add_argument("--executable", default="clang-tidy-22")
     args = parser.parse_args(argv)
@@ -267,11 +335,21 @@ def main(argv: Sequence[str] | None = None) -> int:
         parser.error("--jobs must be positive")
 
     repository = args.repo_root.resolve()
-    build_dir = args.build_dir.resolve()
-    database = build_dir / "compile_commands.json"
     base = args.changed_base
     changed = gitPaths(repository, "diff", "--name-only", "-z", "--no-renames", base, "HEAD") if base else None
-    sources = targetSources(database, repository, args.target, None if args.all else changed)
+    if args.all:
+        changed = None
+    if args.list_windows_profiles:
+        print(",".join(windowsProfileTargets(repository, changed)))
+        return 0
+    build_dir = args.build_dir.resolve()
+    database = build_dir / "compile_commands.json"
+    sources = targetSources(database, repository, args.target, changed)
+    if args.plan_shards:
+        print(json.dumps(shardPlan(sources)))
+        return 0
+    if args.shard:
+        sources = shardSources(sources, *args.shard)
     print(f"clang-tidy selected {len(sources)} {args.target} translation units", flush=True)
     if not sources:
         return 0

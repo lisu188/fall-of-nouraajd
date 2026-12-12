@@ -269,34 +269,33 @@ jobs:
         with:
           submodules: recursive
           fetch-depth: 0
-      - name: Select affected Windows profiles
-        id: profiles
-        shell: bash
-        run: |
-          if [[ "$GITHUB_EVENT_NAME" == pull_request ]] &&
-             git diff --quiet "$TIDY_BASE" HEAD -- src scripts/navigation_profile scripts/ui_text_profile \
-               .github/workflows/static-analysis.yml .clang-tidy scripts/run_clang_tidy.py \
-               cmake vcpkg.json vstd random-dungeon-generator third_party/simdjson; then
-            echo "required=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "required=true" >> "$GITHUB_OUTPUT"
-          fi
       - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405
-        if: steps.profiles.outputs.required == 'true'
         with:
           python-version: "3.12"
+      - name: Select affected Windows profiles
+        id: profiles
+        shell: pwsh
+        run: |
+          $selection = @('--list-windows-profiles')
+          if ($env:GITHUB_EVENT_NAME -eq 'pull_request') { $selection += @('--changed-base', $env:TIDY_BASE) }
+          $profiles = python scripts/run_clang_tidy.py @selection
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          "targets=$profiles" >> $env:GITHUB_OUTPUT
       - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
-        if: steps.profiles.outputs.required == 'true'
+        if: steps.profiles.outputs.targets != ''
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         id: deps
-        if: steps.profiles.outputs.required == 'true'
+        if: steps.profiles.outputs.targets != ''
         with:
           path: ${{ github.workspace }}\vcpkg_installed\fast
           key: ${{ runner.os }}-x64-windows-release-vcpkg-installed-v3-${{ hashFiles('vcpkg.json', 'cmake/triplets/*.cmake', 'configure.bat') }}
+          restore-keys: |
+            ${{ runner.os }}-x64-windows-release-vcpkg-installed-v3-${{ hashFiles('vcpkg.json', 'cmake/triplets/*.cmake', 'configure.bat') }}-
       - name: Analyze Windows-only C++26 profile targets
-        if: steps.profiles.outputs.required == 'true'
+        if: steps.profiles.outputs.targets != ''
         shell: pwsh
         env:
+          PROFILE_TARGETS: ${{ steps.profiles.outputs.targets }}
           DEPS_HIT: ${{ steps.deps.outputs.cache-hit }}
         run: |
           python -m pip install cmake==4.3.1
@@ -310,7 +309,9 @@ jobs:
             & "$vcpkg\vcpkg.exe" install --triplet x64-windows-release "--overlay-triplets=$PWD\cmake\triplets" "--x-install-root=$install"
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
-          foreach ($target in 'ui', 'navigation') {
+          $comparison = @('--changed-base', $env:TIDY_BASE)
+          if ($env:GITHUB_EVENT_NAME -ne 'pull_request') { $comparison += '--all' }
+          foreach ($target in ($env:PROFILE_TARGETS -split ',')) {
             $source = if ($target -eq 'ui') { "scripts/ui_text_profile" } else { "scripts/navigation_profile" }
             $dir = "cmake-build-$target-static"
             cmake -S $source -B $dir -G Ninja `
@@ -319,11 +320,11 @@ jobs:
               "-DCMAKE_PREFIX_PATH=$install\x64-windows-release" -DGAME_PROFILE_ANALYSIS_ONLY=ON `
               -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DNAVIGATION_PROFILE_CURRENT_ONLY=ON
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
-            python scripts/run_clang_tidy.py --target $target --build-dir $dir --changed-base $env:TIDY_BASE --all --executable $tidy
+            python scripts/run_clang_tidy.py --target $target --build-dir $dir --executable $tidy @comparison
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: always() && steps.profiles.outputs.required == 'true'
+        if: always() && steps.profiles.outputs.targets != ''
         with:
           name: static-analysis-windows-profiles
           path: analysis-reports/

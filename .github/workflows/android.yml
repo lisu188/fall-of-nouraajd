@@ -55,10 +55,15 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  TIDY_BASE: ${{ github.event.pull_request.base.sha || github.event.before || 'HEAD^' }}
+
 jobs:
   build-arm64:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
+    outputs:
+      engine-shards: ${{ steps.android.outputs.shards }}
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
         with:
@@ -144,18 +149,90 @@ jobs:
           name: fall-of-nouraajd-android-arm64-debug
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+
       - name: Check native Android host and toolchain against the base revision
-        env:
-          TIDY_BASE: ${{ github.event.pull_request.base.sha || github.event.before || 'HEAD^' }}
+        id: android
+        shell: bash
         run: |
+          set -euo pipefail
           python3 scripts/analysis_commands.py android cmake-build-android-static
-          python3 scripts/run_clang_tidy.py --target android --build-dir cmake-build-android-static \
-            --all --changed-base "$TIDY_BASE" \
+          selection=(--build-dir cmake-build-android-static --changed-base "$TIDY_BASE")
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then selection+=(--all); fi
+          shards=$(python3 scripts/run_clang_tidy.py --target android-engine --plan-shards "${selection[@]}")
+          echo "shards=$shards" >> "$GITHUB_OUTPUT"
+          python3 scripts/run_clang_tidy.py --target android "${selection[@]}" \
             --executable "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/clang-tidy"
+
+      - name: Collect only the Gradle ARM64 database and installed native headers
+        if: steps.android.outputs.shards != '[]'
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s globstar failglob
+          python_headers=(android/.deps/python-*-aarch64-linux-android/**/include/python3.*/Python.h)
+          test "${#python_headers[@]}" -eq 1
+          tar -cf "$RUNNER_TEMP/android-analysis.tar" \
+            android/app/.cxx/Debug/*/arm64-v8a/compile_commands.json \
+            android/.deps/vcpkg_installed/arm64-android-dynamic/include \
+            "${python_headers[0]%/*}"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: steps.android.outputs.shards != '[]'
+        with:
+          name: android-engine-inputs
+          path: ${{ runner.temp }}/android-analysis.tar
+          if-no-files-found: error
+          retention-days: 1
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: always()
         with:
           name: static-analysis-android
+          path: analysis-reports/
+          if-no-files-found: warn
+          retention-days: 14
+
+  android-engine:
+    needs: build-arm64
+    if: needs.build-arm64.outputs.engine-shards != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(needs.build-arm64.outputs.engine-shards) }}
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          submodules: recursive
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: android-engine-inputs
+          path: ${{ runner.temp }}
+
+      - name: Check the Android engine with the original ARM64 variant flags
+        shell: bash
+        env:
+          SHARD_INDEX: ${{ matrix.shard.index }}
+          SHARD_COUNT: ${{ matrix.shard.count }}
+        run: |
+          set -euo pipefail
+          export ANDROID_NDK_HOME="${ANDROID_HOME}/ndk/29.0.14206865"
+          test -d "$ANDROID_NDK_HOME"
+          tar -xf "$RUNNER_TEMP/android-analysis.tar"
+          python3 scripts/analysis_commands.py android cmake-build-android-static
+          selection=(--build-dir cmake-build-android-static --changed-base "$TIDY_BASE")
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then selection+=(--all); fi
+          python3 scripts/run_clang_tidy.py --target android-engine "${selection[@]}" \
+            --shard "$SHARD_INDEX" "$SHARD_COUNT" \
+            --executable "$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/clang-tidy"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: static-analysis-android-engine-${{ matrix.shard.index }}
           path: analysis-reports/
           if-no-files-found: warn
           retention-days: 14
