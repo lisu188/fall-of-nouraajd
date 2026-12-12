@@ -691,7 +691,7 @@ void CGui::renderActionFeedback() {
     if (x < 0 || y < 0 || x >= width || y >= height)
         return;
     auto self = ptr<CGui>();
-    const int padding = UiTheme::scaled(self, 12);
+    const int padding = UiTheme::scaled(self, 20);
     const int boxWidth = std::min(width - padding * 2, UiTheme::scaled(self, 560));
     const auto body = "Cannot proceed\n" + message;
     const int boxHeight = std::min(
@@ -699,8 +699,11 @@ void CGui::renderActionFeedback() {
     auto rect = CUtil::rect(std::clamp(x + tileSize, padding, std::max(padding, width - boxWidth - padding)),
                             std::clamp(y - boxHeight, padding, std::max(padding, height - boxHeight - padding)),
                             boxWidth, boxHeight);
-    UiTheme::fill(renderer.get(), *rect, UiTheme::Background);
-    UiTheme::stroke(renderer.get(), *rect, UiTheme::Danger);
+    UiTheme::scroll(self, *rect);
+    UiTheme::fill(
+        renderer.get(),
+        SDL_Rect{rect->x + padding * 4 / 5, rect->y + padding, UiTheme::scaled(self, 2), rect->h - padding * 2},
+        isHighContrast() ? UiTheme::Ivory : UiTheme::Danger);
     getTextManager()->drawTextStyled(body, UiTheme::inset(rect, padding), "body", UiTheme::Text);
 }
 
@@ -762,9 +765,8 @@ void CGui::renderHoverPreview() {
     const int h = std::min(getTextManager()->measureText(body, w - padding * 2).second + padding * 2, height / 2);
     auto rect = CUtil::rect(std::clamp(hoverPosition.x + 20, padding, std::max(padding, width - w - padding)),
                             std::clamp(hoverPosition.y + 20, padding, std::max(padding, height - h - padding)), w, h);
-    UiTheme::fill(renderer.get(), *rect, UiTheme::Background);
-    UiTheme::stroke(renderer.get(), *rect, UiTheme::Accent);
-    getTextManager()->drawTextStyled(body, UiTheme::inset(rect, padding));
+    UiTheme::scroll(ptr<CGui>(), *rect);
+    getTextManager()->drawTextStyled(body, UiTheme::inset(rect, padding), "body", UiTheme::Text);
 }
 
 void CGui::releaseFocusFor(const std::shared_ptr<CGameGraphicsObject> &root) {

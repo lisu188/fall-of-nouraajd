@@ -68,6 +68,7 @@ constexpr SDL_Color MINIMAP_PLAYER{255, 255, 0, 255};
 constexpr SDL_Color MINIMAP_CREATURE{255, 0, 0, 255};
 constexpr SDL_Color MINIMAP_OBJECT{255, 170, 0, 255};
 constexpr SDL_Color MINIMAP_VIEWPORT{255, 255, 255, 255};
+constexpr char landmarkAction[] = "Browse landmarks";
 constexpr long long MAX_MINIMAP_DEFAULT_CELLS = 100'000;
 // Maximum width/height (in map cells) the minimap will honour for a single level. Map metadata
 // (xBound/yBound) and sparse object/tile coordinates are attacker-controllable and may be extreme or
@@ -399,15 +400,47 @@ void CMinimapGraphicsObject::renderObject(std::shared_ptr<CGui> gui, std::shared
     }
 
     auto renderer = gui->getRenderer();
-    if (!expanded && getParent() == gui && getTypeId() == "minimapGraphics") {
+    const bool hud = !expanded && getParent() == gui && getTypeId() == "minimapGraphics";
+    if (hud) {
         const int size = static_cast<int>(220 * std::max(1.0, gui->getHeight() / 1080.0));
         getLayout()->setRuntimeRect(gui->getWidth() - size, gui->getHeight() - size, size, size);
         rect = getLayout()->getRect(ptr<CGameGraphicsObject>());
+        UiTheme::chart(gui, *rect);
+        UiTheme::stroke(renderer, *rect, gui->isHighContrast() ? UiTheme::Ivory : UiTheme::Ink);
+        rect = UiTheme::inset(rect, size / 25);
     }
-    const auto outer = rect;
-    if (expanded)
-        rect = CUtil::rect(rect->x, rect->y, rect->w, std::max(1, rect->h - UiTheme::scaled(gui, 112)));
     const Coords playerCoords = player->getCoords();
+    const auto area = map->getViewAreaAt(playerCoords);
+    if (expanded) {
+        const int gap = UiTheme::scaled(gui, 12);
+        if (auto panel = vstd::cast<CGamePanel>(getParent())) {
+            const auto shell = panel->getLayout()->getRect(panel);
+            const int top = panel->getShellHeaderHeight(gui) + gap;
+            getLayout()->setRuntimeRect(gap * 2, top, std::max(1, shell->w - gap * 4),
+                                        std::max(1, shell->h - top - gap * 2));
+            rect = getLayout()->getRect(ptr<CGameGraphicsObject>());
+        }
+        const auto text = gui->getTextManager();
+        const auto legend =
+            "+ You   · Creatures   □ Objects   |   " +
+            (area && !area->label.empty() ? area->label : "Elevation " + std::to_string(playerCoords.z));
+        const auto [legendWidth, legendHeight] = text->measureText(legend, rect->w);
+        const auto [labelWidth, labelHeight] = text->measureText(landmarkAction, 0);
+        const int buttonWidth = std::min(rect->w, labelWidth + gap * 6);
+        const int buttonHeight = labelHeight + gap * 2;
+        const bool stacked = legendWidth + gap + buttonWidth > rect->w;
+        const int footer = stacked ? legendHeight + gap + buttonHeight : std::max(legendHeight, buttonHeight);
+        const int right = rect->w - buttonWidth;
+        if (auto button = findChild("CButton"))
+            button->getLayout()->setRuntimeRect(stacked ? right / 2 : right, rect->h - buttonHeight, buttonWidth,
+                                                buttonHeight);
+        text->drawTextStyled(legend,
+                             CUtil::rect(rect->x, rect->y + rect->h - footer,
+                                         stacked ? rect->w : rect->w - buttonWidth - gap,
+                                         stacked ? legendHeight : footer),
+                             "body", UiTheme::Text, true);
+        rect = CUtil::rect(rect->x, rect->y, rect->w, std::max(1, rect->h - footer - gap));
+    }
     auto &cache = *viewCache;
     const auto objectRevision = map->getNavigationRevision();
     const auto terrainRevision = map->getTerrainRevision(playerCoords.z);
@@ -425,7 +458,6 @@ void CMinimapGraphicsObject::renderObject(std::shared_ptr<CGui> gui, std::shared
         if (levelChanged)
             cache.boundsInitialized = false;
     }
-    const auto area = map->getViewAreaAt(playerCoords);
     if (!area && (!cache.boundsInitialized || cache.boundsTerrainRevision != terrainRevision)) {
         cache.terrainBounds = get_terrain_bounds(map, playerCoords.z);
         cache.boundsTerrainRevision = terrainRevision;
@@ -447,10 +479,14 @@ void CMinimapGraphicsObject::renderObject(std::shared_ptr<CGui> gui, std::shared
         terrainMap = map;
         terrainSignature = signature;
     }
-    if (terrainTexture) {
+    if (terrainTexture && (expanded || hud)) {
+        // Only copy the map itself, leaving the parchment visible in the letterbox margins.
+        const SDL_Rect source{scale.rect->x - rect->x, scale.rect->y - rect->y, scale.rect->w, scale.rect->h};
+        gui->getRenderContext().copy(terrainTexture.get(), &source, scale.rect.get());
+    } else if (terrainTexture) {
         gui->getRenderContext().copy(terrainTexture.get(), nullptr, rect.get());
     } else {
-        fill_rect(renderer, rect, MINIMAP_BACKGROUND);
+        fill_rect(renderer, expanded || hud ? scale.rect : rect, MINIMAP_BACKGROUND);
         draw_terrain(renderer, map, playerCoords.z, scale, area);
     }
 
@@ -474,13 +510,13 @@ void CMinimapGraphicsObject::renderObject(std::shared_ptr<CGui> gui, std::shared
         fill_rect(renderer, CUtil::rect(marker->x, marker->y + marker->h / 2, marker->w, 1), MINIMAP_PLAYER);
     }
     draw_viewport(renderer, gui, scale, playerCoords);
-    UiTheme::stroke(renderer, *rect, UiTheme::Accent);
-    if (expanded) {
-        gui->getTextManager()->drawTextStyled(
-            "+ You   · Creatures   □ Objects   |   " +
-                (area && !area->label.empty() ? area->label : "Elevation " + std::to_string(playerCoords.z)),
-            CUtil::rect(outer->x, rect->y + rect->h + 4, outer->w, UiTheme::scaled(gui, 44)), "body", UiTheme::Text,
-            true);
+    if (expanded || hud) {
+        const auto &frame = *scale.rect;
+        UiTheme::stroke(renderer, {frame.x - 1, frame.y - 1, frame.w + 2, frame.h + 2}, UiTheme::Ink);
+        UiTheme::stroke(renderer, {frame.x - 3, frame.y - 3, frame.w + 6, frame.h + 6},
+                        gui->isHighContrast() ? UiTheme::Ivory : UiTheme::Border);
+    } else {
+        UiTheme::stroke(renderer, *rect, UiTheme::Accent);
     }
 }
 
@@ -519,7 +555,7 @@ void CMinimapGraphicsObject::expandMap(std::shared_ptr<CGui> gui) {
     layout->setH("81%");
     mapView->setLayout(layout);
     auto button = gui->getGame()->createObject<CButton>();
-    button->setText("Browse landmarks");
+    button->setText(landmarkAction);
     button->setClick("browseLandmarks");
     auto action = std::make_shared<CLayout>();
     action->setX("55%");

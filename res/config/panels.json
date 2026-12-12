@@ -864,9 +864,9 @@
             },
             "rightClickCallback": "inventoryRightClickCallback",
             "select": "inventorySelect",
-            "rows": true,
+            "itemGrid": true,
             "showEmpty": false,
-            "tileSize": 64,
+            "tileSize": 96,
             "searchable": true,
             "uiGroup": "2:Bag"
           }
@@ -1178,7 +1178,7 @@
               "properties": {
                 "x": "2%",
                 "y": "14%",
-                "w": "30%",
+                "w": "28%",
                 "h": "5%"
               }
             },
@@ -1195,9 +1195,9 @@
             "layout": {
               "class": "CLayout",
               "properties": {
-                "x": "35%",
+                "x": "70%",
                 "y": "14%",
-                "w": "30%",
+                "w": "28%",
                 "h": "5%"
               }
             },
@@ -1214,9 +1214,9 @@
             "layout": {
               "class": "CLayout",
               "properties": {
-                "x": "69%",
+                "x": "33%",
                 "y": "14%",
-                "w": "29%",
+                "w": "34%",
                 "h": "5%"
               }
             },
@@ -1238,7 +1238,7 @@
               "properties": {
                 "x": "2%",
                 "y": "23%",
-                "w": "30%",
+                "w": "28%",
                 "h": "50%"
               }
             },
@@ -1250,9 +1250,9 @@
               }
             },
             "select": "inventorySelect",
-            "rows": true,
+            "itemGrid": true,
             "showEmpty": false,
-            "tileSize": 64,
+            "tileSize": 96,
             "searchable": true,
             "uiGroup": "1:Your inventory"
           }
@@ -1265,9 +1265,9 @@
             "layout": {
               "class": "CLayout",
               "properties": {
-                "x": "35%",
+                "x": "70%",
                 "y": "23%",
-                "w": "30%",
+                "w": "28%",
                 "h": "50%"
               }
             },
@@ -1279,9 +1279,9 @@
               }
             },
             "select": "marketSelect",
-            "rows": true,
+            "itemGrid": true,
             "showEmpty": false,
-            "tileSize": 64,
+            "tileSize": 96,
             "searchable": true,
             "uiGroup": "2:Merchant stock"
           }
@@ -1292,9 +1292,9 @@
             "layout": {
               "class": "CLayout",
               "properties": {
-                "x": "69%",
+                "x": "33%",
                 "y": "22%",
-                "w": "29%",
+                "w": "34%",
                 "h": "65%"
               }
             },
@@ -1310,7 +1310,7 @@
               "properties": {
                 "x": "2%",
                 "y": "80%",
-                "w": "30%",
+                "w": "28%",
                 "h": "6%"
               }
             },
@@ -1327,9 +1327,9 @@
             "layout": {
               "class": "CLayout",
               "properties": {
-                "x": "35%",
+                "x": "70%",
                 "y": "80%",
-                "w": "30%",
+                "w": "28%",
                 "h": "6%"
               }
             },
@@ -1346,9 +1346,9 @@
             "layout": {
               "class": "CLayout",
               "properties": {
-                "x": "2%",
+                "x": "33%",
                 "y": "91%",
-                "w": "20%",
+                "w": "34%",
                 "h": "6%"
               }
             },
@@ -1365,9 +1365,9 @@
             "layout": {
               "class": "CLayout",
               "properties": {
-                "x": "51%",
+                "x": "2%",
                 "y": "91%",
-                "w": "22%",
+                "w": "28%",
                 "h": "6%"
               }
             },
@@ -1384,9 +1384,9 @@
             "layout": {
               "class": "CLayout",
               "properties": {
-                "x": "75%",
+                "x": "70%",
                 "y": "91%",
-                "w": "23%",
+                "w": "28%",
                 "h": "6%"
               }
             },

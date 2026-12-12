@@ -102,8 +102,8 @@ void CTextWidget::renderObject(std::shared_ptr<CGui> gui, std::shared_ptr<SDL_Re
     }
     if (!getClick().empty() && !vstd::cast<CButton>(ptr<CGameGraphicsObject>()) &&
         (getSelected() || gui->isFocused(this))) {
-        UiTheme::fill(gui->getRenderer(), *rect, UiTheme::Selection);
-        UiTheme::stroke(gui->getRenderer(), *rect, UiTheme::Accent);
+        UiTheme::fill(gui->getRenderer(), *rect, gui->isHighContrast() ? UiTheme::Ink : UiTheme::Selection);
+        UiTheme::stroke(gui->getRenderer(), *rect, gui->isHighContrast() ? UiTheme::Ivory : UiTheme::Accent);
     }
     gui->getTextManager()->drawTextStyled(text, rect, textRole, getEnabled() ? UiTheme::Text : UiTheme::Muted,
                                           centered);
@@ -119,14 +119,30 @@ void CButton::renderObject(std::shared_ptr<CGui> gui, std::shared_ptr<SDL_Rect> 
     int mouseY = 0;
     const auto buttons = fn::sdl::mouseState(gui->getRenderer(), mouseX, mouseY);
     const bool hovered = CUtil::isIn(rect, mouseX, mouseY);
-    auto surface = getSelected() || (hovered && getEnabled()) ? UiTheme::Selection : UiTheme::Panel;
-    if (hovered && getEnabled() && (buttons & SDL_BUTTON_LMASK)) {
-        surface = UiTheme::Background;
+    const bool focused = gui->isFocused(this) || getSelected();
+    const bool down = hovered && getEnabled() && (buttons & SDL_BUTTON_LMASK);
+    auto label = UiTheme::inset(rect, UiTheme::scaled(gui, 8));
+    if (getClick().empty() || !getCentered()) {
+        // List backings and spoken replies are entries on a page.
+        if (focused || (hovered && getEnabled()))
+            UiTheme::fill(gui->getRenderer(), *rect, gui->isHighContrast() ? UiTheme::Ink : UiTheme::Selection);
+        const auto color = gui->isHighContrast() ? UiTheme::Ivory : focused ? UiTheme::Accent : UiTheme::Border;
+        const int line = focused ? UiTheme::scaled(gui, 3) : 1;
+        UiTheme::fill(gui->getRenderer(), {rect->x, rect->y + rect->h - line, rect->w, line}, color);
+        CTextWidget::renderObject(gui, label, frameTime);
+        return;
     }
-    UiTheme::fill(gui->getRenderer(), *rect, surface);
-    UiTheme::stroke(gui->getRenderer(), *rect,
-                    gui->isFocused(this) || getSelected() ? UiTheme::Accent : UiTheme::Border);
-    CTextWidget::renderObject(gui, UiTheme::inset(rect, UiTheme::scaled(gui, 8)), frameTime);
+    UiTheme::plate(gui, *rect, down || getSelected(), getEnabled(), focused, hovered);
+    const auto &text = getText();
+    if (text.size() <= 22 && getTextRole() == "body") {
+        auto manager = gui->getTextManager();
+        const auto [width, height] = manager->measureText(text, 0, "plate");
+        if (width <= label->w && height <= label->h) {
+            manager->drawTextStyled(text, label, "plate", getEnabled() ? UiTheme::Ink : UiTheme::Muted, true);
+            return;
+        }
+    }
+    CTextWidget::renderObject(gui, label, frameTime);
 }
 
 bool CButton::mouseEvent(std::shared_ptr<CGui> sharedPtr, SDL_EventType type, int button, int x, int y) {

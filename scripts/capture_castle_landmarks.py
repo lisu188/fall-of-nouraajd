@@ -150,10 +150,11 @@ def captureScenes(game, output_dir, tile_size):
     captures = []
     for scene_name, map_name, object_name, after_combat in SCENES:
         instance = game.CGameLoader.loadGame()
+        # Enter the map without a GUI so the opening chapter cannot await a player's acknowledgement.
+        game.CGameLoader.startGameWithPlayer(instance, map_name, "Warrior")
         if not after_combat:
             game.CGameLoader.loadGui(instance)
             instance.getGui().setNumericProperty("tileSize", tile_size)
-        game.CGameLoader.startGameWithPlayer(instance, map_name, "Warrior")
         simulation = GameSimulation(game, instance, map_name, "Warrior")
         simulation.pumpEvents(5)
         mission = simulation.objectByName("castleMission")
@@ -186,6 +187,7 @@ def captureScenes(game, output_dir, tile_size):
             **viewport,
         )
         captures.append(info)
+        instance.getContext().shutdown()
         print(json.dumps(info, sort_keys=True), flush=True)
     return captures
 

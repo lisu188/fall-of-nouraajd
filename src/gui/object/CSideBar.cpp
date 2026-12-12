@@ -89,17 +89,21 @@ void CSideBar::renderObject(std::shared_ptr<CGui> gui, std::shared_ptr<SDL_Rect>
             if (child->getLayout())
                 child->getLayout()->clearRuntimeRect();
     }
-    int start = static_cast<int>(336 * scale);
-    int width = std::max(1, gui->getWidth() - start - dockWidth - pad * 2);
-    int headerTop = pad;
-    if (compact) {
-        start = pad;
-        width = std::max(1, gui->getWidth() - pad * 2);
-        headerTop = std::max(UiTheme::scaled(gui, 44),
-                             text->measureText("HP 999 / 999", 0, "small").second + UiTheme::scaled(gui, 16)) +
-                    8;
-    }
-    auto header = CUtil::rect(start, headerTop, width, static_cast<int>(64 * scale));
+    const int margin = compact ? pad : static_cast<int>(312 * scale) + pad;
+    const int width = std::max(1, gui->getWidth() - margin * 2);
+    const int headerTop =
+        compact ? std::max(UiTheme::scaled(gui, 44),
+                           text->measureText("HP 999 / 999", 0, "small").second + UiTheme::scaled(gui, 16)) +
+                      UiTheme::scaled(gui, 4)
+                : pad;
+    auto drawRibbon = [&](const std::string &line, const std::string &role, int top, int maxWidth) {
+        const auto [lineWidth, lineHeight] = text->measureText(line, std::max(1, maxWidth - pad * 4), role);
+        const int ribbonWidth = std::min(maxWidth, lineWidth + pad * 4);
+        const auto ribbon = CUtil::rect((gui->getWidth() - ribbonWidth) / 2, top, ribbonWidth, lineHeight + pad * 2);
+        UiTheme::scroll(gui, *ribbon);
+        text->drawTextStyled(line, UiTheme::inset(ribbon, pad), role, UiTheme::Ink, true);
+        return ribbon->y + ribbon->h;
+    };
     const auto mapName = map->getMapName();
     const auto location =
         map->getLabel().empty() ? (mapName.empty() ? "Random map" : vstd::camel(mapName)) : map->getLabel();
@@ -110,10 +114,7 @@ void CSideBar::renderObject(std::shared_ptr<CGui> gui, std::shared_ptr<SDL_Rect>
                               (compact ? " · Level " + std::to_string(player->getLevel()) + " · " +
                                              std::to_string(player->getGold()) + " gold"
                                        : "");
-    if (compact)
-        header->h = text->measureText(locationLine, std::max(1, width - pad * 2)).second + pad * 2;
-    UiTheme::fill(gui->getRenderer(), *header, UiTheme::Background);
-    text->drawTextStyled(locationLine, UiTheme::inset(header, pad), "body", UiTheme::Text);
+    const int headerBottom = drawRibbon(locationLine, compact ? "body" : "heading", headerTop, width);
     const auto tracked = player->getStringProperty("uiTrackedQuestId");
     for (const auto &quest : player->getQuests()) {
         if (quest && quest->getName() == tracked) {
@@ -124,33 +125,32 @@ void CSideBar::renderObject(std::shared_ptr<CGui> gui, std::shared_ptr<SDL_Rect>
                     --end;
                 summary = summary.substr(0, end) + "…";
             }
-            const auto body = "Objective: " + summary;
-            const int objectiveHeight = text->measureText(body, std::max(1, width - pad * 2)).second + pad * 2;
-            auto objective = CUtil::rect(start, header->y + header->h + 4, width,
-                                         compact ? objectiveHeight : UiTheme::scaled(gui, 84));
-            UiTheme::fill(gui->getRenderer(), *objective, UiTheme::Background);
-            text->drawTextStyled(body, UiTheme::inset(objective, pad), "body", UiTheme::Text);
+            drawRibbon("Objective: " + summary, "small", headerBottom + UiTheme::scaled(gui, 3),
+                       std::min(width, static_cast<int>(860 * scale)));
             break;
         }
     }
     if (!compact) {
-        auto identity = CUtil::rect(pad, static_cast<int>(142 * scale), static_cast<int>(300 * scale),
-                                    static_cast<int>(48 * scale));
-        UiTheme::fill(gui->getRenderer(), *identity, UiTheme::Background);
-        text->drawTextStyled("Level " + std::to_string(player->getLevel()) + " · " + std::to_string(player->getGold()) +
-                                 " gold",
-                             identity, "body", UiTheme::Accent, true);
+        const auto legend =
+            "Level " + std::to_string(player->getLevel()) + " · " + std::to_string(player->getGold()) + " gold";
+        const int gaugeWidth = static_cast<int>(312 * scale);
+        const auto [lineWidth, lineHeight] = text->measureText(legend, gaugeWidth - pad * 4);
+        const int legendWidth = std::min(gaugeWidth, lineWidth + pad * 4);
+        auto identity = CUtil::rect((gaugeWidth - legendWidth) / 2, static_cast<int>(132 * scale), legendWidth,
+                                    lineHeight + pad * 2);
+        UiTheme::scroll(gui, *identity);
+        text->drawTextStyled(legend, UiTheme::inset(identity, pad), "body", UiTheme::Accent, true);
     }
     const auto recent = gui->getRecentNotification();
     if (!recent.empty()) {
         const int available =
             std::min(UiTheme::scaled(gui, 740), std::max(1, gui->getWidth() - UiTheme::scaled(gui, 280)));
-        const int height =
-            std::min(UiTheme::scaled(gui, 164), text->measureText(recent, available - pad * 2).second + pad * 2);
-        auto feed = CUtil::rect(pad, gui->getHeight() - height - pad - (compact ? dockHeight : 0), available, height);
-        UiTheme::fill(gui->getRenderer(), *feed, UiTheme::Background);
-        UiTheme::stroke(gui->getRenderer(), *feed, UiTheme::Border);
-        text->drawTextStyled(recent, UiTheme::inset(feed, pad), "body", UiTheme::Text);
+        const auto [lineWidth, lineHeight] = text->measureText(recent, std::max(1, available - pad * 4));
+        const int height = std::min(UiTheme::scaled(gui, 164), lineHeight + pad * 2);
+        auto feed = CUtil::rect(pad, gui->getHeight() - height - pad - (compact ? dockHeight : 0),
+                                std::min(available, lineWidth + pad * 4), height);
+        UiTheme::scroll(gui, *feed);
+        text->drawTextStyled(recent, UiTheme::inset(feed, pad), "body", UiTheme::Text, true);
     }
 }
 
