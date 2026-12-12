@@ -41,6 +41,10 @@ class GameplayNouraajdHuntPreparationTest(unittest.TestCase):
             "controller": handles["controller"],
             "chain": "letter_pending",
             "victor": "bad_end",
+            "strong": 0,
+            "lesser": 0,
+            "gold": 0,
+            "healing_drop": False,
             "scrolls": 1,
             "recovered": True,
             "hunt": {
@@ -71,7 +75,8 @@ class GameplayNouraajdHuntPreparationTest(unittest.TestCase):
                 if method == "getFightController":
                     return state["controller"]
                 if method == "getItems":
-                    return [state["letter"]] + ([] if cave_present else [handles["relic"]])
+                    doses = [{"__handle__": f"potion{index}"} for index in range(state["strong"])]
+                    return [state["letter"]] + ([] if cave_present else [handles["relic"]]) + doses
                 if method == "getBoolProperty":
                     return False
             if identity == "world":
@@ -81,6 +86,13 @@ class GameplayNouraajdHuntPreparationTest(unittest.TestCase):
                     return {"__handle__": "tile", "coords": args}
             if identity == "tile" and method == "getBoolProperty" and args == ("canStep",):
                 return True
+            if method == "hasTag" and args == ("heal",):
+                return identity.startswith("potion")
+            if identity.startswith("potion"):
+                if method == "getTypeId":
+                    return "LifePotion"
+                if method == "getNumericProperty" and args == ("power",):
+                    return 2
             if method == "getTypeId":
                 return "Pritz" if identity in actors else "holyRelic" if identity == "relic" else "letterFromRolf"
             if identity in actors:
@@ -102,6 +114,8 @@ class GameplayNouraajdHuntPreparationTest(unittest.TestCase):
                 name = min(state["living"])
                 state["living"].remove(name)
                 state["exp"] += experience_per_enemy
+                if state["healing_drop"]:
+                    state["strong"] += 1
                 state["order"].append("native-victory:" + name)
             else:
                 state["coords"] = destination
@@ -142,6 +156,8 @@ class GameplayNouraajdHuntPreparationTest(unittest.TestCase):
             game_map=handles["world"],
             map_name="nouraajd",
             class_id=class_id,
+            count=lambda item: state["lesser"] if item == "LesserLifePotion" else 0,
+            gold=lambda: state["gold"],
             call=call,
             coords=coords,
             object=objectByName,
@@ -215,25 +231,7 @@ class GameplayNouraajdHuntPreparationTest(unittest.TestCase):
     def testRescuedSorcererAtLevelFourEarnsHealingUntilThirteenStrongOrBrewableDoses(self):
         driver, state, authored = self.fixture(enemies=8, cave_present=False)
         state.update(exp=6124, victor="good_end", chain="relic_returned_waiting_kill")
-        original_call = driver.call
-
-        def call(handle, method, *args):
-            if method == "getItems":
-                drops = [{"__handle__": f"potion{index}"} for index in range(6 + driver.combats)]
-                return original_call(handle, method, *args) + drops
-            potion = handle["__handle__"].startswith("potion")
-            if method == "hasTag":
-                return potion and args == ("heal",)
-            if potion:
-                if method == "getTypeId":
-                    return "LifePotion"
-                if method == "getNumericProperty" and args == ("power",):
-                    return 2
-            return original_call(handle, method, *args)
-
-        driver.call = call
-        driver.count = lambda item: 2 if item == "LesserLifePotion" else 0
-        driver.gold = lambda: 20
+        state.update(strong=6, lesser=2, gold=20, healing_drop=True)
         boundary = routes.huntQuestBoundary(driver)
         with patch("tests.narrative_walkthrough.authoredRegion", return_value=authored):
             routes.clearHunt(driver)
@@ -242,6 +240,22 @@ class GameplayNouraajdHuntPreparationTest(unittest.TestCase):
         self.assertEqual(boundary, routes.huntQuestBoundary(driver))
         self.assertNotIn("finishOriginalMainQuest", state["order"])
         self.assertLess(state["order"].index("native-victory:pritz05"), state["order"].index("enterHunt"))
+
+    def testSorcererAfterVictorLossCollectsRemainingHealingBeforeScoutWithoutRescueReward(self):
+        driver, state, authored = self.fixture(enemies=3, cave_present=False)
+        state.update(exp=6000, victor="bad_end", chain="relic_returned_waiting_kill")
+        state.update(strong=9, gold=720, healing_drop=True)
+        boundary = routes.huntQuestBoundary(driver)
+        with (
+            patch("tests.narrative_walkthrough.authoredRegion", return_value=authored),
+            patch.object(routes, "buyVictorHuntPotion") as purchase,
+        ):
+            routes.clearHunt(driver)
+        purchase.assert_not_called()
+        self.assertEqual((3, 12, "bad_end"), (driver.combats, state["strong"], state["victor"]))
+        self.assertEqual(boundary, routes.huntQuestBoundary(driver))
+        self.assertNotIn("finishOriginalMainQuest", state["order"])
+        self.assertLess(state["order"].index("native-victory:pritz02"), state["order"].index("enterHunt"))
 
     def testWayfarerKeepsOrdinaryPreparationBeforeRelicOrWithoutRescue(self):
         for victor, cave_present in (("bad_end", False), ("not_started", False), ("good_end", True)):
