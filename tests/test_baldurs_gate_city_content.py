@@ -1029,7 +1029,13 @@ class BaldursGateCityContentTest(unittest.TestCase):
         gold = model.player.getGold()
         xp = model.player.getNumericProperty("exp")
         standing = model.game_map.getNumericProperty("plugin_cityStanding")
+        self.assertIn("Angel", model.player.getQuests()[0].getHint())
         self.assertTrue(dialog.questPetrineRingCatKilled())
+        entry = model.player.getCompletedQuests()[0]
+        self.assertIn("died", entry.getObjective())
+        self.assertIn("standing", entry.getReward())
+        self.assertNotIn("500", entry.getReward())
+        self.assertNotIn("returned", entry.getObjective())
         self.assertEqual(gold, model.player.getGold())
         self.assertEqual(xp, model.player.getNumericProperty("exp"))
         self.assertEqual(standing - 1, model.game_map.getNumericProperty("plugin_cityStanding"))
@@ -2523,6 +2529,73 @@ class BaldursGateCityContentTest(unittest.TestCase):
         actor = CityCreature(model, identity, **properties)
         model.game_map.addObject(actor)
         return actor
+
+    def testFinaleJournalTracksTheLiveAreaAndBacktrackingUntilVictory(self):
+        model = CityModel()
+        model.player.addQuest("citySarevokFinaleQuest")
+        entry = model.player.getQuests()[0]
+        for area, objective, hint in (
+            ("AR0800", "Thieves' Maze", "Thieves' Guild"),
+            ("AR0153", "maze", "east"),
+            ("AR0146", "Undercity", "north"),
+            ("AR0123", "Temple of Bhaal", "northwest"),
+            ("AR0125", "Defeat Sarevok", "north"),
+            ("AR0123", "Temple of Bhaal", "northwest"),
+            ("AR0146", "Undercity", "north"),
+            ("", "Thieves' Maze", "Thieves' Guild"),
+        ):
+            with self.subTest(area=area):
+                model.game_map.setStringProperty("activeSimulationRegion", area)
+                self.assertIn(objective, entry.getObjective())
+                self.assertIn(hint, entry.getHint())
+                if area in {"AR0123", "AR0125"}:
+                    self.assertNotIn("maze", (entry.getHint() + entry.getObjective()).lower())
+                self.assertIn("battle", entry.getReward())
+                self.assertEqual(area, model.game_map.getStringProperty("activeSimulationRegion"))
+                self.assertFalse(model.game_map.getBoolProperty("plugin_cityFlag_cityCompleted"))
+        model.game_map.setBoolProperty("plugin_cityFlag_cityCompleted", True)
+        for area in ("AR0125", "AR0146", "AR0800"):
+            model.game_map.setStringProperty("activeSimulationRegion", area)
+            self.assertIn("defeated", entry.getObjective())
+            self.assertEqual("The city is safe from Sarevok.", entry.getHint())
+
+    def testPetrineJournalUsesRingOwnershipUntilTheRecordedOutcome(self):
+        for code in ("RING16", "OHRING16"):
+            with self.subTest(code=code):
+                model = CityModel()
+                petrine = model.actor("Petrine", "AR0200")
+                dialog = model.dialog(petrine)
+                self.assertTrue(dialog.acceptPetrineRing())
+                entry = model.player.getQuests()[0]
+                self.assertIn("upstairs", entry.getHint())
+                self.assertIn("ring", entry.getObjective())
+                ring = model.item(code)
+                self.assertIn("Return", entry.getObjective())
+                self.assertIn("North ward", entry.getHint())
+                self.assertIn(ring, model.player.items)
+                before = model.player.getNumericProperty("exp")
+                self.assertTrue(dialog.questPetrineRingComplete())
+                self.assertNotIn(ring, model.player.items)
+                self.assertEqual([entry], model.player.getCompletedQuests())
+                self.assertIn("returned", entry.getObjective())
+                self.assertIn("500 XP", entry.getReward())
+                self.assertNotIn("upstairs", entry.getHint())
+                self.assertEqual(before + 500, model.player.getNumericProperty("exp"))
+                self.assertFalse(dialog.questPetrineRingComplete())
+
+    def testPetrineJournalDoesNotInferAnOutcomeFromACatDeathOrAnOldCompletion(self):
+        model = CityModel()
+        self.assertTrue(model.dialog(model.actor("Petrine", "AR0200")).acceptPetrineRing())
+        entry = model.player.getQuests()[0]
+        model.kill(model.actor("Angel", "AR0004", sourceCreature="CATP"))
+        self.assertIn("upstairs", entry.getHint())
+        model.kill(model.actor("Angel the Cat", "AR0005", sourceCreature="CATP", sourceActor="AR0005#actor2"))
+        self.assertIn("keep looking", entry.getHint())
+        self.assertFalse(entry.isCompleted())
+        model.game_map.setStringProperty("plugin_cityQuest_petrineRing", "completed")
+        self.assertIn("not recorded", entry.getReward())
+        self.assertNotIn("returned", entry.getObjective())
+        self.assertNotIn("died", entry.getObjective())
 
     def testFinaleRequiresSarevokDeathAndDoesNotDuplicateActiveJournal(self):
         model = CityModel()

@@ -2612,6 +2612,50 @@ def load(self, context):
         def onComplete(self):
             pass
 
+    def finaleJournal(obj):
+        game_map = world(obj)
+        if game_map.getBoolProperty("plugin_cityFlag_cityCompleted"):
+            return "I defeated Sarevok in the Temple of Bhaal.", "The city is safe from Sarevok."
+        area = game_map.getStringProperty("activeSimulationRegion")
+        if area == "AR0125":
+            return "Defeat Sarevok in the Temple of Bhaal.", "Look for Sarevok in the northern part of the temple."
+        if area == "AR0123":
+            return "Find the Temple of Bhaal in the Undercity.", "The temple entrance is in the northwest, by the bats."
+        if area == "AR0146":
+            return "Follow Sarevok into the Undercity.", "Look for a passage in the northern part of the maze."
+        if area == "AR0153":
+            return "Enter the maze beneath the guild.", "The passage is on the east side of the guildhall."
+        return (
+            "Follow Sarevok through the Thieves' Maze and the Undercity to the Temple of Bhaal.",
+            "The Thieves' Guild has a passage into the maze.",
+        )
+
+    def petrineJournal(obj):
+        game_map = world(obj)
+        if game_map.getBoolProperty("plugin_cityOutcome_petrineRing_complete"):
+            return "I returned the ring to Petrine.", "Petrine has her ring back.", "500 XP."
+        if game_map.getBoolProperty("plugin_cityOutcome_petrineRing_catKilled"):
+            return "I told Petrine that Angel died.", "Petrine knows what happened to Angel.", "Lost 1 standing."
+        if stage(obj, "petrineRing") == "completed":
+            return "Petrine's request is closed.", "No further action is needed.", "The outcome was not recorded."
+        has_ring = hasItems(hero(obj), {"anyOf": ["RING16", "OHRING16"]})
+        dead = read(game_map, "plugin_cityDeaths", {})
+        if any(recordMatches(record, {"creature": "CATP", "area": "AR0005"}) for record in dead.values()):
+            if has_ring:
+                return (
+                    "Return to Petrine in the North ward.",
+                    "You can return the ring or tell Petrine that Angel died.",
+                    "The reward depends on what you tell her.",
+                )
+            return (
+                "Return to Petrine in the North ward.",
+                "You can report Angel's death or keep looking for the ring.",
+                "The reward depends on what you tell her.",
+            )
+        if has_ring:
+            return "Return the ring to Petrine.", "Find Petrine in the North ward.", "500 XP for returning the ring."
+        return "Find Petrine's ring.", "Look upstairs in the house where Angel lives.", "500 XP for returning the ring."
+
     @register(context)
     @mapQuest("baldursGate")
     class BaldursGateQuest(CQuest):
@@ -2619,41 +2663,42 @@ def load(self, context):
             return stage(self, self.getStringProperty("questKey")) in ("completed", "failed", "refused")
 
         def getObjective(self):
-            if (
-                self.getStringProperty("questKey") == "voletaMaze"
-                and world(self).getNumericProperty("plugin_cityVoletaJournal") == 11735
-            ):
+            quest_key = self.getStringProperty("questKey")
+            if quest_key == "voletaMaze" and world(self).getNumericProperty("plugin_cityVoletaJournal") == 11735:
                 return (
                     "The thieves use the maze as a false escape route. The undead tend it, and jellies clean it, "
                     "perhaps bound long ago by a thief who knew magic. It leads to the Undercity, an older settlement "
                     "beneath Baldur's Gate. Only the dead are said to remain there."
                 )
-            if self.getStringProperty("questKey") == "sarevokFinale":
-                if world(self).getBoolProperty("plugin_cityFlag_cityCompleted"):
-                    return "I defeated Sarevok in the Temple of Bhaal."
-                return "Follow Sarevok through the Thieves' Maze and the Undercity to the Temple of Bhaal."
-            if self.getStringProperty("questKey") == "fentenShells":
+            if quest_key == "sarevokFinale":
+                return finaleJournal(self)[0]
+            if quest_key == "petrineRing":
+                return petrineJournal(self)[0]
+            if quest_key == "fentenShells":
                 journal = world(self).getNumericProperty("plugin_cityFentenJournal")
                 if journal == 15751:
                     return "Gerde can tell me about the ankheg outbreak south of the river."
                 if journal == 15752:
                     return "Fenten will buy ankheg shells. Gerde knows where to hunt them."
-            source_row = clock(self).poisonQuestPresentation(self.getStringProperty("questKey"))
+            source_row = clock(self).poisonQuestPresentation(quest_key)
             if source_row is not None:
                 return source_row["objective"]
-            if self.getStringProperty("questKey") == "nadineEuric" and stage(self, "nadineEuric") == "active":
+            if quest_key == "nadineEuric" and stage(self, "nadineEuric") == "active":
                 if cityFlag(self, "euricAmuletGiven"):
                     return "Euric has his mother's amulet. Return to Nadine in the central district."
                 return "Find Euric at the southeastern inn and give him Nadine's good-luck amulet."
-            row = quest(self, self.getStringProperty("questKey")) or {}
+            row = quest(self, quest_key) or {}
             return row.get("title", self.getStringProperty("description")) + ": " + stage(self, row.get("id", ""))
 
         def getReward(self):
-            if self.getStringProperty("questKey") == "voletaMaze":
+            quest_key = self.getStringProperty("questKey")
+            if quest_key == "voletaMaze":
                 return "No reward."
-            if self.getStringProperty("questKey") == "sarevokFinale":
+            if quest_key == "sarevokFinale":
                 return "Experience comes from the battle. There is no further payment."
-            source_row = clock(self).poisonQuestPresentation(self.getStringProperty("questKey"))
+            if quest_key == "petrineRing":
+                return petrineJournal(self)[2]
+            source_row = clock(self).poisonQuestPresentation(quest_key)
             if source_row is not None:
                 return source_row["reward"]
             return self.getStringProperty("rewardText") or "The recorded choice determines the reward."
@@ -2661,9 +2706,9 @@ def load(self, context):
         def getHint(self):
             quest_key = self.getStringProperty("questKey")
             if quest_key == "sarevokFinale":
-                if world(self).getBoolProperty("plugin_cityFlag_cityCompleted"):
-                    return "The city is safe from Sarevok."
-                return "The Thieves' Guild has a passage into the maze."
+                return finaleJournal(self)[1]
+            if quest_key == "petrineRing":
+                return petrineJournal(self)[1]
             source_row = clock(self).poisonQuestPresentation(quest_key)
             if source_row is not None and source_row.get("hint"):
                 return source_row["hint"]
