@@ -104,19 +104,25 @@ def prepareAdapter(source, destination):
     return budget
 
 
+def solverFlags(source, adapter, sanitize=False):
+    has_batch = "void nextSteps(" in (source / "src/core/CNavigationFlow.h").read_text(encoding="utf-8")
+    flags = ["-std=c++20", "-O3", "-DNDEBUG", "-march=native", "-pthread"]
+    if sanitize:
+        flags = ["-std=c++20", "-O1", "-g", "-fno-omit-frame-pointer", "-fsanitize=address,undefined", "-pthread"]
+    flags.extend(["-I", str(adapter), "-I", str(source / "src")])
+    if has_batch:
+        flags.append("-DPURSUIT_HAS_BATCH=1")
+    return flags, has_batch
+
+
 def compileVersion(label, ref, output, compiler, sanitize):
     source = output / label / "source"
     hashes = snapshotSources(ref, source)
     adapter = output / label / "adapter"
     budget = prepareAdapter(source, adapter)
     executable = output / label / "profile"
-    has_batch = "void nextSteps(" in (source / "src/core/CNavigationFlow.h").read_text()
-    flags = ["-std=c++20", "-O3", "-DNDEBUG", "-march=native", "-pthread"]
-    if sanitize:
-        flags = ["-std=c++20", "-O1", "-g", "-fno-omit-frame-pointer", "-fsanitize=address,undefined", "-pthread"]
-    command = [compiler, *flags, "-I", str(adapter), "-I", str(source / "src")]
-    if has_batch:
-        command.append("-DPURSUIT_HAS_BATCH=1")
+    flags, has_batch = solverFlags(source, adapter, sanitize)
+    command = [compiler, *flags]
     command.extend(
         [
             str(source / "src/core/CNavigationFlow.cpp"),

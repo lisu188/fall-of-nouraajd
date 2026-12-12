@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -171,6 +172,58 @@ class AnalysisGateTest(unittest.TestCase):
         rows = [{"directory": str(self.root), "file": self.path, "command": "clang++ -c " + self.path}]
         self.database.write_text(json.dumps(rows), encoding="utf-8")
 
+    def testLinuxProfileDriversInvalidateTheProfileTarget(self):
+        target = "linux-profiles"
+        expected = {
+            self.root / path for path in ("src/core/CNavigationFlow.cpp", "scripts/pursuit_profile/profile.cpp")
+        }
+        for driver in ("scripts/pursuit_profile/run.py", "scripts/navigation_profile/run-callgrind.sh"):
+            with self.subTest(driver=driver):
+                self.assertCountEqual(expected, run_clang_tidy.affectedSources(self.root, target, expected, {driver}))
+                self.assertEqual([], run_clang_tidy.affectedSources(self.root, "engine", expected, {driver}))
+        self.assertEqual([], run_clang_tidy.affectedSources(self.root, target, expected, {"scripts/unrelated/run.py"}))
+
+    def testLinuxProfilesUseTheDriverFlagsForEachCompiledSource(self):
+        root = Path(__file__).resolve().parents[1]
+        with patch.dict("os.environ", CXX="clang++"):
+            subprocess.run(
+                [sys.executable, "-B", "scripts/analysis_commands.py", "linux-profiles", str(self.root)],
+                check=True,
+                cwd=root,
+            )
+        rows = json.loads(self.database.read_text(encoding="utf-8"))
+        flags = {Path(row["file"]).relative_to(root).as_posix(): row["arguments"][1:-2] for row in rows}
+        pursuit = {"scripts/pursuit_profile/profile.cpp", "src/core/CNavigationFlow.cpp"}
+        callgrind = {
+            "scripts/navigation_profile/callgrind.cpp",
+            "src/core/CPathFinder.cpp",
+            "src/core/CNavigationSearch.cpp",
+            "src/core/CNavigation.cpp",
+            "src/core/CFuture.cpp",
+        }
+        client = "scripts/navigation_profile/live-client.cpp"
+        self.assertCountEqual(pursuit | callgrind | {client}, flags)
+        self.assertEqual(len(rows), len(flags))
+        self.assertTrue((self.root / "adapter/core/CUtil.h").is_file())
+        solver_flags = flags["scripts/pursuit_profile/profile.cpp"]
+        self.assertIn("-std=c++20", solver_flags)
+        self.assertIn("-DPURSUIT_HAS_BATCH=1", solver_flags)
+        includes = [solver_flags[i + 1] for i, flag in enumerate(solver_flags) if flag == "-I"]
+        self.assertEqual([str(self.root / "adapter"), str(root / "src")], includes)
+        self.assertEqual(solver_flags, flags["src/core/CNavigationFlow.cpp"])
+        harness_flags = flags["scripts/navigation_profile/callgrind.cpp"]
+        for flag in ("-std=c++26", "-O2", "-g", "-ffunction-sections", "-fdata-sections", "-Isrc/core"):
+            self.assertIn(flag, harness_flags)
+        for path in callgrind:
+            self.assertEqual(harness_flags, flags[path])
+        self.assertEqual(["-std=c++26", "-O2", "-g"], flags[client])
+        for path in pursuit | callgrind:
+            if path.startswith("src/"):
+                self.assertIn(path, TARGETS["linux-profiles"])
+        with patch("scripts.run_clang_tidy.gitPaths", return_value=set(flags)):
+            for path in pursuit | callgrind | {client}:
+                self.assertEqual([root / path], targetSources(self.database, root, "linux-profiles", {path}))
+
     def testAndroidEngineAndHostUseTheRealVariantDatabaseWithoutOverlap(self):
         host = "src/platform/android/Game.cpp"
         probe = "android/tests/toolchain.cpp"
@@ -326,6 +379,11 @@ class AnalysisGateTest(unittest.TestCase):
     def testAnalyzerFailureAndSkippedTranslationUnitsAreNeverClean(self):
         for status, output in (
             (1, "compile failed"),
+            (
+                0,
+                "Error while trying to load a compilation database:\nNo compilation database found\nRunning without flags.",
+            ),
+            (0, "Running without flags.\n"),
             (0, "Skipping Test.cpp. Compile command not found."),
             (0, "Error while processing source"),
             (0, "File.h:8:2: error: failed to parse [clang-diagnostic-error]"),

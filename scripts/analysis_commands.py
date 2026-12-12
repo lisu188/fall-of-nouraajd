@@ -18,44 +18,38 @@ def command(source: str, compiler: str, *flags: str) -> dict[str, object]:
 
 
 def linuxProfiles(build: Path) -> list[dict[str, object]]:
-    from pursuit_profile.run import prepareAdapter
+    from pursuit_profile.run import prepareAdapter, solverFlags
 
     compiler = os.environ["CXX"]
-    # Match the standalone pursuit driver, which deliberately supplies a reduced CUtil.h.
+    # The standalone solver uses an extracted Coords definition ahead of the engine headers.
     adapter = build / "adapter"
     prepareAdapter(ROOT, adapter)
+    pursuit, _ = solverFlags(ROOT, adapter)
+    callgrind = (
+        "-std=c++26",
+        "-O2",
+        "-g",
+        "-ffunction-sections",
+        "-fdata-sections",
+        "-DBOOST_ALLOW_DEPRECATED_HEADERS",
+        "-DBOOST_BIND_GLOBAL_PLACEHOLDERS",
+        "-DSDL_MAIN_HANDLED",
+        "-DVSTD_USE_SDL3=1",
+        "-Ivstd",
+        "-Irandom-dungeon-generator",
+        "-Ithird_party/simdjson",
+        f"-I{sysconfig.get_path('include')}",
+        "-Isrc",
+        "-Isrc/core",
+    )
     return [
-        command(
-            "scripts/pursuit_profile/profile.cpp",
-            compiler,
-            "-std=c++20",
-            "-O3",
-            "-DNDEBUG",
-            "-march=native",
-            "-pthread",
-            "-DPURSUIT_HAS_BATCH=1",
-            f"-I{adapter}",
-            "-Isrc",
-        ),
-        command(
-            "scripts/navigation_profile/callgrind.cpp",
-            compiler,
-            "-std=c++26",
-            "-O2",
-            "-g",
-            "-ffunction-sections",
-            "-fdata-sections",
-            "-DBOOST_ALLOW_DEPRECATED_HEADERS",
-            "-DBOOST_BIND_GLOBAL_PLACEHOLDERS",
-            "-DSDL_MAIN_HANDLED",
-            "-DVSTD_USE_SDL3=1",
-            "-Ivstd",
-            "-Irandom-dungeon-generator",
-            "-Ithird_party/simdjson",
-            f"-I{sysconfig.get_path('include')}",
-            "-Isrc",
-            "-Isrc/core",
-        ),
+        command("scripts/pursuit_profile/profile.cpp", compiler, *pursuit),
+        command("src/core/CNavigationFlow.cpp", compiler, *pursuit),
+        command("scripts/navigation_profile/callgrind.cpp", compiler, *callgrind),
+        command("src/core/CPathFinder.cpp", compiler, *callgrind),
+        command("src/core/CNavigationSearch.cpp", compiler, *callgrind),
+        command("src/core/CNavigation.cpp", compiler, *callgrind),
+        command("src/core/CFuture.cpp", compiler, *callgrind),
         command("scripts/navigation_profile/live-client.cpp", compiler, "-std=c++26", "-O2", "-g"),
     ]
 

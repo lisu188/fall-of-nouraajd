@@ -32,11 +32,17 @@ TARGETS = {
         "scripts/navigation_profile/callgrind.cpp",
         "scripts/navigation_profile/live-client.cpp",
         "scripts/pursuit_profile",
+        "src/core/CNavigationFlow.cpp",
+        "src/core/CPathFinder.cpp",
+        "src/core/CNavigationSearch.cpp",
+        "src/core/CNavigation.cpp",
+        "src/core/CFuture.cpp",
     ),
     "android": (ANDROID_HOST, "android/tests"),
     "android-engine": ("src",),
 }
 WINDOWS_PROFILES = {"ui": "scripts/ui_text_profile/", "navigation": "scripts/navigation_profile/"}
+LINUX_PROFILE_DRIVERS = frozenset({"scripts/pursuit_profile/run.py", "scripts/navigation_profile/run-callgrind.sh"})
 TARGET_INPUTS = {
     **{
         target: (directory, "cmake/", ".github/workflows/static-analysis.yml")
@@ -58,6 +64,10 @@ GATED_CHECKS = frozenset(
         "modernize-use-override",
         "modernize-use-nullptr",
     }
+)
+ANALYSIS_FAILURE = re.compile(
+    r"^(?:Skipping |Error while processing|Error while trying to load a compilation database:|Running without flags\.)",
+    re.MULTILINE,
 )
 DIAGNOSTIC = re.compile(r"^(.+?):(\d+):(\d+): warning: (.+) \[([^\]]+)\]$")
 
@@ -137,6 +147,8 @@ def expectedSources(repository: Path, target: str) -> set[Path]:
 
 
 def affectedSources(repository: Path, target: str, expected: set[Path], changed: set[str] | None) -> list[Path]:
+    if target == "linux-profiles" and changed is not None and changed.intersection(LINUX_PROFILE_DRIVERS):
+        return sorted(expected)
     if changed is not None and target in TARGET_INPUTS:
         changed = {
             path
@@ -287,11 +299,7 @@ def scan(
         destination = report_dir / relative.with_suffix(".txt")
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_text(output or "No findings.\n", encoding="utf-8")
-        if (
-            proc.returncode
-            or "[clang-diagnostic-error]" in output
-            or re.search(r"^(Skipping |Error while processing)", output, re.MULTILINE)
-        ):
+        if proc.returncode or "[clang-diagnostic-error]" in output or ANALYSIS_FAILURE.search(output):
             raise RuntimeError(f"{relative}: clang-tidy analysis failed ({proc.returncode})\n{output[-5000:]}")
         print(f"{report_dir.name}: scanned {relative}", flush=True)
         return findings(output, repository, originals)
