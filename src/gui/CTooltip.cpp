@@ -32,8 +32,7 @@ void CTooltip::renderObject(std::shared_ptr<CGui> gui, std::shared_ptr<SDL_Rect>
     if (!gui || !rect || !gui->getTextManager()) {
         return;
     }
-    UiTheme::fill(gui->getRenderer(), *rect, UiTheme::Background);
-    UiTheme::stroke(gui->getRenderer(), *rect, UiTheme::Accent);
+    UiTheme::scroll(gui, *rect);
     auto content = UiTheme::inset(rect, UiTheme::scaled(gui, 16));
     content->h = std::max(1, content->h - UiTheme::scaled(gui, 36));
     scrollMaximum = std::max(0, gui->getTextManager()->measureText(text, content->w).second - content->h);

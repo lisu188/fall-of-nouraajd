@@ -20,7 +20,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "CGamePanel.h"
 #include <vector>
 
-// Full-window blocking campaign presentation screen: a title band, a body text
+// Blocking campaign presentation screen: a title band, a body text
 // area, and one action button (BEGIN / CONTINUE / RETURN). Enter, Space, or the
 // action button dismiss it. Continue readers acknowledge resolved information
 // and also permit Escape/Close; chapter-start actions remain deliberate.
@@ -72,6 +72,9 @@ class CGameCampaignPanel : public CGamePanel {
     bool keyboardEvent(std::shared_ptr<CGui> gui, SDL_EventType type, SDL_Keycode key) override;
 
     bool mouseWheelEvent(std::shared_ptr<CGui> gui, SDL_EventType type, int x, int y, int wheelX, int wheelY) override;
+
+  protected:
+    void fitContent(const std::shared_ptr<CGui> &gui) override;
 
   private:
     struct Paragraph {
