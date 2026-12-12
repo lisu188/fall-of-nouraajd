@@ -1090,6 +1090,40 @@ void test_fight_handler_reports_explicit_outcomes_and_final_status() {
                 "self-defeat should remove the defeated attacker from the map");
 }
 
+void runEventHandlerLifetimeRegression() {
+    auto object = std::make_shared<TurnHookRegistrationProbe>();
+    object->setName("unitHandlerLifetime");
+    const auto event = std::make_shared<CGameEvent>(CGameEvent::CType::onTurn);
+    auto handler = std::make_shared<CEventHandler>();
+    const std::weak_ptr<CEventHandler> lifetime = handler;
+    bool delivered = false;
+    handler->registerTrigger(std::make_shared<CCustomTrigger>(
+        object->getName(), event->getType(), [&](auto, auto) { delivered = !handler && !lifetime.expired(); }));
+    object->hook = [&] { handler.reset(); };
+    handler->gameEvent(object, event);
+    expect_true(delivered && lifetime.expired(),
+                "an object hook can drop the last external handler owner before trigger selection");
+}
+
+void runCombatHandlerLifetimeRegression() {
+    auto object = std::make_shared<TurnHookRegistrationProbe>();
+    object->setName("unitCombatLifetime");
+    const auto &kind = CGameEvent::CType::onCombatAttempt;
+    auto handler = std::make_shared<CEventHandler>();
+    const std::weak_ptr<CEventHandler> lifetime = handler;
+    bool delivered = false;
+    handler->registerTrigger(std::make_shared<CCustomTrigger>(
+        object->getName(), kind, [&](auto, auto) { delivered = !handler && !lifetime.expired(); }));
+    auto current = [&] {
+        handler.reset();
+        return true;
+    };
+    const bool completed =
+        handler->combatEvent(object, kind, [&] { return std::make_shared<CGameEvent>(kind); }, current);
+    expect_true(completed && delivered && lifetime.expired(),
+                "the first combat validity check can release the handler before trigger selection");
+}
+
 void runSynchronousTriggerRegistrationRegression() {
     auto object = std::make_shared<TurnHookRegistrationProbe>();
     object->setName("unitSyncHook");
@@ -1127,6 +1161,8 @@ void runSynchronousTriggerRegistrationRegression() {
 
 void testAsyncEventsAwaitOrderedTriggerSnapshotsAfterObjectHooks() {
     runSynchronousTriggerRegistrationRegression();
+    runEventHandlerLifetimeRegression();
+    runCombatHandlerLifetimeRegression();
     auto loop = vstd::event_loop<>::instance();
     auto game = makeWindowlessFightGame();
     auto handler = game->getMap()->getEventHandler();

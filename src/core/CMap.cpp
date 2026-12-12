@@ -754,7 +754,10 @@ std::shared_ptr<CEventHandler> CMap::getEventHandler() {
     return eventHandler.get([this]() { return std::make_shared<CEventHandler>(); });
 }
 
-std::uint64_t CMap::getNavigationRevision() const { return navigationRevision; }
+std::uint64_t CMap::getNavigationRevision() const {
+    std::lock_guard lock(navigationMutex);
+    return navigationRevision;
+}
 
 std::uint64_t CMap::getTerrainRevision(int level) const {
     std::lock_guard lock(terrainMutex);
