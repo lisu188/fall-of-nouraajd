@@ -51,6 +51,23 @@ An optional earlier-history choice supplies two identified shells at the gate. E
 possession. This choice records imported inventory without awarding a quest or claiming an outside hunt.
 The native acceptance route is `baldurs-gate-fenten-shells` for the Inquisitor.
 
+### Ducal Palace stairs
+
+The patched original `AR0109.ARE` has two stairs back to the ground floor, regions 2 and 4.
+The basement in `AR0111.ARE` has one, region 1. All three are travel regions with flags zero,
+empty key and script references, and no associated door. The separate basement door has no
+travel trigger. These stairs work on both city visits, including when a saved hero has neither
+the courtyard switches nor the invitation. The patch and EE comparison records their area
+fingerprints and confirms the decoded region and door collections agree across these editions.
+
+The scenario applies its courtyard and invitation checks at the northern street entrance,
+`AR0200#region13`. The two-switch behavior and gate reset timing still require verification
+against the original exterior records. GameBanshee describes the second switch as closing
+the outside gate. The original patched basement has no outbound travel region to the sewers,
+although Dudleyville lists this connection. The disputed sewer route is outside this stair fix.
+[Northern district walkthrough](https://www.gamebanshee.com/baldursgate/walkthroughbgee/baldursgatenorthern.php)
+and [Central Sewers walkthrough](https://www.forgottenwars.com/bg1/ar0225.htm).
+
 ### Original patch evidence
 
 The international BG1 1.1.4315 patch contains 45 resources in the audited city closure, including 18 dialogues,

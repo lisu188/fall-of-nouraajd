@@ -2490,6 +2490,9 @@ def load(self, context):
 
     @register(context)
     class BaldursGatePortal(CBuilding):
+        def isPalaceStreetEntrance(self):
+            return self.getStringProperty("sourceRegion") == "AR0200#region13"
+
         def target(self):
             return Coords(
                 self.getNumericProperty("targetX"),
@@ -2508,7 +2511,7 @@ def load(self, context):
             required = self.getStringProperty("requiredFlag")
             if required and not world(self).getBoolProperty("plugin_cityFlag_" + required):
                 return False
-            if self.getStringProperty("destinationArea") == "AR0108":
+            if self.isPalaceStreetEntrance():
                 if phase == 5 and not world(self).getBoolProperty("plugin_cityFlag_palaceCourtyardOpen"):
                     return False
                 if phase == 7 and not hasItems(hero(self), {"item": "MISC78", "count": 1}):
@@ -4933,7 +4936,7 @@ def load(self, context):
             if all(world(self).getBoolProperty("plugin_cityFlag_palaceSwitch" + str(number)) for number in (1, 2)):
                 world(self).setBoolProperty("plugin_cityFlag_palaceCourtyardOpen", True)
                 for obj in world(self).getObjects():
-                    if isinstance(obj, BaldursGatePortal) and obj.getStringProperty("destinationArea") == "AR0108":
+                    if isinstance(obj, BaldursGatePortal) and obj.isPalaceStreetEntrance():
                         obj.publishEdge()
             return True
 

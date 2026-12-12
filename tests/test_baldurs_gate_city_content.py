@@ -1945,10 +1945,25 @@ class BaldursGateCityContentTest(unittest.TestCase):
         self.assertEqual(0, model.player.getNumericProperty("exp"))
         self.assertEqual([], model.player.getQuests())
 
+    def testPalaceInternalReturnsRemainUsableWithoutCourtyardAccessOrInvitation(self):
+        config = json.loads((ROOT / "res/maps/baldursGate/config.json").read_bytes())
+        model = CityModel()
+        model.resources.update(config)
+        stairs = ("cityAr0109Portal2", "cityAr0109Portal4", "cityAr0111Portal1")
+        for phase in (5, 7):
+            model.game_map.setNumericProperty("plugin_cityPhase", phase)
+            for name in stairs:
+                with self.subTest(phase=phase, portal=name):
+                    portal = model.createObject(name)
+                    self.assertTrue(portal.usable())
+                    portal.setBoolProperty("locked", True)
+                    self.assertFalse(portal.usable())
+
     def testPalacePortalRequiresSwitchesThenLockAndLaterInvitation(self):
         model = CityModel(agility=12)
         portal = model.createObject("BaldursGatePortal")
         portal.setStringProperty("name", "palace")
+        portal.setStringProperty("sourceRegion", "AR0200#region13")
         portal.setStringProperty("destinationArea", "AR0108")
         portal.setNumericProperty("targetX", 10)
         portal.setBoolProperty("locked", True)

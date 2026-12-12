@@ -322,7 +322,7 @@ def travel(d, destination, *, destination_point=None, target=None, movement_cell
             return False
         if properties.get("requiredFlag") and not d.flag("plugin_cityFlag_" + properties["requiredFlag"]):
             return False
-        if link["to"] == "AR0108":
+        if properties.get("sourceRegion") == "AR0200#region13":
             if phase == 5 and not d.flag("plugin_cityFlag_palaceCourtyardOpen"):
                 return False
             if phase == 7 and not resources(d)[2]["MISC78"]:
