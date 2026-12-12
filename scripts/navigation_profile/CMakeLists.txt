@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 4.0.2)
-project(nouraajd_navigation_profile LANGUAGES CXX)
+# The SDL3 package detects the target architecture with a C probe.
+project(nouraajd_navigation_profile LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 26)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -13,7 +14,8 @@ find_package(SDL3_image CONFIG REQUIRED)
 find_package(SDL3_ttf CONFIG REQUIRED)
 file(GLOB_RECURSE GAME_OBJECTS "${GAME_BUILD_DIR}/game_core_objects.dir/Release/*.obj"
     "${GAME_BUILD_DIR}/CMakeFiles/game_core_objects.dir/*.obj")
-if(NOT GAME_OBJECTS)
+option(GAME_PROFILE_ANALYSIS_ONLY "Generate compiler commands without linking the engine" OFF)
+if(NOT GAME_OBJECTS AND NOT GAME_PROFILE_ANALYSIS_ONLY)
     message(FATAL_ERROR "Build the Release game_core_objects target before this harness.")
 endif()
 if(NOT GAME_HEADER_DIR)

@@ -12,12 +12,17 @@ on:
       - "requirements-static-analysis.txt"
       - "src/**"
       - "native_plugins/**"
+      - "android/**"
       - "res/**"
       - "scripts/**"
       - "tests/**"
       - "*.py"
       - "CMakeLists.txt"
       - "cmake/**"
+      - "vcpkg.json"
+      - "vstd"
+      - "random-dungeon-generator"
+      - "third_party/simdjson/**"
   pull_request:
     branches: [main]
     paths:
@@ -29,12 +34,17 @@ on:
       - "requirements-static-analysis.txt"
       - "src/**"
       - "native_plugins/**"
+      - "android/**"
       - "res/**"
       - "scripts/**"
       - "tests/**"
       - "*.py"
       - "CMakeLists.txt"
       - "cmake/**"
+      - "vcpkg.json"
+      - "vstd"
+      - "random-dungeon-generator"
+      - "third_party/simdjson/**"
   schedule:
     - cron: "19 3 * * 0"
   workflow_dispatch:
@@ -45,6 +55,9 @@ concurrency:
 
 permissions:
   contents: read
+
+env:
+  TIDY_BASE: ${{ github.event.pull_request.base.sha || github.event.before || 'HEAD^' }}
 
 jobs:
   python-static:
@@ -144,11 +157,11 @@ jobs:
     runs-on: ubuntu-26.04
     timeout-minutes: 120
     env:
-      CC: gcc-15
-      CXX: g++-15
+      CC: clang-22
+      CXX: clang++-22
       GAME_CONFIGURE_SKIP_APT: "1"
       GAME_CONFIGURE_SKIP_SUBMODULES: "1"
-      GAME_CONFIGURE_BUILD_PREFIX: cmake-build-gcc15-static
+      GAME_CONFIGURE_BUILD_PREFIX: cmake-build-clang22-static
       GAME_CONFIGURE_BUILD_TYPES: Release
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
@@ -165,32 +178,38 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y build-essential gcc-15 g++-15 ninja-build ccache \
-            clang-20 clang-tidy-20 clang-tools-20 cppcheck \
+            clang-22 clang-tidy-22 clang-tools-22 cppcheck valgrind \
             python3-dev pybind11-dev libboost-dev libsdl3-dev \
             libsdl3-ttf-dev libsdl3-image-dev xvfb xauth
       - name: Configure independent non-unity compilation database
         run: |
           ./configure.sh
-          cmake -S . -B cmake-build-gcc15-static-release \
+          cmake -S . -B cmake-build-clang22-static-release \
             -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
             -DGAME_ENABLE_UNITY_BUILD=OFF \
             -DGAME_ENABLE_PCH=OFF
-          test -s cmake-build-gcc15-static-release/compile_commands.json
-      - name: clang-tidy (advisory until baseline review)
-        continue-on-error: true
+          for target in json sdl3; do
+            cmake -G Ninja -S "tests/$target" -B "cmake-build-$target-static" \
+              -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+          done
+          python3 scripts/analysis_commands.py linux-profiles cmake-build-linux-profiles-static
+      - name: Check C++ Core Guidelines against the base revision
         shell: bash
         run: |
-          if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
-            python3 scripts/run_clang_tidy.py --build-dir cmake-build-gcc15-static-release \
-              --changed-base "origin/$GITHUB_BASE_REF" --jobs 2
-          else
-            python3 scripts/run_clang_tidy.py --build-dir cmake-build-gcc15-static-release --jobs 2
+          python3 -m unittest tests.test_static_analysis
+          args=(--changed-base "$TIDY_BASE" --jobs 2)
+          if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then
+            args+=(--all)
           fi
+          python3 scripts/run_clang_tidy.py --build-dir cmake-build-clang22-static-release "${args[@]}"
+          for target in json sdl3 linux-profiles; do
+            python3 scripts/run_clang_tidy.py --target "$target" --build-dir "cmake-build-$target-static" "${args[@]}"
+          done
       - name: Cppcheck (advisory until baseline review)
         continue-on-error: true
         run: |
           mkdir -p analysis-reports
-          cppcheck --project=cmake-build-gcc15-static-release/compile_commands.json \
+          cppcheck --project=cmake-build-clang22-static-release/compile_commands.json \
             --enable=warning,performance,portability --inline-suppr \
             -ivstd -irandom-dungeon-generator \
             --suppress=missingIncludeSystem --error-exitcode=1 \
@@ -199,11 +218,11 @@ jobs:
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         continue-on-error: true
         run: |
-          CC=clang-20 CXX=clang++-20 scan-build-20 --use-cc clang-20 --use-c++ clang++-20 \
+          CC=clang-22 CXX=clang++-22 scan-build-22 --use-cc clang-22 --use-c++ clang++-22 \
             -o analysis-reports/scan-build cmake -S . -B cmake-build-clang-static \
             -G Ninja -DCMAKE_BUILD_TYPE=Debug \
             -DGAME_ENABLE_UNITY_BUILD=OFF -DGAME_ENABLE_PCH=OFF
-          scan-build-20 --use-cc clang-20 --use-c++ clang++-20 --status-bugs \
+          scan-build-22 --use-cc clang-22 --use-c++ clang++-22 --status-bugs \
             -o analysis-reports/scan-build cmake --build cmake-build-clang-static \
             --target game_core -j2
       - name: Upload C++ analysis reports
@@ -213,4 +232,72 @@ jobs:
           name: static-analysis-native
           path: analysis-reports/
           if-no-files-found: warn
+          retention-days: 14
+
+  windows-profiles:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          submodules: recursive
+          fetch-depth: 0
+      - name: Select affected Windows profiles
+        id: profiles
+        shell: bash
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]] &&
+             git diff --quiet "$TIDY_BASE" HEAD -- src scripts/navigation_profile scripts/ui_text_profile \
+               .github/workflows/static-analysis.yml .clang-tidy scripts/run_clang_tidy.py \
+               cmake vcpkg.json vstd random-dungeon-generator third_party/simdjson; then
+            echo "required=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "required=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405
+        if: steps.profiles.outputs.required == 'true'
+        with:
+          python-version: "3.12"
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756
+        if: steps.profiles.outputs.required == 'true'
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        id: deps
+        if: steps.profiles.outputs.required == 'true'
+        with:
+          path: ${{ github.workspace }}\vcpkg_installed\fast
+          key: ${{ runner.os }}-x64-windows-release-vcpkg-installed-v3-${{ hashFiles('vcpkg.json', 'cmake/triplets/*.cmake', 'configure.bat') }}
+      - name: Analyze Windows-only C++26 profile targets
+        if: steps.profiles.outputs.required == 'true'
+        shell: pwsh
+        env:
+          DEPS_HIT: ${{ steps.deps.outputs.cache-hit }}
+        run: |
+          python -m pip install cmake==4.3.1
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $compiler = "$env:ProgramFiles\LLVM\bin\clang-cl.exe"
+          $tidy = "$env:ProgramFiles\LLVM\bin\clang-tidy.exe"
+          $install = "$PWD\vcpkg_installed\fast"
+          $vcpkg = $env:VCPKG_INSTALLATION_ROOT
+          if (!$vcpkg) { $vcpkg = "C:\vcpkg" }
+          if ($env:DEPS_HIT -ne "true") {
+            & "$vcpkg\vcpkg.exe" install --triplet x64-windows-release "--overlay-triplets=$PWD\cmake\triplets" "--x-install-root=$install"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+          foreach ($target in 'ui', 'navigation') {
+            $source = if ($target -eq 'ui') { "scripts/ui_text_profile" } else { "scripts/navigation_profile" }
+            $dir = "cmake-build-$target-static"
+            cmake -S $source -B $dir -G Ninja `
+              "-DCMAKE_C_COMPILER=$compiler" "-DCMAKE_CXX_COMPILER=$compiler" `
+              "-DGAME_SOURCE_DIR=$PWD" "-DGAME_BUILD_DIR=$PWD\$dir" `
+              "-DCMAKE_PREFIX_PATH=$install\x64-windows-release" -DGAME_PROFILE_ANALYSIS_ONLY=ON `
+              -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DNAVIGATION_PROFILE_CURRENT_ONLY=ON
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            python scripts/run_clang_tidy.py --target $target --build-dir $dir --changed-base $env:TIDY_BASE --all --executable $tidy
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always() && steps.profiles.outputs.required == 'true'
+        with:
+          name: static-analysis-windows-profiles
+          path: analysis-reports/
           retention-days: 14

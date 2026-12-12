@@ -1,18 +1,47 @@
 #!/usr/bin/env python3
-"""Run clang-tidy only on first-party translation units in a CMake compilation database."""
+"""Compare first-party clang-tidy diagnostics with the reviewed Git base using the same target flags."""
 
 from __future__ import annotations
 
 import argparse
 import json
+import re
 import subprocess
+import tempfile
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Sequence
 
-SOURCE_ROOTS = frozenset({"src", "native_plugins"})
+TARGETS = {
+    "desktop": ("src", "native_plugins", "tests/unit"),
+    "json": ("tests/json", "src/core/CJson.cpp"),
+    "sdl3": ("tests/sdl3", "src/gui/CRenderContext.cpp", "src/gui/CTextureUtil.cpp"),
+    "navigation": ("scripts/navigation_profile/profile.cpp",),
+    "ui": ("scripts/ui_text_profile",),
+    "linux-profiles": (
+        "scripts/navigation_profile/callgrind.cpp",
+        "scripts/navigation_profile/live-client.cpp",
+        "scripts/pursuit_profile",
+    ),
+    "android": ("src/platform/android", "android/tests"),
+}
+SOURCE_ROOTS = frozenset(Path(path).parts[0] for paths in TARGETS.values() for path in paths)
 SOURCE_EXTENSIONS = frozenset({".cc", ".cpp", ".cxx"})
 HEADER_EXTENSIONS = frozenset({".h", ".hh", ".hpp", ".hxx", ".inl", ".ipp", ".tpp"})
+GATED_CHECKS = frozenset(
+    {
+        "cppcoreguidelines-owning-memory",
+        "cppcoreguidelines-virtual-class-destructor",
+        "cppcoreguidelines-pro-type-member-init",
+        "bugprone-dangling-handle",
+        "bugprone-use-after-move",
+        "modernize-use-override",
+        "modernize-use-nullptr",
+    }
+)
+DIAGNOSTIC = re.compile(r"^(.+?):(\d+):(\d+): warning: (.+) \[([^\]]+)\]$")
 
 
 def projectSources(database: Path, repository: Path, changed: set[str] | None = None) -> list[Path]:
@@ -22,7 +51,23 @@ def projectSources(database: Path, repository: Path, changed: set[str] | None = 
 
     sources: set[Path] = set()
     root = repository.resolve()
-    if changed is not None and any(Path(path).suffix.lower() in HEADER_EXTENSIONS for path in changed):
+    if changed is not None and any(
+        Path(path).suffix.lower() in HEADER_EXTENSIONS | {".cmake"}
+        or Path(path).name
+        in {
+            "CMakeLists.txt",
+            ".clang-tidy",
+            "static-analysis.yml",
+            "android.yml",
+            "run_clang_tidy.py",
+            "analysis_commands.py",
+            "vcpkg.json",
+            "check-toolchain.sh",
+            "build.gradle.kts",
+        }
+        or path in {"vstd", "random-dungeon-generator"}
+        for path in changed
+    ):
         changed = None
     for row in rows:
         if not isinstance(row, dict):
@@ -44,33 +89,140 @@ def projectSources(database: Path, repository: Path, changed: set[str] | None = 
     return sorted(sources)
 
 
-def changedSources(repository: Path, base: str) -> set[str]:
-    result = subprocess.run(
-        ["git", "diff", "--name-only", "--diff-filter=ACMR", f"{base}...HEAD", "--", "src", "native_plugins"],
-        cwd=repository,
-        check=True,
-        capture_output=True,
-        text=True,
-    )
-    return set(result.stdout.splitlines())
+def gitPaths(repository: Path, *args: str) -> set[str]:
+    result = subprocess.check_output(["git", *args], cwd=repository, text=True, encoding="utf-8")
+    return set(result.rstrip("\0").split("\0")) if result else set()
 
 
-def analyze(source: Path, repository: Path, build_dir: Path, report_dir: Path, executable: str) -> int:
-    relative = source.relative_to(repository)
-    result = subprocess.run(
-        [executable, "--quiet", "-p", str(build_dir), str(source)],
-        capture_output=True,
-        text=True,
-        check=False,
+def targetSources(database: Path, repository: Path, target: str, changed: set[str] | None) -> list[Path]:
+    expected = {
+        repository / path
+        for path in gitPaths(repository, "ls-files", "-z", "--", *TARGETS[target])
+        if Path(path).suffix in SOURCE_EXTENSIONS
+    }
+    missing = expected.difference(projectSources(database, repository))
+    if not expected or missing:
+        raise ValueError(f"{target}: missing expected translation units in {database}: {sorted(missing)}")
+    return sorted(expected.intersection(projectSources(database, repository, changed)))
+
+
+@dataclass(frozen=True, order=True)
+class Finding:
+    path: str
+    line: int
+    column: int
+    check: str
+    message: str
+    context: str
+
+    def key(self) -> tuple[str, int, str, str, str]:
+        # Line numbers shift when code is inserted above an unchanged warning.
+        return self.path, self.column, self.check, self.message, self.context
+
+
+def newFindings(base: set[Finding], current: set[Finding]) -> list[Finding]:
+    # Deduplicate header diagnostics across translation units, but count repeated identical statements.
+    remaining = Counter(finding.key() for finding in base)
+    added = []
+    for finding in sorted(current):
+        if remaining[finding.key()]:
+            remaining[finding.key()] -= 1
+        else:
+            added.append(finding)
+    return added
+
+
+def findings(output: str, root: Path, originals: dict[Path, Path]) -> set[Finding]:
+    result = set()
+    files: dict[Path, list[str]] = {}
+    for text in output.splitlines():
+        match = DIAGNOSTIC.match(text)
+        if not match:
+            continue
+        filename, line, column, message, checks = match.groups()
+        selected = GATED_CHECKS.intersection(checks.split(","))
+        path = (root / filename).resolve()
+        if not selected or not path.is_relative_to(root):
+            continue
+        relative = path.relative_to(root)
+        if relative.parts[0] not in SOURCE_ROOTS:
+            continue
+        if path not in files:
+            files[path] = originals.get(path, path).read_text(encoding="utf-8").splitlines()
+        context = files[path][int(line) - 1].strip()
+        for check in selected:
+            result.add(Finding(relative.as_posix(), int(line), int(column), check, message, context))
+    return result
+
+
+def baseOverlay(repository: Path, base: str, scratch: Path) -> tuple[Path, dict[Path, Path]]:
+    # Keep compiler flags, generated headers and submodule installations identical. Overlay only
+    # tracked native inputs that differ, without checking out a second copy of the game assets.
+    originals = {}
+    for name in gitPaths(
+        repository, "diff", "--no-renames", "--name-only", "-z", "--diff-filter=MDT", base, "HEAD", "--", *SOURCE_ROOTS
+    ):
+        if Path(name).suffix not in HEADER_EXTENSIONS | SOURCE_EXTENSIONS:
+            continue
+        copy = scratch / name
+        copy.parent.mkdir(parents=True, exist_ok=True)
+        copy.write_bytes(subprocess.check_output(["git", "show", f"{base}:{name}"], cwd=repository))
+        originals[repository / name] = copy
+    roots = [
+        {"type": "file", "name": path.as_posix(), "external-contents": copy.as_posix()}
+        for path, copy in originals.items()
+    ]
+    overlay = scratch / "baseline.json"
+    overlay.write_text(json.dumps({"version": 0, "use-external-names": False, "roots": roots}), encoding="utf-8")
+    return overlay, originals
+
+
+def scan(
+    sources: list[Path],
+    repository: Path,
+    build_dir: Path,
+    report_dir: Path,
+    executable: str,
+    jobs: int,
+    originals: dict[Path, Path],
+    overlay: Path | None = None,
+) -> set[Finding]:
+    checks = ",".join(sorted(GATED_CHECKS))
+    command = [executable, "--quiet", "--use-color=false", "-p", str(build_dir)]
+    if overlay:
+        command.extend([f"--vfsoverlay={overlay}", "--checks=-*," + checks])
+    else:
+        command.append("--checks=" + checks)
+
+    def analyze(source: Path) -> set[Finding]:
+        relative = source.relative_to(repository)
+        proc = subprocess.run(
+            [*command, str(source)],
+            cwd=repository,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+        )
+        output = proc.stdout + proc.stderr
+        destination = report_dir / relative.with_suffix(".txt")
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        destination.write_text(output or "No findings.\n", encoding="utf-8")
+        if proc.returncode or re.search(r"^(Skipping |Error while processing)", output, re.MULTILINE):
+            raise RuntimeError(f"{relative}: clang-tidy analysis failed ({proc.returncode})\n{output[-5000:]}")
+        print(f"{report_dir.name}: scanned {relative}", flush=True)
+        return findings(output, repository, originals)
+
+    results: set[Finding] = set()
+    report_dir.mkdir(parents=True, exist_ok=True)
+    with ThreadPoolExecutor(max_workers=jobs) as executor:
+        for result in executor.map(analyze, sources):
+            results.update(result)
+    (report_dir / "findings.json").write_text(
+        json.dumps([asdict(f) for f in sorted(results)], indent=2), encoding="utf-8"
     )
-    output = result.stdout + result.stderr
-    destination = (report_dir / relative).with_suffix(".txt")
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    destination.write_text(output or "No findings.\n", encoding="utf-8")
-    print(f"{relative}: {'FAILED' if result.returncode else 'scanned'}", flush=True)
-    if result.returncode:
-        print(output[-5000:], flush=True)
-    return result.returncode
+    return results
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -79,8 +231,10 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--repo-root", type=Path, default=Path(__file__).resolve().parent.parent)
     parser.add_argument("--report-dir", type=Path, default=Path("analysis-reports/clang-tidy"))
     parser.add_argument("--changed-base")
+    parser.add_argument("--target", choices=tuple(TARGETS), default="desktop")
+    parser.add_argument("--all", action="store_true", help="Scan every target source regardless of the diff")
     parser.add_argument("--jobs", type=int, default=2)
-    parser.add_argument("--executable", default="clang-tidy-20")
+    parser.add_argument("--executable", default="clang-tidy-22")
     args = parser.parse_args(argv)
 
     if args.jobs < 1:
@@ -89,21 +243,39 @@ def main(argv: Sequence[str] | None = None) -> int:
     repository = args.repo_root.resolve()
     build_dir = args.build_dir.resolve()
     database = build_dir / "compile_commands.json"
-    changed = changedSources(repository, args.changed_base) if args.changed_base else None
-    sources = projectSources(database, repository, changed)
-    print(f"clang-tidy selected {len(sources)} first-party translation units", flush=True)
+    base = args.changed_base
+    changed = gitPaths(repository, "diff", "--name-only", "-z", "--no-renames", base, "HEAD") if base else None
+    sources = targetSources(database, repository, args.target, None if args.all else changed)
+    print(f"clang-tidy selected {len(sources)} {args.target} translation units", flush=True)
     if not sources:
         return 0
 
-    report_dir = args.report_dir.resolve()
-    with ThreadPoolExecutor(max_workers=args.jobs) as executor:
-        results = list(
-            executor.map(lambda source: analyze(source, repository, build_dir, report_dir, args.executable), sources)
-        )
+    enabled = subprocess.check_output(
+        [args.executable, "--list-checks", "--checks=-*," + ",".join(sorted(GATED_CHECKS))],
+        cwd=repository,
+        text=True,
+    )
+    missing = GATED_CHECKS.difference(enabled.split())
+    if missing:
+        raise RuntimeError(f"clang-tidy cannot run required checks: {sorted(missing)}")
 
-    failures = sum(status != 0 for status in results)
-    print(f"clang-tidy completed {len(sources)} files; {failures} failed", flush=True)
-    return 1 if failures else 0
+    report_dir = args.report_dir.resolve() / args.target
+    current = scan(sources, repository, build_dir, report_dir / "current", args.executable, args.jobs, {})
+    if not base:
+        print(f"Advisory scan: {len(current)} selected diagnostics")
+        return 0
+    added = gitPaths(repository, "diff", "--name-only", "-z", "--no-renames", "--diff-filter=A", base, "HEAD")
+    previous_sources = [source for source in sources if source.relative_to(repository).as_posix() not in added]
+    with tempfile.TemporaryDirectory() as work:
+        overlay, originals = baseOverlay(repository, base, Path(work))
+        previous = scan(
+            previous_sources, repository, build_dir, report_dir / "base", args.executable, args.jobs, originals, overlay
+        )
+    new = newFindings(previous, current)
+    for finding in new:
+        print(f"{finding.path}:{finding.line}:{finding.column}: {finding.message} [{finding.check}]")
+    print(f"{len(previous)} baseline findings, {len(current)} current, {len(new)} new")
+    return int(bool(new))
 
 
 if __name__ == "__main__":
