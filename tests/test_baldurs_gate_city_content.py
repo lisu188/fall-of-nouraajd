@@ -1934,16 +1934,88 @@ class BaldursGateCityContentTest(unittest.TestCase):
         self.assertNotIn(item, merchant.items)
         self.assertEqual(50, model.player.getGold())
 
+    def templeBoss(self, model, **overrides):
+        identity = "cityAr0125ScriptActorSarevo"
+        config = json.loads((SCRIPT.parent / "config.json").read_bytes())
+        properties = dict(config[identity]["properties"])
+        properties.update(overrides)
+        actor = CityCreature(model, identity, **properties)
+        model.game_map.addObject(actor)
+        return actor
+
     def testFinaleRequiresSarevokDeathAndDoesNotDuplicateActiveJournal(self):
         model = CityModel()
         model.game_map.setBoolProperty("plugin_cityFlag_palaceCleared", True)
         model.player.addQuest("citySarevokFinaleQuest")
-        actor = model.actor("Sarevok", "AR0125")
+        journal = model.player.getQuests()[0]
+        self.assertIn("Undercity", journal.getObjective())
+        self.assertIn("Guild", journal.getHint())
+        actor = self.templeBoss(model, label="The armored challenger")
         model.kill(actor)
         self.assertTrue(model.game_map.getBoolProperty("plugin_cityFlag_cityCompleted"))
         self.assertEqual(1, len(model.player.getCompletedQuests()))
         self.assertEqual(0, model.player.getNumericProperty("exp"))
         self.assertEqual([], model.player.getQuests())
+        self.assertIn("defeated", journal.getObjective())
+        self.assertIn("safe", journal.getHint())
+        self.assertIn("battle", journal.getReward())
+
+    def testFinaleRejectsNamesakesAndMismatchedSourceRecords(self):
+        for changed in (
+            {"sourceActor": "cityAr0108ScriptActorSarevo2"},
+            {"sourceCreature": "SAREVO2"},
+            {"sourceArea": "AR0108"},
+            {"sourceSpawnFact": "AR0108.BCS#spawn0"},
+        ):
+            with self.subTest(changed=changed):
+                model = CityModel()
+                model.game_map.setBoolProperty("plugin_cityFlag_palaceCleared", True)
+                model.kill(self.templeBoss(model, **changed))
+                self.assertFalse(model.game_map.getBoolProperty("plugin_cityFlag_cityCompleted"))
+                self.assertEqual([], model.player.getCompletedQuests())
+
+        model = CityModel()
+        model.game_map.setBoolProperty("plugin_cityFlag_palaceCleared", True)
+        model.player.addQuest("citySarevokFinaleQuest")
+        model.game_map.setStringProperty("plugin_cityQuest_sarevokFinale", "active")
+        decoy = model.actor(
+            "Sarevok",
+            "AR0125",
+            sourceCreature="SAREVO",
+            sourceActor="cityAr0125ScriptActorSarevo",
+            sourceSpawnFact="AR0125.BCS#spawn0",
+        )
+        model.kill(decoy)
+        self.assertFalse(model.game_map.getBoolProperty("plugin_cityFlag_cityCompleted"))
+        self.assertEqual("active", model.game_map.getStringProperty("plugin_cityQuest_sarevokFinale"))
+        start = model.actor("cityStart")
+        dialog = model.dialog(start)
+        self.assertFalse(dialog.canQuestSarevokFinaleComplete())
+        self.assertFalse(dialog.questSarevokFinaleComplete())
+        self.assertFalse(model.game_map.getBoolProperty("plugin_cityFlag_cityCompleted"))
+
+    def testTempleVictoryIsAutomaticOnceAndLeavesUnfinishedQuestsActive(self):
+        model = CityModel()
+        model.game_map.setBoolProperty("plugin_cityFlag_palaceCleared", True)
+        model.player.addQuest("cityFentenShellsQuest")
+        model.game_map.setStringProperty("plugin_cityQuest_fentenShells", "active")
+        actor = self.templeBoss(model)
+        trigger = model.createObject("BaldursGateDeathTrigger")
+        trigger.trigger(actor, None)
+        self.assertFalse(model.game_map.getBoolProperty("plugin_cityFlag_cityCompleted"))
+        model.kill(actor)
+        trigger.trigger(actor, None)
+        self.assertTrue(model.game_map.getBoolProperty("plugin_cityFlag_cityCompleted"))
+        self.assertEqual("completed", model.game_map.getStringProperty("plugin_cityQuest_sarevokFinale"))
+        self.assertEqual(["citySarevokFinaleQuest"], [entry.getTypeId() for entry in model.player.getCompletedQuests()])
+        self.assertEqual(["cityFentenShellsQuest"], [entry.getTypeId() for entry in model.player.getQuests()])
+        self.assertEqual("active", model.game_map.getStringProperty("plugin_cityQuest_fentenShells"))
+
+    def testTempleVictoryRequiresPalaceClearance(self):
+        model = CityModel()
+        model.kill(self.templeBoss(model))
+        self.assertFalse(model.game_map.getBoolProperty("plugin_cityFlag_cityCompleted"))
+        self.assertEqual([], model.player.getCompletedQuests())
 
     def testPalacePortalRequiresSwitchesThenLockAndLaterInvitation(self):
         model = CityModel(agility=12)

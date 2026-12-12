@@ -680,6 +680,62 @@ def nativeVictory(d, name):
     d.combats += 1
 
 
+TEMPLE_BOSS = "cityAr0125ScriptActorSarevo"
+TEMPLE_QUEST = "citySarevokFinaleQuest"
+
+
+def assertTempleVictory(d):
+    d.test.assertEqual("completed", state(d, "sarevokFinale"))
+    d.test.assertTrue(d.flag("plugin_cityFlag_cityCompleted"))
+    d.test.assertNotIn(TEMPLE_QUEST, d.questNames())
+    d.test.assertEqual(1, d.questNames(completed=True).count(TEMPLE_QUEST))
+    d.test.assertIsNone(d.object(TEMPLE_BOSS, required=False))
+    death = read(d, d.game_map, "plugin_cityDeaths", {})[TEMPLE_BOSS]
+    d.test.assertEqual(("AR0125", "SAREVO"), (death["area"], death["creature"]))
+    corpse = d.call(d.object("cityClock"), "getObjectProperty", "plugin_cityCorpse_" + TEMPLE_BOSS)
+    d.test.assertFalse(d.call(corpse, "isAlive"))
+    d.test.assertEqual(TEMPLE_BOSS, d.call(corpse, "getName"))
+    d.test.assertEqual("AR0125.BCS#spawn0", d.call(corpse, "getStringProperty", "sourceSpawnFact"))
+
+
+def finishTempleBattle(d):
+    from tests.gameplay_branch_driver import readNewNativeTrace
+
+    d.test.assertTrue(d.flag("plugin_cityFlag_palaceCleared"))
+    travel(d, "AR0125")
+    d.saveAndReload("city-temple-before-battle")
+    d.test.assertEqual("AR0125", currentArea(d))
+    d.test.assertFalse(d.flag("plugin_cityFlag_cityCompleted"))
+    boss = d.object(TEMPLE_BOSS)
+    d.test.assertEqual(TEMPLE_BOSS, d.call(boss, "getStringProperty", "sourceActor"))
+    d.test.assertEqual("SAREVO", d.call(boss, "getStringProperty", "sourceCreature"))
+    d.test.assertEqual("AR0125.BCS#spawn0", d.call(boss, "getStringProperty", "sourceSpawnFact"))
+    d.test.assertEqual(15000, d.call(boss, "getNumericProperty", "sourceKillXp"))
+    d.assertNativeCombatOutcomes()
+    after = d._combat_trace_seq
+    nativeVictory(d, TEMPLE_BOSS)
+    victory = d.playerVictoryAgainst(MAP, TEMPLE_BOSS, after_seq=after)
+    d.test.assertIsNotNone(victory)
+    events = [
+        row
+        for row in readNewNativeTrace(d.trace_path, {}, after)
+        if row.get("map") == MAP and row.get("turn") == victory["turn"]
+    ]
+    d.test.assertEqual(
+        [15000],
+        [row["delta"] for row in events if row["event"] == "experience_changed" and row["actor"]["isPlayer"]],
+    )
+    d.test.assertEqual(
+        [TEMPLE_QUEST],
+        [row["quest"] for row in events if row["event"] == "quest_completed" and row["quest"] == TEMPLE_QUEST],
+    )
+    d.test.assertEqual(
+        ["Sarevok has fallen"],
+        [row["title"] for row in events if row["event"] == "reader_requested" and row["title"] == "Sarevok has fallen"],
+    )
+    assertTempleVictory(d)
+
+
 def alatosOwnedItems(d, owner):
     owned = {}
     items = [*d.call(owner, "getItems"), *d.call(owner, "getEquipped").values()]
@@ -1165,6 +1221,9 @@ class QuestRoute:
                 self.contact(name)
                 for _ in range(outcome["conditions"]["minTalks"]):
                     self.d.choose(name + "Dialog", "talk")
+            if key == "sarevokFinale":
+                finishTempleBattle(self.d)
+                return TEMPLE_BOSS, outcome
             self.conditions(outcome.get("conditions", {}))
             if (key, outcome["id"]) in {("narlenRogueStone", "complete"), ("narlenLookout", "officerKilled")}:
                 travel(self.d, "AR0153")
@@ -1194,12 +1253,6 @@ class QuestRoute:
                 and not self.d.flag("plugin_cityFlag_palaceCleared")
             ):
                 self.settle("ducalPalace", "complete")
-            if outcome.get("effects", {}).get("finale"):
-                self.d.test.assertEqual(
-                    "completed", state(self.d, key), "The actual Sarevok death must complete the finale"
-                )
-                self.d.test.assertTrue(self.d.flag("plugin_cityFlag_cityCompleted"))
-                return "cityStart", outcome
             name = self.actorName(outcome.get("at", row["givers"]))
             self.contact(name)
             before = resources(self.d)
@@ -1719,6 +1772,9 @@ def questRoute(d, key, outcome_key, *, item_first=False):
     before = resources(d)
     delivery_after = eltanBodyHoldings(d, name) if key == "rescueEltan" and outcome_key == "complete" else None
     d.saveAndReload("city-quest-" + key + "-" + outcome_key)
+    if key == "sarevokFinale":
+        assertTempleVictory(d)
+        d.test.assertEqual(before, resources(d))
     if delivery_after is not None:
         d.test.assertEqual(
             delivery_after, eltanBodyHoldings(d, name), "Reload must preserve consumed Eltan body ownership"

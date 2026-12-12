@@ -729,6 +729,44 @@ def buildLedger(
             for outcome in row["outcomes"]
         ]
         for choice_id, selectors, conditions, effects, action, condition in choices:
+            if row["id"] == "sarevokFinale" and effects.get("finale"):
+                spawn_id = "AR0125.BCS#spawn0"
+                boss = "cityAr0125ScriptActorSarevo"
+                spawn = next((entry for entry in entries if entry["id"] == spawn_id), None)
+                properties = actor_configs.get(boss, {})
+                mapped = (
+                    spawn is not None
+                    and spawn["facts"].get("creature") == "SAREVO"
+                    and spawn["facts"].get("areas") == ["AR0125"]
+                    and properties.get("sourceActor") == boss
+                    and properties.get("sourceCreature") == "SAREVO"
+                    and properties.get("sourceArea") == "AR0125"
+                    and properties.get("sourceSpawnFact") == spawn_id
+                    and "trigger" in methods.get("BaldursGateDeathTrigger", set())
+                )
+                entry = add(
+                    f"quest:{row['id']}:{choice_id}",
+                    "questChoice",
+                    [evidence(f"/quests/{index}", fingerprint(row), quest=True)] + (spawn["evidence"] if spawn else []),
+                    area="AR0125",
+                    phase={"sourceGuideChapter": row["phase"], "adaptation": row["phase"]},
+                    facts={"questId": row["id"], "sourceSpawnFact": spawn_id, "sourceCreature": "SAREVO"},
+                    prerequisites={**conditions, "deathOf": boss},
+                    choices=[choice_id],
+                    effects=effects,
+                    ownership={"rule": "The defeated actor supplies the combat reward once."},
+                    conversion={"completion": "Automatic on the temple boss death after palace clearance."},
+                    targets=[boss] if mapped else [],
+                    status="partial" if mapped else "missing",
+                    callbacks=["BaldursGateDeathTrigger.trigger"],
+                    gaps=list(row.get("acceptanceGaps", []))
+                    + [
+                        "Original temple spawn, confrontation dialogue, battle scripts and ending timing require review."
+                    ],
+                    urls=row.get("sources", []),
+                )
+                entry["testStatus"]["nativeCases"] = ["baldurs-gate-quest-sarevokFinale-complete_Warrior"]
+                continue
             targets = selectTargets(selectors)
             wired = [
                 name
