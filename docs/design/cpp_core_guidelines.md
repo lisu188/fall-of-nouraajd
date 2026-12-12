@@ -43,8 +43,8 @@ See the [C++ Core Guidelines](https://isocpp.github.io/CppCoreGuidelines/CppCore
 
 ## Reviewed analyzer findings
 
-These findings were observed with Clang 20.1.2 and libstdc++ 15. The location column refers to
-the initial phase 8 audit at `63c7b0cb`. Each source expression is also present at `22b6245e`.
+The Linux scan used Clang 20.1.2 with libstdc++ 15. The Android toolchain scan used NDK Clang 21.
+Locations refer to the audit at `63c7b0cb`. Each expression is also present at `22b6245e`.
 The CI comparison records line, column, diagnostic, check and source context for both revisions.
 It still reports additional occurrences. No suppression is needed for these cases.
 
@@ -55,10 +55,11 @@ It still reports additional occurrences. No suppression is needed for these case
 | `tests/unit/test_core.cpp:2862` | `bugprone-use-after-move` | A const rvalue must select the copying overload. Inspecting the source verifies that contract. |
 | `tests/unit/test_core.cpp:2883` | `bugprone-use-after-move` | The test checks the moved-from shared pointer for validity before reusing its pointee and verifying envelope independence. |
 | `tests/unit/test_core.cpp:2927` | `bugprone-use-after-move` | A rejected snapshot must retain the original pointer and contents. The assertion checks this failure guarantee. |
+| `android/tests/toolchain.cpp:83` | `bugprone-use-after-move` | The toolchain test verifies that the source callback is empty and the destination is callable after transfer. |
 
 ## File dispositions
 
-299 files reviewed. 81 changed from the starting revision.
+300 files reviewed. 82 changed from the starting revision.
 
 ### `src/core/bindings/` (8)
 
@@ -220,12 +221,13 @@ Retained (6)
 - `test_clock.cpp`, `test_input.cpp`, `test_render_context.cpp`, `test_runtime.cpp`
 - `test_text.cpp`, `test_texture.cpp`
 
-### `tests/unit/` (49)
+### `tests/unit/` (50)
 
 RAII fixtures, explicit thread joins and behavior guards.
 
-Changed (14)
+Changed (15)
 
+- `ScopedEnvironmentVariable.h`
 - `ScopedRng.h`, `test_controller.cpp`, `test_core.cpp`, `test_generated_names.cpp`
 - `test_gui.cpp`, `test_handler.cpp`, `test_map.cpp`, `test_object.cpp`
 - `test_render_context_performance.cpp`, `test_resource.cpp`, `test_serialization_performance.cpp`, `test_ui_foundations.cpp`
