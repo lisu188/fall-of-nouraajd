@@ -395,6 +395,12 @@ configure_file(res/maps/baldursGate/config.json maps/baldursGate/config.json COP
 configure_file(res/maps/baldursGate/dialog.json maps/baldursGate/dialog.json COPYONLY)
 configure_file(res/maps/baldursGate/map.json maps/baldursGate/map.json COPYONLY)
 configure_file(res/maps/baldursGate/script.py maps/baldursGate/script.py COPYONLY)
+configure_file(res/maps/baldursGate/data/landmarkArtwork.json maps/baldursGate/data/landmarkArtwork.json COPYONLY)
+file(GLOB city_landmark_tiles CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}/res"
+        "${CMAKE_CURRENT_SOURCE_DIR}/res/maps/baldursGate/images/landmarks/sorcerousSundries/*.png")
+foreach (city_landmark_tile IN LISTS city_landmark_tiles)
+    configure_file("res/${city_landmark_tile}" "${city_landmark_tile}" COPYONLY)
+endforeach ()
 
 configure_file(res/maps/hearthfall/config.json maps/hearthfall/config.json)
 configure_file(res/maps/hearthfall/dialog.json maps/hearthfall/dialog.json)
