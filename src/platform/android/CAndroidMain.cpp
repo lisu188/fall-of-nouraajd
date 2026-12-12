@@ -17,6 +17,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 #if defined(__ANDROID__)
 
+#include "CAndroidPython.h"
 #include "core/CProvider.h"
 #include "core/CScopeExit.h"
 
@@ -27,6 +28,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include <SDL3/SDL_system.h>
 
 #include <cstdlib>
+#include <exception>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -144,19 +146,14 @@ int launchGame(const std::filesystem::path &runtimeRoot) {
 }
 
 int run_python_game(const std::filesystem::path &runtimeRoot, const std::filesystem::path &pythonRoot) {
-    if (const int error = initializePython(pythonRoot); error != 0) {
-        return error;
-    }
-    const int result = launchGame(runtimeRoot);
-    if (Py_FinalizeEx() < 0 && result == 0) {
-        return 26;
-    }
-    return result;
+    return fn::android::runEmbeddedPython([&] { return initializePython(pythonRoot); },
+                                          [&] { return launchGame(runtimeRoot); },
+                                          []() noexcept { return Py_FinalizeEx(); });
 }
 
 } // namespace
 
-int main(int, char **) {
+int main(int, char **) try {
     const char *internalStorage = SDL_GetAndroidInternalStoragePath();
     if (internalStorage == nullptr || *internalStorage == '\0') {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "SDL did not provide Android internal storage path");
@@ -183,9 +180,26 @@ int main(int, char **) {
     if (!CResourcesProvider::configurePlatformRoots(runtimeRoot.string(), writableRoot.string())) {
         return 14;
     }
-    const int result = configure_python_temp_directory(writableRoot) ? run_python_game(runtimeRoot, pythonRoot) : 15;
-    CResourcesProvider::clearPlatformRoots();
+    int result = 0;
+    {
+        const CScopeExit clearRoots([&result]() noexcept {
+            try {
+                CResourcesProvider::clearPlatformRoots();
+            } catch (...) {
+                SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Failed to restore Android resource roots");
+                if (result == 0)
+                    result = 27;
+            }
+        });
+        result = configure_python_temp_directory(writableRoot) ? run_python_game(runtimeRoot, pythonRoot) : 15;
+    }
     return result;
+} catch (const std::exception &error) {
+    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Android host failed: %s", error.what());
+    return 27;
+} catch (...) {
+    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Android host failed");
+    return 27;
 }
 
 #endif
