@@ -354,6 +354,97 @@ class CityModel:
 
 
 class BaldursGateCityContentTest(unittest.TestCase):
+    def eltanInvestigation(self):
+        model = CityModel()
+        duke = model.actor("Duke Eltan", "AR0608", sourceCreature="DELTAN")
+        book = model.item("BOOK68", duke)
+        model.game_map.setStringProperty("plugin_cityQuest_scarSewers", "completed")
+        dialog = model.dialog(duke)
+        self.assertTrue(dialog.acceptEltanIronThrone())
+        return model, duke, dialog, book
+
+    def testEltanReportsRequireTheInvitationOrAnActualIronThroneSearch(self):
+        for area in ("AR0616", "AR0612", "AR0613", "AR0614", "AR0615", "AR0611", "AR0621", "AR0128"):
+            with self.subTest(area=area):
+                model, duke, dialog, book = self.eltanInvestigation()
+                for code in ("SCRL2O", "SCRL2P", "SCRL3A"):
+                    model.item(code)
+                model.game_map.setStringProperty("plugin_cityVisitedAreas", json.dumps([area]))
+                house = area in ("AR0616", "AR0612", "AR0613", "AR0614", "AR0615")
+                self.assertEqual(house, dialog.canQuestEltanIronThroneComplete())
+                self.assertFalse(dialog.canQuestEltanIronThroneInvitation())
+                if house:
+                    gold = model.player.getGold()
+                    self.assertTrue(dialog.questEltanIronThroneComplete())
+                    self.assertEqual(gold + 2000, model.player.getGold())
+                    self.assertIn(book, model.player.getItems())
+                    self.assertNotIn(book, duke.getItems())
+                    self.assertTrue(model.game_map.getBoolProperty("plugin_cityFlag_cityInterludeReady"))
+                    self.assertFalse(dialog.questEltanIronThroneComplete())
+                    self.assertFalse(dialog.questEltanIronThroneInvitation())
+
+    def testEltanRecognizesTuthInvitationAndPreservesStolenBook(self):
+        model, duke, dialog, book = self.eltanInvestigation()
+        letter = model.item("SCRL3C")
+        self.assertTrue(dialog.canQuestEltanIronThroneInvitation())
+        self.assertFalse(dialog.canQuestEltanIronThroneComplete())
+        model.game_map.setStringProperty("plugin_cityVisitedAreas", json.dumps(["AR0616"]))
+        self.assertTrue(dialog.canQuestEltanIronThroneComplete())
+        duke.removeQuestItem(lambda item: item is book)
+        model.player.addItem(book)
+        gold = model.player.getGold()
+        self.assertTrue(dialog.questEltanIronThroneInvitation())
+        self.assertEqual(gold + 2000, model.player.getGold())
+        self.assertIn(letter, model.player.getItems())
+        self.assertEqual([book], [item for item in model.player.getItems() if item.getTypeId() == "cityItemBook68"])
+        self.assertFalse(dialog.canQuestEltanIronThroneComplete())
+        self.assertFalse(dialog.canQuestEltanIronThroneInvitation())
+
+    def testEltanCannotCreateAReplacementForAnAlreadyStolenBook(self):
+        model = CityModel()
+        duke = model.actor("Duke Eltan", "AR0608", sourceCreature="DELTAN")
+        stolen = model.item("BOOK68")
+        model.game_map.setStringProperty("plugin_cityQuest_scarSewers", "completed")
+        dialog = model.dialog(duke)
+        self.assertTrue(dialog.acceptEltanIronThrone())
+        self.assertFalse(any(item.getTypeId() == "cityItemBook68" for item in duke.getItems()))
+        model.item("SCRL3C")
+        self.assertTrue(dialog.questEltanIronThroneInvitation())
+        self.assertEqual([stolen], [item for item in model.player.getItems() if item.getTypeId() == "cityItemBook68"])
+
+    def testEltanReadsUpdatedReportFromAnOlderActiveSave(self):
+        model, duke, dialog, book = self.eltanInvestigation()
+        document = json.loads(model.clock.getStringProperty("questDefinitions"))
+        old = next(row for row in document["quests"] if row["id"] == "eltanIronThrone")
+        old["outcomes"] = [
+            {
+                "id": "complete",
+                "conditions": {"items": [{"anyOf": [code], "count": 1} for code in ("SCRL2O", "SCRL2P")]},
+                "effects": {"gold": 2000, "flags": {"cityInterludeReady": True}},
+            }
+        ]
+        model.clock.setStringProperty("questDefinitions", json.dumps(document))
+        model.resources["cityClock"] = {
+            "class": "BaldursGateClock",
+            "properties": {"questDefinitions": json.dumps(DOCUMENT)},
+        }
+        model.game_map.setStringProperty("plugin_cityVisitedAreas", json.dumps(["AR0612"]))
+        self.assertTrue(dialog.canQuestEltanIronThroneComplete())
+        self.assertTrue(dialog.questEltanIronThroneComplete())
+        self.assertIn(book, model.player.getItems())
+        self.assertFalse(dialog.questEltanIronThroneComplete())
+
+    def testSickEltanCannotOfferTheFirstVisitReport(self):
+        model = CityModel()
+        model.game_map.setNumericProperty("plugin_cityPhase", 7)
+        other = model.actor("Duke Eltan", "AR0608", sourceCreature="DELTAN2")
+        model.game_map.setStringProperty("plugin_cityQuest_eltanIronThrone", "active")
+        model.item("SCRL3C")
+        model.game_map.setStringProperty("plugin_cityVisitedAreas", json.dumps(["AR0612"]))
+        dialog = model.dialog(other)
+        self.assertFalse(dialog.canQuestEltanIronThroneComplete())
+        self.assertFalse(dialog.canQuestEltanIronThroneInvitation())
+
     def testFentenStartingShellsAreOptionalWriteOnceAndRollBackOnFailedDelivery(self):
         model = CityModel()
         start = model.createObject("BaldursGateStart")

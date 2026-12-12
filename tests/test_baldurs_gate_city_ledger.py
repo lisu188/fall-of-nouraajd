@@ -1047,8 +1047,8 @@ class BaldursGateSevenSunsWarningLedgerTest(unittest.TestCase):
         updated = buildLedger(source, quests, {}, "", warning=self.warning)
         old_ids = {row["id"] for row in original["entries"]}
         new_ids = {row["id"] for row in updated["entries"]}
-        self.assertEqual(7472, len(old_ids - FENTEN_STATE_IDS))
-        self.assertEqual(7501, len(new_ids - FENTEN_STATE_IDS))
+        self.assertEqual(7472, len(old_ids - FENTEN_STATE_IDS - {"quest:eltanIronThrone:invitation"}))
+        self.assertEqual(7501, len(new_ids - FENTEN_STATE_IDS - {"quest:eltanIronThrone:invitation"}))
         self.assertTrue(old_ids < new_ids)
         self.assertEqual(expectedIds(source, quests, self.warning), new_ids)
         self.assertEqual(29, len(self.warningRows(updated)))
@@ -1223,8 +1223,8 @@ class BaldursGateClock:
         updated = buildLedger(self.full_source, self.full_quests, {}, "", warning=self.warning, dopmer=self.dopmer)
         before = {row["id"]: row for row in original["entries"]}
         after = {row["id"]: row for row in updated["entries"]}
-        self.assertEqual(7501, len(before.keys() - FENTEN_STATE_IDS))
-        self.assertEqual(7549, len(after.keys() - FENTEN_STATE_IDS))
+        self.assertEqual(7501, len(before.keys() - FENTEN_STATE_IDS - {"quest:eltanIronThrone:invitation"}))
+        self.assertEqual(7549, len(after.keys() - FENTEN_STATE_IDS - {"quest:eltanIronThrone:invitation"}))
         self.assertEqual(before, {key: after[key] for key in before})
         self.assertEqual(expectedIds(self.full_source, self.full_quests, self.warning, self.dopmer), set(after))
         rows = self.dopmerRows(updated)
@@ -1502,7 +1502,7 @@ class BaldursGateClock:
         )
         before = {row["id"]: row for row in original["entries"]}
         after = {row["id"]: row for row in updated["entries"]}
-        self.assertEqual(7552, len(after.keys() - FENTEN_STATE_IDS))
+        self.assertEqual(7552, len(after.keys() - FENTEN_STATE_IDS - {"quest:eltanIronThrone:invitation"}))
         self.assertEqual(before, {key: after[key] for key in before})
         self.assertEqual(
             expectedIds(self.full_source, self.full_quests, self.warning, self.dopmer, self.stock), set(after)

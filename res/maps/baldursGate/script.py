@@ -648,7 +648,13 @@ def load(self, context):
         return document.get("quests", []) if isinstance(document, dict) else document
 
     def quest(obj, key):
-        return firstMatch((entry for entry in definitions(obj) if entry["id"] == key), None)
+        row = firstMatch((entry for entry in definitions(obj) if entry["id"] == key), None)
+        if key == "eltanIronThrone" and row and len(row["outcomes"]) == 1:
+            # Older saves retain the two Merchant League letters as their sole report.
+            # Read the current report choices without replacing any saved stages or possessions.
+            current = read(obj.getGame().createObject("cityClock"), "questDefinitions", {})
+            return firstMatch((entry for entry in current.get("quests", []) if entry["id"] == key), row)
+        return row
 
     def stage(obj, key):
         return world(obj).getStringProperty("plugin_cityQuest_" + key) or "notStarted"
@@ -1086,6 +1092,8 @@ def load(self, context):
                     effects.append(outcome.get("effects", {}))
             for effect in effects:
                 for row in effect.get("items", []):
+                    if row.get("sourceOwned"):
+                        continue
                     required[row["item"]] = max(required.get(row["item"], 0), row.get("count", 1))
         for code, count in required.items():
             present = sum(quantity(item) for item in possessions(actor) if sourceCode(item) == code)
@@ -5812,6 +5820,13 @@ def load(self, context):
         @resumableHook
         def questEltanIronThroneComplete(self):
             return (yield from self.performQuestOutcomeFlow("eltanIronThrone", "complete"))
+
+        def canQuestEltanIronThroneInvitation(self):
+            return self.canQuestOutcome("eltanIronThrone", "invitation")
+
+        @resumableHook
+        def questEltanIronThroneInvitation(self):
+            return (yield from self.performQuestOutcomeFlow("eltanIronThrone", "invitation"))
 
         def canAcceptCythandriaDiary(self):
             return self.canAcceptQuest("cythandriaDiary")
