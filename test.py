@@ -14,6 +14,7 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 import ast
+import atexit
 import builtins
 import concurrent.futures
 import contextlib
@@ -44,6 +45,12 @@ import unittest
 if __name__ == "__main__":
     # Integration fixtures import this harness after the runner changes into the build directory.
     sys.modules["test"] = sys.modules[__name__]
+
+# SDL may cache the environment on first import. Keep persisted UI scaling out of layout tests.
+if os.environ.get("GAME_XVFB_GAMEPLAY_CHILD") == "1" or os.environ.get("GAME_OFFSCREEN_GAMEPLAY_CHILD") == "1":
+    _gui_preferences = tempfile.TemporaryDirectory(prefix="nouraajd-gui-")
+    atexit.register(_gui_preferences.cleanup)
+    os.environ["GAME_UI_PREFERENCES_PATH"] = str(Path(_gui_preferences.name).resolve() / "preferences.json")
 
 import game_simulation
 import mcp
@@ -26636,6 +26643,53 @@ class TestRunnerSuiteTest(unittest.TestCase):
             for timeout in (True, 0, 1, -1, float("inf"), float("nan"), "270"):
                 with self.subTest(timeout=timeout), self.assertRaises(ValueError):
                     guiChildTracebackEnv(timeout)
+
+    def testGuiChildrenIsolatePreferencesBeforeNativeImport(self):
+        # Stop at the first native import so this launcher check never opens a display.
+        probe = """
+import os, runpy, sys
+from pathlib import Path
+
+class NativeImportProbe:
+    def find_spec(self, name, *args):
+        if name == "_game":
+            path = Path(os.environ["GAME_UI_PREFERENCES_PATH"])
+            print(path)
+            if path.exists() or not path.parent.is_dir():
+                raise SystemExit("Expected a fresh preferences path")
+            path.write_text("{}", encoding="utf-8")
+            raise SystemExit(0)
+
+sys.meta_path.insert(0, NativeImportProbe())
+runpy.run_path("test.py", run_name="__main__")
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            inherited = Path(directory) / "player.json"
+            settings = '{"uiScale":150,"textScale":150}'
+            inherited.write_text(settings, encoding="utf-8")
+            paths = set()
+            for flag in ("GAME_XVFB_GAMEPLAY_CHILD", "GAME_OFFSCREEN_GAMEPLAY_CHILD"):
+                with self.subTest(flag=flag):
+                    env = os.environ.copy()
+                    env.pop("GAME_XVFB_GAMEPLAY_CHILD", None)
+                    env.pop("GAME_OFFSCREEN_GAMEPLAY_CHILD", None)
+                    env[flag] = "1"
+                    env["GAME_UI_PREFERENCES_PATH"] = str(inherited)
+                    result = subprocess.run(
+                        [sys.executable, "-B", "-c", probe, "--help"],
+                        cwd=REPO_ROOT,
+                        env=env,
+                        capture_output=True,
+                        text=True,
+                        timeout=30,
+                    )
+                    self.assertEqual(0, result.returncode, result.stderr)
+                    path = Path(result.stdout.strip())
+                    self.assertTrue(path.is_absolute())
+                    self.assertNotIn(path, paths)
+                    self.assertFalse(path.parent.exists(), "GUI preferences must be cleaned up on child exit")
+                    paths.add(path)
+            self.assertEqual(settings, inherited.read_text(encoding="utf-8"))
 
     def testGuiDiagnosticContextDoesNotArmOrdinaryRuns(self):
         from unittest.mock import patch
