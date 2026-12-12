@@ -50,7 +50,7 @@ class CCreatureClass : public CGameObject {
   public:
     CCreatureClass();
 
-    virtual ~CCreatureClass();
+    ~CCreatureClass() override;
 
     std::shared_ptr<CStats> getBaseStats();
 

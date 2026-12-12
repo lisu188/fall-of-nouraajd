@@ -17,6 +17,44 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class BaldursGateCityRoutesTest(unittest.TestCase):
+    def testCustodyPrerequisiteReadersAndQuestRewardsUseTheirActualKeyboardChoices(self):
+        driver = mock.Mock(test=self)
+        driver.case.isolated_gui = True
+        planner = routes.QuestRoute(driver)
+        planner.reply("cityAr0603Actor1Dialog", "talk", reader=True)
+        planner.reply("cityAr0607ScriptActorScarDialog", "questScarSevenSunsComplete", quest="scarSevenSuns")
+        planner.reply("cityStartDialog", "cityInterlude", reader=True)
+        planner.reply("cityStartDialog", "returnFromInterlude")
+        self.assertEqual(
+            [
+                mock.call("cityAr0603Actor1Dialog", "talk", dialogue_choices=[]),
+                mock.call("cityAr0607ScriptActorScarDialog", "questScarSevenSunsComplete", immediate=True),
+                mock.call("cityStartDialog", "cityInterlude", dialogue_choices=[]),
+                mock.call("cityStartDialog", "returnFromInterlude", immediate=True),
+            ],
+            driver.chooseUi.call_args_list,
+        )
+        driver.case.isolated_gui = False
+        planner.reply("cityAr0603Actor1Dialog", "talk", reader=True)
+        driver.choose.assert_called_once_with("cityAr0603Actor1Dialog", "talk")
+
+    def testSevenSunsExitAvoidsAnUnrequestedMerchantButAllowsIntentionalContact(self):
+        origin, incidental, exit_cell = (68, 72, 3), (70, 72, 3), (74, 72, 3)
+        driver = mock.Mock(test=self, turns=0)
+        driver.case.isolated_gui = True
+        driver.object.return_value = "portal"
+        position = [origin]
+        driver.coords.side_effect = lambda handle=None: exit_cell if handle else position[0]
+        driver.navigateCoords.side_effect = lambda point, **kw: position.__setitem__(0, point)
+        driver.call.return_value = False
+        with mock.patch.object(routes, "currentArea", return_value="AR0601"):
+            routes.approachCityObject(driver, "cityAr0601Portal1")
+        path = [call.args[0] for call in driver.navigateCoords.call_args_list]
+        self.assertNotIn(incidental, path)
+        self.assertEqual(exit_cell, path[-1])
+        self.assertIn(incidental, routes.cityTransitCells(driver, incidental)[0])
+        self.assertNotIn(incidental, routes.cityTransitCells(driver, exit_cell)[0])
+
     def testGuiRouteOpensLockedPortalFromAdjacentFloorBeforeCommittingMovement(self):
         driver = mock.Mock(test=self, turns=0)
         origin, door = (0, 0, 0), (1, 0, 0)
@@ -64,6 +102,17 @@ class BaldursGateCityRoutesTest(unittest.TestCase):
         self.assertEqual("AR0619", path[-1]["to"])
         self.assertIn((202, 97, 3), streets)
         self.assertNotIn((203, 97, 3), streets)  # Fenten is reached from the adjacent empty floor.
+
+    def testJailRouteCanReachNebWithoutSteppingOntoHisBlockingDialog(self):
+        data = routes.documents()
+        custody = decodeCityData(data["config"]["cityCustody"]["properties"]["custodyDefinitions"])
+        origin = tuple(custody["jail"]["partyPositions"][0])
+        bounds = data["geometry"]["atlas"]["AR0607"]["bounds"]
+        walkable, portals = routes.cityMovementCells(avoid_interactions=True)
+        path = routes.cityApproachPath(origin, routes.NEB_JAIL_APPROACH, bounds, walkable, portals)
+        self.assertEqual(routes.NEB_JAIL_APPROACH, path[-1])
+        self.assertEqual(1, sum(abs(a - b) for a, b in zip(path[-1], (151, 73, 3))))
+        self.assertNotIn((151, 73, 3), walkable)
 
     def testCityTravelTargetAliasesPreservePlannerRoutesAndRejectDisagreement(self):
         geometry = routes.documents()["geometry"]
@@ -2158,7 +2207,10 @@ class BaldursGateCityRoutesTest(unittest.TestCase):
         self.assertEqual(
             {
                 "baldurs-gate-native-inventory",
+                "baldurs-gate-palace-basement-door",
+                "baldurs-gate-north-ward-door",
                 "baldurs-gate-native-failed-theft",
+                "baldurs-gate-ducal-captive-held",
                 "baldurs-gate-native-trading",
                 "baldurs-gate-native-companion-inventory",
                 "baldurs-gate-native-custody",
@@ -2168,6 +2220,11 @@ class BaldursGateCityRoutesTest(unittest.TestCase):
                 "baldurs-gate-history-helped",
                 "baldurs-gate-history-killed",
                 "baldurs-gate-seven-suns-five-deaths",
+                "baldurs-gate-degrodel-ring-name",
+                "baldurs-gate-nadine-refused",
+                "baldurs-gate-nadine-ordinary",
+                "baldurs-gate-nadine-favorable",
+                "baldurs-gate-nadine-stolen-reward",
             }
             | {case.id for case in routes.sevenSunsWarningCases()}
             | {case.id for case in routes.sevenSunsMerchantCases()}

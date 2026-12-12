@@ -19,12 +19,17 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "core/CConcepts.h"
 #include "core/CExport.h"
+#include "core/CScopeExit.h"
 #include "core/CTags.h"
 #include "core/CGlobal.h"
 #include "core/CUtil.h"
 
 #include <exception>
+#include <list>
+#include <memory>
+#include <mutex>
 #include <set>
+#include <utility>
 #include <vector>
 #include <vlazy.h>
 
@@ -89,7 +94,7 @@ class CGameObject : public vstd::stringable, public std::enable_shared_from_this
 
     CGameObject();
 
-    virtual ~CGameObject();
+    ~CGameObject() override;
 
     std::shared_ptr<CMap> getMap();
 
@@ -99,8 +104,7 @@ class CGameObject : public vstd::stringable, public std::enable_shared_from_this
     virtual void setGame(std::shared_ptr<CGame> game);
 
     template <fn::GameObjectDerived T = CGameObject> std::shared_ptr<T> ptr() {
-        //_cast purposedly
-        return vstd::cast<T>(const_cast<CGameObject *>(this)->shared_from_this());
+        return vstd::cast<T>(shared_from_this());
     }
 
     template <typename T> void setProperty(std::string name, T property) {
@@ -186,7 +190,7 @@ class CGameObject : public vstd::stringable, public std::enable_shared_from_this
 
     void setName(std::string name);
 
-    virtual std::string to_string() override;
+    std::string to_string() override;
 
     CTags getTags();
 
@@ -215,47 +219,77 @@ class CGameObject : public vstd::stringable, public std::enable_shared_from_this
     void notifyPropertiesChanged(const std::set<std::string> &names);
 
     template <bool now = false, typename... Args> void signal(std::string signal, Args... args) {
-        // vstd::logger::debug(signal, args...);
-        auto it = connections.begin();
-        while (it != connections.end()) {
-            auto [_signal, object, slot] = *it;
-            auto ob = object.lock();
-            if (ob) {
-                if (signal == _signal) {
-                    auto _slot = slot;
-                    auto task = [=]() {
-                        if (_slot.empty()) {
-                            return;
-                        }
-                        // Config-driven reflective slot dispatch: fail closed so a
-                        // missing / invalid signal handler name cannot crash the
-                        // event loop. Actions no-op and are logged.
-                        try {
-                            ob->meta()->invoke_method<void, CGameObject, Args...>(_slot, ob, args...);
-                        } catch (const std::exception &exception) {
-                            vstd::logger::warning("Ignoring signal slot callback failure:", _slot, exception.what());
-                        }
-                    };
-                    if constexpr (now) {
-                        task();
-                    } else {
-                        dispatchDeferred(std::move(task));
-                    }
+        auto pending = connections.beginEmission();
+        if (!pending.remaining) {
+            return;
+        }
+        // A synchronous slot can release the sender's last external owner.
+        const auto sender = now ? weak_from_this().lock() : nullptr;
+        const CScopeExit finish{[this]() noexcept { connections.endEmission(); }};
+        while (pending.remaining) {
+            auto [target, slot] = connections.next(pending, signal);
+            if (!target) {
+                break;
+            }
+            auto task = [target = std::move(target), slot = std::move(slot), args...] {
+                if (slot.empty()) {
+                    return;
                 }
-                ++it;
+                try {
+                    target->meta()->invoke_method<void, CGameObject, Args...>(slot, target, args...);
+                } catch (const std::exception &exception) {
+                    vstd::logger::warning("Ignoring signal slot callback failure:", slot, exception.what());
+                }
+            };
+            if constexpr (now) {
+                task();
             } else {
-                it = connections.erase(it);
+                dispatchDeferred(std::move(task));
             }
         }
     }
 
   protected:
+    [[nodiscard]] std::shared_ptr<CGame> lockGame() const noexcept { return game.lock(); }
+
     void recordDirectPropertyChanged(const std::string &name);
 
   private:
     void dispatchDeferred(vstd::move_only_function<void()> callback);
 
-    std::list<std::tuple<std::string, std::weak_ptr<CGameObject>, std::string>> connections;
+    struct Connection {
+        std::string signal;
+        std::weak_ptr<CGameObject> target;
+        const CGameObject *identity; // Comparison only. A shared_ptr alias can have a different owner.
+        std::string slot;
+    };
+
+    struct Connections {
+        struct Emission {
+            std::list<Connection>::const_iterator position;
+            std::size_t remaining;
+        };
+        struct Listener {
+            std::shared_ptr<CGameObject> target;
+            std::string slot;
+        };
+
+        Connections() = default;
+        Connections(const Connections &other);
+        Connections &operator=(const Connections &other);
+
+        Emission beginEmission();
+        Listener next(Emission &pending, const std::string &name);
+        void endEmission() noexcept;
+        void pruneLocked() noexcept;
+
+        mutable std::mutex mutex;
+        std::list<Connection> entries;
+        std::size_t active = 0;
+        bool prunePending = false;
+    };
+
+    Connections connections;
 
     std::shared_ptr<CGameObject> _clone();
 
@@ -306,6 +340,8 @@ class CVisitable {
     }
 
     virtual void onLeave(std::shared_ptr<CGameEvent>) = 0;
+
+    virtual ~CVisitable() = default;
 };
 
 class CMoveable {
@@ -325,6 +361,8 @@ class CMoveable {
         afterMove();
         co_return;
     }
+
+    virtual ~CMoveable() = default;
 };
 
 class CWearable {
@@ -332,16 +370,22 @@ class CWearable {
     virtual void onEquip(std::shared_ptr<CGameEvent>) = 0;
 
     virtual void onUnequip(std::shared_ptr<CGameEvent>) = 0;
+
+    virtual ~CWearable() = default;
 };
 
 class CUsable {
   public:
     virtual void onUse(std::shared_ptr<CGameEvent>) = 0;
+
+    virtual ~CUsable() = default;
 };
 
 class CTurnable {
   public:
     virtual void onTurn(std::shared_ptr<CGameEvent>) = 0;
+
+    virtual ~CTurnable() = default;
 };
 
 class CCreatable {
@@ -349,4 +393,6 @@ class CCreatable {
     virtual void onCreate(std::shared_ptr<CGameEvent>) = 0;
 
     virtual void onDestroy(std::shared_ptr<CGameEvent>) = 0;
+
+    virtual ~CCreatable() = default;
 };

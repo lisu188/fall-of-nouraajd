@@ -208,6 +208,7 @@ class GameplayBranchDriver:
         self._recorded_actions = 0
         self._coordinate_point = None
         self._ephemeral_handles = set()
+        self._map_scan_handles = set()
         self._coordinate_values = {}
 
     def record(self, action, *, replay=False):
@@ -459,6 +460,10 @@ class GameplayBranchDriver:
             },
         )
         result = self._rawCall(handle, method, *args)
+        if method == "getObjects" and handle == self.game_map:
+            self._map_scan_handles.update(actor["__handle__"] for actor in result)
+            if self.player is not None:
+                self._map_scan_handles.discard(self.player["__handle__"])
         if method == "getCoords" and isinstance(result, dict) and "__handle__" in result:
             self._ephemeral_handles.add(result["__handle__"])
         consumed = {
@@ -981,7 +986,7 @@ class GameplayBranchDriver:
         )
         return True
 
-    def _moveWithCombatLoot(self, gui):
+    def _movePresentedTurn(self, gui, *, city_dialogs=False):
         self.requireIsolatedGui()
         loop = self.engine("event_loop.instance")
         turn = self.call(gui, "startMapTurn")
@@ -990,13 +995,19 @@ class GameplayBranchDriver:
                 if self.call(turn, "poll"):
                     return
                 self.call(loop, "run")
+                if city_dialogs:
+                    panel = self.nativePanel("CGameDialogPanel", required=False)
+                    if panel is not None:
+                        self.test.assertTrue(self.call(panel, "keyboardEvent", gui, 768, 27))
+                        self.test.assertIsNone(self.call(panel, "getParent"))
+                        self.record({"nativeCityContactDismissed": True}, replay=True)
                 loot = self.nativePanel("CGameLootPanel", required=False)
                 if loot is not None:
                     self.test.assertEqual(self.player, self.call(loot, "getObjectProperty", "creature"))
                     self.test.assertTrue(self.call(loot, "keyboardEvent", gui, 768, 13))
                     self.test.assertIsNone(self.call(loot, "getParent"))
                     self.record({"nativeLootCollected": True}, replay=True)
-            self.test.fail("Combat turn did not finish within 600 display frames")
+            self.test.fail("Presented map turn did not finish within 600 display frames")
         finally:
             self.harness._mcp_tool(self.session, "engine_release_handles", {"handles": [turn["__handle__"]]})
 
@@ -1014,11 +1025,12 @@ class GameplayBranchDriver:
         if recovery:
             recovery()
         beforeAmbientCaveTurn(self)
-        gui = self.call(self.game, "getGui") if self.case.collect_combat_loot else None
+        city_dialogs = self.map_name == "baldursGate" and self.case.isolated_gui
+        gui = self.call(self.game, "getGui") if city_dialogs or self.case.collect_combat_loot else None
         if gui is None:
             self.call(self.game_map, "move")
         else:
-            self._moveWithCombatLoot(gui)
+            self._movePresentedTurn(gui, city_dialogs=city_dialogs)
         self.pump()
         self._captureHuntMovement(origin, self.coords())
         self.turns += 1
@@ -1450,6 +1462,10 @@ class GameplayBranchDriver:
         self.game_map = self.player = None
         self.game = self.engine("CGameLoader.loadGame")
         self.engine("CGameLoader.loadSavedGame", self.game, slot)
+        # Repeated scans share actor identities until the checkpoint replaces the whole game.
+        if self._map_scan_handles:
+            self.harness._mcp_tool(self.session, "engine_release_handles", {"handles": sorted(self._map_scan_handles)})
+            self._map_scan_handles.clear()
         self.refresh()
         self.test.assertEqual(map_id, self.map_name)
         self.test.assertEqual(turn, self.call(self.game_map, "getTurn"))

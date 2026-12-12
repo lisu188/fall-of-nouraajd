@@ -36,6 +36,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "handler/CFightHandler.h"
 #include "handler/CEventHandler.h"
 #include "object/CTrigger.h"
+#include "ScopedEnvironmentVariable.h"
 #include "test_harness.h"
 #include "veventloop.h"
 
@@ -50,6 +51,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -104,6 +106,33 @@ struct TrackedJsonMap {
     const CopyTrackedJson &operator[](const std::string &key) const { return values.at(key); }
     const auto &items() const { return values; }
 };
+
+void testJsonTextInputsAreBorrowed() {
+    using Parse = CJsonUtil::JsonParseResult (*)(std::string, const std::string &, std::source_location);
+    using Preview = std::string (*)(std::string, std::size_t);
+    using Load = std::shared_ptr<json> (*)(std::string, const std::string &);
+    static_assert(std::is_same_v<decltype(&CJsonUtil::parse_expected), Parse>);
+    static_assert(std::is_same_v<decltype(&CJsonUtil::preview_json), Preview>);
+    static_assert(std::is_same_v<decltype(&CJsonUtil::from_string<>), Load>);
+
+    struct TrackedText {
+        const std::string &text;
+        int copies = 0;
+        operator std::string_view() const { return text; }
+        operator std::string() {
+            ++copies;
+            return text;
+        }
+    };
+    const std::string document = std::string(8190, ' ') + "{}";
+    TrackedText input{document};
+    expect_true(CJsonUtil::parseExpectedView(input).has_value(), "JSON parsing must accept borrowed input");
+    expect_true(CJsonUtil::fromStringView(input) != nullptr, "the shared JSON wrapper must accept borrowed input");
+    expect_true(CJsonUtil::previewJsonView(input, 3) == "   ...", "diagnostics must use the requested prefix");
+    std::cout << "[performance] JSON input bytes=" << document.size() << " copies=" << input.copies
+              << " copyBudget=0\n";
+    expect_true(input.copies == 0, "JSON text helpers must accept the view without copying the input");
+}
 
 void testJsonMapClassificationHasZeroEntryCopies() {
     constexpr int entries = 32;
@@ -310,28 +339,7 @@ void testScalarPropertyMetadataWorkIsBounded() {
 }
 
 void testSerializationProgressRecordBudget() {
-    class DiagnosticEnvironment {
-      public:
-        DiagnosticEnvironment() {
-            if (const char *value = std::getenv("GAME_SAVE_STAGE_DIAGNOSTICS"))
-                previous = value;
-        }
-        ~DiagnosticEnvironment() { set(previous ? previous->c_str() : nullptr); }
-        static void set(const char *value) {
-#ifdef _WIN32
-            _putenv_s("GAME_SAVE_STAGE_DIAGNOSTICS", value ? value : "");
-#else
-            if (value)
-                setenv("GAME_SAVE_STAGE_DIAGNOSTICS", value, 1);
-            else
-                unsetenv("GAME_SAVE_STAGE_DIAGNOSTICS");
-#endif
-        }
-
-      private:
-        std::optional<std::string> previous;
-    } environment;
-    DiagnosticEnvironment::set("1");
+    ScopedEnvironmentVariable environment("GAME_SAVE_STAGE_DIAGNOSTICS", "1");
     constexpr std::size_t visits = 65536;
     constexpr int independentRoots = 512;
     for (int index = 0; index < independentRoots; ++index) {
@@ -353,7 +361,7 @@ void testSerializationProgressRecordBudget() {
                     counts.mapEntries == 0 && counts.arrayEntries == 0 && counts.records == 11 &&
                     counts.records <= 32 && counts.bytes <= counts.records * 512,
                 "fixed serialization visits must emit only begin, nine power-of-four progress records, and end");
-    DiagnosticEnvironment::set("0");
+    environment.set("0");
     progress.begin("read");
     for (std::size_t index = 0; index < visits; ++index)
         progress.visit(CSerializationVisit::Property);
@@ -1021,6 +1029,7 @@ void testOwnedSaveEnvelopesHaveZeroNestedGraphCopies() {
 } // namespace
 
 void run_serialization_performance_tests() {
+    testJsonTextInputsAreBorrowed();
     testJsonMapClassificationHasZeroEntryCopies();
     testSerializationProgressRecordBudget();
     testTypedCodecWorkIsBoundedPerOperation();

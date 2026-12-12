@@ -124,8 +124,7 @@ void fillValues(Values &values, const CanStep &canStep, const Coords &goal, cons
 } // namespace
 
 CPathFinder::Distance CPathFinder::mapHeuristic(const std::shared_ptr<CMap> &map) {
-    if (!map || std::any_of(map->getNavigationEdges().begin(), map->getNavigationEdges().end(),
-                            [](const CNavigationEdge &edge) { return edge.enabled; })) {
+    if (!map || map->hasEnabledNavigationEdges()) {
         return [](const Coords &, const Coords &) { return 0.0; };
     }
     return [map](const Coords &from, const Coords &to) { return map->getDistance(from, to); };

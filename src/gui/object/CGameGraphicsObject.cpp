@@ -174,8 +174,8 @@ void CGameGraphicsObject::removeChild(const std::shared_ptr<CGameGraphicsObject>
 }
 
 void CGameGraphicsObject::removeParent() {
-    if (parent.lock()) {
-        parent.lock()->removeChild(this->ptr<CGameGraphicsObject>());
+    if (const auto owner = parent.lock()) {
+        owner->removeChild(this->ptr<CGameGraphicsObject>());
         parent.reset();
     }
 }

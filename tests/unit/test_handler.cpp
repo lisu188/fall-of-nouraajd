@@ -62,13 +62,15 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "object/CQuest.h"
 #include "object/CTrigger.h"
 #include "object/CTile.h"
+#include "ScopedRng.h"
+#include "ScopedEnvironmentVariable.h"
 #include "test_harness.h"
 #include "native_test_profile.h"
 #if defined(_WIN32)
 #include "native_crash_diagnostics.h"
 #endif
 
-#include <SDL.h>
+#include <SDL3/SDL.h>
 #include <pybind11/embed.h>
 #include <algorithm>
 #include <atomic>
@@ -330,34 +332,6 @@ class ReplacingOnStartFightController : public NoProgressFightController {
             me->setFightController(replacement);
         }
     }
-};
-
-void set_environment_variable(const std::string &name, const std::optional<std::string> &value) {
-#ifdef _WIN32
-    _putenv_s(name.c_str(), value ? value->c_str() : "");
-#else
-    if (value) {
-        setenv(name.c_str(), value->c_str(), 1);
-    } else {
-        unsetenv(name.c_str());
-    }
-#endif
-}
-
-class ScopedEnvironmentVariable {
-  public:
-    ScopedEnvironmentVariable(std::string name, std::optional<std::string> value) : name(std::move(name)) {
-        if (const char *existing = std::getenv(this->name.c_str())) {
-            previous = std::string(existing);
-        }
-        set_environment_variable(this->name, value);
-    }
-
-    ~ScopedEnvironmentVariable() { set_environment_variable(name, previous); }
-
-  private:
-    std::string name;
-    std::optional<std::string> previous;
 };
 
 class LethalEffect : public CEffect {
@@ -689,6 +663,10 @@ std::shared_ptr<CTrigger> make_unit_trigger(const std::string &name, const std::
 }
 
 void test_event_handler_trigger_registration_uses_named_comparison_helpers() {
+    static_assert(std::is_same_v<decltype(CGameEvent::CType::onEnter), std::string>);
+    expect_true(CGameEvent::CType::inventoryChanged == "inventoryChanged" &&
+                    CGameEvent::CType::equippedChanged == "equippedChanged",
+                "both inventory-related public event names must retain their signal spelling");
     CEventHandler handler;
     auto first = make_unit_trigger("unitDuplicateTrigger", "unitDuplicateTriggerType");
     auto duplicate = make_unit_trigger("unitDuplicateTrigger", "unitDuplicateTriggerType");
@@ -1086,7 +1064,79 @@ void test_fight_handler_reports_explicit_outcomes_and_final_status() {
                 "self-defeat should remove the defeated attacker from the map");
 }
 
+void runEventHandlerLifetimeRegression() {
+    auto object = std::make_shared<TurnHookRegistrationProbe>();
+    object->setName("unitHandlerLifetime");
+    const auto event = std::make_shared<CGameEvent>(CGameEvent::CType::onTurn);
+    auto handler = std::make_shared<CEventHandler>();
+    const std::weak_ptr<CEventHandler> lifetime = handler;
+    bool delivered = false;
+    handler->registerTrigger(std::make_shared<CCustomTrigger>(
+        object->getName(), event->getType(), [&](auto, auto) { delivered = !handler && !lifetime.expired(); }));
+    object->hook = [&] { handler.reset(); };
+    handler->gameEvent(object, event);
+    expect_true(delivered && lifetime.expired(),
+                "an object hook can drop the last external handler owner before trigger selection");
+}
+
+void runCombatHandlerLifetimeRegression() {
+    auto object = std::make_shared<TurnHookRegistrationProbe>();
+    object->setName("unitCombatLifetime");
+    const auto &kind = CGameEvent::CType::onCombatAttempt;
+    auto handler = std::make_shared<CEventHandler>();
+    const std::weak_ptr<CEventHandler> lifetime = handler;
+    bool delivered = false;
+    handler->registerTrigger(std::make_shared<CCustomTrigger>(
+        object->getName(), kind, [&](auto, auto) { delivered = !handler && !lifetime.expired(); }));
+    auto current = [&] {
+        handler.reset();
+        return true;
+    };
+    const bool completed =
+        handler->combatEvent(object, kind, [&] { return std::make_shared<CGameEvent>(kind); }, current);
+    expect_true(completed && delivered && lifetime.expired(),
+                "the first combat validity check can release the handler before trigger selection");
+}
+
+void runSynchronousTriggerRegistrationRegression() {
+    auto object = std::make_shared<TurnHookRegistrationProbe>();
+    object->setName("unitSyncHook");
+    const auto event = std::make_shared<CGameEvent>(CGameEvent::CType::onTurn);
+    int earlyCalls = 0;
+    int lateCalls = 0;
+    int unrelatedCalls = 0;
+    CEventHandler handler;
+    auto late = std::make_shared<CCustomTrigger>(object->getName(), event->getType(), [&](auto, auto) { ++lateCalls; });
+    late->setName("unitLateTrigger");
+    auto registerDuringDispatch = [&](auto, auto) {
+        if (++earlyCalls != 1) {
+            return;
+        }
+        // Grow the table during a callback to invalidate iterators into the live equal_range.
+        for (int i = 0; i < 128; ++i) {
+            handler.registerTrigger(std::make_shared<CCustomTrigger>("unitOther" + std::to_string(i), event->getType(),
+                                                                     [&](auto, auto) { ++unrelatedCalls; }));
+        }
+        handler.registerTrigger(late);
+    };
+    auto first = std::make_shared<CCustomTrigger>(object->getName(), event->getType(), registerDuringDispatch);
+    first->setName("unitFirstTrigger");
+    auto hook = std::make_shared<CCustomTrigger>(object->getName(), event->getType(), registerDuringDispatch);
+    hook->setName("unitHookTrigger");
+    handler.registerTrigger(first);
+    object->hook = [&] { handler.registerTrigger(hook); };
+    handler.gameEvent(object, event);
+    expect_true(earlyCalls == 2 && lateCalls == 0 && unrelatedCalls == 0,
+                "synchronous dispatch must include hook registrations and isolate trigger registrations");
+    handler.gameEvent(object, event);
+    expect_true(earlyCalls == 4 && lateCalls == 1 && unrelatedCalls == 0,
+                "a trigger added during dispatch must run once on the next matching event");
+}
+
 void testAsyncEventsAwaitOrderedTriggerSnapshotsAfterObjectHooks() {
+    runSynchronousTriggerRegistrationRegression();
+    runEventHandlerLifetimeRegression();
+    runCombatHandlerLifetimeRegression();
     auto loop = vstd::event_loop<>::instance();
     auto game = makeWindowlessFightGame();
     auto handler = game->getMap()->getEventHandler();
@@ -1628,7 +1678,7 @@ class EquipmentTailItem : public CItem {
 };
 
 void testScopedEquipmentTailStopsAfterCallbackInvalidation() {
-    const auto previousRng = vstd::rng();
+    ScopedRng restoreRng;
     for (const bool unequip : {false, true}) {
         for (const int publication : {0, 1, 2, 3}) {
             auto game = makeWindowlessFightGame();
@@ -1732,7 +1782,6 @@ void testScopedEquipmentTailStopsAfterCallbackInvalidation() {
             context->shutdown();
         }
     }
-    vstd::rng() = previousRng;
 }
 void testOwnedDefeatStopsAfterCallbackPublicationBeforeFurtherRewards() {
     for (const bool atGathering : {false, true}) {
@@ -1944,7 +1993,7 @@ void testOwnedDefeatRemovalCannotCertifyAnAwayBackPublication() {
 }
 
 void testOwnedDefeatGuardsLazyRngFactoryEnumeration() {
-    const auto previousRng = vstd::rng();
+    ScopedRng restoreRng;
     for (const int phase : {0, 1, 2, 3}) {
         for (const int publication : {0, 1, 2, 3}) {
             auto game = makeWindowlessFightGame();
@@ -2050,11 +2099,10 @@ void testOwnedDefeatGuardsLazyRngFactoryEnumeration() {
             context->shutdown();
         }
     }
-    vstd::rng() = previousRng;
 }
 
 void testOwnedDefeatStopsBeforeSecondRandomLootFactory() {
-    const auto previousRng = vstd::rng();
+    ScopedRng restoreRng;
     for (const int publication : {0, 1, 2, 3}) {
         auto game = makeWindowlessFightGame();
         auto context = game->getContext();
@@ -2131,7 +2179,6 @@ void testOwnedDefeatStopsBeforeSecondRandomLootFactory() {
         }
         context->shutdown();
     }
-    vstd::rng() = previousRng;
 }
 
 class DefeatMetaBarrierItem : public CItem {
@@ -2170,7 +2217,7 @@ class DefeatCodecBoundaryProbe : public CSerializerBase {
 };
 
 void testOwnedDefeatCodecBoundaryPreservesOriginalFailureAndStopsContinuation() {
-    const auto previousRng = vstd::rng();
+    ScopedRng restoreRng;
     for (const int publication : {0, 1, 2, 3}) {
         auto game = makeWindowlessFightGame();
         auto context = game->getContext();
@@ -2262,11 +2309,10 @@ void testOwnedDefeatCodecBoundaryPreservesOriginalFailureAndStopsContinuation() 
         CTypes::registerCodec(typeid(std::shared_ptr<CStats>), original);
         context->shutdown();
     }
-    vstd::rng() = previousRng;
 }
 
 void testOwnedDefeatNestedFactoryStopsBeforeNextPropertyAndConstructor() {
-    const auto previousRng = vstd::rng();
+    ScopedRng restoreRng;
     for (const int publication : {0, 1, 2, 3}) {
         auto game = makeWindowlessFightGame();
         auto context = game->getContext();
@@ -2374,11 +2420,10 @@ void testOwnedDefeatNestedFactoryStopsBeforeNextPropertyAndConstructor() {
                     "the private synchronous construction scope must expire after the owned task unwinds");
         context->shutdown();
     }
-    vstd::rng() = previousRng;
 }
 
 void testOwnedDefeatFirstMetadataCallbackStopsBeforeSecondMetadataAndSetter() {
-    const auto previousRng = vstd::rng();
+    ScopedRng restoreRng;
     for (const int publication : {0, 1, 2, 3}) {
         auto game = makeWindowlessFightGame();
         auto context = game->getContext();
@@ -2470,7 +2515,6 @@ void testOwnedDefeatFirstMetadataCallbackStopsBeforeSecondMetadataAndSetter() {
         }
         context->shutdown();
     }
-    vstd::rng() = previousRng;
 }
 
 class DefeatGraphActorCallback : public CCreature {
@@ -2487,7 +2531,7 @@ class DefeatGraphActorCallback : public CCreature {
 };
 
 void testOwnedDefeatGraphActorBindingPreservesPrimaryBeforeRootAndProperties() {
-    const auto previousRng = vstd::rng();
+    ScopedRng restoreRng;
     for (const int publication : {0, 1, 2, 3}) {
         auto game = makeWindowlessFightGame();
         auto context = game->getContext();
@@ -2592,7 +2636,6 @@ void testOwnedDefeatGraphActorBindingPreservesPrimaryBeforeRootAndProperties() {
         }
         context->shutdown();
     }
-    vstd::rng() = previousRng;
 }
 
 bool rejectedDefeat(const vstd::task_handle<void> &call) {
@@ -4076,7 +4119,7 @@ void testOwnedDefeatPresentationFollowsSuccessfulControllerCleanup() {
             expect_true(panel && panel->getSelectedId() == "continue",
                         "the real dispatcher must attach its actual native stable-choice panel");
             if (panel) {
-                panel->keyboardEvent(game->getGui(), SDL_KEYDOWN, SDLK_RETURN);
+                panel->keyboardEvent(game->getGui(), SDL_EVENT_KEY_DOWN, SDLK_RETURN);
                 expect_true(pumpHandlerUntil([&] { return !game->getGui()->findChild("CGameCampaignBrowserPanel"); }),
                             "real keyboard acknowledgement must detach the browser");
             }
@@ -4118,7 +4161,7 @@ void testPublicDefeatPreservesItsIndependentPostedPresentation() {
     auto panel =
         std::dynamic_pointer_cast<CGameCampaignBrowserPanel>(game->getGui()->findChild("CGameCampaignBrowserPanel"));
     if (panel) {
-        panel->keyboardEvent(game->getGui(), SDL_KEYDOWN, SDLK_RETURN);
+        panel->keyboardEvent(game->getGui(), SDL_EVENT_KEY_DOWN, SDLK_RETURN);
     }
     controller->end(player, winner);
     vstd::event_loop<>::instance()->runReady();
@@ -4172,8 +4215,8 @@ void test_fight_handler_reports_invalid_result_metadata() {
 }
 
 void test_fight_handler_reports_cancelled_quit_event() {
-    expect_true(SDL_InitSubSystem(SDL_INIT_EVENTS) == 0, "SDL event subsystem should initialize for quit events");
-    SDL_FlushEvent(SDL_QUIT);
+    expect_true(SDL_InitSubSystem(SDL_INIT_EVENTS), "SDL event subsystem should initialize for quit events");
+    SDL_FlushEvent(SDL_EVENT_QUIT);
 
     for (bool afterSuspension : {false, true}) {
         auto loop = vstd::event_loop<>::instance();
@@ -4186,9 +4229,9 @@ void test_fight_handler_reports_cancelled_quit_event() {
             std::dynamic_pointer_cast<NoProgressFightController>(defender->getFightController());
 
         SDL_Event quit_event{};
-        quit_event.type = SDL_QUIT;
+        quit_event.type = SDL_EVENT_QUIT;
         auto pushQuit = [quit_event]() mutable {
-            expect_true(SDL_PushEvent(&quit_event) == 1, "SDL_QUIT event should be queued for cancellation coverage");
+            expect_true(SDL_PushEvent(&quit_event), "SDL_EVENT_QUIT event should be queued for cancellation coverage");
         };
         if (afterSuspension) {
             loop->invoke(pushQuit);
@@ -4197,9 +4240,9 @@ void test_fight_handler_reports_cancelled_quit_event() {
         }
 
         const auto result = CFightHandler::fightManyResult(attacker, {defender});
-        SDL_FlushEvent(SDL_QUIT);
+        SDL_FlushEvent(SDL_EVENT_QUIT);
 
-        expect_true(result.outcome == CFightOutcome::Cancelled, "queued SDL_QUIT should report cancelled combat");
+        expect_true(result.outcome == CFightOutcome::Cancelled, "queued SDL_EVENT_QUIT should report cancelled combat");
         expect_true(afterSuspension ? result.rounds <= 1 : result.rounds == 0,
                     "quit cancellation must retain the original pre-turn and next-round bounds");
         expect_true(!afterSuspension || loop->quitRequested(),
@@ -4241,8 +4284,8 @@ void test_fight_handler_ends_original_started_controllers() {
     expect_controller_lifecycle(defeated_controller->replacement, 0, 0,
                                 "victory cleanup should not end a replacement controller that was never started");
 
-    expect_true(SDL_InitSubSystem(SDL_INIT_EVENTS) == 0, "SDL event subsystem should initialize for quit events");
-    SDL_FlushEvent(SDL_QUIT);
+    expect_true(SDL_InitSubSystem(SDL_INIT_EVENTS), "SDL event subsystem should initialize for quit events");
+    SDL_FlushEvent(SDL_EVENT_QUIT);
     auto cancel_game = load_empty_game();
     auto cancel_attacker = add_test_creature(cancel_game, "unitOriginalEndCancelAttacker");
     auto cancel_defender = add_test_creature(cancel_game, "unitOriginalEndCancelDefender", 1, 0);
@@ -4250,11 +4293,11 @@ void test_fight_handler_ends_original_started_controllers() {
     cancel_defender->setFightController(cancel_defender_controller);
 
     SDL_Event quit_event{};
-    quit_event.type = SDL_QUIT;
-    expect_true(SDL_PushEvent(&quit_event) == 1, "SDL_QUIT event should be queued for replacement cleanup coverage");
+    quit_event.type = SDL_EVENT_QUIT;
+    expect_true(SDL_PushEvent(&quit_event), "SDL_EVENT_QUIT event should be queued for replacement cleanup coverage");
 
     const auto cancelled = CFightHandler::fightManyResult(cancel_attacker, {cancel_defender});
-    SDL_FlushEvent(SDL_QUIT);
+    SDL_FlushEvent(SDL_EVENT_QUIT);
 
     expect_true(cancelled.outcome == CFightOutcome::Cancelled,
                 "controller replacement cancellation fixture should report cancellation");
@@ -4280,7 +4323,7 @@ void test_fight_handler_ends_original_started_controllers() {
 }
 
 void test_fight_handler_reports_cancelled_closed_fight_panel() {
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
 
     auto game = load_empty_game();
@@ -4326,7 +4369,7 @@ void test_fight_handler_reports_cancelled_closed_fight_panel() {
 }
 
 void test_player_fight_controller_returns_cancelled_when_attached_fight_panel_cancels() {
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
 
     auto game = load_empty_game();
@@ -4364,7 +4407,7 @@ void test_player_fight_controller_returns_cancelled_when_attached_fight_panel_ca
 }
 
 void test_fight_handler_returns_cancelled_when_player_control_cancels() {
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
 
     auto game = load_empty_game();
@@ -5484,7 +5527,7 @@ void test_playtest_trace_environment_targets_and_fallback_ids() {
     expect_true(!CPlaytestTrace::drain().empty(), "stderr trace target should still keep buffered records");
 
     const auto tracePath =
-        std::filesystem::temp_directory_path() / ("playtest-trace-unit-" + std::to_string(SDL_GetTicks64()) + ".jsonl");
+        std::filesystem::temp_directory_path() / ("playtest-trace-unit-" + std::to_string(SDL_GetTicks()) + ".jsonl");
     CPlaytestTrace::configure(true, tracePath.generic_string());
     CPlaytestTrace::record("file_target");
     std::ifstream stream(tracePath);
@@ -5773,7 +5816,7 @@ void test_rng_handler_scales_fresh_creatures_before_map_insertion() {
                 "the scaling regression must exercise an uninitialized creature template");
 
     CRngHandler rng(game);
-    const auto previousRng = vstd::rng();
+    ScopedRng restoreRng;
     vstd::rng().seed(7);
     const auto encounterRng = vstd::rng();
     std::multiset<int> expectedLevels;
@@ -5798,7 +5841,6 @@ void test_rng_handler_scales_fresh_creatures_before_map_insertion() {
         expect_true(creature->getLevel() == level,
                     "adding an initialized encounter to the map must preserve its scaled level");
     }
-    vstd::rng() = previousRng;
     expect_true(actualLevels == expectedLevels, "encounter levels must match the allocated component powers");
     expect_true(actualExperience == expectedExperience, "encounter scaling must retain the allocated experience");
 }
@@ -7619,19 +7661,19 @@ class ScopedLoadDiagnosticCapture {
             return;
         }
 #ifdef _WIN32
-        file = _wfopen(this->path.c_str(), L"w+b");
+        file = {_wfopen(this->path.c_str(), L"w+b"), &std::fclose};
         if (file) {
             saved = _dup(_fileno(stderr));
-            if (saved >= 0 && _dup2(_fileno(file), _fileno(stderr)) < 0) {
+            if (saved >= 0 && _dup2(_fileno(file.get()), _fileno(stderr)) < 0) {
                 _close(saved);
                 saved = -1;
             }
         }
 #else
-        file = std::fopen(this->path.c_str(), "w+b");
+        file = {std::fopen(this->path.c_str(), "w+b"), &std::fclose};
         if (file) {
             saved = dup(fileno(stderr));
-            if (saved >= 0 && dup2(fileno(file), fileno(stderr)) < 0) {
+            if (saved >= 0 && dup2(fileno(file.get()), fileno(stderr)) < 0) {
                 close(saved);
                 saved = -1;
             }
@@ -7644,12 +7686,7 @@ class ScopedLoadDiagnosticCapture {
     ScopedLoadDiagnosticCapture(ScopedLoadDiagnosticCapture &&) = delete;
     ScopedLoadDiagnosticCapture &operator=(ScopedLoadDiagnosticCapture &&) = delete;
 
-    ~ScopedLoadDiagnosticCapture() {
-        restore();
-        if (file) {
-            std::fclose(file);
-        }
-    }
+    ~ScopedLoadDiagnosticCapture() { restore(); }
 
     std::optional<std::string> finish() {
         if (finished || saved < 0 || !file) {
@@ -7657,12 +7694,12 @@ class ScopedLoadDiagnosticCapture {
         }
         finished = true;
         const bool flushed = std::fflush(stderr) == 0;
-        if (!restore() || !flushed || std::fseek(file, 0, SEEK_SET) != 0) {
+        if (!restore() || !flushed || std::fseek(file.get(), 0, SEEK_SET) != 0) {
             return std::nullopt;
         }
         std::string output(MAX_BYTES + 1, '\0');
-        const auto bytes = std::fread(output.data(), 1, output.size(), file);
-        const bool complete = !std::ferror(file) && bytes <= MAX_BYTES;
+        const auto bytes = std::fread(output.data(), 1, output.size(), file.get());
+        const bool complete = !std::ferror(file.get()) && bytes <= MAX_BYTES;
         output.resize(bytes);
         const bool replayed = std::fwrite(output.data(), 1, output.size(), stderr) == output.size();
         const bool replayFlushed = std::fflush(stderr) == 0;
@@ -7671,8 +7708,7 @@ class ScopedLoadDiagnosticCapture {
 
     void cleanup(bool successful) {
         if (file && saved < 0) {
-            std::fclose(file);
-            file = nullptr;
+            file.reset();
         }
         if (successful) {
             std::error_code ignored;
@@ -7683,7 +7719,7 @@ class ScopedLoadDiagnosticCapture {
   private:
     static constexpr std::size_t MAX_BYTES = 32 * 1024;
     std::filesystem::path path;
-    std::FILE *file = nullptr;
+    std::unique_ptr<std::FILE, decltype(&std::fclose)> file{nullptr, &std::fclose};
     int saved = -1;
     bool finished = false;
 

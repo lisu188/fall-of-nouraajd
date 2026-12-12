@@ -19,6 +19,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "core/CGame.h"
 #include "core/CGameContext.h"
 #include "core/CMap.h"
+#include "core/CScopeExit.h"
 #include "core/CStats.h"
 #include "handler/CEventHandler.h"
 #include "object/CCreature.h"
@@ -141,14 +142,14 @@ void CNativeCombatScope::finish() {
     if (batch->depth != 0 || batch->publishing) {
         return;
     }
-    const auto release = [&] {
-        batch->publishing = false;
-        if (context->nativeCombatBatch == batch) {
-            context->nativeCombatBatch.reset();
-        }
-    };
-    batch->publishing = true;
-    try {
+    {
+        batch->publishing = true;
+        const CScopeExit finishPublishing([this] {
+            batch->publishing = false;
+            if (context->nativeCombatBatch == batch) {
+                context->nativeCombatBatch.reset();
+            }
+        });
         for (std::size_t index = 0; index < batch->facts.size() && batch->current(); ++index) {
             const auto fact = batch->facts[index];
             const auto current = [batch = batch, fact] { return batch->owns(fact->cause, fact->victim); };
@@ -158,11 +159,7 @@ void CNativeCombatScope::finish() {
                 break;
             }
         }
-    } catch (...) {
-        release();
-        throw;
     }
-    release();
     if (batch->overflow) {
         throw std::runtime_error("Native combat fact batch exceeded its fixed work budget.");
     }

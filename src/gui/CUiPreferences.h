@@ -5,9 +5,19 @@ SPDX-License-Identifier: GPL-3.0-or-later
 */
 #pragma once
 #include "core/CGlobal.h"
+#include "gui/CSdlNativeResources.h"
+#include <filesystem>
 #include <set>
 
 namespace UiPreferences {
+using SdlDirectory = std::unique_ptr<char, fn::sdl::ResourceDeleter<char, SDL_free>>;
+
+inline std::filesystem::path pathInDirectory(SdlDirectory directory) {
+    if (!directory)
+        return {};
+    return std::filesystem::path(directory.get()) / "interface.json";
+}
+
 inline json defaults() {
     return {{"uiScale", 100},
             {"textScale", 100},

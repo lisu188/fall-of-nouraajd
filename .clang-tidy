@@ -5,6 +5,8 @@ Checks: >-
   clang-analyzer-unix.*,
   bugprone-*,
   performance-*,
+  cppcoreguidelines-owning-memory,
+  cppcoreguidelines-virtual-class-destructor,
   modernize-use-nullptr,
   modernize-use-override,
   modernize-use-emplace

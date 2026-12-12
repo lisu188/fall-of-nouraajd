@@ -24,6 +24,7 @@ inline constexpr SDL_Color Danger{119, 30, 28, 255};
 inline constexpr SDL_Color Border{144, 98, 53, 255};
 inline constexpr SDL_Color Success{40, 64, 33, 255};
 
+void wash(SDL_Renderer *renderer, SDL_Rect rect, SDL_Color color);
 void chart(const std::shared_ptr<CGui> &gui, SDL_Rect rect);
 void paper(const std::shared_ptr<CGui> &gui, SDL_Rect rect);
 void scroll(const std::shared_ptr<CGui> &gui, SDL_Rect rect);

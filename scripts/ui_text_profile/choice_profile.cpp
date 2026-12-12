@@ -3,6 +3,7 @@ fall-of-nouraajd c++ dark fantasy game
 Copyright (C) 2026 Andrzej Lis
 SPDX-License-Identifier: GPL-3.0-or-later
 */
+#include "ProfileDisplay.h"
 #include "core/CProvider.h"
 #include "core/CRuntimeBridge.h"
 #include "gui/CGui.h"
@@ -14,30 +15,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 #include <iostream>
 #include <pybind11/embed.h>
 
-int main(int argc, char **argv) {
-    const bool unattached = argc == 4 && std::string(argv[3]) == "--unattached-fixture";
-    if (argc != 3 && !unattached) {
-        std::cerr << "Usage: ui_choice_profile <game res directory> <isolated writable directory> "
-                     "[--unattached-fixture]\n";
-        return 2;
-    }
-    SDL_setenv_unsafe("SDL_VIDEO_DRIVER", "dummy", 1);
-    SDL_setenv_unsafe("SDL_AUDIO_DRIVER", "dummy", 1);
-    SDL_setenv_unsafe("SDL_RENDER_DRIVER", "software", 1);
-    const auto preferences = (std::filesystem::path(argv[2]) / "choice-profile-preferences.json").string();
-    SDL_setenv_unsafe("GAME_UI_PREFERENCES_PATH", preferences.c_str(), 1);
-    pybind11::scoped_interpreter interpreter;
-    CRuntimeBridge::set_logger_sink(vstd::logger::sink::disabled, "");
-    if (!CResourcesProvider::configurePlatformRoots(argv[1], argv[2]))
-        return 3;
-    auto gui = std::make_shared<CGui>();
-    const char *rendererName = gui->getRenderer() ? SDL_GetRendererName(gui->getRenderer()) : nullptr;
-    if (!SDL_GetCurrentVideoDriver() || std::string(SDL_GetCurrentVideoDriver()) != "dummy" ||
-        !rendererName ||
-        std::string(rendererName) != "software") {
-        std::cerr << "Refusing a non-isolated or non-software renderer.\n";
-        return 4;
-    }
+static int profileChoices(const std::shared_ptr<CGui> &gui, bool unattached) {
     gui->applyUiPreferences("{}");
     auto browser = std::make_shared<CGameCampaignBrowserPanel>();
     std::vector<CGameCampaignBrowserPanel::ChoiceOption> choices;
@@ -57,6 +35,20 @@ int main(int argc, char **argv) {
         std::cout << "frame=" << frame << " textureLoads=" << gui->getTextManager()->getTextureLoadCount() - before
                   << " cached=" << gui->getTextManager()->getCachedTextureCount() << '\n';
     }
-    gui->shutdown();
     return 0;
+}
+
+int main(int argc, char **argv) {
+    const bool unattached = argc == 4 && std::string(argv[3]) == "--unattached-fixture";
+    if (argc != 3 && !unattached) {
+        std::cerr << "Usage: ui_choice_profile <game res directory> <isolated writable directory> "
+                     "[--unattached-fixture]\n";
+        return 2;
+    }
+    ui_profile::configureDisplay(std::filesystem::path(argv[2]) / "choice-profile-preferences.json");
+    pybind11::scoped_interpreter interpreter;
+    CRuntimeBridge::set_logger_sink(vstd::logger::sink::disabled, "");
+    if (!CResourcesProvider::configurePlatformRoots(argv[1], argv[2]))
+        return 3;
+    return ui_profile::runWithDisplay([unattached](const auto &gui) { return profileChoices(gui, unattached); });
 }

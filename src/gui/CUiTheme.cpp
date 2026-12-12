@@ -8,15 +8,11 @@ SPDX-License-Identifier: GPL-3.0-or-later
 #include "gui/CSdlTextureSize.h"
 
 namespace UiTheme {
-namespace {
 void wash(SDL_Renderer *renderer, SDL_Rect rect, SDL_Color color) {
-    SDL_BlendMode previous = SDL_BLENDMODE_NONE;
-    SDL_GetRenderDrawBlendMode(renderer, &previous);
-    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-    fill(renderer, rect, color);
-    SDL_SetRenderDrawBlendMode(renderer, previous);
+    fn::sdl::drawBlended(renderer, [&] { fill(renderer, rect, color); });
 }
 
+namespace {
 // Leave the engraved corners intact even on long, narrow controls.
 void slices(const std::shared_ptr<CGui> &gui, SDL_Texture *texture, SDL_Rect rect, int cutX, int cutY, int edgeX,
             int edgeY) {

@@ -149,5 +149,5 @@ class CProxyGraphicsLayout : public CLayout {
     void setTileSize(int _tileSize);
 
   private:
-    int tileSize;
+    int tileSize = 0;
 };

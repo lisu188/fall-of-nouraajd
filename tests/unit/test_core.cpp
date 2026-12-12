@@ -29,6 +29,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "core/CProvider.h"
 #include "core/CRuntimeBridge.h"
 #include "core/CSaveFormat.h"
+#include "core/CScopeExit.h"
 #include "core/CSerialization.h"
 #include "core/CScript.h"
 #include "core/CStats.h"
@@ -51,6 +52,8 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "object/CItem.h"
 #include "object/CTrigger.h"
 #include "handler/CEventHandler.h"
+#include "ScopedRng.h"
+#include "ScopedEnvironmentVariable.h"
 #include "test_harness.h"
 #include <vhex.h>
 #include "native_crash_diagnostics.h"
@@ -70,6 +73,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include <fstream>
 #include <functional>
 #include <future>
+#include <latch>
 #include <limits>
 #include <map>
 #include <memory>
@@ -86,6 +90,12 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 namespace {
 
 static_assert(std::has_virtual_destructor_v<CSerializerBase>);
+static_assert(std::has_virtual_destructor_v<CVisitable> && std::is_destructible_v<CVisitable>);
+static_assert(std::has_virtual_destructor_v<CMoveable> && std::is_destructible_v<CMoveable>);
+static_assert(std::has_virtual_destructor_v<CWearable> && std::is_destructible_v<CWearable>);
+static_assert(std::has_virtual_destructor_v<CUsable> && std::is_destructible_v<CUsable>);
+static_assert(std::has_virtual_destructor_v<CTurnable> && std::is_destructible_v<CTurnable>);
+static_assert(std::has_virtual_destructor_v<CCreatable> && std::is_destructible_v<CCreatable>);
 static_assert(!std::is_copy_constructible_v<CSerialization::StrictScope>);
 static_assert(!std::is_copy_assignable_v<CSerialization::StrictScope>);
 static_assert(!std::is_move_constructible_v<CSerialization::StrictScope>);
@@ -627,7 +637,8 @@ void test_json_parse_expected_success_and_failure() {
     expect_true(!CJsonUtil::isMap(&not_object), "non-object json should not be accepted as maps");
     expect_true(!CJsonUtil::isMap(null_json), "null json should not be accepted as maps");
 
-    auto parsed = CJsonUtil::parse_expected("{\"value\": 3}", "unit-json");
+    const auto slice = std::string_view(R"(prefix{"value":3}suffix)").substr(6, 11);
+    auto parsed = CJsonUtil::parseExpectedView(slice, "unit-json");
     expect_true(parsed.has_value() && parsed->at("value").get<int>() == 3,
                 "parse_expected should return parsed json on success");
 
@@ -637,6 +648,10 @@ void test_json_parse_expected_success_and_failure() {
         expect_true(failed.error().source == "unit-json-error", "parse_expected error should retain source context");
         expect_true(failed.error().preview == "{", "parse_expected error should retain a compact preview");
     }
+    const auto truncated = CJsonUtil::parse_expected(std::string("{") + std::string(200, '\t'), "temporary-input");
+    expect_true(!truncated && truncated.error().preview == "{" + std::string(119, ' ') + "...",
+                "a diagnostic must own the normalized prefix after the input is destroyed");
+
     auto duplicate_key = CJsonUtil::parse_expected(R"({"value": 1, "value": 2})", "unit-json-duplicate");
     expect_true(!duplicate_key.has_value(), "parse_expected should reject duplicate object keys");
     expect_true(CJsonUtil::from_string("{", "unit-json-wrapper") == nullptr,
@@ -724,6 +739,33 @@ void test_sdl_raii_alias_owns_surface() {
     Uint8 a = 0;
     expect_true(SDL_ReadSurfacePixel(surface.get(), 0, 0, &r, &g, &b, &a), "read owned surface");
     expect_true(r == 1 && g == 2 && b == 3 && a == 4, "SurfacePtr should provide raw non-owning access via get");
+}
+
+void testScopeExitOwnership() {
+    int cleanups = 0;
+    auto cleanup = [&] { ++cleanups; };
+    using Guard = CScopeExit<decltype(cleanup)>;
+    static_assert(!std::is_copy_constructible_v<Guard> && !std::is_move_constructible_v<Guard>);
+    static_assert(!std::is_copy_assignable_v<Guard> && !std::is_move_assignable_v<Guard>);
+
+    {
+        CScopeExit guard(cleanup);
+        expect_true(cleanups == 0, "scope cleanup should wait for its owner to leave scope");
+    }
+    expect_true(cleanups == 1, "scope cleanup should run once on normal exit");
+
+    try {
+        CScopeExit guard(cleanup);
+        throw std::runtime_error("unwind");
+    } catch (const std::runtime_error &) {
+        expect_true(cleanups == 2, "scope cleanup should run while unwinding");
+    }
+
+    {
+        CScopeExit guard(cleanup);
+        guard.release();
+    }
+    expect_true(cleanups == 2, "released scope cleanup should stay disarmed");
 }
 
 void testCoreConceptContracts() {
@@ -1370,8 +1412,111 @@ void testGameMapBindingEpochTracksPublicPointerChanges() {
     context->shutdown();
 }
 
+void runSignalSenderLifetimeRegression() {
+    auto game = std::make_shared<CGame>();
+    auto sender = std::make_shared<CGameObject>();
+    const std::weak_ptr<CGameObject> lifetime = sender;
+    auto first = std::make_shared<MapBindingEpochProbe>();
+    auto second = std::make_shared<MapBindingEpochProbe>();
+    first->setGame(game);
+    second->setGame(game);
+    bool delivered = false;
+    first->callback = [&] { sender.reset(); };
+    second->callback = [&] { delivered = !sender && !lifetime.expired(); };
+    sender->connect("mapBindingChanged", first, "onBindingChanged");
+    sender->connect("mapBindingChanged", second, "onBindingChanged");
+    sender->signal<true>("mapBindingChanged");
+    expect_true(delivered && lifetime.expired(),
+                "a slot can drop the sender's last external owner without invalidating the rest of the emission");
+}
+
+void runOverlappingEmissions() {
+    auto game = std::make_shared<CGame>();
+    auto listen = [&](const std::string &name) {
+        auto probe = std::make_shared<MapBindingEpochProbe>();
+        probe->setGame(game);
+        game->connect(name, probe, "onBindingChanged");
+        return probe;
+    };
+    auto first = listen("first");
+    auto second = listen("second");
+    auto removed = listen("second");
+    auto survivor = listen("second");
+
+    std::latch enteredFirst{1}, enteredSecond{1}, resumeSecond{1};
+    first->callback = [&] {
+        enteredFirst.count_down();
+        enteredSecond.wait();
+    };
+    second->callback = [&] {
+        enteredSecond.count_down();
+        resumeSecond.wait();
+    };
+    {
+        pybind11::gil_scoped_release release;
+        std::jthread a([&] { game->signal<true>("first"); });
+        enteredFirst.wait();
+        std::jthread b([&] { game->signal<true>("second"); });
+        a.join();
+        // The first emission has finished but the second still has a pending listener.
+        game->disconnect("second", removed, "onBindingChanged");
+        resumeSecond.count_down();
+        b.join();
+    }
+    expect_true(first->epochs.size() == 1 && second->epochs.size() == 1 && removed->epochs.empty() &&
+                    survivor->epochs.size() == 1,
+                "a completed emission cannot invalidate another thread's pending listeners");
+}
+
+void runReentrantConnectionChanges() {
+    auto game = std::make_shared<CGame>();
+    auto makeProbe = [&] {
+        auto probe = std::make_shared<MapBindingEpochProbe>();
+        probe->setGame(game);
+        return probe;
+    };
+    auto first = makeProbe();
+    auto next = makeProbe();
+    auto survivor = makeProbe();
+    auto added = makeProbe();
+    auto connect = [&](const auto &probe) { game->connect("mapBindingChanged", probe, "onBindingChanged"); };
+    auto disconnect = [&](const auto &probe) { game->disconnect("mapBindingChanged", probe, "onBindingChanged"); };
+    auto emit = [&] { game->signal<true>("mapBindingChanged"); };
+    connect(first);
+    connect(next);
+    connect(survivor);
+    auto holder = std::make_shared<std::shared_ptr<MapBindingEpochProbe>>(added);
+    const std::shared_ptr<CGameObject> alias(holder, added.get());
+    connect(added);
+    disconnect(alias);
+    first->callback = [&] {
+        disconnect(next);
+        connect(added);
+        emit();
+    };
+    emit();
+    expect_true(first->epochs.size() == 2 && next->epochs.empty() && survivor->epochs.size() == 2 &&
+                    added->epochs.size() == 1,
+                "a new listener joins the nested emission but cannot join the outer emission already in progress");
+
+    first->callback = [&] {
+        disconnect(first);
+        disconnect(survivor);
+        connect(survivor);
+    };
+    emit();
+    expect_true(first->epochs.size() == 3 && survivor->epochs.size() == 2 && added->epochs.size() == 2,
+                "self-disconnect and replacing the next connection must preserve later listeners");
+    emit();
+    expect_true(first->epochs.size() == 3 && survivor->epochs.size() == 3 && added->epochs.size() == 3,
+                "reconnected listeners must run once on the next emission");
+}
+
 void testGameMapBindingEpochPrecedesReentrantSignals() {
     CTypes::register_type_metadata<MapBindingEpochProbe, CGameObject>();
+    runReentrantConnectionChanges();
+    runOverlappingEmissions();
+    runSignalSenderLifetimeRegression();
     auto game = std::make_shared<CGame>();
     auto first = std::make_shared<CMap>();
     auto second = std::make_shared<CMap>();
@@ -2641,16 +2786,15 @@ void test_playtest_trace_concurrent_file_records_follow_sequence_order() {
     TraceTestDirectory directory;
     const auto path = directory.path / "concurrent.jsonl";
     CPlaytestTrace::configure(true, path.string(), 64, true);
-    std::vector<std::thread> writers;
-    for (int worker = 0; worker < 4; ++worker) {
-        writers.emplace_back([worker]() {
-            for (int index = 0; index < 83; ++index) {
-                CPlaytestTrace::record("concurrent_event", {{"worker", worker}, {"index", index}});
-            }
-        });
-    }
-    for (auto &writer : writers) {
-        writer.join();
+    {
+        std::vector<std::jthread> writers;
+        for (int worker = 0; worker < 4; ++worker) {
+            writers.emplace_back([worker]() {
+                for (int index = 0; index < 83; ++index) {
+                    CPlaytestTrace::record("concurrent_event", {{"worker", worker}, {"index", index}});
+                }
+            });
+        }
     }
     auto diskRecords = readTraceTestFile(directory.path / "concurrent.jsonl.1");
     const auto active = readTraceTestFile(path);
@@ -3030,6 +3174,22 @@ void test_save_format_bounds_crafted_documents() {
                 "structural validation should accept many repeated quest references within bounds");
 }
 
+void testScopedEnvironmentRestoresAfterFailure() {
+    constexpr auto name = "GAME_TEST_ENVIRONMENT_RESTORE";
+    const ScopedEnvironmentVariable outer(name, "original");
+    struct Interrupted {};
+    try {
+        const ScopedEnvironmentVariable inner(name, std::nullopt);
+        expect_true(std::getenv(name) == nullptr, "a nested fixture can temporarily remove a variable");
+        inner.set("temporary");
+        throw Interrupted{};
+    } catch (const Interrupted &) {
+        const char *restored = std::getenv(name);
+        expect_true(restored && std::string(restored) == "original",
+                    "unwinding a nested fixture must restore its caller's value");
+    }
+}
+
 void testSerializationScopeRestoration() {
     CSerializationReadContext lenient(false, "lenient-operation");
     CSerialization::StrictScope strict("strict-operation");
@@ -3055,41 +3215,20 @@ void testSerializationScopeRestoration() {
                 ++isolated;
         }
     };
-    std::thread strict_thread(probe, true);
-    std::thread lenient_thread(probe, false);
+    std::jthread strict_thread(probe, true);
+    std::jthread lenient_thread(probe, false);
     strict_thread.join();
     lenient_thread.join();
     expect_true(isolated == 64, "concurrent operation contexts must never share strict policy or graph state");
 
-    class DiagnosticEnvironment {
-      public:
-        DiagnosticEnvironment() {
-            if (const char *value = std::getenv("GAME_SAVE_STAGE_DIAGNOSTICS"))
-                previous = value;
-        }
-        ~DiagnosticEnvironment() { set(previous ? previous->c_str() : nullptr); }
-        static void set(const char *value) {
-#ifdef _WIN32
-            _putenv_s("GAME_SAVE_STAGE_DIAGNOSTICS", value ? value : "");
-#else
-            if (value)
-                setenv("GAME_SAVE_STAGE_DIAGNOSTICS", value, 1);
-            else
-                unsetenv("GAME_SAVE_STAGE_DIAGNOSTICS");
-#endif
-        }
-
-      private:
-        std::optional<std::string> previous;
-    } environment;
+    ScopedEnvironmentVariable environment("GAME_SAVE_STAGE_DIAGNOSTICS", "0");
     const std::map<std::string, std::shared_ptr<CGameObject>> fixed{{"a", nullptr}, {"b", nullptr}};
-    DiagnosticEnvironment::set("0");
     CSerializationProgress disabled_admission("write");
     CSerializationWriteContext disabled("disabled-progress");
     auto unchanged = CSerialization::serializeExpected(fixed, disabled);
     expect_true(unchanged && disabled.progressCounters().visits == 0 && disabled.progressCounters().records == 0,
                 "disabled diagnostics must remain silent with zero diagnostic counter work");
-    DiagnosticEnvironment::set("1");
+    environment.set("1");
     for (int index = 0; index < 128; ++index) {
         CSerializationWriteContext unadmitted("unadmitted-tile-shaped-operation");
         auto value = CSerialization::serializeExpected(fixed, unadmitted);
@@ -3123,7 +3262,7 @@ void testSerializationScopeRestoration() {
     CSerializationWriteContext cached("cached-progress");
     {
         CSerializationOperation scope(cached);
-        DiagnosticEnvironment::set("0");
+        environment.set("0");
         CSerialization::setProperty(progress_document, "number", std::any(7), cached);
         cached.finish(*progress_document);
     }
@@ -3132,7 +3271,7 @@ void testSerializationScopeRestoration() {
     expect_true(progress_document->at("number").get<int>() == 7 && cached_admission.counters().properties == 1 &&
                     cached_admission.counters().visits == 1 && cached_admission.counters().records == 3,
                 "the existing flag must be read once per session rather than once per visit");
-    DiagnosticEnvironment::set("1");
+    environment.set("1");
     CSerializationProgress array_admission("write");
     CSerializationWriteContext array_writer("array-progress");
     const std::set<std::shared_ptr<CGameObject>> array_values{nullptr};
@@ -3578,6 +3717,18 @@ void testTypedJsonCodecsOwnResultsAndPreserveErrors() {
                     rejected.error().source == "bad-value" && rejected.error().propertyPath == "number" &&
                     rejected.error().objectType == "Value",
                 "typed codec errors preserve source, property path, object type and code");
+    CSerializationReadContext nested(false, "inventory");
+    {
+        CSerializationReadContext::PropertyScope item(nested, "item", "Container");
+        auto invalid = CSerialization::deserializeExpected<Value>(nullptr, json{{"number", "bad"}}, nested);
+        expect_true(!invalid && invalid.error().code == CSerializationErrorCode::InvalidInput &&
+                        invalid.error().source == "inventory" && invalid.error().propertyPath == "item.number" &&
+                        invalid.error().objectType == "Value" && invalid.error().message == "number must be an integer",
+                    "the erased decoder preserves diagnostics while adding the enclosing property exactly once");
+    }
+    auto recovered = CSerialization::deserializeExpected<Value>(nullptr, document, nested);
+    expect_true(recovered && recovered->number == 11 && nested.path().empty(),
+                "the same read context remains usable after a failed conversion");
     auto wrong_type = CTypes::findCodec(typeid(Value))->serialize(std::any(7));
     expect_true(!wrong_type && wrong_type.error().code == CSerializationErrorCode::TypeMismatch,
                 "erased values are checked only at the codec boundary");
@@ -4928,16 +5079,8 @@ void test_generate_name_collision_retry() {
         "generateName throws instead of returning a name when every candidate collides");
 }
 
-class NameFixtureRngRestore {
-  public:
-    ~NameFixtureRngRestore() { vstd::rng() = previous; }
-
-  private:
-    std::mt19937_64 previous = vstd::rng();
-};
-
 void testGeneratedNameFixturesIgnoreAddressesAndRestoreNestedState() {
-    NameFixtureRngRestore restoreRng;
+    ScopedRng restoreRng;
     auto first = std::make_shared<CGameObject>();
     auto second = std::make_shared<CGameObject>();
     expect_true(first.get() != second.get(), "the fixture compares two distinct live allocations");
@@ -4990,7 +5133,7 @@ void testGeneratedNameFixturesIgnoreAddressesAndRestoreNestedState() {
 }
 
 void testGeneratedNameFixturesPreserveRngAndCollisionBounds() {
-    NameFixtureRngRestore restoreRng;
+    ScopedRng restoreRng;
     auto object = std::make_shared<CGameObject>();
     CSerialization::NameFixtureScopeForTests fixture(100);
     vstd::rng().seed(100);
@@ -5039,7 +5182,7 @@ void testGeneratedNameFixturesPreserveRngAndCollisionBounds() {
 void testGeneratedNameFixtureSeedHookRejectsLateAndRepeatedActivation() {
     // These are the final serial core cases: std::rand has no snapshot API, and no
     // subsequent case depends on its seed. The native generator is restored in full.
-    NameFixtureRngRestore restoreRng;
+    ScopedRng restoreRng;
     const auto rejected = [](std::uint32_t seed) {
         const auto before = vstd::rng();
         bool threw = false;
@@ -5184,6 +5327,7 @@ int main() {
     runDiagnosedCase("test_json_parse_expected_success_and_failure", test_json_parse_expected_success_and_failure);
     runDiagnosedCase("test_json_parse_dump_and_type_helpers", test_json_parse_dump_and_type_helpers);
     runDiagnosedCase("test_sdl_raii_alias_owns_surface", test_sdl_raii_alias_owns_surface);
+    runDiagnosedCase("testScopeExitOwnership", testScopeExitOwnership);
     runDiagnosedCase("testCoreConceptContracts", testCoreConceptContracts);
     runDiagnosedCase("test_direction_mapping", test_direction_mapping);
     runDiagnosedCase("test_rect_bounds_inclusion", test_rect_bounds_inclusion);
@@ -5273,6 +5417,7 @@ int main() {
     runDiagnosedCase("test_script_rejects_executable_expressions", test_script_rejects_executable_expressions);
     runDiagnosedCase("test_save_format_codec_validation", test_save_format_codec_validation);
     runDiagnosedCase("test_save_format_bounds_crafted_documents", test_save_format_bounds_crafted_documents);
+    runDiagnosedCase("testScopedEnvironmentRestoresAfterFailure", testScopedEnvironmentRestoresAfterFailure);
     runDiagnosedCase("testSerializationScopeRestoration", testSerializationScopeRestoration);
     runDiagnosedCase("testSerializerBaseDestruction", testSerializerBaseDestruction);
     runDiagnosedCase("testTypedJsonCodecsOwnResultsAndPreserveErrors", testTypedJsonCodecsOwnResultsAndPreserveErrors);

@@ -30,7 +30,7 @@ class CEffect : public CGameObject {
   public:
     CEffect();
 
-    virtual ~CEffect();
+    ~CEffect() override;
 
     int getTimeLeft();
 

@@ -120,5 +120,5 @@ class CSelectionBox : public CAnimation {
     bool mouseEvent(std::shared_ptr<CGui> gui, SDL_EventType type, int button, int x, int y) override;
 
   private:
-    int thickness;
+    int thickness = 0;
 };

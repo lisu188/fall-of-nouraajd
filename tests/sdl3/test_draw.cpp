@@ -7,6 +7,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 namespace {
 void require(bool condition, const char *message) {
@@ -21,6 +22,18 @@ Pixel pixel(const fn::sdl::RgbaPixels &image, int x, int y) {
     const auto offset = (static_cast<std::size_t>(y) * image.width + x) * 4;
     return {image.bytes.at(offset), image.bytes.at(offset + 1), image.bytes.at(offset + 2),
             image.bytes.at(offset + 3)};
+}
+
+void testSurfaceLockOwnership() {
+    auto surface = fn::sdl::createRgbaSurface(2, 2);
+    require(surface != nullptr, "create lock target");
+    {
+        auto lock = fn::sdl::lockSurface(*surface);
+        require(lock && (surface->flags & SDL_SURFACE_LOCKED), "lock owns the surface lock");
+        auto moved = std::move(lock);
+        require(!lock && moved && (surface->flags & SDL_SURFACE_LOCKED), "moving transfers the lock");
+    }
+    require(!(surface->flags & SDL_SURFACE_LOCKED), "leaving scope unlocks the surface");
 }
 
 void testSurfacePacking() {
@@ -40,6 +53,26 @@ void testSurfacePacking() {
     require(fn::sdl::fillSurface(rgb.get(), nullptr, {19, 37, 71, 0}), "fill RGB");
     require(pixel(fn::sdl::packRgbaSurface(rgb.get()), 2, 1) == Pixel{19, 37, 71, 255},
             "RGB converted to opaque RGBA");
+}
+
+void testBlendedDrawing(SDL_Renderer *renderer) {
+    bool drew = false;
+    fn::sdl::drawBlended(nullptr, [&] { drew = true; });
+    require(!drew, "a failed blend-mode query must skip the draw");
+
+    require(SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_ADD), "set original blend mode");
+    struct Interrupted {};
+    SDL_BlendMode mode = SDL_BLENDMODE_NONE;
+    try {
+        fn::sdl::drawBlended(renderer, [&] {
+            require(SDL_GetRenderDrawBlendMode(renderer, &mode) && mode == SDL_BLENDMODE_BLEND, "blend during draw");
+            throw Interrupted{};
+        });
+    } catch (const Interrupted &) {
+        drew = true;
+    }
+    require(drew && SDL_GetRenderDrawBlendMode(renderer, &mode) && mode == SDL_BLENDMODE_ADD,
+            "an interrupted draw must restore the original blend mode");
 }
 
 void testDrawAndReadback() {
@@ -91,6 +124,7 @@ void testDrawAndReadback() {
     require(SDL_SetRenderViewport(r, &region), "set readback viewport");
     auto viewport = fn::sdl::readRendererRgba(r);
     require(viewport.width == 3 && viewport.height == 2 && viewport.bytes.size() == 24, "actual viewport readback");
+    testBlendedDrawing(r);
 }
 
 void testInvalidDimensions() {
@@ -116,6 +150,7 @@ int main(int, char **) {
         return EXIT_FAILURE;
     int result = EXIT_SUCCESS;
     try {
+        testSurfaceLockOwnership();
         testSurfacePacking();
         testDrawAndReadback();
         testInvalidDimensions();
