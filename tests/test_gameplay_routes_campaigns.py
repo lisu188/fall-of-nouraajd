@@ -19,6 +19,32 @@ from tests.hook_flow_support import installHookFlows
 
 
 class GameplayCampaignRouteTest(unittest.TestCase):
+    def testCastlePortalTourCoversEveryDirectionWithoutCrossingTheFinalObjective(self):
+        # The old ID order cost 3,652 commands just to visit portals, exhausting the campaign action budget.
+        steps = 0
+        for map_name in MAP_NAMES:
+            _, objects, walkable, portals, mission = authoredMap(map_name)
+            reserved = objects[mission["objectiveIds"][-1]]["coords"]
+            supplies = sorted(name for name, value in objects.items() if value.get("class") == "CastleSupply")
+            origin = objects[supplies[-1]]["coords"]
+            expected = {name for name, value in objects.items() if value.get("class") == "CastlePortal"}
+            tour = list(campaigns.castlePortalRoute(objects, walkable, portals, origin, reserved))
+            self.assertCountEqual(expected, [name for name, _, _ in tour])
+            for name, approach, target in tour:
+                source = objects[name]["coords"]
+                leg = campaigns.shortestRoute(walkable - {reserved}, portals, origin, approach)
+                self.assertNotIn(reserved, (arrival for _, arrival in leg))
+                self.assertNotIn(reserved, (source, target))
+                if objects[name]["properties"]["campaign_portalKind"] == "diagonalPassage":
+                    self.assertEqual(source, approach)
+                    self.assertIn(target, portals.passages[source])
+                else:
+                    self.assertEqual(1, sum(abs(a - b) for a, b in zip(source, approach)))
+                    self.assertEqual(target, portals[source])
+                steps += len(leg) + 1
+                origin = target
+        self.assertLessEqual(steps, 2200)
+
     def testCastleSupplyRepeatSnapshotsAfterCrossingAnUnclaimedAdjacentSupply(self):
         authored = authoredMap("castleHomecoming")[1]
         target_name = "castleHomecomingAlly1426"
@@ -300,6 +326,7 @@ class GameplayCampaignRouteTest(unittest.TestCase):
         driver = SimpleNamespace(
             test=self,
             player={"__handle__": "player"},
+            class_id="Warrior",
             recoveryEnabled=True,
             coords=lambda: state["coords"],
             gold=lambda: state["gold"],
