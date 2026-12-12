@@ -52,6 +52,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "object/CItem.h"
 #include "object/CTrigger.h"
 #include "handler/CEventHandler.h"
+#include "ScopedRng.h"
 #include "test_harness.h"
 #include <vhex.h>
 #include "native_crash_diagnostics.h"
@@ -2715,16 +2716,15 @@ void test_playtest_trace_concurrent_file_records_follow_sequence_order() {
     TraceTestDirectory directory;
     const auto path = directory.path / "concurrent.jsonl";
     CPlaytestTrace::configure(true, path.string(), 64, true);
-    std::vector<std::thread> writers;
-    for (int worker = 0; worker < 4; ++worker) {
-        writers.emplace_back([worker]() {
-            for (int index = 0; index < 83; ++index) {
-                CPlaytestTrace::record("concurrent_event", {{"worker", worker}, {"index", index}});
-            }
-        });
-    }
-    for (auto &writer : writers) {
-        writer.join();
+    {
+        std::vector<std::jthread> writers;
+        for (int worker = 0; worker < 4; ++worker) {
+            writers.emplace_back([worker]() {
+                for (int index = 0; index < 83; ++index) {
+                    CPlaytestTrace::record("concurrent_event", {{"worker", worker}, {"index", index}});
+                }
+            });
+        }
     }
     auto diskRecords = readTraceTestFile(directory.path / "concurrent.jsonl.1");
     const auto active = readTraceTestFile(path);
@@ -3129,8 +3129,8 @@ void testSerializationScopeRestoration() {
                 ++isolated;
         }
     };
-    std::thread strict_thread(probe, true);
-    std::thread lenient_thread(probe, false);
+    std::jthread strict_thread(probe, true);
+    std::jthread lenient_thread(probe, false);
     strict_thread.join();
     lenient_thread.join();
     expect_true(isolated == 64, "concurrent operation contexts must never share strict policy or graph state");
@@ -5002,16 +5002,8 @@ void test_generate_name_collision_retry() {
         "generateName throws instead of returning a name when every candidate collides");
 }
 
-class NameFixtureRngRestore {
-  public:
-    ~NameFixtureRngRestore() { vstd::rng() = previous; }
-
-  private:
-    std::mt19937_64 previous = vstd::rng();
-};
-
 void testGeneratedNameFixturesIgnoreAddressesAndRestoreNestedState() {
-    NameFixtureRngRestore restoreRng;
+    ScopedRng restoreRng;
     auto first = std::make_shared<CGameObject>();
     auto second = std::make_shared<CGameObject>();
     expect_true(first.get() != second.get(), "the fixture compares two distinct live allocations");
@@ -5064,7 +5056,7 @@ void testGeneratedNameFixturesIgnoreAddressesAndRestoreNestedState() {
 }
 
 void testGeneratedNameFixturesPreserveRngAndCollisionBounds() {
-    NameFixtureRngRestore restoreRng;
+    ScopedRng restoreRng;
     auto object = std::make_shared<CGameObject>();
     CSerialization::NameFixtureScopeForTests fixture(100);
     vstd::rng().seed(100);
@@ -5113,7 +5105,7 @@ void testGeneratedNameFixturesPreserveRngAndCollisionBounds() {
 void testGeneratedNameFixtureSeedHookRejectsLateAndRepeatedActivation() {
     // These are the final serial core cases: std::rand has no snapshot API, and no
     // subsequent case depends on its seed. The native generator is restored in full.
-    NameFixtureRngRestore restoreRng;
+    ScopedRng restoreRng;
     const auto rejected = [](std::uint32_t seed) {
         const auto before = vstd::rng();
         bool threw = false;

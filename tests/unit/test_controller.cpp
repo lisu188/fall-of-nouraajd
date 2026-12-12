@@ -42,6 +42,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "object/CMapObject.h"
 #include "object/CPlayer.h"
 #include "object/CTile.h"
+#include "ScopedRng.h"
 #include "test_harness.h"
 #include "veventloop.h"
 
@@ -387,11 +388,7 @@ void testCatacombsControllerCanLeaveItsAuthoredGrassSpawn() {
     }
     auto old_controller = std::make_shared<CGroundController>();
     old_controller->setTileType("ground");
-    const auto previous_rng = vstd::rng();
-    struct RngRestore {
-        decltype(previous_rng) previous;
-        ~RngRestore() { vstd::rng() = previous; }
-    } restore_rng{previous_rng};
+    ScopedRng restoreRng;
     vstd::rng().seed(12345);
     bool moved = false;
     for (int attempt = 0; attempt < 16; ++attempt) {
