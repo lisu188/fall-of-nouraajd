@@ -88,6 +88,12 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 namespace {
 
 static_assert(std::has_virtual_destructor_v<CSerializerBase>);
+static_assert(std::has_virtual_destructor_v<CVisitable> && std::is_destructible_v<CVisitable>);
+static_assert(std::has_virtual_destructor_v<CMoveable> && std::is_destructible_v<CMoveable>);
+static_assert(std::has_virtual_destructor_v<CWearable> && std::is_destructible_v<CWearable>);
+static_assert(std::has_virtual_destructor_v<CUsable> && std::is_destructible_v<CUsable>);
+static_assert(std::has_virtual_destructor_v<CTurnable> && std::is_destructible_v<CTurnable>);
+static_assert(std::has_virtual_destructor_v<CCreatable> && std::is_destructible_v<CCreatable>);
 static_assert(!std::is_copy_constructible_v<CSerialization::StrictScope>);
 static_assert(!std::is_copy_assignable_v<CSerialization::StrictScope>);
 static_assert(!std::is_move_constructible_v<CSerialization::StrictScope>);
