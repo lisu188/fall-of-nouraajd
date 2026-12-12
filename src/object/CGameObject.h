@@ -333,8 +333,7 @@ class CVisitable {
 
     virtual void onLeave(std::shared_ptr<CGameEvent>) = 0;
 
-  protected:
-    ~CVisitable() = default;
+    virtual ~CVisitable() = default;
 };
 
 class CMoveable {
@@ -355,8 +354,7 @@ class CMoveable {
         co_return;
     }
 
-  protected:
-    ~CMoveable() = default;
+    virtual ~CMoveable() = default;
 };
 
 class CWearable {
@@ -365,24 +363,21 @@ class CWearable {
 
     virtual void onUnequip(std::shared_ptr<CGameEvent>) = 0;
 
-  protected:
-    ~CWearable() = default;
+    virtual ~CWearable() = default;
 };
 
 class CUsable {
   public:
     virtual void onUse(std::shared_ptr<CGameEvent>) = 0;
 
-  protected:
-    ~CUsable() = default;
+    virtual ~CUsable() = default;
 };
 
 class CTurnable {
   public:
     virtual void onTurn(std::shared_ptr<CGameEvent>) = 0;
 
-  protected:
-    ~CTurnable() = default;
+    virtual ~CTurnable() = default;
 };
 
 class CCreatable {
@@ -391,6 +386,5 @@ class CCreatable {
 
     virtual void onDestroy(std::shared_ptr<CGameEvent>) = 0;
 
-  protected:
-    ~CCreatable() = default;
+    virtual ~CCreatable() = default;
 };
