@@ -2585,6 +2585,17 @@ class BaldursGateCityRoutesTest(unittest.TestCase):
                 with self.assertRaises(AssertionError):
                     routes.openContainer(self.ownershipDriver(**mutations), "cityAr0800Container1")
 
+    def testPalaceRouteCoversTheSixAuditedReplacementIdentities(self):
+        source = json.loads((ROOT / "tests/fixtures/baldurs_gate_palace_scene_audit.json").read_bytes())
+        codes = [row["replacements"][0]["creature"] for row in source["transformations"]]
+        self.assertCountEqual(codes, routes.PALACE_ASSASSINS.values())
+        self.assertEqual(len(routes.PALACE_ASSASSINS), 6)
+        case = next(case for case in routes.CASES if case.id == "baldurs-gate-quest-ducalPalace-complete")
+        self.assertTrue(set(routes.PALACE_WITNESSES) <= set(case.branches))
+        for name, code in routes.PALACE_ASSASSINS.items():
+            actor = routes.documents()["config"][name]["properties"]
+            self.assertEqual((code, 4000), (actor["sourceCreature"], actor["sourceKillXp"]))
+
     def testEveryAuthoredQuestOutcomeHasAnIndividualSourceNamedNaturalRoutePlan(self):
         declared = {branch for case in routes.CASES for branch in case.branches}
         for quest in routes.documents()["quests"]:

@@ -647,8 +647,21 @@ def load(self, context):
         document = read(clock(obj), "questDefinitions", [])
         return document.get("quests", []) if isinstance(document, dict) else document
 
+    palace_suffixes = ("", "1", "2", "3", "4", "5")
+
+    def legacyPalaceQuest(row):
+        return row and row.get("acceptEffects", {}).get("hostile") == [{"creature": "NOBLPA", "area": "AR0108"}]
+
     def quest(obj, key):
-        return firstMatch((entry for entry in definitions(obj) if entry["id"] == key), None)
+        row = firstMatch((entry for entry in definitions(obj) if entry["id"] == key), None)
+        if key == "ducalPalace" and legacyPalaceQuest(row):
+            # Saved clocks keep their old quest definitions. Replace just the obsolete six-NOBLPA check.
+            outcome = row["outcomes"][0]
+            conditions = dict(outcome["conditions"])
+            if conditions.pop("kills", None) == [{"creature": "NOBLPA", "area": "AR0108", "minimum": 6}]:
+                conditions["palaceAssassinsDefeated"] = True
+                return dict(row, acceptEffects={}, outcomes=[dict(outcome, conditions=conditions)])
+        return row
 
     def stage(obj, key):
         return world(obj).getStringProperty("plugin_cityQuest_" + key) or "notStarted"
@@ -820,6 +833,26 @@ def load(self, context):
             if not any(actor.getStats().getNumericProperty("agility") >= 12 for actor in party):
                 return False
         dead = read(game_map, "plugin_cityDeaths", {})
+        if condition.get("palaceAssassinsDefeated"):
+            owner = clock(obj)
+            for suffix in palace_suffixes:
+                name, code = "cityPalaceGdopp7" + suffix, "GDOPP7" + suffix
+                if not suffix and owner.getBoolProperty("plugin_cityPalaceLegacyDefeat"):
+                    continue
+                if name not in dead:
+                    return False
+                corpse = optionalObjectProperty(owner, "plugin_cityCorpse_" + name)
+                if (
+                    not isinstance(corpse, CCreature)
+                    or corpse.isAlive()
+                    or corpse.getTypeId() != name
+                    or corpse.getName() != name
+                    or corpse.getStringProperty("sourceCreature") != code
+                    or corpse.getStringProperty("sourceArea") != "AR0108"
+                    or game_map.getObjectByName(name)
+                    or dead.get(name) != actorRecord(corpse)
+                ):
+                    return False
         for selector in condition.get("kills", []):
             if sum(recordMatches(record, selector) for record in dead.values()) < selector.get("minimum", 1):
                 return False
@@ -7868,6 +7901,8 @@ def load(self, context):
     class BaldursGatePersonTrigger(CTrigger):
         @resumableHook
         def trigger(self, actor, event):
+            if actor.getStringProperty("sourceDisguise"):
+                return
             if event and event.getCause() and event.getCause().isPlayer():
                 if clock(actor).getBoolProperty("plugin_cityPoisonSourceEnabled") and actor.getBoolProperty(
                     "plugin_cityPoisonManaged"
@@ -9338,6 +9373,69 @@ def load(self, context):
                 actor.setBoolProperty("plugin_cityHooksInstalled", True)
             seedRewardStock(self, actor)
 
+        def revealPalaceAssassins(self):
+            if self.getBoolProperty("plugin_cityPalaceRevealed") or stage(self, "ducalPalace") != "active":
+                return
+            game_map = self.getMap()
+            if game_map.getNumericProperty("plugin_cityPhase") != 7:
+                return
+            for suffix in palace_suffixes:
+                old_name, name = "cityAr0108ScriptActorNoblpa" + suffix, "cityPalaceGdopp7" + suffix
+                code = "NOBLPA" + suffix
+                if self.getBoolProperty("plugin_cityPalaceTransformed_" + code):
+                    continue
+                retired = optionalObjectProperty(self, "plugin_cityPalaceRetired_" + code)
+                disguise = game_map.getObjectByName(old_name) or retired
+                if not disguise:
+                    # Only the unsuffixed, already-hostile impostor could be defeated in the old encounter.
+                    corpse = optionalObjectProperty(self, "plugin_cityCorpse_" + old_name)
+                    if (
+                        suffix
+                        or not isinstance(corpse, CCreature)
+                        or corpse.isAlive()
+                        or corpse.getName() != old_name
+                        or corpse.getTypeId() != old_name
+                        or corpse.getStringProperty("sourceArea") != "AR0108"
+                        or corpse.getStringProperty("sourceCreature") != code
+                        or corpse.getStringProperty("sourceSpawnFact") != "AR0108.BCS#spawn8"
+                        or corpse.getStringProperty("affiliation") != "cityHostile"
+                        or read(game_map, "plugin_cityDeaths", {}).get(old_name) != actorRecord(corpse)
+                        or not any(legacyPalaceQuest(row) for row in definitions(self) if row["id"] == "ducalPalace")
+                    ):
+                        return
+                    self.setBoolProperty("plugin_cityPalaceLegacyDefeat", True)
+                else:
+                    if (
+                        not isinstance(disguise, CCreature)
+                        or not disguise.isAlive()
+                        or disguise.getTypeId() != old_name
+                        or disguise.getStringProperty("sourceCreature") != code
+                        or disguise.getStringProperty("sourceArea") != "AR0108"
+                        or (retired and retired is not disguise)
+                    ):
+                        return
+                    actor = game_map.getObjectByName(name)
+                    if actor and (retired is not disguise or actor.getTypeId() != name):
+                        return
+                    if not actor:
+                        actor = self.getGame().createObject(name)
+                        if actor.getStringProperty("sourceDisguise") != code:
+                            return
+                        actor.setStringProperty("name", name)
+                        point = disguise.getCoords()
+                        for axis in ("x", "y", "z"):
+                            actor.setNumericProperty("pos" + axis, getattr(point, axis))
+                        initializeInventory(actor)
+                        self.setObjectProperty("plugin_cityPalaceRetired_" + code, disguise)
+                        if game_map.getObjectByName(old_name) is disguise:
+                            game_map.removeObject(disguise)
+                        if self.getGame().getMap() is not game_map:
+                            return
+                        game_map.addObject(actor)
+                    self.initializeActor(actor)
+                self.setBoolProperty("plugin_cityPalaceTransformed_" + code, True)
+            self.setBoolProperty("plugin_cityPalaceRevealed", True)
+
         def spawnActors(self, source_creature=""):
             spawned = read(self, "plugin_citySpawnedActors", [])
             phase = self.getMap().getNumericProperty("plugin_cityPhase") or 5
@@ -9382,14 +9480,9 @@ def load(self, context):
                     controller = self.getGame().createObject("CTargetController")
                     controller.setStringProperty("target", "player")
                     actor.setController(controller)
-                if row.get("sourceCreature") == "NOBLPA" and stage(self, "ducalPalace") == "active":
-                    actor.setBoolProperty("npc", False)
-                    actor.setStringProperty("affiliation", "cityHostile")
-                    controller = self.getGame().createObject("CTargetController")
-                    controller.setStringProperty("target", "player")
-                    actor.setController(controller)
                 spawned.append(row["id"])
             write(self, "plugin_citySpawnedActors", spawned)
+            self.revealPalaceAssassins()
 
         def sceneEligible(self, scene):
             phase = self.getMap().getNumericProperty("plugin_cityPhase") or 5
@@ -9559,6 +9652,8 @@ def load(self, context):
                 self.poisonUpdateCreations()
                 self.observePoisonAcquisition()
             was_fatal = game_map.getBoolProperty("plugin_cityFlag_poisonFatal")
+            if game_map.getStringProperty("activeSimulationRegion") == "AR0108":
+                self.revealPalaceAssassins()
             self.advanceTicks(1)
             if self.getBoolProperty("plugin_cityPoisonSourceEnabled"):
                 self.poisonResumeContinuations()

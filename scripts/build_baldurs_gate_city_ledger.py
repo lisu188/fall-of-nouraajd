@@ -47,6 +47,7 @@ else:
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE_PATH = "tests/fixtures/baldurs_gate_city_source.json"
+PALACE_PATH = "tests/fixtures/baldurs_gate_palace_scene_audit.json"
 QUEST_PATH = "tests/fixtures/baldurs_gate_city_quests.json"
 CONFIG_PATH = "res/maps/baldursGate/config.json"
 SCRIPT_PATH = "res/maps/baldursGate/script.py"
@@ -113,6 +114,7 @@ def buildLedger(
     followup=None,
     tamoko=None,
     tamoko_routes="",
+    palace=None,
 ):
     """All obligations originate in source rows, never in the set of implemented objects."""
     entries = []
@@ -787,6 +789,58 @@ def buildLedger(
     if stock is not None:
         addStockItemObligations(source, config, stock, add)
 
+    if palace is not None:
+        for index, shape in enumerate(palace["transformations"]):
+            (replacement,) = shape["replacements"]
+            code = replacement["creature"]
+            facts = palace["creatureMetadata"][code]
+            candidates = indexed[("sourceCreature", code)]
+            targets = [
+                name
+                for name in candidates
+                if config[name]["properties"].get("sourceDisguise") == shape["disguise"]
+                and config[name]["properties"].get("sourceArea") == "AR0108"
+                and "revealPalaceAssassins" in methods.get("BaldursGateClock", set())
+            ]
+            proof = [
+                {
+                    "fixture": PALACE_PATH,
+                    "pointer": f"/transformations/{index}",
+                    "resource": shape["spell"] + ".SPL",
+                    "sha256": palace["resourceFingerprints"][shape["spell"] + ".SPL"]["sha256"],
+                },
+                {
+                    "fixture": PALACE_PATH,
+                    "pointer": "/creatureMetadata/" + code,
+                    "resource": code + ".CRE",
+                    "sha256": facts["sha256"],
+                },
+            ]
+            row = add(
+                code + ":palaceReplacement",
+                "palaceTransformation",
+                proof,
+                area="AR0108",
+                facts={
+                    "disguise": shape["disguise"],
+                    "spell": shape["spell"],
+                    "deathVariable": facts["death_variable"],
+                },
+                phase={"scenarioChapters": [7]},
+                prerequisites={"quest": "ducalPalace", "stage": "active"},
+                effects={"replacement": code, "sourceHitPoints": facts["hit_points"], "sourceKillXp": facts["kill_xp"]},
+                ownership={"sourceItems": [item["item"] for item in facts["items"]], "unresolvedTreasure": "RNDTRE05"},
+                conversion={"nativeLife": "city stamina conversion", "deathCheck": "named corpse and death record"},
+                targets=targets,
+                callbacks=["BaldursGateClock.revealPalaceAssassins"] if targets else [],
+                urls=[palace["sources"]["classicWalkthrough"]],
+                gaps=[
+                    "Original replacement resources, ceremony scheduling, protected-duke combat and random treasure."
+                ],
+            )
+            row["testStatus"]["model"] = "testPalaceNeedsSixRealDeathsButOnlyOneSurvivingDukeAndAlternativeEvidence"
+            row["testStatus"]["nativeCases"] = ["baldurs-gate-quest-ducalPalace-complete_Warrior"]
+
     addSevenSunsDeathObligation(source, config, methods, add, script=script)
 
     entries.sort(key=lambda row: row["id"])
@@ -814,6 +868,7 @@ def buildLedger(
             **({WARNING_PATH: fingerprint(warning)} if warning is not None else {}),
             **({DOPMER_PATH: fingerprint(dopmer)} if dopmer is not None else {}),
             **({STOCK_PATH: fingerprint(stock)} if stock is not None else {}),
+            **({PALACE_PATH: fingerprint(palace)} if palace is not None else {}),
             **(
                 {ROUTES_PATH: hashlib.sha256(routes.encode()).hexdigest()}
                 if dopmer is not None and routes is not None
@@ -910,8 +965,11 @@ def validateLedger(ledger, expected=None, require_mapped=False, require_acceptan
                 WARNING_PATH,
                 DOPMER_PATH,
                 STOCK_PATH,
+                PALACE_PATH,
             }:
                 problems.append("Invalid source pointer: " + key)
+            if proof.get("fixture") == PALACE_PATH and PALACE_PATH not in ledger.get("inputs", {}):
+                problems.append("Missing palace input fingerprint: " + key)
             if proof.get("fixture") == WARNING_PATH and WARNING_PATH not in ledger.get("inputs", {}):
                 problems.append("Missing warning input fingerprint: " + key)
             if proof.get("fixture") == DOPMER_PATH and DOPMER_PATH not in ledger.get("inputs", {}):
@@ -956,6 +1014,7 @@ def main(argv=None):
         readJson(ROOT / QUEST_PATH),
         readJson(ROOT / CONFIG_PATH),
         (ROOT / SCRIPT_PATH).read_text(encoding="utf-8"),
+        palace=readJson(ROOT / PALACE_PATH) if (ROOT / PALACE_PATH).is_file() else None,
         tamoko=readJson(ROOT / TAMOKO_PATH),
         tamoko_routes=(ROOT / TAMOKO_ROUTES_PATH).read_text(encoding="utf-8"),
         poison=readJson(ROOT / POISON_PATH),

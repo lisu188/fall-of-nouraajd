@@ -22,8 +22,8 @@ from tests.city_material_review import normalizeFloorMaterials
 ROOT = Path(__file__).resolve().parents[1]
 MAP_ROOT = ROOT / "res/maps/baldursGate"
 PREFIX = "maps/baldursGate/images/npc/"
-# Reviewed Fenten dialogue, Harbor delivery consumption and the independent Tamoko source dialogue union.
-GAMEPLAY_SHA256_WITH_SEVEN_SUNS = "92886760d2bc896e419c81ae354718c8482c6a3947e1ef778d40c7dc636d8aad"
+# Includes the six reviewed palace replacements and their canonical death requirement.
+GAMEPLAY_SHA256_WITH_SEVEN_SUNS = "0f76fac399e161e7e24e2d924af080c59963b95b4fff9098b14cfc4ee0df66ee"
 
 
 def readJson(path):
@@ -189,7 +189,7 @@ class BaldursGateCityAppearanceTest(unittest.TestCase):
 
     def testOnlySourceActorAppearanceAndDeclaredAssetsDifferFromFrozenGameplay(self):
         actors = sourceActors(self.config)
-        self.assertEqual(1327, len(actors.keys() - {"citySevenSunsRevealedDoppss"}))
+        self.assertEqual(1333, len(actors.keys() - {"citySevenSunsRevealedDoppss"}))
         self.assertEqual(PREFIX + "doppelganger", actors["citySevenSunsRevealedDoppss"]["properties"]["animation"])
         self.assertEqual(
             GAMEPLAY_SHA256_WITH_SEVEN_SUNS,
@@ -228,7 +228,7 @@ class BaldursGateCityAppearanceTest(unittest.TestCase):
             delivery["acceptanceGaps"].pop(),
         )
         properties["questDefinitions"] = "city-json:" + json.dumps(quests, separators=(",", ":"))
-        self.assertEqual("7c6146fb23ed3469a4694b012d0cf5039779f601036864015bfadd723847e133", digest(baseline))
+        self.assertEqual("0b357fdd01dc3fa4537b029d0396742ca6efcb894c5cd2702d090aa0ea7d0c1d", digest(baseline))
 
     def testAppearanceCoverageIsCompleteStableAndIndependentOfInputOrdering(self):
         apply = self.requireAppearanceHelper()
@@ -237,7 +237,8 @@ class BaldursGateCityAppearanceTest(unittest.TestCase):
         self.assertEqual(425, len(codes))
         self.assertEqual(len(codes), len(set(codes)))
         self.assertEqual(
-            {row["properties"]["sourceCreature"] for row in sourceActors(self.config).values()}, set(codes)
+            {row["properties"]["sourceCreature"] for row in sourceActors(self.config).values()},
+            set(codes) | set(builder.PALACE_ASSASSINS),
         )
         source = deepcopy(self.source)
         source["creatures"] = dict(reversed(list(source["creatures"].items())))
