@@ -43,6 +43,7 @@ def selectedCode(source):
         "optionalObjectProperty",
         "decodeData",
         "questId",
+        "questOutcomeProperty",
         "firstMatch",
         "pairedValues",
         "scheduleSlot",
@@ -731,6 +732,8 @@ class BaldursGateTamokoEarlyMeetingTest(unittest.TestCase):
         self.assertEqual([diary], f.player.items)
         f.game_map.setStringProperty("activeSimulationRegion", "AR0123")
         self.assertTrue(f.dialog.canQuestOutcome("cythandriaDiary", "complete"))
+        f.game_map.setBoolProperty("plugin_cityOutcome_cythandriaDiary_complete", True)
+        self.assertFalse(f.dialog.canQuestOutcome("cythandriaDiary", "complete"))
         self.assertEqual([diary], f.player.items)
         self.assertEqual((37, 43), (f.player.gold, f.player.exp))
 
