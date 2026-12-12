@@ -19,6 +19,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "core/CGame.h"
 #include "core/CJsonUtil.h"
 #include "core/CSaveFormat.h"
+#include "core/CScopeExit.h"
 #include "gui/CAnimation.h"
 
 #include <algorithm>
@@ -109,41 +110,26 @@ bool writeTextFile(const std::filesystem::path &path, const std::string &data) {
     return true;
 }
 
-void flushFileBestEffort(const std::filesystem::path &path) {
-#ifdef _WIN32
-    HANDLE handle = CreateFileW(path.wstring().c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
-                                OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (handle == INVALID_HANDLE_VALUE) {
-        return;
-    }
-    FlushFileBuffers(handle);
-    CloseHandle(handle);
-#else
-    const int fd = ::open(path.c_str(), O_RDONLY);
-    if (fd < 0) {
-        return;
-    }
-    (void)::fsync(fd);
-    (void)::close(fd);
-#endif
-}
+enum class FlushTarget { File, Directory };
 
-void flushDirectoryBestEffort(const std::filesystem::path &path) {
+void flushBestEffort(const std::filesystem::path &path, FlushTarget target) {
 #ifdef _WIN32
-    HANDLE handle = CreateFileW(path.wstring().c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
-                                OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+    const auto flags = target == FlushTarget::Directory ? FILE_FLAG_BACKUP_SEMANTICS : FILE_ATTRIBUTE_NORMAL;
+    const HANDLE handle = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                                      OPEN_EXISTING, flags, nullptr);
     if (handle == INVALID_HANDLE_VALUE) {
         return;
     }
+    const CScopeExit close([handle] { CloseHandle(handle); });
     FlushFileBuffers(handle);
-    CloseHandle(handle);
 #else
-    const int fd = ::open(path.c_str(), O_RDONLY | O_DIRECTORY);
+    const int flags = target == FlushTarget::Directory ? O_RDONLY | O_DIRECTORY : O_RDONLY;
+    const int fd = ::open(path.c_str(), flags);
     if (fd < 0) {
         return;
     }
+    const CScopeExit close([fd] { (void)::close(fd); });
     (void)::fsync(fd);
-    (void)::close(fd);
 #endif
 }
 
@@ -157,7 +143,7 @@ bool restoreBackup(const std::filesystem::path &backupPath, const std::filesyste
         logSaveFailure(path, "restore-backup", errorCode.message());
         return false;
     }
-    flushDirectoryBestEffort(path.parent_path());
+    flushBestEffort(path.parent_path(), FlushTarget::Directory);
     return true;
 }
 
@@ -186,7 +172,7 @@ bool saveAtomicallyResolved(const std::filesystem::path &path, const std::string
         removePathIfExists(tempPath, "cleanup-temp-after-write-failure");
         return false;
     }
-    flushFileBestEffort(tempPath);
+    flushBestEffort(tempPath, FlushTarget::File);
 
     if (std::filesystem::exists(normalizedPath, errorCode)) {
         if (!removePathIfExists(backupPath, "remove-old-backup")) {
@@ -199,7 +185,7 @@ bool saveAtomicallyResolved(const std::filesystem::path &path, const std::string
             removePathIfExists(tempPath, "cleanup-temp-after-rotate-failure");
             return false;
         }
-        flushDirectoryBestEffort(dir);
+        flushBestEffort(dir, FlushTarget::Directory);
         primaryMovedToBackup = true;
     } else if (errorCode) {
         logSaveFailure(normalizedPath, "check-primary", errorCode.message());
@@ -217,7 +203,7 @@ bool saveAtomicallyResolved(const std::filesystem::path &path, const std::string
         return false;
     }
 
-    flushDirectoryBestEffort(dir);
+    flushBestEffort(dir, FlushTarget::Directory);
     return true;
 }
 
@@ -349,7 +335,7 @@ std::shared_ptr<const json> CConfigurationProvider::getConfiguration(const std::
 void CConfigurationProvider::loadConfig(const std::string &path) {
     if (isConfigResourcePath(path)) {
         auto config = CConfigResourceLoader().load(path);
-        configurations.emplace(path, CJsonUtil::from_string(resourcesProvider->load(config->getFilePath()), path));
+        configurations.emplace(path, CJsonUtil::fromStringView(resourcesProvider->load(config->getFilePath()), path));
         return;
     }
 
@@ -402,7 +388,7 @@ std::shared_ptr<json> CResourcesProvider::loadJson(std::string path) {
         logLoadFailure(text.error());
         return nullptr;
     }
-    auto parsed = CJsonUtil::parse_expected(std::move(*text), source);
+    auto parsed = CJsonUtil::parseExpectedView(*text, source);
     if (!parsed) {
         CJsonUtil::log_parse_error(parsed.error());
         return nullptr;

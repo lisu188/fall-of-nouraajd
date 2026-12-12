@@ -7,6 +7,7 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 namespace {
 void require(bool condition, const char *message) {
@@ -21,6 +22,18 @@ Pixel pixel(const fn::sdl::RgbaPixels &image, int x, int y) {
     const auto offset = (static_cast<std::size_t>(y) * image.width + x) * 4;
     return {image.bytes.at(offset), image.bytes.at(offset + 1), image.bytes.at(offset + 2),
             image.bytes.at(offset + 3)};
+}
+
+void testSurfaceLockOwnership() {
+    auto surface = fn::sdl::createRgbaSurface(2, 2);
+    require(surface != nullptr, "create lock target");
+    {
+        auto lock = fn::sdl::lockSurface(*surface);
+        require(lock && (surface->flags & SDL_SURFACE_LOCKED), "lock owns the surface lock");
+        auto moved = std::move(lock);
+        require(!lock && moved && (surface->flags & SDL_SURFACE_LOCKED), "moving transfers the lock");
+    }
+    require(!(surface->flags & SDL_SURFACE_LOCKED), "leaving scope unlocks the surface");
 }
 
 void testSurfacePacking() {
@@ -116,6 +129,7 @@ int main(int, char **) {
         return EXIT_FAILURE;
     int result = EXIT_SUCCESS;
     try {
+        testSurfaceLockOwnership();
         testSurfacePacking();
         testDrawAndReadback();
         testInvalidDimensions();

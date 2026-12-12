@@ -42,7 +42,7 @@ class CTile : public CGameObject {
   public:
     CTile();
 
-    virtual ~CTile();
+    ~CTile() override;
 
     virtual void onStep(std::shared_ptr<CCreature>);
 

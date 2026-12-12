@@ -21,6 +21,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "core/CJsonUtil.h"
 #include "core/CSaveFormat.h"
 #include "core/CSceneManager.h"
+#include "core/CScopeExit.h"
 #include "core/CTypes.h"
 #include "gui/CGui.h"
 #include "gui/object/CMapGraphicsObject.h"
@@ -2340,24 +2341,15 @@ bool CPluginLoader::loadMapPlugins(const std::shared_ptr<CGame> &game, const std
     // a transition destination's classes override an earlier map's identically named classes without
     // clobbering core types or explicit overrides. The guard restores the flag even if a plugin
     // throws mid-load.
-    struct MapScriptScopeGuard {
-        std::shared_ptr<CObjectHandler> handler;
-        explicit MapScriptScopeGuard(std::shared_ptr<CObjectHandler> handler) : handler(std::move(handler)) {
-            if (this->handler) {
-                this->handler->beginMapScriptScope();
-            }
+    const auto handler = game->getObjectHandler();
+    if (handler) {
+        handler->beginMapScriptScope();
+    }
+    const CScopeExit endMapScriptScope([&handler] {
+        if (handler) {
+            handler->endMapScriptScope();
         }
-        ~MapScriptScopeGuard() {
-            if (handler) {
-                handler->endMapScriptScope();
-            }
-        }
-
-        MapScriptScopeGuard(const MapScriptScopeGuard &) = delete;
-        MapScriptScopeGuard &operator=(const MapScriptScopeGuard &) = delete;
-        MapScriptScopeGuard(MapScriptScopeGuard &&) = delete;
-        MapScriptScopeGuard &operator=(MapScriptScopeGuard &&) = delete;
-    } mapScriptScopeGuard(game->getObjectHandler());
+    });
 
     bool loadedAll = true;
     std::set<std::string> loadedPluginIds;

@@ -394,6 +394,13 @@ void testTerrainTextureScalingIsReusedAndBounded() {
                 "tile size changes must replace the single scaled extent retained for each terrain path");
     expect_true(cache->getTileTextureBuildCountForTesting() == builds + 3,
                 "each new terrain extent must scale exactly once");
+    const auto initialLoads = cache->getTextureLoadCountForTesting();
+    const auto original = cache->getTexture("images/tiles/grass");
+    expect_true(original && cache->getTexture("images/tiles/grass.png") == original &&
+                    cache->getTexture("images/tiles/grass") == original,
+                "extensionless and explicit PNG paths must reuse the same original texture");
+    expect_true(cache->getTextureLoadCountForTesting() == initialLoads + 1,
+                "both spellings of a texture path must perform a single image load");
     std::cout << "[terrain texture cache] repeated lookups=" << lookups << " repeated loads=0 repeated scales=0"
               << " retained extents=" << cache->getTileTextureEntryCountForTesting() << " extent budget=1\n";
 }

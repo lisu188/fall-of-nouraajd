@@ -62,7 +62,7 @@ class CPlayerController : public CController {
 
     vstd::task<bool> setTargetAsync(std::shared_ptr<CPlayer> player, Coords target, std::stop_token stop = {});
 
-    virtual vstd::task<Coords> controlAsync(std::shared_ptr<CCreature> c);
+    vstd::task<Coords> controlAsync(std::shared_ptr<CCreature> c) override;
 
     std::pair<bool, Coords::Direction> isOnPath(std::shared_ptr<CPlayer> player, Coords coords);
 

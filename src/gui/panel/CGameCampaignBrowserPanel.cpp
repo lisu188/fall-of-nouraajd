@@ -645,7 +645,7 @@ bool CGameCampaignBrowserPanel::keyboardEvent(std::shared_ptr<CGui> gui, SDL_Eve
                     } while (!inputText.empty());
                 }
                 inputSelectAll = false;
-            } else if (key == SDLK_A && (SDL_GetModState() & KMOD_CTRL)) {
+            } else if (key == SDLK_A && (SDL_GetModState() & SDL_KMOD_CTRL)) {
                 inputSelectAll = true;
             } else if (key == SDLK_DELETE && inputSelectAll) {
                 inputText.clear();
