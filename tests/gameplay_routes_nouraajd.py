@@ -299,10 +299,13 @@ def prepareRescueStock(d):
 def prepareEarnedHuntLevel(d):
     if d.class_id not in ("Sorcerer", "Wayfarer"):
         return
-    rescued = d.string("quest_state_victor") == "good_end" and d.object("catacombs", required=False) is None
-    gather_healing = d.class_id == "Sorcerer" and rescued
+    victor = d.string("quest_state_victor")
+    after_relic = d.object("catacombs", required=False) is None
+    if d.class_id == "Wayfarer" and not (after_relic and victor == "good_end"):
+        return
+    gather_healing = d.class_id == "Sorcerer" and after_relic and victor in ("good_end", "bad_end")
     level_ready = d.call(d.player, "getLevel") >= 4
-    if (d.class_id == "Wayfarer" and not rescued) or (level_ready and not gather_healing):
+    if level_ready and not gather_healing:
         return
     boundary = huntQuestBoundary(d)
     if d.class_id == "Sorcerer" and not level_ready:
