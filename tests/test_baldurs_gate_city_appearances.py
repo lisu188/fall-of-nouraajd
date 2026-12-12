@@ -52,6 +52,10 @@ def withoutAppearance(document, config, geometry, dialogs):
     normalizeFloorMaterials(document, config, geometry)
     normalizeEnvironmentAnimations(config)
     normalizeItemAnimations(config)
+    liia = config["cityAr0108ScriptActorLiia"]["properties"]["baseStats"]["properties"]
+    if type(liia["stamina"]) is not int or liia["stamina"] != 8:
+        raise ValueError("Patched-original Liia has 53 HP and must have 8 stamina")
+    liia["stamina"] = 7  # Both frozen gameplay comparisons predate the original palace vitality record.
     for row in sourceActors(config).values():
         row["properties"].pop("animation", None)
     return {"map": document, "config": config, "geometry": geometry, "dialogs": dialogs}
@@ -187,6 +191,15 @@ class BaldursGateCityAppearanceTest(unittest.TestCase):
         self.assertEqual("EMITAR2", corpses[0]["sourceCreature"])
         self.assertEqual(PREFIX + "corpse", corpses[0]["animation"])
 
+    def testFrozenGameplayRejectsUnreviewedLiiaStats(self):
+        stats = self.config["cityAr0108ScriptActorLiia"]["properties"]["baseStats"]["properties"]
+        with patch.dict(stats, stamina=7), self.assertRaisesRegex(ValueError, "Liia"):
+            withoutAppearance(self.document, self.config, self.geometry, self.dialogs)
+        with patch.dict(stats, strength=stats["strength"] + 1):
+            baseline = withoutAppearance(self.document, self.config, self.geometry, self.dialogs)
+            self.assertNotEqual(GAMEPLAY_SHA256_WITH_SEVEN_SUNS, digest(baseline))
+            self.assertEqual(8, stats["stamina"])
+
     def testOnlySourceActorAppearanceAndDeclaredAssetsDifferFromFrozenGameplay(self):
         actors = sourceActors(self.config)
         self.assertEqual(1327, len(actors.keys() - {"citySevenSunsRevealedDoppss"}))
@@ -217,9 +230,6 @@ class BaldursGateCityAppearanceTest(unittest.TestCase):
 
     def testHarborDeliveryExtendsFrozenGameplayOnlyAtAuditedConsumption(self):
         baseline = withoutAppearance(self.document, self.config, self.geometry, self.dialogs)
-        liia = baseline["config"]["cityAr0108ScriptActorLiia"]["properties"]["baseStats"]["properties"]
-        self.assertEqual(8, liia["stamina"], "Patched-original Liia has 53 HP")
-        liia["stamina"] = 7  # The frozen harbor comparison predates the original palace vitality record.
         properties = baseline["config"]["cityClock"]["properties"]
         quests = json.loads(properties["questDefinitions"].removeprefix("city-json:"))
         delivery = next(row for row in quests["quests"] if row["id"] == "rescueEltan")
