@@ -74,6 +74,7 @@ DEEDS = {
     ),
 }
 CHAIN_ORDERS = ("LRHB", "LRBH", "LBRH", "RLHB", "RLBH", "RBLH", "BLRH", "BRLH")
+HUNT_QUEST_ITEMS = frozenset({"letterFromRolf", "letterToBeren", "holyRelic", "skullOfRolf"})
 RACES = {
     "humanRace": ("HumanRation", 20, 0, 0),
     "outlanderRace": ("OutlanderRations", -5, 5, 5),
@@ -179,7 +180,6 @@ def prepareRolf(d):
 
 def huntQuestBoundary(d):
     quests = {"deliverLetterQuest", "retrieveRelicQuest", "cleanseCaveQuest"}
-    protected_items = {"letterFromRolf", "letterToBeren", "holyRelic", "skullOfRolf"}
     catacombs = d.object("catacombs", required=False)
     return (
         d.game_map,
@@ -196,7 +196,7 @@ def huntQuestBoundary(d):
             sorted(
                 (item["__handle__"], d.call(item, "getTypeId"))
                 for item in d.call(d.player, "getItems")
-                if d.call(item, "getTypeId") in protected_items
+                if d.call(item, "getTypeId") in HUNT_QUEST_ITEMS
             )
         ),
         catacombs,
@@ -234,24 +234,30 @@ def walkHuntPreparation(d, target, walkable, boundary):
     d.test.fail(("Earned hunt preparation movement exhausted its existing 512-step bound", target, d.snapshot()))
 
 
-def prepareEarnedHuntLevel(d):
-    if d.class_id != "Sorcerer" or d.call(d.player, "getLevel") >= 4:
-        return
+def availableHuntHealing(d):
+    strong = sum(
+        d.call(item, "hasTag", "heal") and d.call(item, "getNumericProperty", "power") > 1
+        for item in d.call(d.player, "getItems")
+    )
+    return strong + min(d.count("LesserLifePotion") // 2, d.gold() // 20)
+
+
+def earnPritzExperience(d, boundary, *, before_rescue=False, gather_healing=False):
     from tests.narrative_walkthrough import authoredRegion
 
-    boundary = huntQuestBoundary(d)
-    d.hunt("finishOriginalMainQuest")
-    d.test.assertEqual(boundary, huntQuestBoundary(d), "Gooby preparation changed the letter/relic boundary")
     positions, authored_walkable = authoredRegion("nouraajd")
     walkable = set(authored_walkable)
     if d.object("catacombs", required=False) is not None:
         walkable.discard(positions["catacombs"])
+    if before_rescue:
+        walkable.discard(positions["nouraajdTavern"])
     fought = 0
-    if d.call(d.player, "getLevel") < 4:
-        walkHuntPreparation(d, (57, 115, 0), walkable, boundary)
     for _ in range(18):
-        if d.call(d.player, "getLevel") >= 4:
+        # Match the standalone Sorcerer's pre-Scout target while finite opponents remain.
+        if d.call(d.player, "getLevel") >= 4 and (not gather_healing or availableHuntHealing(d) >= 13):
             break
+        if not fought:
+            walkHuntPreparation(d, (57, 115, 0), walkable, boundary)
         d.hunt("recoverOnRoadPair", (57, 115, 0), (58, 115, 0), "earned pre-hunt road recovery")
         d.test.assertEqual(boundary, huntQuestBoundary(d))
         candidates = []
@@ -275,6 +281,34 @@ def prepareEarnedHuntLevel(d):
         d.combats += 1
         fought += 1
         walkHuntPreparation(d, (57, 115, 0), walkable, boundary)
+    return fought
+
+
+def prepareRescueStock(d):
+    # Only the passive Pritz are available before the relic cave. Brew their drops before starting Victor's timer.
+    d.test.assertEqual("not_started", d.string("quest_state_victor"))
+    boundary = huntQuestBoundary(d)
+    if d.call(d.player, "getLevel") < 4:
+        earnPritzExperience(d, boundary, before_rescue=True)
+        d.hunt("recoverOnRoadPair", (57, 115, 0), (58, 115, 0), "before Victor rescue")
+    d.hunt("prepareHealingStockAtAuthoredMarket")
+    d.test.assertEqual(boundary, huntQuestBoundary(d))
+    d.test.assertEqual("not_started", d.string("quest_state_victor"))
+
+
+def prepareEarnedHuntLevel(d):
+    if d.class_id not in ("Sorcerer", "Wayfarer"):
+        return
+    rescued = d.string("quest_state_victor") == "good_end" and d.object("catacombs", required=False) is None
+    gather_healing = d.class_id == "Sorcerer" and rescued
+    level_ready = d.call(d.player, "getLevel") >= 4
+    if (d.class_id == "Wayfarer" and not rescued) or (level_ready and not gather_healing):
+        return
+    boundary = huntQuestBoundary(d)
+    if d.class_id == "Sorcerer" and not level_ready:
+        d.hunt("finishOriginalMainQuest")
+        d.test.assertEqual(boundary, huntQuestBoundary(d), "Gooby preparation changed the letter/relic boundary")
+    fought = earnPritzExperience(d, boundary, gather_healing=gather_healing)
     if d.call(d.player, "getLevel") < 4:
         prepareVictorHuntStock(d, boundary)
     d.test.assertEqual(boundary, huntQuestBoundary(d))
@@ -322,7 +356,10 @@ def prepareVictorHuntStock(d, boundary):
     d.test.assertTrue(d.flag("VICTOR_REWARD_GRANTED"))
     d.test.assertEqual(gold + 500, d.gold())
     d.test.assertEqual(boundary, huntQuestBoundary(d))
+    return buyVictorHuntPotion(d, boundary)
 
+
+def buyVictorHuntPotion(d, boundary):
     _handler, market = requestedMarket(d, "victorMarket")
     stock = [item for item in d.call(market, "getItems") if d.call(item, "getTypeId") == "LifePotion"]
     d.test.assertEqual(1, len(stock))
@@ -335,6 +372,7 @@ def prepareVictorHuntStock(d, boundary):
         if (
             item["__handle__"] in equipped
             or type_id == "TownPortalScroll"
+            or type_id in HUNT_QUEST_ITEMS
             or d.call(item, "hasTag", "quest")
             or d.call(item, "hasTag", "heal")
             or d.call(item, "hasTag", "mana")
@@ -721,6 +759,8 @@ def courtyardExitDistances():
         raise AssertionError(
             ("Victor courtyard must retain its single authored exit", door, sorted(perimeter - boundary))
         )
+    if door[1] != bottom or not left < door[0] < right:
+        raise AssertionError(("Victor courtyard needs a south-facing exit", door))
     _positions, tiles = authoredRegion("nouraajd")
     cells = {
         (x, y, door[2]) for x in range(left + 1, right) for y in range(top + 1, bottom) if (x, y, door[2]) in tiles
@@ -736,13 +776,22 @@ def courtyardExitDistances():
     return door, distances
 
 
+def courtyardExterior(door):
+    return door[0], door[1] + 1, door[2]
+
+
 def courtyardPursuitLowerBound(first, second, door, exit_distances):
     """Lower-bound cardinal pursuit through the verified sole exit.
 
-    Door legs ignore other obstacles and assume an open door, so the bound stays conservative even when it is closed.
+    Crossing requires the edge immediately south of the door, even for a pursuit around the west corner.
+    Ignore all other obstacles and assume the door is open.
     """
     if (first in exit_distances) != (second in exit_distances):
-        return sum(abs(a - b) for a, b in zip(first, door)) + sum(abs(a - b) for a, b in zip(door, second))
+        if second in exit_distances:
+            first, second = second, first
+        inside = sum(abs(a - b) for a, b in zip(first, door))
+        outside = sum(abs(a - b) for a, b in zip(courtyardExterior(door), second))
+        return inside + 1 + outside
     return sum(abs(a - b) for a, b in zip(first, second))
 
 
@@ -792,6 +841,10 @@ def fleeCourtyardUntil(d, elapsed, allow_timeout=False):
     # an intended timeout into an automatic combat rescue while the hero waits.
     spawn_turn = d.number("VICTOR_COURTYARD_TURN")
     door, exit_distances = courtyardExitDistances()
+    lookahead_hops = 6
+    projection = 2 * lookahead_hops
+    outside = courtyardExterior(door)
+    north_wall = min(y for _, y, _ in exit_distances) - 1
     previous = None
     type_cache = {}
     while d.call(d.game_map, "getTurn") - spawn_turn < elapsed:
@@ -825,7 +878,7 @@ def fleeCourtyardUntil(d, elapsed, allow_timeout=False):
             return probes[target]
 
         def continuation(position, depth, visited):
-            if depth == 6:
+            if depth == lookahead_hops:
                 return True
             neighbors = sorted(
                 ((position[0] + dx, position[1] + dy, position[2]) for dx, dy in ((1, 0), (0, 1), (-1, 0), (0, -1))),
@@ -847,9 +900,22 @@ def fleeCourtyardUntil(d, elapsed, allow_timeout=False):
                 candidates.append((distance, target != previous, abs(target[0] - 45) + abs(target[1] - 100), target))
         target = None
 
+        # A clear six steps east can still commit us to a blocked second stretch.
+        # Give opponents the same two stretches to approach the projected destination.
+        east = (origin[0] + projection, origin[1], origin[2])
+        west = origin[0] < door[0] or (origin == outside and clearance(east) <= projection + 1)
+        # Once clear of the wall, reassess both open directions against the live roster.
+        north = (origin[0], origin[1] - projection, origin[2])
+        prefer_east = origin[1] < north_wall and clearance(east) > clearance(north)
+
         def strategic_rank(entry):
             if origin in exit_distances and origin != door:
                 return (-exit_distances.get(entry[-1], len(exit_distances) + 1), entry)
+            if origin[1] < north_wall:
+                x, y, _ = entry[-1]
+                return (0, (entry[0], entry[1], (x, -y) if prefer_east else (-y, x)))
+            if west:
+                return (0, (entry[0], entry[1], -entry[-1][1], -entry[-1][0]))
             # The authored southern edge ends at y=120; the eastern runway extends to x=199.
             return (0, (entry[0], entry[1], entry[-1][0], entry[-1]))
 
@@ -869,7 +935,7 @@ def fleeCourtyardUntil(d, elapsed, allow_timeout=False):
                 "No natural escape step remains",
                 origin,
                 opponents,
-                {"lookaheadHops": 6, "rejected": rejected, "nativeCellProbes": tuple(probes.items())},
+                {"lookaheadHops": lookahead_hops, "rejected": rejected, "nativeCellProbes": tuple(probes.items())},
             ),
         )
         before_turn = d.call(d.game_map, "getTurn")
@@ -953,6 +1019,8 @@ def victorRoute(d, approach, direct, saved, start_new=True, ask_girl=True):
         # Movement combat can finish after this turn's native quest check.
         d.call(d.player, "checkQuests")
         d.test.assertIn("victorQuest", d.questNames(completed=True))
+        if not start_new and d.class_id == "Sorcerer":
+            buyVictorHuntPotion(d, huntQuestBoundary(d))
     else:
         if start_new and direct:
             retreatVictorWithCollectedScroll(d)
@@ -987,6 +1055,8 @@ def campaignRoute(d, outcome):
     start(d, gate=gate, deed=True)
     prepareRolf(d)
     d.hunt("finishOriginalMainQuest")
+    if saved and d.class_id == "Sorcerer":
+        prepareRescueStock(d)
     victorRoute(d, approach, direct=False, saved=saved, start_new=False)
     chainRoute(d, "LRHB", start_new=False)
     d.check(
