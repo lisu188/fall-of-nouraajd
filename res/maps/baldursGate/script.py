@@ -9292,6 +9292,31 @@ def load(self, context):
             for cue in cues:
                 yield uiRequest("showReader", flowGame(self.getGame()), "Baldur's Gate", cue)
 
+        def restoreOriginalPalaceVitality(self):
+            game_map = self.getMap()
+            if (
+                game_map.getStringProperty("activeSimulationRegion") != "AR0108"
+                or game_map.getBoolProperty("plugin_cityOriginalLiiaVitality")
+            ):
+                return
+            name = "cityAr0108ScriptActorLiia"
+            liia = game_map.getObjectByName(name)
+            if (
+                not isinstance(liia, CCreature)
+                or liia.getTypeId() != name
+                or liia.getStringProperty("sourceArea") != "AR0108"
+                or liia.getStringProperty("sourceCreature") != "LIIA"
+                or not liia.isAlive()
+            ):
+                return
+            stats = liia.getObjectProperty("baseStats")
+            if stats.getNumericProperty("stamina") == 7:
+                # Preserve injury and equipment modifiers on a duke already serialized from the EE-based template.
+                damage = max(0, liia.getHpMax() - liia.getHp())
+                stats.setNumericProperty("stamina", 8)
+                liia.setHp(max(1, liia.getHpMax() - damage))
+            game_map.setBoolProperty("plugin_cityOriginalLiiaVitality", True)
+
         def advanceTicks(self, amount):
             game_map = self.getMap()
             ticks = game_map.getNumericProperty("plugin_cityTicks") + max(0, amount)
@@ -9549,6 +9574,7 @@ def load(self, context):
             if not self.getMap().getBoolProperty("plugin_cityInitialized"):
                 return
             game_map = self.getMap()
+            self.restoreOriginalPalaceVitality()
             start = game_map.getObjectByName("cityStart")
             if start:
                 point, origin = hero(self).getCoords(), start.getCoords()

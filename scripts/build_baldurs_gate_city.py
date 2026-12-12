@@ -728,6 +728,8 @@ def layoutAreas(areas):
 def compileCity(source, quests=None):
     quests = quests or json.loads(QUESTS.read_text(encoding="utf-8"))
     source = copy.deepcopy(source)
+    palace_original = json.loads((ROOT / "tests/fixtures/baldurs_gate_palace_original.json").read_text(encoding="utf-8"))
+    original_dukes = palace_original["original"]["dukes"]
     custody_source = json.loads(CUSTODY_SOURCE.read_text(encoding="utf-8"))
     prepareCustodyActors(source, custody_source)
     departure_rule = source.get("scriptSourceRules", {}).get("LEAVECH7.BCS", {})
@@ -1029,10 +1031,13 @@ def compileCity(source, quests=None):
             )
             cre = source["creatures"].get(actor.get("creatureMetadata", actor["creature"]), {})
             hostile = cre.get("allegiance", 128) >= 200
+            maximum_hp = cre.get("max_hit_points", 35)
+            if area_id == "AR0108" and actor["creature"] in original_dukes:
+                maximum_hp = original_dukes[actor["creature"]]["maxHp"]
             stats = {
                 "strength": 6,
                 "agility": 6,
-                "stamina": max(1, math.ceil(cre.get("max_hit_points", 35) / 7)),
+                "stamina": max(1, math.ceil(maximum_hp / 7)),
                 "intelligence": 6,
                 "dmgMin": 4,
                 "dmgMax": 8,
