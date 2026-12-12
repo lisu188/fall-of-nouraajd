@@ -47,7 +47,7 @@ def selectedSupport(path, names, namespace):
     exec(compile(ast.Module(body=nodes, type_ignores=[]), str(path), "exec"), namespace)
 
 
-class NativeObject:
+class NativeGameObject:
     def __init__(self):
         self.properties = {}
         self.game = None
@@ -65,9 +65,6 @@ class NativeObject:
 
     def getGame(self):
         return self.game
-
-    def getMap(self):
-        return self.game.getMap()
 
     def getName(self):
         return self.properties.get("name", "")
@@ -138,6 +135,11 @@ class NativeObject:
                 quest.captureJournal(True)
                 self.quests.remove(quest)
                 self.completed.append(quest)
+
+
+class NativeObject(NativeGameObject):
+    def getMap(self):
+        return self.game.getMap()
 
 
 class NativeScroll(NativeObject):
@@ -260,7 +262,8 @@ class Fixture:
             "CBuilding": NativeObject,
             "CScrollBase": NativeScroll,
             "CCreature": Creature,
-            "CGameObject": NativeObject,
+            "CGameObject": NativeGameObject,
+            "CMapObject": NativeObject,
             "CGame": CompactGame,
             "CMap": CompactMap,
             "CPlayer": Player,
@@ -552,6 +555,14 @@ class BaldursGateCustodySourceTest(unittest.TestCase):
         list(trigger.triggerFlow(actor, None))
         self.assertEqual(1, m.world.getNumericProperty("plugin_cityGuardKills"))
         self.assertTrue(m.world.getBoolProperty("plugin_cityCombatObserved_AR0800"))
+
+    def testCustodyChecksMapOwnershipOnNativeMapObjects(self):
+        m = self.model
+        patrol = m.installCustody()
+        binding = m.owner.captureCustodyBinding(patrol)
+        self.assertFalse(hasattr(binding["objectClass"], "getMap"))
+        for owner in (m.owner, m.clock, m.player, patrol):
+            self.assertIs(m.world, binding["mapObjectClass"].getMap(owner))
 
     def testSurrenderPreservesPossessionsAndZeroRewardsUsingActualGraph(self):
         m = self.model

@@ -2008,7 +2008,7 @@ def load(self, context):
             pass
 
         def captureCustodyBinding(self, actor=None):
-            from game import CGame, CGameObject, CMap, CPlayer
+            from game import CGame, CGameObject, CMap, CMapObject, CPlayer
 
             game = self.getGame()
             map_epoch = CGame.getMapBindingEpoch(game) if game else None
@@ -2034,6 +2034,7 @@ def load(self, context):
                 "playerClass": CPlayer,
                 "objectClass": CGameObject,
                 "mapClass": CMap,
+                "mapObjectClass": CMapObject,
                 "clock": registry,
                 "encoded": encoded,
                 "actorDefinitions": registry.getStringProperty("actorDefinitions") if registry else "",
@@ -2257,15 +2258,15 @@ def load(self, context):
                 or game.getContext() is not binding["context"]
                 or not binding["context"].isTransitionGenerationCurrent(binding["generation"])
                 or native.getGame(self) is not game
-                or native.getMap(self) is not game_map
+                or binding["mapObjectClass"].getMap(self) is not game_map
                 or native.getName(self) != "cityCustody"
                 or native_map.getObjectByName(game_map, "cityCustody") is not self
                 or native.getGame(registry) is not game
-                or native.getMap(registry) is not game_map
+                or binding["mapObjectClass"].getMap(registry) is not game_map
                 or native.getName(registry) != "cityClock"
                 or native_map.getObjectByName(game_map, "cityClock") is not registry
                 or native.getGame(player) is not game
-                or native.getMap(player) is not game_map
+                or binding["mapObjectClass"].getMap(player) is not game_map
                 or native.getName(player) != "player"
                 or native_map.getObjectByName(game_map, "player") is not player
                 or native_map.getAssignedPlayer(game_map) is not player
@@ -2276,7 +2277,7 @@ def load(self, context):
                 registered = native_map.getObjectByName(game_map, binding["actorName"])
                 if (
                     native.getGame(actor) is not game
-                    or native.getMap(actor) is not game_map
+                    or binding["mapObjectClass"].getMap(actor) is not game_map
                     or native.getName(actor) != binding["actorName"]
                     or registered is not actor
                     and not (registered is None and actor in binding["detached"])
@@ -2328,7 +2329,7 @@ def load(self, context):
                 or native.getGame(actor) is not binding["game"].resolve()
                 or native.getTypeId(actor) != staged["id"]
                 or native.getName(actor) != staged["name"]
-                or native.getMap(actor) is not binding["map"]
+                or binding["mapObjectClass"].getMap(actor) is not binding["map"]
                 or not CCreature.isAlive(actor)
                 or native_map.getObjectByName(binding["map"], staged["id"]) is not expected
                 or native_map.getObjectByName(binding["map"], staged["name"]) is not expected
