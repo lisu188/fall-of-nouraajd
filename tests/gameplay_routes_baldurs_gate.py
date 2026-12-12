@@ -1444,6 +1444,13 @@ def tamokoEarlyNativeChoice(d, name, meeting, choices, terminal_state, *, checkp
         d.test.assertEqual(after, tamokoEarlySnapshot(d, name), "The settled source meeting changed across save/reload")
         d.test.assertFalse(d.condition(name + "Dialog", condition))
         d.test.assertEqual(after, tamokoEarlySnapshot(d, name))
+    if meeting == "first" or not checkpoint:
+        # Inspecting the actual journal after reload reattaches the GUI. Resume travel on
+        # a fresh game so NPC dialogs cannot block a synchronous movement turn.
+        d.saveAndReload((checkpoint or "city-tamoko-" + meeting) + "-travel")
+        d.test.assertIsNone(d.call(d.game, "getGui"))
+        d.test.assertEqual(after["journal"], read(d, d.game_map, "plugin_cityCustodyJournal", []))
+        d.test.assertEqual(after["globals"], read(d, d.game_map, "plugin_cityCustodyGlobals", {}))
     return {
         "meeting": meeting,
         "choices": list(choices),
