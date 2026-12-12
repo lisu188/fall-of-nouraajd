@@ -18,7 +18,7 @@ MAP = ROOT / "res/maps/baldursGate"
 LOCAL = "maps/baldursGate/images/interactions/"
 EXPECTED = {
     1: LOCAL + "clothBag",
-    2: "images/misc/chest",
+    2: LOCAL + "woodenChest",
     3: LOCAL + "woodenDrawers",
     4: LOCAL + "gearPile",
     5: LOCAL + "woodenTable",
@@ -130,6 +130,21 @@ class BaldursGateContainerArtworkTest(unittest.TestCase):
         self.assertEqual(before, [obj.properties for obj in objects])
         provider.load.assert_called_once_with("maps/baldursGate/data/containerArtwork.json")
 
+    def testContainerArtworkRunsOnceOnlyAfterVerifiedCityLoad(self):
+        from tests.test_baldurs_gate_city_content import CityModel
+
+        model = CityModel()
+        provider = Mock()
+        provider.load.return_value = (MAP / "data/containerArtwork.json").read_text(encoding="utf-8")
+        model.getResourcesProvider = lambda: provider
+        model.game_map.setStringProperty("mapName", "other")
+        list(model.clock.resumeAfterVerifiedLoadFlow())
+        provider.load.assert_not_called()
+        model.game_map.setStringProperty("mapName", "baldursGate")
+        list(model.clock.resumeAfterVerifiedLoadFlow())
+        list(model.clock.resumeAfterVerifiedLoadFlow())
+        provider.load.assert_called_once_with("maps/baldursGate/data/containerArtwork.json")
+
     def testNewPngsAreVisibleAndDistinctExceptForSourceNonvisible(self):
         try:
             from PIL import Image
@@ -154,4 +169,4 @@ class BaldursGateContainerArtworkTest(unittest.TestCase):
                         for y in (0, image.height - 1):
                             self.assertEqual(0, alpha.getpixel((x, y)))
             hashes.add(hashlib.sha256(path.read_bytes()).hexdigest())
-        self.assertEqual(9, len(hashes))
+        self.assertEqual(10, len(hashes))

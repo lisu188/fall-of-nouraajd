@@ -177,6 +177,14 @@ class CompactGame:
     def getMap(self):
         return self.fixture.world
 
+    def getResourcesProvider(self):
+        def load(path):
+            if path != "maps/baldursGate/data/containerArtwork.json":
+                raise ValueError("Unexpected city resource " + path)
+            return (ROOT / "res" / path).read_text(encoding="utf-8")
+
+        return SimpleNamespace(load=load)
+
     def getMapBindingEpoch(self):
         return self.map_epoch
 
@@ -1839,7 +1847,6 @@ class BaldursGateCustodySourceTest(unittest.TestCase):
         m.owner.custodyCall(binding, m.world, "setNumericProperty", "plugin_cityCustodyTransitionCount", 1)
         self.assertEqual(1, m.world.getNumericProperty("plugin_cityCustodyTransitionCount"))
         self.assertEqual([], calls)
-
 
     def testFirstCityStartDefaultsCustodyHearingWithoutResettingRevisits(self):
         namespace = {}

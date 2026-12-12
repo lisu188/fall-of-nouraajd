@@ -16,6 +16,7 @@ from unittest.mock import patch
 
 from scripts import build_baldurs_gate_city as builder
 from tests.city_item_art_review import normalizeItemAnimations
+from tests.test_baldurs_gate_city_container_art import EXPECTED as CONTAINER_ART
 from tests.test_baldurs_gate_city_environment import normalizeEnvironmentAnimations
 from tests.city_material_review import normalizeFloorMaterials
 
@@ -77,7 +78,9 @@ def restoreEarlierEltanReport(clock):
     if report["conditions"] != {"any": [{"visitedAreas": [area]} for area in floors]}:
         raise ValueError("Unreviewed Iron Throne visit condition")
     report["conditions"] = {"items": [{"anyOf": [code], "count": 1} for code in ("SCRL2O", "SCRL2P")]}
-    quest["acceptanceGaps"] = ["Exact revealing letter IDs require original-source confirmation before parity approval."]
+    quest["acceptanceGaps"] = [
+        "Exact revealing letter IDs require original-source confirmation before parity approval."
+    ]
     clock["questDefinitions"] = "city-json:" + json.dumps(definitions, separators=(",", ":"))
 
 
@@ -339,7 +342,8 @@ class BaldursGateCityAppearanceTest(unittest.TestCase):
         assets = self.document.get("assets")
         self.assertIsInstance(assets, list)
         self.assertEqual(41, sum(row["path"].startswith("images/npc/") for row in assets))
-        self.assertEqual(73, len(assets))
+        self.assertEqual(83, len(assets))
+        self.assertIn({"kind": "file", "path": "data/containerArtwork.json"}, assets)
         cmake_source = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
         match = re.search(r"(?ms)^function\(stage_map_declared_assets map_name\).*?^endfunction\(\)", cmake_source)
         self.assertIsNotNone(match)
@@ -348,7 +352,7 @@ class BaldursGateCityAppearanceTest(unittest.TestCase):
         self.assertIn("baldursGate", registered.group(1).split())
         self.assertIn("install(DIRECTORY res/maps DESTINATION fall-of-nouraajd)", cmake_source)
         cmake = [shutil.which("cmake")] if shutil.which("cmake") else [sys.executable, "-m", "cmake"]
-        # Exercise the new item and interaction PNGs themselves through the production CMake copy hook.
+        # Exercise the actual sprites and saved-container index through the production CMake copy hook.
         payload = b"synthetic city appearance staging fixture\x00\xff"
         with tempfile.TemporaryDirectory(prefix="city-appearance-staging-") as temporary:
             root = Path(temporary)
@@ -361,7 +365,7 @@ class BaldursGateCityAppearanceTest(unittest.TestCase):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 data = (
                     (MAP_ROOT / row["path"]).read_bytes()
-                    if row["path"].startswith(("images/items/", "images/interactions/"))
+                    if row["path"].startswith(("images/items/", "images/interactions/", "data/"))
                     else payload
                 )
                 target.write_bytes(data)
@@ -379,7 +383,7 @@ class BaldursGateCityAppearanceTest(unittest.TestCase):
             staged_root = staged / "maps/baldursGate"
             self.assertEqual(
                 set(row["path"] for row in assets),
-                {p.relative_to(staged_root).as_posix() for p in staged_root.rglob("*.png")},
+                {p.relative_to(staged_root).as_posix() for p in staged_root.rglob("*") if p.is_file()},
             )
             for row in assets:
                 self.assertEqual(
@@ -399,8 +403,14 @@ class BaldursGateCityAppearanceAssetTest(unittest.TestCase):
             if row["path"].startswith(("images/items/", "images/interactions/"))
         }
         expected = {row["path"].removeprefix("res/maps/baldursGate/"): row for row in manifest["assets"]}
-        self.assertEqual(paths, expected.keys())
-        self.assertEqual(8, len(paths))
+        containers = {
+            path.removeprefix("maps/baldursGate/") + ".png"
+            for path in CONTAINER_ART.values()
+            if path.startswith("maps/baldursGate/images/interactions/")
+        }
+        self.assertEqual(8, len(expected))
+        self.assertEqual(17, len(paths))
+        self.assertEqual(paths, expected.keys() | containers)
         self.assertEqual(8, len({row["sha256"] for row in expected.values()}))
         for name, record in expected.items():
             with self.subTest(name=name):

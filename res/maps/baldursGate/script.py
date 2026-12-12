@@ -8912,10 +8912,29 @@ def load(self, context):
                     "epoch": binding["epoch"],
                 }
 
+        def restoreContainerArtwork(self):
+            game_map = world(self)
+            if game_map.getBoolProperty("plugin_cityContainerArtworkInstalled"):
+                return
+            provider = self.getGame().getResourcesProvider()
+            groups = json.loads(provider.load("maps/baldursGate/data/containerArtwork.json"))
+            for animation, areas in groups.items():
+                for area, slots in areas.items():
+                    for slot in slots:
+                        obj = game_map.getObjectByName(f"cityAr{area[2:]}Container{slot}")
+                        if (
+                            isinstance(obj, BaldursGateContainer)
+                            and obj.getStringProperty("sourceContainer") == f"{area}#container{slot}"
+                            and obj.getStringProperty("animation") == "images/misc/chest"
+                        ):
+                            obj.setStringProperty("animation", animation)
+            game_map.setBoolProperty("plugin_cityContainerArtworkInstalled", True)
+
         @resumableHook
         def resumeAfterVerifiedLoad(self):
             if not self.ensureCitySourceKillXp():
                 return
+            self.restoreContainerArtwork()
             if self.getBoolProperty("plugin_cityPoisonSourceEnabled"):
                 self.poisonInitializeSource()
             if False:

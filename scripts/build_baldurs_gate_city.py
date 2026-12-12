@@ -21,6 +21,21 @@ POISON_FOLLOWUP = ROOT / "tests/fixtures/baldurs_gate_city_poison_followup.json"
 POISON_TEXT = ROOT / "tests/fixtures/baldurs_gate_city_poison_semantic.json"
 MERCHANT_STOCK_SOURCE = ROOT / "tests/fixtures/baldurs_gate_seven_suns_stock.json"
 CHEST_SOURCE = ROOT / "tests/fixtures/baldurs_gate_city_chests.json"
+CONTAINER_SOURCE = ROOT / "tests/fixtures/baldurs_gate_city_container_types.json"
+CONTAINER_INDEX = "data/containerArtwork.json"
+CONTAINER_ART = {
+    1: "interactions/clothBag",
+    2: "interactions/woodenChest",
+    3: "interactions/woodenDrawers",
+    4: "interactions/gearPile",
+    5: "interactions/woodenTable",
+    6: "interactions/woodenShelves",
+    8: "interactions/nonvisible",
+    9: "interactions/openSpellbook",
+    10: "npc/corpse",
+    11: "interactions/woodenBarrel",
+    12: "interactions/shippingCrate",
+}
 try:
     from scripts.build_baldurs_gate_city_dialogs import prepareStores, questDialogRows, storeDialogRows
     from scripts.build_baldurs_gate_city_relocations import buildRelocations
@@ -323,22 +338,45 @@ def applyCityItemAppearances(source, config):
         props["animation"] = prefix + "items/" + appearance
 
     areas = json.loads(CHEST_SOURCE.read_text(encoding="utf-8"))["areas"]
-    if areas.keys() != source["areas"].keys():
-        raise ValueError("City chest appearance audit does not match the area manifest")
+    containers = json.loads(CONTAINER_SOURCE.read_text(encoding="utf-8"))["areas"]
+    if areas.keys() != source["areas"].keys() or containers.keys() != areas.keys():
+        raise ValueError("City container appearance audits do not match the area manifest")
     for area_id, evidence in areas.items():
         area = source["areas"][area_id]
-        if area["sha256"] != evidence["sha256"] or len(area["containers"]) != evidence["containerCount"]:
+        kinds = containers[area_id]["types"]
+        if (
+            area["sha256"] != evidence["sha256"]
+            or area["sha256"] != containers[area_id]["sha256"]
+            or len(area["containers"]) != evidence["containerCount"]
+            or len(kinds) != len(area["containers"])
+            or [index for index, kind in enumerate(kinds, 1) if kind == 2] != evidence["chestIndices"]
+        ):
             raise ValueError("Unaudited city container table: " + area_id)
-        for index in evidence["chestIndices"]:
+        for index, kind in enumerate(kinds, 1):
             key = f"{area_id}#container{index}"
             row = config[identity(f"{area_id} Container {index}")]
             if row["class"] != "BaldursGateContainer" or row["properties"].get("sourceContainer") != key:
-                raise ValueError("City chest appearance target differs from its source: " + key)
-            row["properties"]["animation"] = prefix + "interactions/woodenChest"
+                raise ValueError("City container appearance target differs from its source: " + key)
+            row["properties"]["animation"] = prefix + CONTAINER_ART[kind]
 
     # Open and closed doors share one recipe until the runtime supports state-specific artwork.
-    paths = {"interactions/woodenChest", "interactions/closedDoor"} | {"items/" + name for name in item_art.values()}
-    return [{"kind": "file", "path": "images/" + path + ".png"} for path in sorted(paths)]
+    paths = {"interactions/closedDoor"} | {"items/" + name for name in item_art.values()}
+    # The source corpse already declares the shared body sprite in the actor pass.
+    paths.update(path for path in CONTAINER_ART.values() if path.startswith("interactions/"))
+    return [{"kind": "file", "path": "images/" + path + ".png"} for path in sorted(paths)] + [
+        {"kind": "file", "path": CONTAINER_INDEX}
+    ]
+
+
+def containerArtworkIndex(config):
+    groups = {}
+    for row in config.values():
+        props = row.get("properties", {})
+        source = props.get("sourceContainer")
+        if source and props["animation"] != "maps/baldursGate/images/" + CONTAINER_ART[2]:
+            area, slot = source.split("#container")
+            groups.setdefault(props["animation"], {}).setdefault(area, []).append(int(slot))
+    return groups
 
 
 def cityActorAppearance(properties, source, appearances):
@@ -1772,6 +1810,7 @@ def main(argv=None):
     output = {
         DESTINATION / "map.json": document,
         DESTINATION / "config.json": config,
+        DESTINATION / CONTAINER_INDEX: containerArtworkIndex(config),
         DESTINATION / "dialog.json": compileDialogs(config, json.loads(QUESTS.read_text(encoding="utf-8"))),
         ROOT / "tests/fixtures/baldurs_gate_city_geometry.json": geometry,
     }

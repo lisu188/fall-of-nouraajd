@@ -4,6 +4,8 @@
 
 import hashlib
 
+from tests.test_baldurs_gate_city_container_art import normalizeContainerAnimations
+
 PREFIX = "maps/baldursGate/images/"
 CHEST_IDS_SHA256 = "93d181cc1719210ac7f916447307ea2e4a61bd695b024a03ddcdd28f64d9364e"
 
@@ -22,9 +24,19 @@ def reviewedItemPaths():
 
 
 def normalizeItemAnimations(config):
+    chests = []
+    for row in config.values():
+        props = row.get("properties", {})
+        if props.get("animation") == PREFIX + "interactions/woodenChest":
+            if row["class"] != "BaldursGateContainer" or not props.get("sourceContainer"):
+                raise ValueError("City chest artwork attached to a non-container")
+            chests.append(props["sourceContainer"])
+    if hashlib.sha256("\n".join(sorted(chests)).encode()).hexdigest() != CHEST_IDS_SHA256:
+        raise ValueError("City chest identities differ from the fingerprinted ARE type-2 records")
+    normalizeContainerAnimations(config)
+
     expected = reviewedItemPaths()
     seen_items = []
-    chests = []
     for row in config.values():
         props = row.get("properties", {})
         code = props.get("plugin_citySourceItem")
@@ -35,14 +47,7 @@ def normalizeItemAnimations(config):
                 raise ValueError("Unexpected city item animation for " + code)
             props["animation"] = original
             seen_items.append(code)
-        elif animation == PREFIX + "interactions/woodenChest":
-            if row["class"] != "BaldursGateContainer" or not props.get("sourceContainer"):
-                raise ValueError("City chest artwork attached to a non-container")
-            chests.append(props["sourceContainer"])
-            props["animation"] = "images/misc/chest"
         elif animation.startswith((PREFIX + "items/", PREFIX + "interactions/")):
             raise ValueError("Unreviewed city interaction animation: " + animation)
     if sorted(seen_items) != sorted(expected):
         raise ValueError("City item consumer identities changed")
-    if hashlib.sha256("\n".join(sorted(chests)).encode()).hexdigest() != CHEST_IDS_SHA256:
-        raise ValueError("City chest identities differ from the fingerprinted ARE type-2 records")
