@@ -24,7 +24,9 @@ reported separately on the pull requests.
   so a shared pointer with an aliasing owner still identifies the same listener. A locked registry
   defers reclamation until all nested and overlapping emissions finish. Slots run outside the mutex.
   Each emission considers its original prefix and rechecks the next target before delivery. Event
-  hooks finish before the handler captures matching triggers.
+  hooks finish before the handler captures matching triggers. Pursuit workers read actor positions
+  under the navigation mutex. They release it for tile factories and recheck movement before returning
+  a step, including when a tile callback moves the actor and reports a blocked destination.
 * **C.41, ES.20 and F.53.** Reflection may default-construct GUI and dialogue objects. Initialize scalar
   state at its declaration. Keep construction-time limits and policy fields in the navigation and
   serialization constructors. GUI callbacks pin weak owners for the operation and keep renderer
@@ -70,14 +72,14 @@ It still reports additional occurrences. No suppression is needed for these case
 | `tests/unit/test_navigation_snapshot.cpp:567` | `cppcoreguidelines-pro-type-member-init` | Each matrix row starts with a full infinity fill and a zero diagonal before edge insertion. All rows are ready before relaxation. |
 | `scripts/pursuit_profile/profile.cpp:50` | `cppcoreguidelines-pro-type-member-init` | The profiler value-initializes the data with `make_unique<Data>()` and copies the map revision before populating the snapshot. |
 | `tests/json/JsonParseRegression.cpp:25` | `cppcoreguidelines-owning-memory` | The replacement allocation function must avoid recursive allocation while it exercises a nested parse. It transfers the raw block to the C++ caller. |
-| `tests/json/JsonParseRegression.cpp:40â€“43` | `cppcoreguidelines-owning-memory` | The scalar, array, sized scalar and sized array delete functions each free the block returned by the replacement allocator. Their signatures follow the global allocation API. |
+| `tests/json/JsonParseRegression.cpp:40-43` | `cppcoreguidelines-owning-memory` | The scalar, array, sized scalar and sized array delete functions each free the block returned by the replacement allocator. Their signatures follow the global allocation API. |
 | `tests/json/JsonParseBenchmark.cpp:29` | `cppcoreguidelines-owning-memory` | The standalone benchmark counts allocations inside the replacement allocator. It hands each measured block to the caller. |
-| `tests/json/JsonParseBenchmark.cpp:39â€“42` | `cppcoreguidelines-owning-memory` | All four delete variants pair with the benchmark's allocation function. A second allocation here would perturb the measured counts. |
+| `tests/json/JsonParseBenchmark.cpp:39-42` | `cppcoreguidelines-owning-memory` | All four delete variants pair with the benchmark's allocation function. A second allocation here would perturb the measured counts. |
 | `android/tests/toolchain.cpp:83` | `bugprone-use-after-move` | The toolchain test verifies that the source callback is empty and the destination is callable after transfer. |
 
 ## File dispositions
 
-301 files reviewed. 86 changed relative to `0a2d98ac`. The 297 files in the planning inventory
+301 files reviewed. 87 changed relative to `0a2d98ac`. The 297 files in the planning inventory
 include the first two headers from #1760. Three more headers support Android and native test fixtures.
 We also reviewed the 38 C++ changes in #1766, including the new `CUiTheme.cpp`. The theme helpers
 borrow textures from the cache for synchronous draws. The updated main branch already handles
@@ -101,16 +103,16 @@ Retained (7)
 
 Engine ownership, type registration, loading and synchronization.
 
-Changed (13)
+Changed (14)
 
-- `CController.h`, `CGame.h`, `CJson.h`, `CJsonUtil.h`
+- `CController.cpp`, `CController.h`, `CGame.h`, `CJson.h`, `CJsonUtil.h`
 - `CLoader.cpp`, `CMap.cpp`, `CMap.h`, `CNativeCombatFacts.cpp`
 - `CPathFinder.cpp`, `CProvider.cpp`, `CPythonOverrides.h`, `CScopeExit.h`
 - `CSerialization.h`
 
-Retained (60)
+Retained (59)
 
-- `CAsync.h`, `CConcepts.h`, `CController.cpp`, `CCoreTypeRegistration.cpp`
+- `CAsync.h`, `CConcepts.h`, `CCoreTypeRegistration.cpp`
 - `CExport.h`, `CFuture.cpp`, `CGame.cpp`, `CGameContext.cpp`
 - `CGameContext.h`, `CGameplayTypeRegistration.cpp`, `CGameplayTypeTable.h`, `CGeneratedName.h`
 - `CGlobal.h`, `CJson.cpp`, `CJsonParseDiagnostics.h`, `CList.cpp`
