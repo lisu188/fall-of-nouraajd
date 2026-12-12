@@ -41,6 +41,21 @@ result. A failed parse or missing target cannot establish a clean baseline. The 
 native tests, performance budgets, coverage and isolated MCP routes supply separate evidence.
 See the [C++ Core Guidelines](https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines).
 
+## Reviewed analyzer findings
+
+These findings were observed with Clang 20.1.2 and libstdc++ 15. The location column refers to
+the initial phase 8 audit at `63c7b0cb`. Each source expression is also present at `22b6245e`.
+The CI comparison records line, column, diagnostic, check and source context for both revisions.
+It still reports additional occurrences. No suppression is needed for these cases.
+
+| Location | Check | Reason to retain |
+| --- | --- | --- |
+| `src/object/CGameObject.cpp:51` | `cppcoreguidelines-owning-memory` | The shared override registry outlives CPython. Destroying its Python objects after finalization is unsafe. |
+| `tests/unit/test_core.cpp:1765` | `bugprone-use-after-move` | The test reads the game only in the branch that retained it. The destruction branch checks the weak owner. |
+| `tests/unit/test_core.cpp:2862` | `bugprone-use-after-move` | A const rvalue must select the copying overload. Inspecting the source verifies that contract. |
+| `tests/unit/test_core.cpp:2883` | `bugprone-use-after-move` | The test checks the moved-from shared pointer for validity before reusing its pointee and verifying envelope independence. |
+| `tests/unit/test_core.cpp:2927` | `bugprone-use-after-move` | A rejected snapshot must retain the original pointer and contents. The assertion checks this failure guarantee. |
+
 ## File dispositions
 
 299 files reviewed. 81 changed from the starting revision.

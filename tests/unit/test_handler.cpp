@@ -7688,7 +7688,7 @@ class ScopedLoadDiagnosticCapture {
             return;
         }
 #ifdef _WIN32
-        file.reset(_wfopen(this->path.c_str(), L"w+b"));
+        file = {_wfopen(this->path.c_str(), L"w+b"), &std::fclose};
         if (file) {
             saved = _dup(_fileno(stderr));
             if (saved >= 0 && _dup2(_fileno(file.get()), _fileno(stderr)) < 0) {
@@ -7697,7 +7697,7 @@ class ScopedLoadDiagnosticCapture {
             }
         }
 #else
-        file.reset(std::fopen(this->path.c_str(), "w+b"));
+        file = {std::fopen(this->path.c_str(), "w+b"), &std::fclose};
         if (file) {
             saved = dup(fileno(stderr));
             if (saved >= 0 && dup2(fileno(file.get()), fileno(stderr)) < 0) {
