@@ -208,6 +208,7 @@ class GameplayBranchDriver:
         self._recorded_actions = 0
         self._coordinate_point = None
         self._ephemeral_handles = set()
+        self._map_object_handles = set()
         self._coordinate_values = {}
 
     def record(self, action, *, replay=False):
@@ -459,6 +460,8 @@ class GameplayBranchDriver:
             },
         )
         result = self._rawCall(handle, method, *args)
+        if method == "getObjects" and handle == self.game_map:
+            self._map_object_handles.update(obj["__handle__"] for obj in result)
         if method == "getCoords" and isinstance(result, dict) and "__handle__" in result:
             self._ephemeral_handles.add(result["__handle__"])
         consumed = {
@@ -1447,6 +1450,12 @@ class GameplayBranchDriver:
             self.test.assertEqual(
                 canonicalNativeState(initial.get(key), key), canonicalNativeState(before.get(key), key), key
             )
+        # A city scan interns thousands of objects. Their handles are valid only in the world we are leaving.
+        if self._map_object_handles:
+            self.harness._mcp_tool(
+                self.session, "engine_release_handles", {"handles": sorted(self._map_object_handles)}
+            )
+            self._map_object_handles.clear()
         self.game_map = self.player = None
         self.game = self.engine("CGameLoader.loadGame")
         self.engine("CGameLoader.loadSavedGame", self.game, slot)

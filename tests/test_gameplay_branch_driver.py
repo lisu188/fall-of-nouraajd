@@ -350,6 +350,7 @@ class GameplayBranchDriverTest(unittest.TestCase):
         driver.game = {"__handle__": "oldGame"}
         driver.game_map = {"__handle__": "oldMap"}
         driver.player = {"__handle__": "oldPlayer"}
+        driver._map_object_handles = set()
         driver.map_name = "castleHomecoming"
         driver.assertSurvival = Mock()
         driver.pump = Mock()
@@ -393,6 +394,26 @@ class GameplayBranchDriverTest(unittest.TestCase):
 
         driver.call, driver.engine, driver.refresh = call, engine, refresh
         return driver, state
+
+    def testCheckpointReleasesAllScannedMapObjectsOnceBeforeLoadingAnotherWorld(self):
+        driver, state = self.castleCheckpointDriver({}, {})
+        driver.harness, driver.session = Mock(), object()
+        driver._ephemeral_handles = set()
+        driver.record = Mock()
+        handles = [{"__handle__": f"actor{i}"} for i in range(2500)]
+        driver._rawCall = Mock(side_effect=[handles, handles[1:] + [driver.player]])
+        for _ in range(2):
+            GameplayBranchDriver.call(driver, driver.game_map, "getObjects")
+        driver.harness._mcp_tool.assert_not_called()
+        driver.harness._mcp_tool.side_effect = lambda *args: self.assertFalse(state["loaded"])
+        with patch("tests.gameplay_branch_driver.verifyJournals", return_value={}):
+            driver.saveAndReload("after-city-inspection")
+        expected = sorted(obj["__handle__"] for obj in [*handles, {"__handle__": "oldPlayer"}])
+        driver.harness._mcp_tool.assert_called_once_with(
+            driver.session, "engine_release_handles", {"handles": expected}
+        )
+        self.assertFalse(driver._map_object_handles)
+        self.assertTrue(state["loaded"])
 
     def testCastlePortalCheckpointUsesNativeClearedStringWithoutLosingArrivalTokens(self):
         for initial, restored in (("", None), (None, ""), (None, None), ("3,7,0", "3,7,0")):
