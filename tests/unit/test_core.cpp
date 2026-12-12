@@ -1403,6 +1403,24 @@ void testGameMapBindingEpochTracksPublicPointerChanges() {
     context->shutdown();
 }
 
+void runSignalSenderLifetimeRegression() {
+    auto game = std::make_shared<CGame>();
+    auto sender = std::make_shared<CGameObject>();
+    const std::weak_ptr<CGameObject> lifetime = sender;
+    auto first = std::make_shared<MapBindingEpochProbe>();
+    auto second = std::make_shared<MapBindingEpochProbe>();
+    first->setGame(game);
+    second->setGame(game);
+    bool delivered = false;
+    first->callback = [&] { sender.reset(); };
+    second->callback = [&] { delivered = !sender && !lifetime.expired(); };
+    sender->connect("mapBindingChanged", first, "onBindingChanged");
+    sender->connect("mapBindingChanged", second, "onBindingChanged");
+    sender->signal<true>("mapBindingChanged");
+    expect_true(delivered && lifetime.expired(),
+                "a slot can drop the sender's last external owner without invalidating the rest of the emission");
+}
+
 void runReentrantConnectionChanges() {
     auto game = std::make_shared<CGame>();
     auto makeProbe = [&] {
@@ -1446,6 +1464,7 @@ void runReentrantConnectionChanges() {
 void testGameMapBindingEpochPrecedesReentrantSignals() {
     CTypes::register_type_metadata<MapBindingEpochProbe, CGameObject>();
     runReentrantConnectionChanges();
+    runSignalSenderLifetimeRegression();
     auto game = std::make_shared<CGame>();
     auto first = std::make_shared<CMap>();
     auto second = std::make_shared<CMap>();

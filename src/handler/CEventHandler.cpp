@@ -140,6 +140,7 @@ std::vector<std::shared_ptr<CTrigger>> CEventHandler::matchingTriggers(const std
 bool CEventHandler::combatEvent(std::shared_ptr<CMapObject> object, const std::string &kind,
                                 const std::function<std::shared_ptr<CGameEvent>()> &makeEvent,
                                 const std::function<bool()> &current) const {
+    const auto lifetime = weak_from_this().lock();
     if (!object || !current() ||
         (kind != CGameEvent::CType::onCombatAttempt && kind != CGameEvent::CType::onCombatRoll &&
          kind != CGameEvent::CType::onCombatPacket)) {
@@ -164,6 +165,7 @@ void CEventHandler::gameEvent(std::shared_ptr<CMapObject> object, std::shared_pt
     if (!object || !event) {
         return;
     }
+    const auto lifetime = weak_from_this().lock();
     auto entry_fields = captureObjectEntry(object, event);
     dispatchObjectEvent(object, event);
     for (const auto &trigger : matchingTriggers(object->getName(), event->getType())) {
