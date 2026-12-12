@@ -10,7 +10,7 @@ reported separately on the pull requests.
 ## Decisions and exceptions
 
 * **R.1, R.20 and C.35.** Resource handles acquire a deleter at acquisition. Reflective and pybind11
-  objects keep shared ownership. Gameplay mixins are borrowed interfaces with protected destruction.
+  objects keep shared ownership. Gameplay mixins retain public access and use virtual destruction.
   Private constructors in the context and script factories restrict creation. The factory immediately
   hands the resulting pointer to a smart pointer.
 * **I.11, F.16 and E.6.** JSON parsers borrow text only during a call. Diagnostics own the bounded
