@@ -224,6 +224,8 @@ class CGameObject : public vstd::stringable, public std::enable_shared_from_this
 
         // A slot can disconnect itself, replace a later connection or emit recursively. Each emission
         // visits its original prefix. Only the outermost emission can reclaim disconnected nodes.
+        // A synchronous slot may release the last external owner before the iterator and guard are done.
+        const auto sender = now ? weak_from_this().lock() : nullptr;
         const bool nested = std::exchange(dispatchingSignals, true);
         const CScopeExit finish{[this, nested]() noexcept {
             dispatchingSignals = nested;
@@ -331,8 +333,7 @@ class CVisitable {
 
     virtual void onLeave(std::shared_ptr<CGameEvent>) = 0;
 
-  protected:
-    ~CVisitable() = default;
+    virtual ~CVisitable() = default;
 };
 
 class CMoveable {
@@ -353,8 +354,7 @@ class CMoveable {
         co_return;
     }
 
-  protected:
-    ~CMoveable() = default;
+    virtual ~CMoveable() = default;
 };
 
 class CWearable {
@@ -363,24 +363,21 @@ class CWearable {
 
     virtual void onUnequip(std::shared_ptr<CGameEvent>) = 0;
 
-  protected:
-    ~CWearable() = default;
+    virtual ~CWearable() = default;
 };
 
 class CUsable {
   public:
     virtual void onUse(std::shared_ptr<CGameEvent>) = 0;
 
-  protected:
-    ~CUsable() = default;
+    virtual ~CUsable() = default;
 };
 
 class CTurnable {
   public:
     virtual void onTurn(std::shared_ptr<CGameEvent>) = 0;
 
-  protected:
-    ~CTurnable() = default;
+    virtual ~CTurnable() = default;
 };
 
 class CCreatable {
@@ -389,6 +386,5 @@ class CCreatable {
 
     virtual void onDestroy(std::shared_ptr<CGameEvent>) = 0;
 
-  protected:
-    ~CCreatable() = default;
+    virtual ~CCreatable() = default;
 };
