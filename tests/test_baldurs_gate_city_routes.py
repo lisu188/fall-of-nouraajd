@@ -17,6 +17,44 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class BaldursGateCityRoutesTest(unittest.TestCase):
+    def testCustodyPrerequisiteReadersAndQuestRewardsUseTheirActualKeyboardChoices(self):
+        driver = mock.Mock(test=self)
+        driver.case.isolated_gui = True
+        planner = routes.QuestRoute(driver)
+        planner.reply("cityAr0603Actor1Dialog", "talk", reader=True)
+        planner.reply("cityAr0607ScriptActorScarDialog", "questScarSevenSunsComplete", quest="scarSevenSuns")
+        planner.reply("cityStartDialog", "cityInterlude", reader=True)
+        planner.reply("cityStartDialog", "returnFromInterlude")
+        self.assertEqual(
+            [
+                mock.call("cityAr0603Actor1Dialog", "talk", dialogue_choices=[]),
+                mock.call("cityAr0607ScriptActorScarDialog", "questScarSevenSunsComplete", immediate=True),
+                mock.call("cityStartDialog", "cityInterlude", dialogue_choices=[]),
+                mock.call("cityStartDialog", "returnFromInterlude", immediate=True),
+            ],
+            driver.chooseUi.call_args_list,
+        )
+        driver.case.isolated_gui = False
+        planner.reply("cityAr0603Actor1Dialog", "talk", reader=True)
+        driver.choose.assert_called_once_with("cityAr0603Actor1Dialog", "talk")
+
+    def testSevenSunsExitAvoidsAnUnrequestedMerchantButAllowsIntentionalContact(self):
+        origin, incidental, exit_cell = (68, 72, 3), (70, 72, 3), (74, 72, 3)
+        driver = mock.Mock(test=self, turns=0)
+        driver.case.isolated_gui = True
+        driver.object.return_value = "portal"
+        position = [origin]
+        driver.coords.side_effect = lambda handle=None: exit_cell if handle else position[0]
+        driver.navigateCoords.side_effect = lambda point, **kw: position.__setitem__(0, point)
+        driver.call.return_value = False
+        with mock.patch.object(routes, "currentArea", return_value="AR0601"):
+            routes.approachCityObject(driver, "cityAr0601Portal1")
+        path = [call.args[0] for call in driver.navigateCoords.call_args_list]
+        self.assertNotIn(incidental, path)
+        self.assertEqual(exit_cell, path[-1])
+        self.assertIn(incidental, routes.cityTransitCells(driver, incidental)[0])
+        self.assertNotIn(incidental, routes.cityTransitCells(driver, exit_cell)[0])
+
     def testGuiRouteOpensLockedPortalFromAdjacentFloorBeforeCommittingMovement(self):
         driver = mock.Mock(test=self, turns=0)
         origin, door = (0, 0, 0), (1, 0, 0)
@@ -64,6 +102,67 @@ class BaldursGateCityRoutesTest(unittest.TestCase):
         self.assertEqual("AR0619", path[-1]["to"])
         self.assertIn((202, 97, 3), streets)
         self.assertNotIn((203, 97, 3), streets)  # Fenten is reached from the adjacent empty floor.
+
+    def testPresentedTempleApproachCrossesDoorBatsButStillRequiresPalaceClearance(self):
+        data = routes.documents()
+        geometry = data["geometry"]
+        start = (207, 85, 0)
+        driver = mock.Mock(test=self)
+        driver.case.isolated_gui = True
+        driver.coords.return_value = start
+        streets, portals = routes.cityTransitCells(driver)
+
+        def plan(cleared):
+            def allowed(link):
+                properties = data["config"][link["object"]]["properties"]
+                return link["to"] != "AR0108" and (
+                    not properties.get("requiredFlag") or cleared and properties["requiredFlag"] == "palaceCleared"
+                )
+
+            return routes.cityTravelPath(
+                start, "AR0800", "AR0125", geometry["connections"], allowed, geometry["atlas"], streets, portals
+            )
+
+        with self.assertRaisesRegex(AssertionError, "No currently permitted source route"):
+            plan(False)
+        path = plan(True)
+        self.assertEqual(["AR0150", "AR0153", "AR0146", "AR0123", "AR0125"], [link["to"] for link in path])
+        entrance = path[-1]
+        self.assertEqual("cityAr0123Portal1", entrance["object"])
+        approach = routes.cityApproachPath(
+            path[-2]["target"], entrance["origin"], geometry["atlas"]["AR0123"]["bounds"], streets, portals
+        )
+        self.assertIn(approach[-2], {(31, 126, 1), (30, 127, 1)})
+        self.assertFalse(set(approach[:-1]) & portals)
+        self.assertNotIn((80, 121, 1), streets)  # The unrelated BAT_OUT is still an incidental contact.
+        self.assertNotIn((45, 121, 1), streets)
+
+    def testDoorBatTransitRequiresThePassableNonSpeakingUndercityNpc(self):
+        bat = routes.documents()["config"]["cityAr0123Actor12"]
+        self.assertFalse(routes.blocksCityTransit(bat))
+        for key, value in (
+            ("sourceArea", "AR0146"),
+            ("sourceCreature", "BAT_OUT"),
+            ("sourceDialogue", "VOLETA"),
+            ("npc", False),
+            ("canStep", False),
+        ):
+            with self.subTest(key=key):
+                changed = {**bat, "properties": {**bat["properties"], key: value}}
+                self.assertTrue(routes.blocksCityTransit(changed))
+        for kind in ("BaldursGateDoor", "BaldursGateRegion", "BaldursGateContainer"):
+            self.assertTrue(routes.blocksCityTransit({**bat, "class": kind}))
+
+    def testJailRouteCanReachNebWithoutSteppingOntoHisBlockingDialog(self):
+        data = routes.documents()
+        custody = decodeCityData(data["config"]["cityCustody"]["properties"]["custodyDefinitions"])
+        origin = tuple(custody["jail"]["partyPositions"][0])
+        bounds = data["geometry"]["atlas"]["AR0607"]["bounds"]
+        walkable, portals = routes.cityMovementCells(avoid_interactions=True)
+        path = routes.cityApproachPath(origin, routes.NEB_JAIL_APPROACH, bounds, walkable, portals)
+        self.assertEqual(routes.NEB_JAIL_APPROACH, path[-1])
+        self.assertEqual(1, sum(abs(a - b) for a, b in zip(path[-1], (151, 73, 3))))
+        self.assertNotIn((151, 73, 3), walkable)
 
     def testCityTravelTargetAliasesPreservePlannerRoutesAndRejectDisagreement(self):
         geometry = routes.documents()["geometry"]
@@ -2158,7 +2257,10 @@ class BaldursGateCityRoutesTest(unittest.TestCase):
         self.assertEqual(
             {
                 "baldurs-gate-native-inventory",
+                "baldurs-gate-palace-basement-door",
+                "baldurs-gate-north-ward-door",
                 "baldurs-gate-native-failed-theft",
+                "baldurs-gate-ducal-captive-held",
                 "baldurs-gate-native-trading",
                 "baldurs-gate-native-companion-inventory",
                 "baldurs-gate-native-custody",
@@ -2168,6 +2270,12 @@ class BaldursGateCityRoutesTest(unittest.TestCase):
                 "baldurs-gate-history-helped",
                 "baldurs-gate-history-killed",
                 "baldurs-gate-seven-suns-five-deaths",
+                "baldurs-gate-degrodel-ring-name",
+                "baldurs-gate-nadine-refused",
+                "baldurs-gate-nadine-ordinary",
+                "baldurs-gate-nadine-favorable",
+                "baldurs-gate-nadine-stolen-reward",
+                "baldurs-gate-voleta-maze-warning",
             }
             | {case.id for case in routes.sevenSunsWarningCases()}
             | {case.id for case in routes.sevenSunsMerchantCases()}
@@ -2212,6 +2320,57 @@ class BaldursGateCityRoutesTest(unittest.TestCase):
             self.assertIs(
                 case.id in generated_ids or case.run.keywords["key"] in routes.sevenSunsUiQuestIds(), case.isolated_gui
             )
+
+    def testVoletaWaitsForHerPanelAndContactTurnDuringMazeSimulation(self):
+        for opening in (True, False):
+            with self.subTest(opening=opening):
+                driver = mock.Mock(test=self)
+                polls = 0
+
+                def call(owner, method):
+                    nonlocal polls
+                    if owner == "turn" and method == "poll":
+                        polls += 1
+                        return not opening and polls == 85
+                    self.assertEqual(("loop", "run"), (owner, method))
+
+                driver.call.side_effect = call
+                driver.nativePanel.side_effect = lambda *args, **kwargs: "voleta panel" if polls == 85 else None
+                panel = routes.waitForVoletaTurn(driver, "turn", "loop", opening=opening)
+                self.assertEqual("voleta panel" if opening else None, panel)
+                self.assertEqual(85, polls)
+
+    def testVoletaWaitRejectsACompletedTurnWithoutContact(self):
+        driver = mock.Mock(test=self)
+        driver.call.return_value = True
+        with self.assertRaisesRegex(AssertionError, "Contact finished before Voleta spoke"):
+            routes.waitForVoletaTurn(driver, "turn", "loop", opening=True)
+        driver.nativePanel.assert_not_called()
+
+    def testVoletaWaitExpiresIfTheMazeTurnStopsMakingProgress(self):
+        for opening, message in ((True, "did not open"), (False, "did not finish")):
+            with self.subTest(opening=opening):
+                driver = mock.Mock(test=self)
+                driver.call.return_value = False
+                driver.nativePanel.return_value = None
+                with mock.patch.object(routes, "monotonic", side_effect=[100, 100, 130]):
+                    with self.assertRaisesRegex(AssertionError, message):
+                        routes.waitForVoletaTurn(driver, "turn", "loop", opening=opening)
+                driver.call.assert_has_calls([mock.call("turn", "poll"), mock.call("loop", "run")])
+
+    def testVoletaNativeRouteMatchesEveryIndexedClassicChoice(self):
+        quest = next(row for row in routes.documents()["quests"] if row["id"] == "voletaMaze")
+        expected = tuple(
+            tuple("EXIT" if option["next"] is None else option["next"] for option in state["choices"])
+            for state in quest["classicDialogue"]["states"]
+        )
+        self.assertEqual(expected, routes.VOLETA_GRAPH)
+        self.assertEqual(14, len(set(routes.VOLETA_EDGES)))
+        plans = {case.id: case for case in routes.CASES}
+        case = plans["baldurs-gate-voleta-maze-warning"]
+        self.assertEqual(routes.VOLETA_BRANCHES, case.branches)
+        self.assertTrue(case.isolated_gui)
+        self.assertTrue(plans["baldurs-gate-quest-voletaMaze-hear"].isolated_gui)
 
     def testCityHasNaturalRoutePlansForAllFiveExistingHeroClasses(self):
         self.assertEqual(set(PLAYER_CLASSES), {hero for case in routes.CASES for hero in case.classes})
@@ -2584,6 +2743,17 @@ class BaldursGateCityRoutesTest(unittest.TestCase):
             ):
                 with self.assertRaises(AssertionError):
                     routes.openContainer(self.ownershipDriver(**mutations), "cityAr0800Container1")
+
+    def testPalaceRouteCoversTheSixAuditedReplacementIdentities(self):
+        source = json.loads((ROOT / "tests/fixtures/baldurs_gate_palace_scene_audit.json").read_bytes())
+        codes = [row["replacements"][0]["creature"] for row in source["transformations"]]
+        self.assertCountEqual(codes, routes.PALACE_ASSASSINS.values())
+        self.assertEqual(len(routes.PALACE_ASSASSINS), 6)
+        case = next(case for case in routes.CASES if case.id == "baldurs-gate-quest-ducalPalace-complete")
+        self.assertTrue(set(routes.PALACE_WITNESSES) <= set(case.branches))
+        for name, code in routes.PALACE_ASSASSINS.items():
+            actor = routes.documents()["config"][name]["properties"]
+            self.assertEqual((code, 4000), (actor["sourceCreature"], actor["sourceKillXp"]))
 
     def testEveryAuthoredQuestOutcomeHasAnIndividualSourceNamedNaturalRoutePlan(self):
         declared = {branch for case in routes.CASES for branch in case.branches}

@@ -598,6 +598,7 @@ class BaldursGateCityGeometryTest(unittest.TestCase):
         sources = {actor["sourceId"]: actor for area in self.source["areas"].values() for actor in area["actors"]}
         sources.update({actor["sourceId"]: actor for actor in self.source["campaignNpcs"]})
         departures = []
+        palace = readJson(FIXTURES / "baldurs_gate_city_palace_listener_closure.json")
         for name, resource in self.config.items():
             properties = resource.get("properties", {})
             if not properties.get("sourceActor"):
@@ -607,6 +608,10 @@ class BaldursGateCityGeometryTest(unittest.TestCase):
             if properties["sourceActor"] == "AR0111#actor4":
                 self.assertEqual("SLAVE4", creature_id)
                 creature = readJson(FIXTURES / "baldurs_gate_ducal_captive.json")["creature"]
+            elif properties.get("sourceDisguise"):
+                slots = palace["creatures"][creature_id]["scripts"]
+                self.assertEqual("SARDOPP", slots["class"])
+                creature = {"scripts": list(slots.values())}
             else:
                 creature = self.source["creatures"][creature_id]
             if "LEAVECH7" not in (*actor.get("scripts", []), *creature.get("scripts", [])):
@@ -756,8 +761,14 @@ class BaldursGateCityGeometryTest(unittest.TestCase):
             readJson(FIXTURES / "baldurs_gate_city_poison_dialogue.json"),
             readJson(FIXTURES / "baldurs_gate_city_poison_followup.json"),
         )
+        palace_audit = readJson(FIXTURES / "baldurs_gate_palace_scene_audit.json")
+        palace_replacements = {shape["replacements"][0]["creature"] for shape in palace_audit["transformations"]}
         self.assertEqual(
-            source_actor_count + len(actor_templates) + len(poison["addedActorIds"]),
+            palace_replacements,
+            {row["properties"]["sourceCreature"] for row in config.values() if row["properties"].get("sourceDisguise")},
+        )
+        self.assertEqual(
+            source_actor_count + len(actor_templates) + len(poison["addedActorIds"]) + len(palace_replacements),
             sum("sourceActor" in obj.get("properties", {}) for obj in restored["config"].values()),
         )
         self.assertEqual(

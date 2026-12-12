@@ -27,6 +27,22 @@ import subprocess
 
 
 class GameplayBranchDriverTest(unittest.TestCase):
+    def testPresentedCityMovementClosesTheOuterContactDialogWithEscape(self):
+        driver = self.driver()
+        driver.requireIsolatedGui = Mock()
+        driver.engine = Mock(return_value="loop")
+        driver.nativePanel = Mock(side_effect=["dialog", None, None, "loot"])
+        turn = {"__handle__": "turn"}
+        driver.call = Mock(side_effect=[turn, False, None, True, None, False, None, driver.player, True, None, True])
+
+        driver._movePresentedTurn("gui", city_dialogs=True)
+
+        self.assertIn(unittest.mock.call("dialog", "keyboardEvent", "gui", 768, 27), driver.call.call_args_list)
+        self.assertIn(unittest.mock.call("loot", "keyboardEvent", "gui", 768, 13), driver.call.call_args_list)
+        self.assertIn({"nativeLootCollected": True}, driver.actions)
+        self.assertIn({"nativeCityContactDismissed": True}, driver.actions)
+        driver.harness._mcp_tool.assert_called_once_with(None, "engine_release_handles", {"handles": ["turn"]})
+
     def testPresentedCombatTurnCollectsOnlyThePlayersActualLootAndReleasesItsHandle(self):
         import mcp
 
@@ -60,11 +76,11 @@ class GameplayBranchDriverTest(unittest.TestCase):
 
                 driver.call = call
                 if owner == "player":
-                    driver._moveWithCombatLoot("gui")
+                    driver._movePresentedTurn("gui")
                     self.assertIn({"nativeLootCollected": True}, driver.actions)
                 else:
                     with self.assertRaises(AssertionError):
-                        driver._moveWithCombatLoot("gui")
+                        driver._movePresentedTurn("gui")
                     self.assertFalse(completed)
                 driver.harness._mcp_tool.assert_called_once_with(None, "engine_release_handles", {"handles": ["turn"]})
                 driver.nativePanel.assert_called_once_with("CGameLootPanel", required=False)
@@ -344,9 +360,67 @@ class GameplayBranchDriverTest(unittest.TestCase):
         self.assertNotEqual(canonicalNativeState({"other": ""}), canonicalNativeState({}))
         self.assertNotEqual(canonicalNativeState({"campaign_unrecognized": ""}), canonicalNativeState({}))
 
+    def testReloadRetiresCityRosterHandlesWithoutReleasingTheCurrentPlayerOrUnrelatedHandles(self):
+        import mcp
+
+        server = mcp.EngineMcpServer(Path.cwd(), Path("cmake-build-release"))
+        self.addCleanup(server.close)
+        driver = self.driver()
+        driver.assertSurvival = Mock()
+        driver.properties = Mock(return_value={})
+        driver.pump = Mock()
+        persistent = server._serialize_result(object())
+        roster = []
+
+        def refresh():
+            # Four natural checkpoint loads scan more than one session's allowance of city actors.
+            roster[:] = [object() for _ in range(2774)]
+            driver.player = server._serialize_result(roster[0])
+            driver.game_map = server._serialize_result(object())
+
+        def rawCall(owner, method, *args):
+            if method == "getObjects":
+                self.assertEqual(driver.game_map, owner)
+                return server._serialize_result(roster, include_handle_methods=False)
+            return {"getTurn": 5, "getStringProperty": "", "getBoolProperty": False}[method]
+
+        def release(session, name, arguments):
+            self.assertEqual("engine_release_handles", name)
+            self.assertNotIn(first[0]["__handle__"], arguments["handles"])
+            request = {"name": name, "arguments": arguments}
+            return server._call_tool(request, transport="stdio", session_id=None)["structuredContent"]
+
+        driver.refresh = refresh
+        driver._rawCall = rawCall
+        driver.harness._mcp_tool.side_effect = release
+        driver.engine = Mock(return_value=True)
+        refresh()
+        with patch("tests.gameplay_branch_driver.verifyJournals", return_value={}):
+            for checkpoint in range(4):
+                first = driver.call(driver.game_map, "getObjects")
+                self.assertEqual(first[0], driver.player)
+                roster.pop()
+                self.assertEqual(first[:-1], driver.call(driver.game_map, "getObjects"))
+                self.assertIn(first[-1]["__handle__"], server.handles)
+                driver.saveAndReload(str(checkpoint))
+        self.assertEqual(4, driver.harness._mcp_tool.call_count)
+        self.assertIn(persistent["__handle__"], server.handles)
+        self.assertNotIn(first[-1]["__handle__"], server.handles)
+
+    def testFailedSavePreservesCurrentRosterHandles(self):
+        driver = self.driver()
+        driver._rawCall.return_value = [driver.player, {"__handle__": "actor"}]
+        driver.call(driver.game_map, "getObjects")
+        driver.assertSurvival = Mock()
+        driver.properties = Mock(return_value={})
+        driver.engine = Mock(return_value=False)
+        with patch("tests.gameplay_branch_driver.verifyJournals", return_value={}):
+            with self.assertRaises(AssertionError):
+                driver.saveAndReload("failed")
+        driver.harness._mcp_tool.assert_not_called()
+
     def castleCheckpointDriver(self, before, after, *, after_map="castleHomecoming", after_turn=41):
-        driver = GameplayBranchDriver.__new__(GameplayBranchDriver)
-        driver.test = self
+        driver = self.driver()
         driver.game = {"__handle__": "oldGame"}
         driver.game_map = {"__handle__": "oldMap"}
         driver.player = {"__handle__": "oldPlayer"}

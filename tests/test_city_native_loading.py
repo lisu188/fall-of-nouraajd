@@ -173,18 +173,20 @@ class CityNativeLoadingRuntimeTest(unittest.TestCase):
             if source_path is None:
                 raise AssertionError('staged city script is required for profiler source identity')
             source_text = source_path.read_text(encoding='utf8')
-            # Match CPluginLoader/pybind exec framing; compile only, never execute a replacement plugin.
-            compiled = compile('# -*- coding: utf-8 -*-\\n' + source_text + '\\n', '<string>', 'exec', dont_inherit=True)
             def codes(value):
                 result = [value]
                 for child in value.co_consts:
                     if isinstance(child, types.CodeType):
                         result.extend(codes(child))
                 return result
-            expected = [code for code in codes(compiled) if code.co_qualname == 'load.<locals>.BaldursGateQuest.getHint']
-            if len(expected) != 1:
-                raise AssertionError(('staged authored getHint code must be unique', len(expected)))
-            expected_code = expected[0]
+            # pybind exec can prepend an encoding cookie. Bind its framing to the live plugin entry point.
+            hint_name = 'load.<locals>.BaldursGateQuest.getHint'
+            framed = {}
+            for prefix in ('', '# -*- coding: utf-8 -*-\\n'):
+                module = compile(prefix + source_text + '\\n', '<string>', 'exec', dont_inherit=True)
+                loader, = (c for c in module.co_consts if isinstance(c, types.CodeType) and c.co_qualname == 'load')
+                hint, = (c for c in codes(loader) if c.co_qualname == hint_name)
+                framed[loader.co_firstlineno] = (loader, hint)
             native_identity = game.CGameObject.ptr(candidate)
             candidate_name = game.CGameObject.getName(candidate)
             candidate_type = game.CGameObject.getTypeId(candidate)
@@ -207,10 +209,12 @@ class CityNativeLoadingRuntimeTest(unittest.TestCase):
                 previous = sys.getprofile()
                 def count(frame, event, argument):
                     code = frame.f_code
-                    if event != 'call' or code.co_qualname != expected_code.co_qualname:
+                    if event != 'call' or code.co_qualname != hint_name:
                         return
-                    if (code.co_filename != expected_code.co_filename or code.co_firstlineno != expected_code.co_firstlineno
-                            or code != expected_code or frame.f_globals.get('__file__') != logical_script):
+                    actual_loader = getattr(frame.f_globals.get('load'), '__code__', None)
+                    expected = framed.get(getattr(actual_loader, 'co_firstlineno', None))
+                    if (expected is None or actual_loader != expected[0] or code.co_filename != expected[1].co_filename
+                            or code != expected[1] or frame.f_globals.get('__file__') != logical_script):
                         if len(mismatches) < 8:
                             mismatches.append('source code identity')
                         return
@@ -242,8 +246,8 @@ class CityNativeLoadingRuntimeTest(unittest.TestCase):
                 assert sys.getprofile() is previous, 'quest hint probe must restore the prior profiler'
                 print('native city quest hint override calls=' + str(len(calls)), flush=True)
                 print('native city quest hint identity=' + json.dumps(dict(
-                    filename=expected_code.co_filename, qualname=expected_code.co_qualname,
-                    firstLine=expected_code.co_firstlineno, pluginFile=logical_script,
+                    filename=observed_codes[0].co_filename if observed_codes else None, qualname=hint_name,
+                    firstLine=observed_codes[0].co_firstlineno if observed_codes else None, pluginFile=logical_script,
                     nativeName=candidate_name, nativeType=candidate_type,
                     codeObjects=len(observed_codes), mismatches=mismatches)), flush=True)
                 if not calls or mismatches:
@@ -423,6 +427,18 @@ class CityNativeLoadingRuntimeTest(unittest.TestCase):
                 world = instance.getMap()
                 marek = world.getObjectByName('cityAr0300Actor29')
                 clock = world.getObjectByName('cityClock')
+                def verifyViewAreas(world, clock):
+                    atlas = decodeCityData(clock.getStringProperty('areaAtlas'))
+                    assert len(atlas) == 212
+                    for code, entry in atlas.items():
+                        x, y, z, width, height = entry['bounds']
+                        label = entry['label']
+                        if label == code:
+                            label = entry['classification'].capitalize() + ' ' + code
+                        expected = (label, entry['bounds'])
+                        for point in ((x, y, z), (x + width - 1, y + height - 1, z)):
+                            assert world.getViewAreaAt(game.Coords(*point)) == expected, (code, point)
+                verifyViewAreas(world, clock)
                 def snapshot(actor):
                     owned = {id(item): item for item in (*actor.getItems(), *actor.getEquipped().values()) if item}
                     return sorted(
@@ -448,6 +464,7 @@ class CityNativeLoadingRuntimeTest(unittest.TestCase):
                 assert saved_world.getStringProperty('mapName') == 'baldursGate'
                 saved_actor = saved_world.getObjectByName('cityAr0300Actor29')
                 saved_clock = saved_world.getObjectByName('cityClock')
+                verifyViewAreas(saved_world, saved_clock)
                 assert saved_actor.getStringProperty('sourceInventory') == inventory
                 assert saved_clock.getStringProperty('questDefinitions') == definitions
                 assert saved_world.getStringProperty('plugin_cityStartingProfile') == profile
@@ -473,6 +490,78 @@ class CityNativeLoadingRuntimeTest(unittest.TestCase):
             timeout_observation_seconds=30,
         )
         self.assertIn("native city metadata and item ownership survived save reload", output)
+
+    def testSavedCityItemsKeepTheirOwnersAndIdentificationWhenOldLabelsAreRestored(self):
+        output = self.runChild(
+            """
+            from pathlib import Path
+            import uuid
+
+            slot = 'city-old-item-labels-' + uuid.uuid4().hex
+            instance = game.CGameLoader.loadGame()
+            restored = None
+            try:
+                game.CGameLoader.startGameWithPlayer(instance, 'baldursGate', 'Warrior')
+                loop.run()
+                world = instance.getMap()
+                player = world.getPlayer()
+                clock = world.getObjectByName('cityClock')
+                assert clock.getBoolProperty('plugin_cityItemNamesCurrent')
+                clock.setBoolProperty('plugin_cityItemNamesCurrent', False)
+                owner_name = 'cityAr0132Actor1'
+                owner = world.getObjectByName(owner_name)
+                items = {}
+                for code, label, unknown in (
+                    ('MAGE04', 'Ring', True), ('MAGE06', 'Ring', False), ('REGHP2', 'Ring', False),
+                    ('SW1H11', 'Flame Blade', True), ('GHOUL1', 'Ghoul Touch', False),
+                ):
+                    item = instance.createObject('cityItem' + code.capitalize())
+                    assert item.getStringProperty('label') == label
+                    item.setStringProperty('label', code)
+                    item.setBoolProperty('plugin_cityUnidentified', unknown)
+                    item.setStringProperty('plugin_cityCharges', 'city-json:[2,0,0]')
+                    items[code] = (item.getName(), label, unknown)
+                    if code == 'REGHP2':
+                        world.addObject(item)
+                    elif code == 'SW1H11':
+                        player.addItem(item)
+                        player.equipItem('0', item)
+                        assert player.getItemAtSlot('0') is item
+                    elif code == 'GHOUL1':
+                        owner.addItem(item)
+                    else:
+                        player.addItem(item)
+
+                assert game.CMapLoader.saveWithResult(world, slot)
+                restored = game.CGameLoader.loadGame()
+                game.CGameLoader.loadSavedGame(restored, slot)
+                loop.run()
+                loaded = restored.getMap()
+                hero = loaded.getPlayer()
+                assert loaded.getObjectByName('cityClock').getBoolProperty('plugin_cityItemNamesCurrent')
+                for code, (name, label, unknown) in items.items():
+                    if code == 'REGHP2':
+                        item = loaded.getObjectByName(name)
+                    elif code == 'SW1H11':
+                        item = hero.getItemAtSlot('0')
+                    else:
+                        holder = loaded.getObjectByName(owner_name) if code == 'GHOUL1' else hero
+                        item, = [candidate for candidate in holder.getItems() if candidate.getName() == name]
+                    assert item.getName() == name and item.getStringProperty('plugin_citySourceItem') == code
+                    assert item.getStringProperty('label') == label, (code, item.getStringProperty('label'))
+                    assert item.getBoolProperty('plugin_cityUnidentified') == unknown
+                    assert item.getStringProperty('plugin_cityCharges') == 'city-json:[2,0,0]'
+                print('five city labels restored across native save and reload', flush=True)
+            finally:
+                if restored is not None:
+                    restored.getContext().shutdown()
+                instance.getContext().shutdown()
+                for suffix in ('.json', '.json.bak'):
+                    (Path('save') / (slot + suffix)).unlink(missing_ok=True)
+            """,
+            timeout_seconds=60,
+        )
+        self.assertIn("five city labels restored across native save and reload", output)
 
     def testNativeSaveDiagnosticsAreSilentByDefaultAndPreserveTheSavedDocument(self):
         import json
@@ -1958,9 +2047,16 @@ class CityNativeLoadingSourceTest(unittest.TestCase):
         )
         quest = next(node for node in load.body if isinstance(node, ast.ClassDef) and node.name == "BaldursGateQuest")
         hint = next(node for node in quest.body if isinstance(node, ast.FunctionDef) and node.name == "getHint")
+        finale = next(node for node in load.body if isinstance(node, ast.FunctionDef) and node.name == "finaleJournal")
         state = {}
-        namespace = {"clock": lambda _quest: SimpleNamespace(poisonQuestPresentation=lambda _key: state.get("source"))}
-        exec(compile(ast.Module(body=[hint], type_ignores=[]), "<actual-city-quest-hint>", "exec"), namespace)
+        lookups = []
+
+        def presentation(key):
+            lookups.append(key)
+            return state.get("source")
+
+        namespace = {"clock": lambda _quest: SimpleNamespace(poisonQuestPresentation=presentation)}
+        exec(compile(ast.Module(body=[finale, hint], type_ignores=[]), "<actual-city-quest-hint>", "exec"), namespace)
 
         class ReflectedQuest:
             def __init__(self, values):
@@ -1979,12 +2075,38 @@ class CityNativeLoadingSourceTest(unittest.TestCase):
             ({"hint": ""}, "Authored contact.", "Authored contact."),
         ):
             with self.subTest(source_row=source_row, custom=custom):
+                lookups.clear()
                 state["source"] = source_row
                 candidate = ReflectedQuest({"questKey": "quinnDagger", "hintText": custom})
                 self.assertEqual(expected, namespace["getHint"](candidate))
                 self.assertEqual(
                     ["questKey"] + ([] if source_row and source_row.get("hint") else ["hintText"]), candidate.reads
                 )
+                self.assertEqual(["quinnDagger"], lookups)
+
+        def completed(flag):
+            self.assertEqual("plugin_cityFlag_cityCompleted", flag)
+            return state["completed"]
+
+        def region(key):
+            self.assertEqual("activeSimulationRegion", key)
+            self.assertFalse(state["completed"])
+            return state["area"]
+
+        namespace["world"] = lambda _quest: SimpleNamespace(getBoolProperty=completed, getStringProperty=region)
+        for finished, area, expected in (
+            (False, "AR0800", "The Thieves' Guild has a passage into the maze."),
+            (False, "AR0125", "Look for Sarevok in the northern part of the temple."),
+            (True, "AR0125", "The city is safe from Sarevok."),
+        ):
+            with self.subTest(finished=finished, area=area):
+                lookups.clear()
+                state["area"] = area
+                state["completed"] = finished
+                candidate = ReflectedQuest({"questKey": "sarevokFinale", "hintText": "Stale hint."})
+                self.assertEqual(expected, namespace["getHint"](candidate))
+                self.assertEqual(["questKey"], candidate.reads)
+                self.assertEqual([], lookups)
 
     def testChildCanReturnDiagnosticStderrWithoutChangingItsDefaultResultOrDeadline(self):
         import subprocess

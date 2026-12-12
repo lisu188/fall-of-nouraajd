@@ -62,6 +62,7 @@ std::atomic_bool mapTileTraversalProbeEnabled{false};
 std::atomic_size_t mapTileSnapshotCounter{0};
 std::atomic_size_t mapTileSnapshotReferenceCounter{0};
 std::atomic_size_t mapDirectTileVisitCounter{0};
+std::atomic_size_t mapViewAreaCandidates{0};
 
 std::atomic_bool mapCoordinateLookupProbeEnabled{false};
 std::atomic_size_t mapCoordinateLookupProbeCounter{0};
@@ -979,13 +980,15 @@ void performance_guard::resetMapTileTraversalProbe() {
     mapTileSnapshotCounter.store(0, std::memory_order_relaxed);
     mapTileSnapshotReferenceCounter.store(0, std::memory_order_relaxed);
     mapDirectTileVisitCounter.store(0, std::memory_order_relaxed);
+    mapViewAreaCandidates.store(0, std::memory_order_relaxed);
     mapTileTraversalProbeEnabled.store(true, std::memory_order_relaxed);
 }
 
 performance_guard::MapTileTraversalWork performance_guard::mapTileTraversalWork() {
     return {mapTileSnapshotCounter.load(std::memory_order_relaxed),
             mapTileSnapshotReferenceCounter.load(std::memory_order_relaxed),
-            mapDirectTileVisitCounter.load(std::memory_order_relaxed)};
+            mapDirectTileVisitCounter.load(std::memory_order_relaxed),
+            mapViewAreaCandidates.load(std::memory_order_relaxed)};
 }
 
 void performance_guard::disableMapTileTraversalProbe() {
@@ -1115,6 +1118,81 @@ std::shared_ptr<CTile> CMap::getTile(int x, int y, int z) {
 }
 
 std::shared_ptr<CTile> CMap::getTile(Coords coords) { return getTile(coords.x, coords.y, coords.z); }
+
+std::vector<std::shared_ptr<CTile>> CMap::getPlacedTilesInViewArea(const CMapViewArea &area) const {
+    std::lock_guard lock(navigationMutex);
+    std::vector<std::shared_ptr<CTile>> result;
+    const auto width = static_cast<std::int64_t>(area.maxX) - area.minX + 1;
+    const auto height = static_cast<std::int64_t>(area.maxY) - area.minY + 1;
+    if (width <= 0 || height <= 0)
+        return result;
+    const bool byCoordinate = static_cast<std::uint64_t>(width) <= tiles.size() / static_cast<std::uint64_t>(height);
+    std::size_t candidates = 0;
+    if (byCoordinate) {
+        for (std::int64_t y = area.minY; y <= area.maxY; ++y) {
+            for (std::int64_t x = area.minX; x <= area.maxX; ++x) {
+                ++candidates;
+                const auto tile = tiles.find({static_cast<int>(x), static_cast<int>(y), area.z});
+                if (tile != tiles.end())
+                    result.push_back(tile->second);
+            }
+        }
+    } else {
+        for (const auto &[coords, tile] : tiles) {
+            ++candidates;
+            if (area.contains(coords))
+                result.push_back(tile);
+        }
+    }
+    if (mapTileTraversalProbeEnabled.load(std::memory_order_relaxed))
+        mapViewAreaCandidates.fetch_add(candidates, std::memory_order_relaxed);
+    return result;
+}
+
+void CMap::setViewAreas(const std::vector<std::pair<std::string, std::array<int, 5>>> &areas) {
+    std::vector<CMapViewArea> parsed;
+    parsed.reserve(areas.size());
+    for (const auto &[label, bounds] : areas) {
+        const auto [x, y, z, width, height] = bounds;
+        const auto right = static_cast<std::int64_t>(x) + width - 1;
+        const auto bottom = static_cast<std::int64_t>(y) + height - 1;
+        if (label.empty() || width <= 0 || height <= 0 || right > std::numeric_limits<int>::max() ||
+            bottom > std::numeric_limits<int>::max()) {
+            throw std::invalid_argument("Invalid map view area dimensions or label");
+        }
+        if (std::ranges::any_of(parsed, [&](const CMapViewArea &area) {
+                return z == area.z && x <= area.maxX && right >= area.minX && y <= area.maxY && bottom >= area.minY;
+            }))
+            throw std::invalid_argument("Overlapping map view areas");
+        parsed.push_back({label, x, y, static_cast<int>(right), static_cast<int>(bottom), z});
+    }
+    std::lock_guard lock(navigationMutex);
+    viewAreas = std::move(parsed);
+    currentViewArea.reset();
+}
+
+const CMapViewArea *CMap::cachedViewAreaAt(Coords viewer) {
+    if (viewAreas.empty())
+        return nullptr;
+    if (!currentViewArea || !currentViewArea->contains(viewer)) {
+        const auto found = std::ranges::find_if(viewAreas, [&](const auto &area) { return area.contains(viewer); });
+        currentViewArea =
+            found != viewAreas.end() ? *found : CMapViewArea{"", viewer.x, viewer.y, viewer.x, viewer.y, viewer.z};
+    }
+    return &*currentViewArea;
+}
+
+std::optional<CMapViewArea> CMap::getViewAreaAt(Coords viewer) {
+    std::lock_guard lock(navigationMutex);
+    const auto area = cachedViewAreaAt(viewer);
+    return area ? std::optional(*area) : std::nullopt;
+}
+
+bool CMap::isViewCellVisible(Coords viewer, Coords target) {
+    std::lock_guard lock(navigationMutex);
+    const auto area = cachedViewAreaAt(viewer);
+    return !area || area->contains(target);
+}
 
 bool CMap::canStep(int x, int y, int z) { return lookupNavigationCell(Coords(x, y, z), std::nullopt).walkable; }
 
@@ -1580,28 +1658,23 @@ vstd::task<void> CMap::moveOwnedAsync(std::shared_ptr<CMap> map, CMovementPresen
         vstd::task_group standalone_plans;
         std::shared_ptr<CNavigationBudget> batchBudget;
         std::optional<std::pmr::vector<std::shared_ptr<CTargetController::NativeBatch>>> pursuitBatches;
-        std::vector<std::shared_ptr<CCreature>> actors;
-        {
-            auto actorObjects = map->simulationObjects();
-            actors.reserve(actorObjects.capacity());
-            while (auto object = actorObjects.next()) {
-                if (pred(object)) {
-                    actors.push_back(vstd::cast<CCreature>(object));
-                }
-            }
-        }
-        for (auto creature : actors) {
-            if (!canApplyDeferredMoveWork()) {
+        auto stationary = [](Coords origin) -> vstd::task<Coords> { co_return origin; };
+        auto spawnPlan = [&](vstd::task<Coords> plan) {
+            return transitionContext ? transitionContext->spawnTask(std::move(plan))
+                                     : standalone_plans.spawn(std::move(plan), vstd::loopScheduler(loop));
+        };
+        for (auto actorObjects = map->simulationObjects(); auto object = actorObjects.next();) {
+            if (!canApplyDeferredMoveWork())
                 break;
-            }
-            if (!is_active_creature(creature)) {
+            if (!pred(object))
                 continue;
-            }
+            auto creature = vstd::cast<CCreature>(object);
             // A result is valid only from the cell observed before controller work, including
             // when an earlier actor's combat synchronously respawns this same live instance.
             auto controller = creature->getController();
             const auto origin = map->normalizeCoords(creature->getCoords());
             plannedCreatures.push_back({creature, origin, controller});
+            pending.emplace_back();
             if (typeid(*controller) == typeid(CTargetController)) {
                 const auto nativeController = std::static_pointer_cast<CTargetController>(controller);
                 const auto target = map->getObjectByName(nativeController->getTarget());
@@ -1619,28 +1692,15 @@ vstd::task<void> CMap::moveOwnedAsync(std::shared_ptr<CMap> map, CMovementPresen
                                 target));
                             found = pursuitBatches->end() - 1;
                         }
-                        pending.emplace_back();
-                        try {
-                            (*found)->requests.push_back(
-                                {creature, nativeController, origin, origin, plannedCreatures.size() - 1});
-                        } catch (...) {
-                            pending.pop_back();
-                            throw;
-                        }
-                        continue;
+                        (*found)->requests.push_back(
+                            {creature, nativeController, origin, origin, plannedCreatures.size() - 1});
                     } catch (const std::bad_alloc &) {
-                        auto plan = [](Coords origin) -> vstd::task<Coords> { co_return origin; }(origin);
-                        pending.push_back(transitionContext
-                                              ? transitionContext->spawnTask(std::move(plan))
-                                              : standalone_plans.spawn(std::move(plan), vstd::loopScheduler(loop)));
-                        continue;
+                        pending.back() = spawnPlan(stationary(origin));
                     }
                 }
             }
-            auto plan = controller->controlAsync(creature);
-            pending.push_back(transitionContext ? transitionContext->spawnTask(std::move(plan))
-                                                : standalone_plans.spawn(std::move(plan), vstd::loopScheduler(loop)));
         }
+        // Start pursuit workers before a synchronous controller can enter a Python tile factory.
         if (pursuitBatches) {
             for (const auto &batch : *pursuitBatches) {
                 if (batch->requests.empty())
@@ -1651,11 +1711,24 @@ vstd::task<void> CMap::moveOwnedAsync(std::shared_ptr<CMap> map, CMovementPresen
                                             : standalone_plans.spawn(std::move(plan), vstd::loopScheduler(loop));
                 for (std::size_t index = 0; index < batch->requests.size(); ++index) {
                     auto result = CTargetController::nativeBatchStepAsync(batch, index, completion);
-                    pending[batch->requests[index].outputIndex] =
-                        transitionContext ? transitionContext->spawnTask(std::move(result))
-                                          : standalone_plans.spawn(std::move(result), vstd::loopScheduler(loop));
+                    pending[batch->requests[index].outputIndex] = spawnPlan(std::move(result));
                 }
             }
+        }
+
+        for (std::size_t index = 0; index < plannedCreatures.size(); ++index) {
+            if (pending[index])
+                continue;
+            auto &planned = plannedCreatures[index];
+            if (!canApplyDeferredMoveWork() || !is_active_creature(planned.creature)) {
+                planned.controller.reset();
+                pending[index] = spawnPlan(stationary(planned.origin));
+                continue;
+            }
+            // An earlier synchronous controller may have replaced the controller or moved this actor.
+            planned.controller = planned.creature->getController();
+            planned.origin = map->normalizeCoords(planned.creature->getCoords());
+            pending[index] = spawnPlan(planned.controller->controlAsync(planned.creature));
         }
 
         game.reset();
@@ -1673,17 +1746,22 @@ vstd::task<void> CMap::moveOwnedAsync(std::shared_ptr<CMap> map, CMovementPresen
                 batch->requests.clear();
             }
         }
-        if (map->simulationRegionRevision != expectedSimulationRegionRevision) {
+        auto interruptPlanned = [&] {
             for (const auto &planned : plannedCreatures) {
-                planned.controller->interrupt(planned.creature);
+                if (planned.controller)
+                    planned.controller->interrupt(planned.creature);
             }
+        };
+        if (map->simulationRegionRevision != expectedSimulationRegionRevision) {
+            interruptPlanned();
             finishInterruptedRegionTurn();
             co_return;
         }
         std::list<std::pair<PlannedCreature, Coords>> coordinates;
         if (canApplyDeferredMoveWork()) {
             for (std::size_t index = 0; index < plannedCoordinates.size(); ++index) {
-                coordinates.emplace_back(plannedCreatures[index], plannedCoordinates[index]);
+                if (plannedCreatures[index].controller)
+                    coordinates.emplace_back(plannedCreatures[index], plannedCoordinates[index]);
             }
         }
 
@@ -1761,9 +1839,7 @@ vstd::task<void> CMap::moveOwnedAsync(std::shared_ptr<CMap> map, CMovementPresen
         }
 
         if (map->simulationRegionRevision != expectedSimulationRegionRevision) {
-            for (const auto &planned : plannedCreatures) {
-                planned.controller->interrupt(planned.creature);
-            }
+            interruptPlanned();
             finishInterruptedRegionTurn();
             co_return;
         }
@@ -1796,9 +1872,7 @@ vstd::task<void> CMap::moveOwnedAsync(std::shared_ptr<CMap> map, CMovementPresen
         }
 
         if (map->simulationRegionRevision != expectedSimulationRegionRevision) {
-            for (const auto &planned : plannedCreatures) {
-                planned.controller->interrupt(planned.creature);
-            }
+            interruptPlanned();
             finishInterruptedRegionTurn();
             co_return;
         }

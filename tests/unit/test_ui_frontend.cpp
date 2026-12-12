@@ -326,8 +326,14 @@ void testNamedSaveInputEditingAndCancellation() {
     browser->appendInput("e");
     browser->appendInput("\ninvalid");
     expect_true(browser->getInputText() == "Before the gate", "control characters cannot enter a single-line name");
+    const auto oldModifiers = SDL_GetModState();
+    SDL_SetModState(SDL_KMOD_LCTRL);
+    browser->keyboardEvent(nullptr, SDL_EVENT_KEY_DOWN, SDLK_A);
+    SDL_SetModState(oldModifiers);
+    browser->appendInput("City gate");
+    expect_true(browser->getInputText() == "City gate", "typing after Ctrl+A replaces the full save name");
     browser->clickSelect(nullptr);
-    expect_true(browser->awaitChoice() == "Before the gate", "save name is returned only on confirmation");
+    expect_true(browser->awaitChoice() == "City gate", "save name is returned only on confirmation");
     browser->configureTextInput("Save", "Name", "");
     browser->clickSelect(nullptr);
     expect_true(!browser->hasChoice(), "empty names cannot confirm");
@@ -508,7 +514,7 @@ void testNarrowFrontendKeepsChoicesAndPreviewOnKeyboardPages() {
         {{"human", "Human", "Balanced", true}, {"river", "River folk", "Agility +1", true}});
     renderBrowser(browser, gui, std::make_shared<SDL_Rect>(SDL_Rect{0, 0, 900, 676}));
     expect_true(browser->isCompactLayout() && browser->getActivePage() == 0,
-                "narrow character creation presents one readable region at a time");
+                "narrow character creation starts on the class selection page");
     browser->keyboardEvent(gui, SDL_EVENT_KEY_DOWN, SDLK_TAB);
     browser->keyboardEvent(gui, SDL_EVENT_KEY_DOWN, SDLK_DOWN);
     expect_true(browser->getActivePage() == 1 && browser->getDetailText().find("River folk") != std::string::npos,
