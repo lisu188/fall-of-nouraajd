@@ -2393,6 +2393,10 @@ def load(self, context):
             return stage(self, self.getStringProperty("questKey")) in ("completed", "failed", "refused")
 
         def getObjective(self):
+            if self.getStringProperty("questKey") == "sarevokFinale":
+                if world(self).getBoolProperty("plugin_cityFlag_cityCompleted"):
+                    return "I defeated Sarevok in the Temple of Bhaal."
+                return "Follow Sarevok through the Thieves' Maze and the Undercity to the Temple of Bhaal."
             if self.getStringProperty("questKey") == "fentenShells":
                 journal = world(self).getNumericProperty("plugin_cityFentenJournal")
                 if journal == 15751:
@@ -2406,13 +2410,20 @@ def load(self, context):
             return row.get("title", self.getStringProperty("description")) + ": " + stage(self, row.get("id", ""))
 
         def getReward(self):
+            if self.getStringProperty("questKey") == "sarevokFinale":
+                return "Experience comes from the battle. There is no further payment."
             source_row = clock(self).poisonQuestPresentation(self.getStringProperty("questKey"))
             if source_row is not None:
                 return source_row["reward"]
             return self.getStringProperty("rewardText") or "The recorded choice determines the reward."
 
         def getHint(self):
-            source_row = clock(self).poisonQuestPresentation(self.getStringProperty("questKey"))
+            quest_key = self.getStringProperty("questKey")
+            if quest_key == "sarevokFinale":
+                if world(self).getBoolProperty("plugin_cityFlag_cityCompleted"):
+                    return "The city is safe from Sarevok."
+                return "The Thieves' Guild has a passage into the maze."
+            source_row = clock(self).poisonQuestPresentation(quest_key)
             if source_row is not None and source_row.get("hint"):
                 return source_row["hint"]
             return self.getStringProperty("hintText") or "Follow the named people, source items and city journal."
@@ -2666,6 +2677,9 @@ def load(self, context):
             return True
 
         def canQuestOutcome(self, key, outcome_key):
+            # Old saves may still contain the label-based finale outcome. Only the death trigger owns it.
+            if key == "sarevokFinale":
+                return False
             if clock(self).getBoolProperty("plugin_cityPoisonSourceEnabled") and key in (
                 "marekPoison",
                 "lothanderGeas",
@@ -7907,8 +7921,11 @@ def load(self, context):
                     "plugin_cityGuardKills", game_map.getNumericProperty("plugin_cityGuardKills") + 1
                 )
             if (
-                actor.getStringProperty("sourceArea") == "AR0125"
-                and actor.getStringProperty("label").casefold() == "sarevok"
+                actor.getName() == "cityAr0125ScriptActorSarevo"
+                and actor.getStringProperty("sourceActor") == actor.getName()
+                and actor.getStringProperty("sourceSpawnFact") == "AR0125.BCS#spawn0"
+                and actor.getStringProperty("sourceCreature") == "SAREVO"
+                and actor.getStringProperty("sourceArea") == "AR0125"
                 and game_map.getBoolProperty("plugin_cityFlag_palaceCleared")
             ):
                 setStage(actor, "sarevokFinale", "completed")

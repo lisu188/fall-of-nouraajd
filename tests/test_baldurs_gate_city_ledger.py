@@ -1650,6 +1650,22 @@ class BaldursGateCityLedgerFixtureTest(unittest.TestCase):
         self.assertEqual(212, len(self.source["areas"]))
         self.assertGreater(len(self.ledger["entries"]), 7000)
 
+    def testFinaleMapsTheDeathTriggerAndItsNativeCaseToTheScriptedTempleActor(self):
+        from tests.gameplay_routes_baldurs_gate import CASES
+
+        rows = {row["id"]: row for row in self.ledger["entries"]}
+        ending = rows["quest:sarevokFinale:complete"]
+        spawn = rows["AR0125.BCS#spawn0"]
+        self.assertIn(spawn["evidence"][0], ending["evidence"])
+        self.assertEqual(["cityAr0125ScriptActorSarevo"], ending["implementation"]["targets"])
+        self.assertEqual(["BaldursGateDeathTrigger.trigger"], ending["implementation"]["callbacks"])
+        self.assertEqual("partial", ending["implementation"]["status"])
+        self.assertEqual("pending", ending["testStatus"]["native"])
+        case_id, hero = ending["testStatus"]["nativeCases"][0].rsplit("_", 1)
+        case = next(case for case in CASES if case.id == case_id)
+        self.assertIn(hero, case.classes)
+        self.assertIn("baldursGate.quest.sarevokFinale.complete", case.branches)
+
     def testEveryReachableClassicFentenStateNamesAnIsolatedCharacterRoute(self):
         from tests.gameplay_routes_baldurs_gate import CASES
 
