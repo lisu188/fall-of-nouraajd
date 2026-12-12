@@ -6,6 +6,7 @@
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 import weakref
 
 import mcp
@@ -367,8 +368,29 @@ class McpTradeMarketContractTest(unittest.TestCase):
             {"getSelectedId", "hasChoice"}, mcp.MCP_ALLOWED_HANDLE_METHODS.get("CGameCampaignBrowserPanel", set())
         )
         self.assertNotIn("getChildren", mcp.MCP_ALLOWED_HANDLE_METHODS["CGameObject"])
-        for method in ("pushChild", "addChild", "removeChild", "setObjectProperty", "mouseEvent", "close"):
+        for method in ("pushChild", "addChild", "removeChild", "setObjectProperty", "close"):
             self.assertFalse(any(method in methods for methods in mcp.MCP_ALLOWED_HANDLE_METHODS.values()))
+
+    def testInventoryInputIsLimitedToListAndButtonWidgets(self):
+        surface = mcp.MCP_ALLOWED_HANDLE_METHODS
+        self.assertEqual(
+            {"CListView", "CButton"}, {name for name, methods in surface.items() if "mouseEvent" in methods}
+        )
+        self.assertEqual({"getRuntimeGridSize", "getCellSize", "getProxiedObjects", "mouseEvent"}, surface["CListView"])
+        self.assertEqual({"getResolvedRect", "mouseEvent"}, surface["CButton"])
+        self.assertEqual({"getObject"}, surface["CAnimation"])
+
+        class CGameGraphicsObject:
+            def __init__(self, kind):
+                self.kind = kind
+
+            def getType(self):
+                return self.kind
+
+        with patch.dict(mcp.sys.modules, {"_game": SimpleNamespace(CGameGraphicsObject=CGameGraphicsObject)}):
+            admitted = mcp.EngineMcpServer._allowed_handle_methods_for
+            self.assertIn("mouseEvent", admitted(CGameGraphicsObject("CButton")))
+            self.assertNotIn("mouseEvent", admitted(CGameGraphicsObject("CGameDialogPanel")))
 
     def testOnlyTheReadOnlyGetterIsAddedToTheExistingHandlerSurface(self):
         self.assertIn("getRequestedTradeMarket", mcp.MCP_ALLOWED_HANDLE_METHODS["CGuiHandler"])

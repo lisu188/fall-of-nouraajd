@@ -3120,6 +3120,7 @@ def load(self, context):
                 yield from custody(self).conversationFlow(self.actor(), "NEB", 17)
                 return True
             freezeHistory(self)
+            endCharm(self.actor())
             self.actor().setBoolProperty("npc", False)
             self.actor().setStringProperty("affiliation", "cityHostile")
             crime(self, self.actor())
@@ -7848,6 +7849,156 @@ def load(self, context):
 
         # QUEST_CALLBACKS_END
 
+    def charmEffects(actor):
+        return {effect for effect in actor.getEffects() if effect.getTypeId() == "cityCharmEffect"}
+
+    def endCharm(actor):
+        effects = charmEffects(actor)
+        if effects:
+            actor.setEffects(set(actor.getEffects()) - effects)
+
+    def hasScrollSight(game_map, start, end):
+        # The city has 64-source-pixel cells. Walk the sight ray and block closed corners.
+        dx, dy = abs(end.x - start.x), abs(end.y - start.y)
+        if start.z != end.z or dx * dx + dy * dy > 36:
+            return False
+        sx, sy = (1 if end.x > start.x else -1), (1 if end.y > start.y else -1)
+        x, y = start.x, start.y
+        ix = iy = 0
+        while ix < dx or iy < dy:
+            decision = (2 * ix + 1) * dy - (2 * iy + 1) * dx
+            if decision == 0:
+                if not game_map.canStep(Coords(x + sx, y, start.z)) and not game_map.canStep(
+                    Coords(x, y + sy, start.z)
+                ):
+                    return False
+            if decision <= 0:
+                x, ix = x + sx, ix + 1
+            if decision >= 0:
+                y, iy = y + sy, iy + 1
+            if (x != end.x or y != end.y) and not game_map.canStep(Coords(x, y, start.z)):
+                return False
+        return True
+
+    @register(context)
+    class BaldursGateCharmBreakTrigger(CTrigger):
+        def trigger(self, actor, event):
+            if event and event.getCause() is hero(actor):
+                # Native combat attempts also fire for healing and buffs. The city Attack
+                # interaction is hostile even on a miss. Other producers must actually harm.
+                producer = event.getObjectProperty("combatProducer")
+                if (
+                    event.getStringProperty("combatKind") == "onCombatAttempt"
+                    and producer
+                    and producer.getTypeId() == "Attack"
+                    or event.getNumericProperty("combatHpBefore") > event.getNumericProperty("combatHpAfter")
+                ):
+                    endCharm(actor)
+
+    @register(context)
+    class BaldursGateCharmPersonScroll(CScrollBase):
+        def targetAvailable(self, game_map, player, actor, area, profiles):
+            if not isinstance(actor, CCreature) or actor is player or not actor.isAlive():
+                return False
+            target_area = actor.getStringProperty("simulationRegion") or actor.getStringProperty("sourceArea")
+            return bool(
+                area
+                and target_area == area
+                and actor.getStringProperty("sourceCreature") in profiles
+                and not actor.getBoolProperty("plugin_cityPetrified")
+                and hasScrollSight(game_map, player.getCoords(), actor.getCoords())
+            )
+
+        @resumableHook
+        def onUse(self, event):
+            from game import randint
+
+            game = self.getGame()
+            game_map = game.getMap() if game else None
+            player = event.getCause() if event else None
+            if not game_map or not player or game_map.getPlayer() is not player or self not in player.getItems():
+                return False
+            if game_map.getStringProperty("mapName") != "baldursGate":
+                return False
+            if player.getPlayerClassId() != "Sorcerer":
+                notify(self, "A sorcerer can cast this arcane scroll.")
+                return False
+            area = currentArea(self)
+            profiles = read(self, "plugin_cityCharmProfiles", {})
+            targets = {}
+            rows = []
+            start = player.getCoords()
+            for y in range(start.y - 6, start.y + 7):
+                for x in range(start.x - 6, start.x + 7):
+                    if (x - start.x) ** 2 + (y - start.y) ** 2 > 36:
+                        continue
+                    for actor in game_map.getObjectsAtCoords(Coords(x, y, start.z)):
+                        if not self.targetAvailable(game_map, player, actor, area, profiles):
+                            continue
+                        name = actor.getName()
+                        targets[name] = actor
+                        rows.append(
+                            {"id": name, "label": actor.getStringProperty("label"), "detail": f"City tile ({x}, {y})"}
+                        )
+            if not rows:
+                notify(self, "No living humanoid is in sight.")
+                return False
+            key = yield uiRequest("gui.showChoice", "Charm Person", json.dumps(rows), "Cast", "Cancel")
+            target = targets.get(key)
+            if (
+                target is None
+                or game.getMap() is not game_map
+                or game_map.getPlayer() is not player
+                or self not in player.getItems()
+                or game_map.getObjectByName(key) is not target
+                or currentArea(self) != area
+                or not self.targetAvailable(game_map, player, target, area, profiles)
+            ):
+                return False
+            save, resistance, innate_immunity = profiles[target.getStringProperty("sourceCreature")]
+            protection = read(self, "plugin_cityCharmProtection", [])
+            immune = innate_immunity or any(
+                item and sourceCode(item) in protection for item in target.getEquipped().values()
+            )
+            resisted = immune or (resistance > 0 and randint(1, 100) <= resistance)
+            if not resisted:
+                resisted = randint(1, 20) + 3 >= save
+            effect = None if resisted else game.createObject("cityCharmEffect")
+            if not resisted and (not effect or effect.getTypeId() != "cityCharmEffect"):
+                notify(self, "The charm effect is unavailable.")
+                return False
+            amount = quantity(self)
+            if amount > 1:
+                self.setNumericProperty("plugin_cityQuantity", amount - 1)
+            else:
+                player.removeItem(lambda item: item is self, False)
+                if self in player.getItems():
+                    return False
+            if resisted:
+                notify(target, target.getStringProperty("label") + " resists the charm.")
+                return True
+            effect.setNumericProperty("duration", 17)
+            effect.setNumericProperty("plugin_cityCharmExpiresAt", game_map.getNumericProperty("plugin_cityTicks") + 17)
+            effect.setStringProperty("plugin_cityCharmArea", area)
+            endCharm(target)
+            target.addEffect(effect)
+            coordinator = game_map.getObjectByName("cityClock")
+            active = read(coordinator, "plugin_cityCharmTargets", [])
+            if key not in active:
+                active.append(key)
+                write(coordinator, "plugin_cityCharmTargets", active)
+            if not game_map.getBoolProperty("nativeCombatFacts"):
+                game_map.setBoolProperty("nativeCombatFacts", True)
+                coordinator.setBoolProperty("plugin_cityCharmEnabledCombatFacts", True)
+            for name in ("onCombatPacket", "onCombatAttempt"):
+                trigger = game.createObject("BaldursGateCharmBreakTrigger")
+                trigger.setStringProperty("name", key + ":charm:" + name)
+                trigger.setStringProperty("object", key)
+                trigger.setStringProperty("event", name)
+                game_map.getEventHandler().registerTrigger(trigger)
+            notify(target, target.getStringProperty("label") + " is charmed.")
+            return True
+
     @register(context)
     class BaldursGateUnderstandingTome(CScrollBase):
         def onUse(self, event):
@@ -9296,6 +9447,33 @@ def load(self, context):
             game_map = self.getMap()
             ticks = game_map.getNumericProperty("plugin_cityTicks") + max(0, amount)
             game_map.setNumericProperty("plugin_cityTicks", ticks)
+            if self.getStringProperty("plugin_cityCharmTargets"):
+                remain = []
+                for key in read(self, "plugin_cityCharmTargets", []):
+                    target = game_map.getObjectByName(key) or optionalObjectProperty(self, "plugin_cityParked_" + key)
+                    if not target:
+                        continue
+                    active = charmEffects(target)
+                    area = target.getStringProperty("simulationRegion") or target.getStringProperty("sourceArea")
+                    expired = {
+                        effect
+                        for effect in active
+                        if effect.getNumericProperty("timeLeft") <= 0
+                        or ticks >= effect.getNumericProperty("plugin_cityCharmExpiresAt")
+                        or area != effect.getStringProperty("plugin_cityCharmArea")
+                        or not target.isAlive()
+                    }
+                    if expired:
+                        target.setEffects(set(target.getEffects()) - expired)
+                    if active - expired:
+                        remain.append(key)
+                if remain:
+                    write(self, "plugin_cityCharmTargets", remain)
+                else:
+                    self.setStringProperty("plugin_cityCharmTargets", "")
+                    if self.getBoolProperty("plugin_cityCharmEnabledCombatFacts"):
+                        self.setBoolProperty("plugin_cityCharmEnabledCombatFacts", False)
+                        game_map.setBoolProperty("nativeCombatFacts", False)
             game_map.setNumericProperty("plugin_cityHour", (8 + ticks // 50) % 24)
             game_map.setNumericProperty("plugin_cityDay", ticks // 1200)
             if (

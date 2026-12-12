@@ -112,6 +112,9 @@ MCP_ALLOWED_HANDLE_METHODS = {
         "getParent",
         "keyboardEvent",
     },
+    "CListView": {"getRuntimeGridSize", "getCellSize", "getProxiedObjects", "mouseEvent"},
+    "CButton": {"getResolvedRect", "mouseEvent"},
+    "CAnimation": {"getObject"},
     "CGui": {"startMapTurn"},
     "CGuiMapTurn": {"poll"},
     "CGameQuestPanel": {"getText"},
@@ -2865,6 +2868,11 @@ class EngineMcpServer:
         for cls in getattr(type(value), "__mro__", (type(value),)):
             class_name = getattr(cls, "__name__", "")
             methods.update(MCP_ALLOWED_HANDLE_METHODS.get(class_name, set()))
+        # CButton has a native type identity but no separate Python wrapper.
+        if type(value).__name__ == "CGameGraphicsObject":
+            graphics = getattr(sys.modules.get("_game"), "CGameGraphicsObject", None)
+            if type(value) is graphics and graphics.getType(value) == "CButton":
+                methods.update(MCP_ALLOWED_HANDLE_METHODS["CButton"])
         return methods
 
     def _serialize_result(
