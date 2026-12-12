@@ -1157,6 +1157,42 @@ def load(self, context):
     def custody(obj):
         return world(obj).getObjectByName("cityCustody")
 
+    custody_journal_ids = {26841: 6537, 26842: 6538, 26843: 11755, 26844: 11754, 26845: 11753, 26846: 7088, 26847: 6539}
+    custody_journal_notes = {
+        6537: "Duke Eltan no longer commands the Flaming Fist. Angelo claims his place.",
+        6538: "Angelo has sentenced our company to hang.",
+        6539: "Shar-Teel appears to be Angelo's daughter. He released us for her sake. We must avoid another arrest.",
+        7088: "Neb says Duke Eltan is ill and Scar is dead.",
+        11753: "We refused arrest. We should evade Angelo Dosan's guards without killing them.",
+        11754: (
+            "We surrendered to face Angelo Dosan's judgment. The guards are following orders. "
+            "Even if we must escape, we should spare them."
+        ),
+        11755: "A charmed guard distrusts Angelo but must obey him. The Fist will pursue us, and killing a guard would turn the city against us.",
+    }
+
+    def originalCustodyEntries(entries):
+        result = []
+        seen = set()
+        for value in entries:
+            if type(value) is int:
+                value = custody_journal_ids.get(value, value)
+                if value in custody_journal_notes:
+                    if value in seen:
+                        continue
+                    seen.add(value)
+            result.append(value)
+        return result
+
+    def withCustodyNotes(objective, entries):
+        if not isinstance(entries, list):
+            return objective
+        lines = objective.splitlines()
+        for value in originalCustodyEntries(entries):
+            if type(value) is int and value in custody_journal_notes and custody_journal_notes[value] not in lines:
+                lines.append(custody_journal_notes[value])
+        return "\n".join(lines)
+
     @register(context)
     @mapQuest("baldursGate")
     class BaldursGateSevenSunsWarningLeadQuest(CQuest):
@@ -1182,20 +1218,24 @@ def load(self, context):
             return world(self).getStringProperty("plugin_cityCustodyState") in ("escaped", "released")
 
         def getObjective(self):
-            state = world(self).getStringProperty("plugin_cityCustodyState")
-            return {
+            game_map = world(self)
+            state = game_map.getStringProperty("plugin_cityCustodyState")
+            objective = {
                 "hearing": "The Flaming Fist has arrested you; answer Angelo's accusations.",
                 "jailed": "Angelo has imprisoned you; find a way out of the headquarters.",
                 "escaped": "You escaped with Neb through a hidden route.",
                 "released": "Angelo released your company after Shar-Teel intervened.",
                 "fought": "You resisted the arrest patrol; the Flaming Fist is hostile.",
             }.get(state, "The Flaming Fist is hunting your company.")
+            return withCustodyNotes(objective, read(game_map, "plugin_cityCustodyJournal", []))
 
         def getReward(self):
             return "Arrest and escape grant no gold, experience, or equipment."
 
         def getHint(self):
-            return "Speak to the people in the headquarters; the cell door starts open."
+            if world(self).getStringProperty("plugin_cityCustodyState") == "jailed":
+                return "Speak to the other prisoners in the headquarters."
+            return "Avoid a fight with the Flaming Fist patrols."
 
         def onComplete(self):
             pass
@@ -1239,9 +1279,12 @@ def load(self, context):
                 ),
                 name,
             )
-            return self.custodyCall(binding, binding["map"], "getObjectByName", native_id) or self.custodyCall(
-                binding, self, "getObjectProperty", "plugin_cityActor_" + native_id
-            )
+            registered = self.custodyCall(binding, binding["map"], "getObjectByName", native_id)
+            if registered:
+                return registered
+            retained = optionalObjectProperty(self, "plugin_cityActor_" + native_id)
+            self.requireCustodyBinding(binding)
+            return retained
 
         def globalValue(self, name, scope, binding=None):
             binding = binding if binding is not None else self.captureCustodyBinding()
@@ -1346,12 +1389,39 @@ def load(self, context):
 
         def journal(self, number, erase=False, binding=None):
             binding = binding if binding is not None else self.captureCustodyBinding()
-            entries = self.custodyRead(binding, binding["map"], "plugin_cityCustodyJournal", [])
+            prior = self.custodyRead(binding, binding["map"], "plugin_cityCustodyJournal", [])
+            entries = originalCustodyEntries(prior)
+            number = custody_journal_ids.get(number, number)
             if erase:
                 entries = [value for value in entries if value != number]
             elif number not in entries:
                 entries.append(number)
-            self.custodyWrite(binding, binding["map"], "plugin_cityCustodyJournal", entries)
+            if entries != prior:
+                self.custodyWrite(binding, binding["map"], "plugin_cityCustodyJournal", entries)
+            if not erase and number in custody_journal_notes:
+                self.ensureQuest(binding)
+
+        def restoreOriginalJournal(self):
+            binding = self.captureCustodyBinding()
+            prior = self.custodyRead(binding, binding["map"], "plugin_cityCustodyJournal", [])
+            if not isinstance(prior, list):
+                return
+            entries = originalCustodyEntries(prior)
+            if not any(type(value) is int and value in custody_journal_notes for value in entries):
+                return
+            if prior != entries:
+                self.custodyWrite(binding, binding["map"], "plugin_cityCustodyJournal", entries)
+            self.ensureQuest(binding)
+            for entry in self.custodyCall(binding, binding["player"], "getCompletedQuests"):
+                if self.custodyCall(binding, entry, "getTypeId") != "cityCustodyQuest":
+                    continue
+                if self.custodyCall(binding, entry, "getStringProperty", "questJournalOrigin") != "baldursGate":
+                    continue
+                current = self.custodyCall(binding, entry, "getStringProperty", "questJournalObjective")
+                if current:
+                    updated = withCustodyNotes(current, entries)
+                    if current != updated:
+                        self.custodyCall(binding, entry, "setStringProperty", "questJournalObjective", updated)
 
         def ensureQuest(self, binding=None):
             binding = binding if binding is not None else self.captureCustodyBinding()
@@ -1892,7 +1962,18 @@ def load(self, context):
                         "plugin_cityCustodyDialogue",
                         {"actorId": binding["actorName"], "code": code, "state": state_id},
                     )
-                    request = self.custodyRequest(binding, "showReader", state.get("speaker", code), state["text"])
+                    speaker = self.custodyCall(binding, actor, "getStringProperty", "label") or {
+                        "FFHUNT": "Flaming Fist patrol",
+                        "FLAMC7": "Flaming Fist escort",
+                        "ANGELO": "Angelo Dosan",
+                        "SHARTJ": "Shar-Teel",
+                        "NEB": "Neb",
+                    }[code]
+                    speech = state["text"]
+                    if code == "FFHUNT" and state_id == 1 and "Scar" not in speech:
+                        # Older saves serialize the authored dialogue with the custody coordinator.
+                        speech += " We trusted Scar more than we trust Angelo."
+                    request = self.custodyRequest(binding, "showReader", speaker, speech)
                     yield request
                     self.requireCustodyBinding(binding)
                     roll = None
@@ -1918,7 +1999,7 @@ def load(self, context):
                         request = self.custodyRequest(
                             binding,
                             "choose",
-                            state["text"],
+                            speech,
                             [{"id": str(edge["id"]), "label": edge["reply"]} for edge in eligible],
                             "Answer",
                             "Continue later",
@@ -1996,7 +2077,7 @@ def load(self, context):
             pass
 
         def captureCustodyBinding(self, actor=None):
-            from game import CGame, CGameObject, CMap, CPlayer
+            from game import CGame, CGameObject, CMap, CMapObject, CPlayer
 
             game = self.getGame()
             map_epoch = CGame.getMapBindingEpoch(game) if game else None
@@ -2022,6 +2103,7 @@ def load(self, context):
                 "playerClass": CPlayer,
                 "objectClass": CGameObject,
                 "mapClass": CMap,
+                "mapObjectClass": CMapObject,
                 "clock": registry,
                 "encoded": encoded,
                 "actorDefinitions": registry.getStringProperty("actorDefinitions") if registry else "",
@@ -2245,15 +2327,15 @@ def load(self, context):
                 or game.getContext() is not binding["context"]
                 or not binding["context"].isTransitionGenerationCurrent(binding["generation"])
                 or native.getGame(self) is not game
-                or native.getMap(self) is not game_map
+                or binding["mapObjectClass"].getMap(self) is not game_map
                 or native.getName(self) != "cityCustody"
                 or native_map.getObjectByName(game_map, "cityCustody") is not self
                 or native.getGame(registry) is not game
-                or native.getMap(registry) is not game_map
+                or binding["mapObjectClass"].getMap(registry) is not game_map
                 or native.getName(registry) != "cityClock"
                 or native_map.getObjectByName(game_map, "cityClock") is not registry
                 or native.getGame(player) is not game
-                or native.getMap(player) is not game_map
+                or binding["mapObjectClass"].getMap(player) is not game_map
                 or native.getName(player) != "player"
                 or native_map.getObjectByName(game_map, "player") is not player
                 or native_map.getAssignedPlayer(game_map) is not player
@@ -2264,7 +2346,7 @@ def load(self, context):
                 registered = native_map.getObjectByName(game_map, binding["actorName"])
                 if (
                     native.getGame(actor) is not game
-                    or native.getMap(actor) is not game_map
+                    or binding["mapObjectClass"].getMap(actor) is not game_map
                     or native.getName(actor) != binding["actorName"]
                     or registered is not actor
                     and not (registered is None and actor in binding["detached"])
@@ -2291,6 +2373,7 @@ def load(self, context):
             staged = {
                 "id": row["id"],
                 "name": native.getName(actor),
+                "awaitingInitialHealth": not CCreature.isAlive(actor),
                 "row": dict(row),
                 "source": {
                     key: native.getStringProperty(actor, key)
@@ -2311,13 +2394,18 @@ def load(self, context):
             rows = decodeData(binding["actorDefinitions"] or "[]")
             matching = [row for row in rows if row.get("id") == staged["id"]]
             expected = actor if registered else None
+            # CMap.addObject heals a freshly constructed level-zero creature during registration.
+            if not registered and staged["awaitingInitialHealth"]:
+                valid_health = CCreature.getHp(actor) == 0 and CCreature.getLevel(actor) == 0
+            else:
+                valid_health = CCreature.isAlive(actor)
             if (
                 matching != [staged["row"]]
                 or native.getGame(actor) is not binding["game"].resolve()
                 or native.getTypeId(actor) != staged["id"]
                 or native.getName(actor) != staged["name"]
-                or native.getMap(actor) is not binding["map"]
-                or not CCreature.isAlive(actor)
+                or binding["mapObjectClass"].getMap(actor) is not binding["map"]
+                or not valid_health
                 or native_map.getObjectByName(binding["map"], staged["id"]) is not expected
                 or native_map.getObjectByName(binding["map"], staged["name"]) is not expected
                 or any(native.getStringProperty(actor, key) != value for key, value in staged["source"].items())
@@ -8872,6 +8960,13 @@ def load(self, context):
         def resumeAfterVerifiedLoad(self):
             if not self.ensureCitySourceKillXp():
                 return
+            if world(self).getStringProperty("plugin_cityCustodyJournal"):
+                owner = custody(self)
+                if isinstance(owner, BaldursGateCustody):
+                    try:
+                        owner.restoreOriginalJournal()
+                    except owner.CustodyBindingChanged:
+                        return
             if self.getBoolProperty("plugin_cityPoisonSourceEnabled"):
                 self.poisonInitializeSource()
             if False:

@@ -2762,6 +2762,9 @@ def custodyInventory(d, owner):
     return identities, equipped
 
 
+NEB_JAIL_APPROACH = (151, 72, 3)
+
+
 def custodyUi(d):
     start(d)
     planner = QuestRoute(d)
@@ -2774,12 +2777,22 @@ def custodyUi(d):
     planner.contact(patrol)
     before, inventory = resources(d), custodyInventory(d, d.player)
     surrender = d.chooseUi(patrol + "Dialog", "talk", dialogue_choices=["0", "5"])
+    readers = [panel["title"] for panel in surrender["panels"] if panel["kind"] == "nativeReader"]
+    d.test.assertEqual(["Flaming Fist patrol", "Flaming Fist patrol", "Flaming Fist escort", "Angelo Dosan", "Angelo Dosan"], readers)
     d.test.assertEqual("jailed", d.string("plugin_cityCustodyState"))
     d.test.assertEqual("AR0607", currentArea(d))
     custody_data = read(d, d.object("cityCustody"), "custodyDefinitions", {})
     d.test.assertEqual(tuple(custody_data["jail"]["partyPositions"][0]), d.coords())
     d.test.assertEqual(1, read(d, d.game_map, "plugin_cityCustodyGlobals", {})["GLOBAL:Captured"])
-    d.test.assertEqual({26844, 26842, 26841}, set(read(d, d.game_map, "plugin_cityCustodyJournal", [])))
+    d.test.assertEqual([11754, 6538, 6537], read(d, d.game_map, "plugin_cityCustodyJournal", []))
+
+    def journalText():
+        panel = d.call(d.game, "createObject", "questPanel")
+        return d.call(panel, "getText", d.enableIsolatedGui())
+
+    jail_notes = journalText()
+    for note in ("surrendered", "sentenced", "claims his place"):
+        d.test.assertIn(note, jail_notes)
     d.test.assertEqual(before, resources(d), "Arrest must not grant rewards or confiscate possessions")
     d.test.assertEqual(inventory, custodyInventory(d, d.player))
     d.test.assertIn("cityCustodyQuest", d.questNames())
@@ -2806,14 +2819,16 @@ def custodyUi(d):
     d.test.assertEqual(jail_position, d.coords())
     d.test.assertEqual(jail_trace, read(d, d.game_map, "plugin_cityCustodyTrace", []))
     d.test.assertEqual(jail_journal, read(d, d.game_map, "plugin_cityCustodyJournal", []))
+    d.test.assertEqual(jail_notes, journalText())
     d.test.assertEqual(angelo_inventory, retainedAngelo())
     d.test.assertEqual(before, resources(d))
     d.test.assertEqual(inventory, custodyInventory(d, d.player))
 
     neb = "cityAr0607Actor2"
-    planner.contact(neb)
+    approachCitySpeakerUi(d, neb, NEB_JAIL_APPROACH)
     d.chooseUi(neb + "Dialog", "talk", dialogue_choices=["2", "5"])
-    d.test.assertIn(26846, read(d, d.game_map, "plugin_cityCustodyJournal", []))
+    d.test.assertIn(7088, read(d, d.game_map, "plugin_cityCustodyJournal", []))
+    d.test.assertIn("Neb says Duke Eltan is ill and Scar is dead.", journalText())
     for expected_talks in (2, 3):
         d.chooseUi(neb + "Dialog", "talk", dialogue_choices=[])
         d.test.assertEqual(expected_talks, d.call(d.object(neb), "getNumericProperty", "plugin_cityTalkCount"))
