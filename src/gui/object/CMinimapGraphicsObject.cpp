@@ -432,7 +432,7 @@ void CMinimapGraphicsObject::renderObject(std::shared_ptr<CGui> gui, std::shared
     if (!terrainTexture || terrainTexture.get_deleter().owner.lock() != gui || terrainMap.lock() != map ||
         terrainSignature != signature) {
         auto texture = build_terrain_texture(renderer, map, playerCoords.z, rect, *maybeBounds);
-        terrainTexture = fn::sdl::GuiTexturePtr(texture.release(), fn::sdl::GuiTextureDeleter{gui});
+        terrainTexture = fn::sdl::adoptGuiTexture(std::move(texture), gui);
         ++terrainTextureBuildCount;
         terrainMap = map;
         terrainSignature = signature;
