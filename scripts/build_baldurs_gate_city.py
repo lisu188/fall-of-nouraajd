@@ -1134,9 +1134,12 @@ def compileCity(source, quests=None):
                 definition("CDialogOption", number=3, text="Attack.", action="attack", nextStateId="EXIT"),
                 definition("CDialogOption", number=4, text="Leave.", nextStateId="EXIT"),
             ]
-            store_refs = (
-                source.get("references", {}).get(props["sourceDialogue"] + ".DLG", {}).get("storeReferences", [])
-            )
+            dialog_resource = props["sourceDialogue"] + ".DLG"
+            classic_shop = quests.get("classicStoreDialogs", {}).get(dialog_resource)
+            store_refs = source.get("references", {}).get(dialog_resource, {}).get("storeReferences", [])
+            if classic_shop:
+                store_refs = [classic_shop["store"]]
+                options[0]["properties"]["nextStateId"] = "stock0"
             if len(store_refs) == 1:
                 props["sourceStore"] = store_refs[0]
             elif store_refs:
@@ -1307,6 +1310,8 @@ def compileCity(source, quests=None):
             )
             if not config[name + "Dialog"]["properties"]["questIds"]:
                 del config[name + "Dialog"]["properties"]["questIds"]
+            if classic_shop:
+                config[name + "Dialog"]["properties"]["talkText"] = classic_shop["greeting"]
         for index, container in enumerate(area["containers"], 1):
             name = identity(area_id + " Container " + str(index))
             difficulty = container["lock_difficulty"]
