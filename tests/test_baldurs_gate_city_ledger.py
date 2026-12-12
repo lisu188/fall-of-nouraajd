@@ -639,6 +639,7 @@ class BaldursGateCityLedgerUnitTest(unittest.TestCase):
             followup=followup,
             tamoko=tamoko,
             tamoko_routes=(ROOT / TAMOKO_ROUTES_PATH).read_text(encoding="utf-8") if tamoko is not None else "",
+            classic_patch=readJson(ROOT / ledger_builder.PATCH_PATH),
         )
 
     def testFixedDeathCounterAddsOnlyOneAndPreservesEveryOtherSavedEntryExactly(self):
@@ -1615,6 +1616,7 @@ class BaldursGateCityLedgerFixtureTest(unittest.TestCase):
             if cls.dopmer is not None
             else None
         )
+        cls.classic_patch = readJson(ROOT / ledger_builder.PATCH_PATH)
         cls.tamoko = readJson(ROOT / TAMOKO_PATH)
         cls.tamoko_routes = (ROOT / TAMOKO_ROUTES_PATH).read_text(encoding="utf-8")
         cls.expected = buildLedger(
@@ -1630,6 +1632,7 @@ class BaldursGateCityLedgerFixtureTest(unittest.TestCase):
             followup=cls.followup,
             tamoko=cls.tamoko,
             tamoko_routes=cls.tamoko_routes,
+            classic_patch=cls.classic_patch,
         )
 
     def testSavedLedgerCoversEverySourceObligationAndMatchesCurrentInputs(self):
@@ -1678,6 +1681,7 @@ class BaldursGateCityLedgerFixtureTest(unittest.TestCase):
     def testEveryEvidencePointerResolvesAndFingerprintIsAvailable(self):
         fixtures = {
             "tests/fixtures/baldurs_gate_city_source.json": self.source,
+            ledger_builder.PATCH_PATH: self.classic_patch,
             "tests/fixtures/baldurs_gate_city_quests.json": self.quests,
             POISON_PATH: self.poison,
             FOLLOWUP_PATH: self.followup,

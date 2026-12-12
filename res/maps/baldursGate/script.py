@@ -3041,6 +3041,8 @@ def load(self, context):
             write(world(self), "plugin_cityTalked", talked)
             count = actor.getNumericProperty("plugin_cityTalkCount") + 1
             actor.setNumericProperty("plugin_cityTalkCount", count)
+            if actor.getStringProperty("sourceDialogue") == "TICK":
+                return (yield from self.tickConversation(actor))
             if actor.getStringProperty("sourceDialogue") == "FENTEN":
                 return (yield from self.fentenConversation(actor))
             yield uiRequest(
@@ -3051,6 +3053,48 @@ def load(self, context):
                 or "Keep your purse close in Baldur's Gate. The inns offer a bed and city news; "
                 "the Flaming Fist keeps watch, and the Iron Throne's business troubles the streets.",
             )
+
+        def tickConversation(self, actor):
+            # Reply ids are the transition indices in the patched original TICK.DLG.
+            states = (
+                (
+                    "You look like the sort who would go exploring under these streets.",
+                    (("0", "Careful who you insult.", 1), ("1", "What do you mean?", 4)),
+                ),
+                (
+                    "I meant the sewers! They make a fine dungeon for city folk. You hardly look like shoppers.",
+                    (("2", "Are you calling us fancy?", 2), ("3", "Show us the way in.", 3)),
+                ),
+                (
+                    "Fancy? I meant you looked impressive! I ought to find a dictionary before I open my mouth again.",
+                    (),
+                ),
+                (
+                    "Look for the iron grates in the streets. Most lift right up. Climb down and the sewers are yours.",
+                    (),
+                ),
+                (
+                    "Sewer exploring, kid. Where else does a city adventurer go looking for a dungeon?",
+                    (("6", "How do we get down there?", 3), ("7", "Who are you calling a kid?", 5)),
+                ),
+                ("Kid? Forgive me. I meant to pay you a compliment, but the words came out wrong. I'll be going.", ()),
+            )
+            state = 0
+            while self.canInteract() and self.actor() == actor:
+                text, replies = states[state]
+                yield uiRequest("showReader", flowGame(self.getGame()), "Tick", text)
+                if not self.canInteract() or self.actor() != actor:
+                    return False
+                if not replies:
+                    actor.setBoolProperty("plugin_cityDeparted", True)
+                    clock(self).applySchedules()
+                    return True
+                choices = [{"id": edge, "label": label} for edge, label, _ in replies]
+                reply = yield uiRequest("gui.showChoice", "Your reply", json.dumps(choices), "Answer", "Leave")
+                state = firstMatch(target for edge, _, target in replies if edge == reply)
+                if state is None:
+                    return False
+            return False
 
         def fentenShellLot(self):
             party = [hero(self)] + [actor for actor in companions(self) if actor and actor.isAlive()]

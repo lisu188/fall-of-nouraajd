@@ -2395,6 +2395,47 @@ def fentenDeparture(d):
     d.check("baldursGate.fenten.unfavorableDeparture", True, receipt=witness, shells=sorted(shells), reaction=reaction)
 
 
+TICK_REPLIES = {
+    "insult": (("0", "2"), "dictionary", "Warrior"),
+    "challenge-directions": (("0", "3"), "grates", "Inquisitor"),
+    "directions": (("1", "6"), "grates", "Wayfarer"),
+    "kiddo": (("1", "7"), "kid", "Sorcerer"),
+}
+
+
+def tickRoute(d, outcome):
+    start(d)
+    name = "cityAr0200Actor49"
+    approachCitySpeakerUi(d, name, (83, 41, 0))
+    replies, ending, _ = TICK_REPLIES[outcome]
+    before = resources(d), sorted(d.questNames()), sorted(d.questNames(completed=True))
+    if outcome == "insult":
+        cancelled = d.chooseUi(name + "Dialog", "talk", dialogue_choices=["0"], cancel_after_dialogue_choices=True)
+        d.test.assertEqual(["2", "3"], cancelled["cancelledChoiceIds"])
+        d.saveAndReload("city-tick-after-interrupted-reply")
+        d.test.assertFalse(d.call(d.object(name), "getBoolProperty", "plugin_cityDeparted"))
+    witness = d.chooseUi(name + "Dialog", "talk", dialogue_choices=list(replies))
+    d.test.assertEqual(list(replies), witness["selectedIds"])
+    readers = [row for row in witness["panels"] if row["kind"] == "nativeReader"]
+    d.test.assertEqual(["Tick"] * 3, [row["title"] for row in readers])
+    d.test.assertIn(ending, readers[-1]["body"].lower())
+
+    def assertDeparted():
+        d.test.assertIsNone(d.object(name, required=False))
+        clock = d.object("cityClock")
+        d.test.assertIn(name, read(d, clock, "plugin_cityParkedActors", []))
+        actor = d.call(clock, "getObjectProperty", "plugin_cityParked_" + name)
+        d.test.assertEqual(name, d.call(actor, "getName"))
+        d.test.assertTrue(d.call(actor, "isAlive"))
+        d.test.assertTrue(d.call(actor, "getBoolProperty", "plugin_cityDeparted"))
+        d.test.assertEqual(before, (resources(d), sorted(d.questNames()), sorted(d.questNames(completed=True))))
+
+    assertDeparted()
+    d.saveAndReload("city-tick-after-" + outcome)
+    assertDeparted()
+    d.check("baldursGate.tick." + outcome, True, replies=list(replies), panels=witness["panels"])
+
+
 def inventoryReaderLines(d, owner):
     owned = itemInstances(d, owner)
     owned.update((d.call(item, "getName"), item) for item in d.call(owner, "getEquipped").values() if item is not None)
@@ -4829,6 +4870,29 @@ CASES += (
         collect_combat_loot=True,
     ),
 )
+CASES += tuple(
+    RouteCase(
+        "baldurs-gate-tick-" + outcome,
+        MAP,
+        (MAP,),
+        ("baldursGate.tick." + outcome,),
+        partial(tickRoute, outcome=outcome),
+        classes=(hero,),
+        duration_seconds=300,
+        isolated_gui=True,
+        sources=SOURCES + ("tests/fixtures/baldurs_gate_city_classic_patch.json",),
+    )
+    for outcome, (_, _, hero) in TICK_REPLIES.items()
+)
+for _method in ("talk", "tickConversation"):
+    _identity = "res/maps/baldursGate/script.py:BaldursGateDialog." + _method
+    SOURCE_BRANCHES[_identity] = tuple(
+        dict.fromkeys(
+            (*SOURCE_BRANCHES.get(_identity, ()), *("baldursGate.tick." + outcome for outcome in TICK_REPLIES))
+        )
+    )
+
+
 for _owner, _method in (
     ("BaldursGateDeathTrigger", "trigger"),
     ("BaldursGateClock", "initializeActor"),
