@@ -22,6 +22,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "core/CMap.h"
 #include "core/CPlaytestTrace.h"
 
+#include <iterator>
 #include <utility>
 
 std::string CGameEvent::CType::onEnter = "onEnter";
@@ -131,6 +132,7 @@ std::vector<std::shared_ptr<CTrigger>> CEventHandler::matchingTriggers(const std
                                                                        const std::string &kind) const {
     const auto [first, last] = triggers.equal_range({name, kind});
     std::vector<std::shared_ptr<CTrigger>> snapshot;
+    snapshot.reserve(static_cast<std::size_t>(std::distance(first, last)));
     for (auto it = first; it != last; ++it) {
         snapshot.push_back(it->second);
     }
