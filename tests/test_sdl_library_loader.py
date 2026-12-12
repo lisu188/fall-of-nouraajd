@@ -78,8 +78,8 @@ class SdlEventAbiTest(unittest.TestCase):
         self.assertEqual(28, sdl_runtime.MouseButtonEvent.x.offset)
         self.assertEqual(28, sdl_runtime.MouseMotionEvent.x.offset)
         self.assertEqual(20, sdl_runtime.WindowEvent.data1.offset)
-        self.assertEqual(24 if ctypes.sizeof(ctypes.c_void_p) == 8 else 20,
-                         sdl_runtime.TextInputEvent.text.offset)
+        expected_offset = 24 if ctypes.sizeof(ctypes.c_void_p) == 8 else 20
+        self.assertEqual(expected_offset, sdl_runtime.TextInputEvent.text.offset)
 
     def test_text_event_buffer_retained_until_consumed(self):
         sdl = Mock()

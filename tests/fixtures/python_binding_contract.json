@@ -10,7 +10,7 @@
     {
       "source": "src/core/bindings/CModuleWorld.cpp",
       "registration": "bindGraphicsAndWorld",
-      "registrationTokenSha256": "1c7712af72eb5d2b09b878a822bda6c0b84b4cf70a9592b1234d4616da81886e"
+      "registrationTokenSha256": "85110b2959f24ca63206fd69f957c9802078fe0d85ec3959be066975e6ca4897"
     },
     {
       "source": "src/core/bindings/CModuleGameplay.cpp",
@@ -41,5 +41,6 @@
   "assignedPlayerQueryReview": "Adds only CMap.getAssignedPlayer(), a const cache observation without lazy adoption, restoration, controller repair or hook registration; engine owner thread semantics, no new synchronization promise. Native and extension/performance fixtures are authored for CI, not executed locally.",
   "nativeCombatFactReview": "Adds only CCreature.getDmgFor(victim, allowCrit=True), hurtFrom(cause, int/float/CDamage), and CEffect.hurtVictim(int/float/CDamage). Removing exactly these seven reviewed declarations restores every original registration token, signature, default, alias, doc string and order at creatures digest 65258021df8f67cc5ffb72e1131a5d59209e323b6e62aefb9016d1f113f8b1e0. Native fact, boundary and effect-runner regressions are registered for normal CI; native compilation and execution are pending at this fixture update. No map enables nativeCombatFacts.",
   "sevenSunsWarningCapabilityReview": "Adds only CGuiHandler.supportsSevenSunsWarning(), a const no-argument compiled-service capability query. Existing signatures, defaults, aliases and relative registration order are unchanged; stateful begin/advance/end operations remain native-owned UiFlow intents without public Python bindings.",
-  "sevenSunsMerchantCapabilityReview": "Adds only const CGuiHandler.supportsSevenSunsMerchants(), a readonly compiled finite-service/stock capability. Native begin/advance/end/coordinator intents remain private; existing binding signatures/defaults/aliases/relative order are retained."
+  "sevenSunsMerchantCapabilityReview": "Adds only const CGuiHandler.supportsSevenSunsMerchants(), a readonly compiled finite-service/stock capability. Native begin/advance/end/coordinator intents remain private; existing binding signatures/defaults/aliases/relative order are retained.",
+  "presentedMapTurnReview": "PR #1719 added CGui.startMapTurn() for the active game GUI and CGuiMapTurn.poll() to observe completion and propagate turn errors. Removing those two declarations restores the previous world registration digest, including all signatures, defaults, aliases, documentation and relative order."
 }

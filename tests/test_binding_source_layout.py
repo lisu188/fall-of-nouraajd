@@ -109,6 +109,38 @@ class BindingSourceLayoutTest(unittest.TestCase):
             "The seven reviewed additive APIs must preserve every original binding token and its order",
         )
 
+    def testPresentedMapTurnBindingsPreserveEveryOriginalWorldRegistrationToken(self):
+        source = (ROOT / "src/core/bindings/CModuleWorld.cpp").read_text(encoding="utf-8")
+        tokens = registrationTokens(registrationBody(source, "bindGraphicsAndWorld"))
+        additions = (
+            """
+            py::class_<vstd::task_handle<void>>(m, "CGuiMapTurn", "A turn started through the active game GUI.")
+                .def("poll", [](const vstd::task_handle<void> &turn) {
+                    if (!turn.finished())
+                        return false;
+                    turn.get();
+                    return true;
+                }, "Return true on completion, propagating any error from the turn.");
+            """,
+            """
+            .def("startMapTurn", [](CGui &gui) {
+                auto game = gui.getGame();
+                if (!game || game->getGui().get() != &gui || !gui.isActive() || !game->getMap())
+                    throw std::logic_error("A live game GUI with an active map is required to start a turn");
+                return game->getContext()->spawnTask(gui.moveMapTurnAsync());
+            }, "Start one presented map turn and allow input while its panels are open.")
+            """,
+        )
+        for declaration in additions:
+            addition = registrationTokens(declaration)
+            self.assertEqual(1, tokens.count(addition), declaration)
+            tokens = tokens.replace(addition, "", 1)
+        self.assertEqual(
+            "1c7712af72eb5d2b09b878a822bda6c0b84b4cf70a9592b1234d4616da81886e",
+            hashlib.sha256(tokens.encode()).hexdigest(),
+            "Removing only the presented turn API must restore the world binding contract from before #1719",
+        )
+
     def testRegistrationContractPreservesSignaturesDefaultsAliasesAndOrder(self):
         # This is a reviewed compatibility fixture, not a generated expected value from the implementation.
         # Intentional binding API changes must update the fixture alongside their runtime contract tests.
