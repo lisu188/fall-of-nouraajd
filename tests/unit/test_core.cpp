@@ -71,6 +71,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include <fstream>
 #include <functional>
 #include <future>
+#include <latch>
 #include <limits>
 #include <map>
 #include <memory>
@@ -1427,6 +1428,44 @@ void runSignalSenderLifetimeRegression() {
                 "a slot can drop the sender's last external owner without invalidating the rest of the emission");
 }
 
+void runOverlappingEmissions() {
+    auto game = std::make_shared<CGame>();
+    auto listen = [&](const std::string &name) {
+        auto probe = std::make_shared<MapBindingEpochProbe>();
+        probe->setGame(game);
+        game->connect(name, probe, "onBindingChanged");
+        return probe;
+    };
+    auto first = listen("first");
+    auto second = listen("second");
+    auto removed = listen("second");
+    auto survivor = listen("second");
+
+    std::latch enteredFirst{1}, enteredSecond{1}, resumeSecond{1};
+    first->callback = [&] {
+        enteredFirst.count_down();
+        enteredSecond.wait();
+    };
+    second->callback = [&] {
+        enteredSecond.count_down();
+        resumeSecond.wait();
+    };
+    {
+        pybind11::gil_scoped_release release;
+        std::jthread a([&] { game->signal<true>("first"); });
+        enteredFirst.wait();
+        std::jthread b([&] { game->signal<true>("second"); });
+        a.join();
+        // The first emission has finished but the second still has a pending listener.
+        game->disconnect("second", removed, "onBindingChanged");
+        resumeSecond.count_down();
+        b.join();
+    }
+    expect_true(first->epochs.size() == 1 && second->epochs.size() == 1 && removed->epochs.empty() &&
+                    survivor->epochs.size() == 1,
+                "a completed emission cannot invalidate another thread's pending listeners");
+}
+
 void runReentrantConnectionChanges() {
     auto game = std::make_shared<CGame>();
     auto makeProbe = [&] {
@@ -1444,6 +1483,10 @@ void runReentrantConnectionChanges() {
     connect(first);
     connect(next);
     connect(survivor);
+    auto holder = std::make_shared<std::shared_ptr<MapBindingEpochProbe>>(added);
+    const std::shared_ptr<CGameObject> alias(holder, added.get());
+    connect(added);
+    disconnect(alias);
     first->callback = [&] {
         disconnect(next);
         connect(added);
@@ -1470,6 +1513,7 @@ void runReentrantConnectionChanges() {
 void testGameMapBindingEpochPrecedesReentrantSignals() {
     CTypes::register_type_metadata<MapBindingEpochProbe, CGameObject>();
     runReentrantConnectionChanges();
+    runOverlappingEmissions();
     runSignalSenderLifetimeRegression();
     auto game = std::make_shared<CGame>();
     auto first = std::make_shared<CMap>();
