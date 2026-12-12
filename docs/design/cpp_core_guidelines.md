@@ -43,7 +43,7 @@ See the [C++ Core Guidelines](https://isocpp.github.io/CppCoreGuidelines/CppCore
 
 ## File dispositions
 
-299 files reviewed. 80 changed from the starting revision.
+299 files reviewed. 81 changed from the starting revision.
 
 ### `src/core/bindings/` (8)
 
@@ -209,19 +209,19 @@ Retained (6)
 
 RAII fixtures, explicit thread joins and behavior guards.
 
-Changed (13)
+Changed (14)
 
 - `ScopedRng.h`, `test_controller.cpp`, `test_core.cpp`, `test_generated_names.cpp`
 - `test_gui.cpp`, `test_handler.cpp`, `test_map.cpp`, `test_object.cpp`
 - `test_render_context_performance.cpp`, `test_resource.cpp`, `test_serialization_performance.cpp`, `test_ui_foundations.cpp`
-- `test_ui_frontend.cpp`
+- `test_engine_hotspot_performance.cpp`, `test_ui_frontend.cpp`
 
-Retained (36)
+Retained (35)
 
 - `core_concept_contracts.h`, `native_combat_attempt_regression.h`, `native_combat_boundary_regression.h`, `native_combat_effect_runner_regression.h`
 - `native_combat_facts_regression.h`, `native_crash_diagnostics.h`, `native_test_profile.h`, `native_test_profile_fixture.cpp`
 - `random_map_optimization_main.cpp`, `seven_suns_merchant_fixture.h`, `seven_suns_merchant_stock_cases.h`, `seven_suns_warning_fixture.h`
-- `simulation_region_main.cpp`, `stat_composition_fixture.h`, `test_allied_combat.cpp`, `test_engine_hotspot_performance.cpp`
+- `simulation_region_main.cpp`, `stat_composition_fixture.h`, `test_allied_combat.cpp`
 - `test_gameplay_type_registration.cpp`, `test_gui_drag_proxy.cpp`, `test_gui_movement.cpp`, `test_harness.h`
 - `test_monster_balance.cpp`, `test_navigation_flow.cpp`, `test_navigation_preview.cpp`, `test_navigation_search.cpp`
 - `test_navigation_snapshot.cpp`, `test_pathfinder_performance.cpp`, `test_performance.cpp`, `test_random_dungeon.cpp`
