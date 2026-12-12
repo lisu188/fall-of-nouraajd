@@ -260,7 +260,7 @@ class BaldursGateCityEnvironmentTest(unittest.TestCase):
             "images/buildings/" + appearance + ".png" for appearance in (*REVIEWED_BUILDING_TARGETS, "ruinedTemple")
         } | {"images/tiles/" + appearance + ".png" for appearance in REVIEWED_TILE_ASSETS}
         assets = self.document["assets"]
-        self.assertEqual(73, len(assets))
+        self.assertEqual(76, len(assets))
         self.assertEqual(assets, sorted(assets, key=lambda row: row["path"]))
         self.assertEqual(len(assets), len({row["path"] for row in assets}))
         environment = [row for row in assets if row["path"].startswith(("images/buildings/", "images/tiles/"))]
