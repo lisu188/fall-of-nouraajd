@@ -804,7 +804,8 @@ void testCharacterPagerReservationKeepsWarmLayoutWorkBounded() {
     gui->setGame(game);
     gui->setWidth(1920);
     gui->setHeight(1080);
-    gui->applyUiPreferences(R"({"uiScale":100,"textScale":100})");
+    expect_true(gui->applyUiPreferences(R"({"uiScale":100,"textScale":100})"),
+                "the character pager must use the requested 100% layout scale");
     auto map = std::make_shared<CMap>();
     game->setMap(map);
     map->setGame(game);
@@ -881,7 +882,8 @@ void testCharacterPagerReservationKeepsWarmLayoutWorkBounded() {
               << " refresh budget=0 text loads=" << textures << " text budget=0\n";
     gui->setWidth(1920);
     gui->setHeight(600);
-    gui->applyUiPreferences(R"({"uiScale":150,"textScale":150})");
+    expect_true(gui->applyUiPreferences(R"({"uiScale":150,"textScale":150})"),
+                "the character pager must use the requested 150% layout scale");
     shell->setRect(58, 18, 1804, 564);
     list->setTileSize(64);
     list->setSearchable(true);
