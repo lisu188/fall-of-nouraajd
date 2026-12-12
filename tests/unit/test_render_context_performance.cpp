@@ -943,16 +943,23 @@ void testLoadingReaderReusesWarmTextures() {
     const auto initialLoads = text->getTextureLoadCount() - before;
     expect_true(initialLoads > 0 && initialLoads <= 8, "the waiting reader uses a bounded initial texture set");
     const auto warm = text->getTextureLoadCount();
+    const auto artLoads = gui->getTextureCache()->getTextureLoadCountForTesting();
     gui->getRenderContext().resetStats();
     for (int frame = 0; frame < 25; ++frame)
         gui->render(0);
     const auto redrawLoads = text->getTextureLoadCount() - warm;
     const auto copies = gui->getRenderContext().getStats();
+    const auto artRedrawLoads = gui->getTextureCache()->getTextureLoadCountForTesting() - artLoads;
+    expect_true(artLoads >= 3 && artRedrawLoads == 0,
+                "the chart, writing paper and plate must come from the warm texture cache");
+    expect_true(copies.attemptedCopies <= 25 * (2 + 9 + 3),
+                "each reader frame draws two sheets, nine button slices and three text runs at most");
     expect_true(redrawLoads == 0, "an unchanged waiting footer and message load zero textures over 25 redraws");
     expect_true(copies.successfulCopies > 0 && copies.failedCopies == 0 && reader->getParent() == gui,
                 "the waiting reader renders successfully and remains attached after redraws");
     std::cout << "[loading reader] redraws=25 initial loads=" << initialLoads
-              << " initial budget=8 redraw loads=" << redrawLoads << " redraw budget=0\n";
+              << " initial budget=8 redraw loads=" << redrawLoads << " redraw budget=0 art loads=" << artRedrawLoads
+              << " copies=" << copies.attemptedCopies << " budget=350\n";
     reader->close();
 }
 

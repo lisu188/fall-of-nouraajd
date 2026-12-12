@@ -13,6 +13,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 #include "gui/CAnimation.h"
 #include "gui/CGui.h"
 #include "gui/CLayout.h"
+#include "gui/CSdlReadback.h"
 #include "gui/CTextManager.h"
 #include "gui/CUiPreferences.h"
 #include "gui/CTooltip.h"
@@ -21,6 +22,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 #include "object/CPlayer.h"
 #include "object/CMapObject.h"
 #include "gui/panel/CGamePanel.h"
+#include "gui/panel/CGameCharacterPanel.h"
 #include "gui/panel/CGameCampaignPanel.h"
 #include "test_harness.h"
 #include <pybind11/embed.h>
@@ -295,6 +297,53 @@ void testUnnamedGeneratedMapHudRenders() {
     }
 }
 
+void testCharacterSheetKeepsValuesSeparateAndScrolls() {
+    auto game = std::make_shared<CGame>();
+    auto gui = std::make_shared<CGui>();
+    auto map = std::make_shared<CMap>();
+    game->setGui(gui);
+    gui->setGame(game);
+    game->setMap(map);
+    map->setGame(game);
+    auto player = std::make_shared<CPlayer>();
+    player->setGame(game);
+    auto stats = std::make_shared<CStats>();
+    stats->setStamina(10);
+    stats->setMainStat("stamina");
+    player->setBaseStats(stats);
+    map->setPlayer(player);
+    auto sheet = std::make_shared<CGameCharacterPanel>();
+    const auto viewport = CUtil::rect(0, 0, 640, 320);
+    const auto preferences = gui->getUiPreferences();
+    expect_true(gui->applyUiPreferences(R"({"uiScale":100,"textScale":100})"), "use a reference-size sheet");
+    auto draw = [&] {
+        SDL_SetRenderDrawColor(gui->getRenderer(), 245, 220, 180, 255);
+        SDL_RenderClear(gui->getRenderer());
+        sheet->renderCharacterSheet(gui, viewport, 0);
+    };
+    auto readColumn = [&](int x, int width) {
+        SDL_Rect area{x, 0, width, viewport->h};
+        return fn::sdl::readRendererRgba(gui->getRenderer(), &area).bytes;
+    };
+    draw();
+    const auto labels = readColumn(0, 240);
+    const auto values = readColumn(240, 400);
+    player->setGold(6789);
+    draw();
+    expect_true(labels == readColumn(0, 240) && values != readColumn(240, 400),
+                "changing gold must redraw only the value column");
+    auto loads = gui->getTextManager()->getTextureLoadCount();
+    draw();
+    expect_true(gui->getTextManager()->getTextureLoadCount() == loads, "warm character sheets must reuse their text");
+    expect_true(sheet->keyboardEvent(gui, SDL_EVENT_KEY_DOWN, SDLK_PAGEDOWN), "a short sheet accepts page down");
+    draw();
+    expect_true(labels != readColumn(0, 240), "paging must reveal later stat groups");
+    sheet->keyboardEvent(gui, SDL_EVENT_KEY_DOWN, SDLK_PAGEUP);
+    draw();
+    expect_true(labels == readColumn(0, 240), "page up restores the identity section");
+    expect_true(gui->applyUiPreferences(preferences), "restore the original UI scale");
+}
+
 void testCompactManagementControlsFitEnlargedText() {
     auto game = std::make_shared<CGame>();
     auto gui = std::make_shared<CGui>();
@@ -395,6 +444,7 @@ int main() {
     testHeldDismissalCannotReachTheNextPanelOrWorld();
     testTextStyleCacheIsCorrectAndBounded();
     testUnnamedGeneratedMapHudRenders();
+    testCharacterSheetKeepsValuesSeparateAndScrolls();
     testCompactManagementControlsFitEnlargedText();
     testBlockedActionFeedbackIsReadOnlyAndSceneBound();
     std::remove(preferences);

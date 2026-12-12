@@ -11,11 +11,14 @@ SPDX-License-Identifier: GPL-3.0-or-later
 #include "core/CStats.h"
 #include "core/CTypeRegistration.h"
 #include "core/CTypes.h"
+#include "gui/CAnimation.h"
 #include "gui/CGui.h"
 #include "gui/CLayout.h"
 #include "gui/CTextManager.h"
+#include "gui/CTextureCache.h"
 #include "gui/CUiTheme.h"
 #include "gui/CDetailViewport.h"
+#include "gui/object/CProxyGraphicsObject.h"
 #include "gui/object/CWidget.h"
 #include "gui/object/CStatsGraphicsObject.h"
 #include "gui/panel/CGameCharacterPanel.h"
@@ -1174,7 +1177,9 @@ void testWideInventoryPagingStaysAboveTheActionFooter() {
         auto list = std::make_shared<CListView>();
         list->setGame(h.game);
         list->setCollection("inventoryCollection");
-        list->setRows(true);
+        list->setItemGrid(true);
+        list->setTileSize(96);
+        list->setSearchable(true);
         list->setGrouping(false);
         list->setShowEmpty(false);
         list->setAllowOversize(true);
@@ -1191,24 +1196,97 @@ void testWideInventoryPagingStaysAboveTheActionFooter() {
         action->setLayout(actionLayout);
         panel->addChild(action);
         h.gui->pushChild(panel);
-        for (int index = 0; index < 20; ++index)
+        for (int index = 0; index < 45; ++index)
             h.potion("pagedPotion" + std::to_string(index));
         panel->renderShell(h.gui, shell->getRect(panel));
         list->refresh();
         const auto footer = actionLayout->getRect(action);
+        const int edge = 96 * scale;
+        const auto bounds = listLayout->getRect(list);
+        const int columns = bounds->w / edge;
+        const int rows = bounds->h / edge;
+        const int capacity = columns * rows;
+        expect_true(list->getCellSize(h.gui) == edge && list->getSizeX(h.gui) == columns &&
+                        list->getSizeY(h.gui) == rows && columns > 1 && rows > 1,
+                    "the bag must scale square cells with the display while preserving a multi-column grid");
         int pageControls = 0;
+        int icons = 0;
         for (const auto &child : list->getChildren()) {
+            if (auto proxy = vstd::cast<CProxyGraphicsObject>(child)) {
+                const auto cell = proxy->getLayout()->getRect(proxy);
+                expect_true(cell->x == bounds->x + edge * proxy->getX() &&
+                                cell->y == bounds->y + edge * proxy->getY() && cell->w == edge && cell->h == edge,
+                            "every inventory proxy must use the same scaled cell as pointer hit testing");
+                for (const auto &graphic : proxy->getChildren()) {
+                    auto icon = vstd::cast<CAnimation>(graphic);
+                    if (!icon || !vstd::cast<CItem>(icon->getObject()))
+                        continue;
+                    ++icons;
+                    const auto image = icon->getLayout()->getRect(icon);
+                    expect_true(image->x > cell->x && image->y > cell->y && image->x + image->w < cell->x + edge &&
+                                    image->y + image->h < cell->y + edge,
+                                "item icons must leave the slot frame visible on all four sides");
+                }
+            }
             auto button = vstd::cast<CButton>(child);
             if (!button || !button->isVisible())
                 continue;
             ++pageControls;
             const auto buttonRect = button->getLayout()->getRect(button);
+            expect_true(buttonRect->y >= bounds->y + rows * edge, "the pager must not consume any item slots");
             expect_true(buttonRect->y + buttonRect->h < footer->y,
                         "visible paging controls must remain fully above the action footer at 1080p and 4K");
         }
-        expect_true(pageControls == 2, "the overflow fixture must render both actual paging controls");
+        expect_true(pageControls == 2 && icons == capacity, "overflow must leave all cells available for items");
         list->pageNext(h.gui);
-        expect_true(list->getViewState().offset > 0, "the resized list must still reach its later items");
+        expect_true(list->getViewState().offset == capacity, "the final page must start after the last visible cell");
+        list->pagePrevious(h.gui);
+        h.gui->focusWidget(list);
+        list->keyboardEvent(h.gui, SDL_EVENT_KEY_DOWN, SDLK_HOME);
+        list->keyboardEvent(h.gui, SDL_EVENT_KEY_DOWN, SDLK_RIGHT);
+        list->keyboardEvent(h.gui, SDL_EVENT_KEY_DOWN, SDLK_DOWN);
+        expect_true(list->getViewState().focusedIndex == columns + 1,
+                    "keyboard navigation must follow the rendered grid stride");
+        list->keyboardEvent(h.gui, SDL_EVENT_KEY_DOWN, SDLK_END);
+        const auto end = list->getViewState();
+        expect_true(end.focusedIndex == 44 && end.offset % columns == 0 && end.offset + capacity > end.focusedIndex,
+                    "keyboard scrolling must keep the last item visible without changing its column");
+        list->keyboardEvent(h.gui, SDL_EVENT_KEY_DOWN, SDLK_SLASH);
+        list->textInput(h.gui, "no such potion");
+        expect_true(list->getProxiedObjects(h.gui, 0, 0).empty(), "filtering must remove hidden item proxies");
+        list->keyboardEvent(h.gui, SDL_EVENT_KEY_DOWN, SDLK_ESCAPE);
+        list->setGrouping(true);
+        list->refresh();
+        bool foundCount = false;
+        for (const auto &graphic : list->getProxiedObjects(h.gui, 0, 0)) {
+            auto label = vstd::cast<CTextWidget>(graphic);
+            if (!label || label->getText() != "45")
+                continue;
+            const auto badge = label->getLayout()->getRect(label);
+            foundCount = badge->w > 0 && badge->h > 0 && badge->x > 0 && badge->y > 0 && badge->x + badge->w < edge &&
+                         badge->y + badge->h < edge;
+        }
+        expect_true(foundCount, "the complete grouped stack count must fit inside the item frame");
+        expect_true(list->getProxiedObjects(h.gui, 1, 0).empty(), "a spare wooden slot must not be a UI object");
+        const auto beforeClick = list->getViewState();
+        list->mouseEvent(h.gui, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, edge + edge / 2, edge / 2);
+        expect_true(!h.gui->hasDragSession() && beforeClick.focusedIndex == list->getViewState().focusedIndex,
+                    "an empty slot must not select an item or capture a drag");
+        list->renderObject(h.gui, bounds, 0);
+        const auto cache = h.gui->getTextureCache();
+        const auto loads = cache->getTextureLoadCountForTesting();
+        const auto builds = cache->getTileTextureBuildCountForTesting();
+        h.gui->getRenderContext().resetStats();
+        for (int pass = 0; pass < 3; ++pass)
+            list->renderObject(h.gui, bounds, 0);
+        const auto copies = h.gui->getRenderContext().getStats();
+        const auto trayCopies = static_cast<std::size_t>(3 * columns * std::min(rows, 4));
+        expect_true(copies.successfulCopies >= trayCopies && copies.successfulCopies <= trayCopies + 3 &&
+                        copies.failedCopies == 0,
+                    "a sparse tray must draw four rows of slots and at most one search prompt per frame");
+        expect_true(cache->getTextureLoadCountForTesting() == loads &&
+                        cache->getTileTextureBuildCountForTesting() == builds,
+                    "warm trays must reuse the original slot artwork across every cell and redraw");
     }
 }
 
