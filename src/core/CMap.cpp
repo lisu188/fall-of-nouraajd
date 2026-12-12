@@ -776,7 +776,7 @@ std::recursive_mutex &CMap::getNavigationMutex() const { return navigationMutex;
 
 std::uint64_t CMap::getRoutingEpoch() const {
     std::lock_guard lock(navigationMutex);
-    auto game = const_cast<CMap *>(this)->getGame();
+    auto game = lockGame();
     auto revision = game ? game->getObjectHandler()->getNavigationConfigRevision() : 0;
     if (revision != routingConfigRevision) {
         routingConfigRevision = revision;
@@ -879,7 +879,27 @@ CNavigationCell CMap::lookupNavigationCell(Coords coords, std::optional<CNavigat
 
 const std::vector<CNavigationEdge> &CMap::getNavigationEdges() const { return navigationEdges; }
 
+std::vector<CNavigationEdge> CMap::navigationEdgesSnapshot() const {
+    std::lock_guard lock(navigationMutex);
+    return navigationEdges;
+}
+
+bool CMap::hasEnabledNavigationEdges() const {
+    std::lock_guard lock(navigationMutex);
+    return std::ranges::any_of(navigationEdges, &CNavigationEdge::enabled);
+}
+
+bool CMap::hasNavigationEdge(Coords source, Coords target, const std::optional<std::string> &sourceObjectName) const {
+    std::lock_guard lock(navigationMutex);
+    source = normalizeCoords(source);
+    target = normalizeCoords(target);
+    return std::ranges::any_of(navigationEdges, [&](const CNavigationEdge &edge) {
+        return edge.source == source && edge.target == target && edge.sourceObjectName == sourceObjectName;
+    });
+}
+
 std::vector<Coords> CMap::getNavigationNeighbors(Coords coords, bool includeSelf) const {
+    std::lock_guard lock(navigationMutex);
     coords = normalizeCoords(coords);
     auto neighbors = getAdjacentCoords(coords, includeSelf);
 

@@ -9,6 +9,7 @@
 #include <type_traits>
 #include <utility>
 
+#include "../../src/platform/android/CAndroidPython.h"
 #include "vmove_only_function.h"
 #include "vtask.h"
 #include "vthreadpool.h"
@@ -39,7 +40,42 @@ ProbeTask runCallback(vstd::move_only_function<void()> callback) {
     co_return;
 }
 
+bool testPythonLifecycle() {
+    int launches = 0;
+    int finalizations = 0;
+    auto run = [&](int startup, int game, int shutdown) {
+        return fn::android::runEmbeddedPython([=] { return startup; },
+                                              [&] {
+                                                  ++launches;
+                                                  return game;
+                                              },
+                                              [&]() noexcept {
+                                                  ++finalizations;
+                                                  return shutdown;
+                                              });
+    };
+    if (run(22, 0, 0) != 22 || launches != 0 || finalizations != 0 || run(0, 25, -1) != 25 || run(0, 0, -1) != 26 ||
+        run(0, 0, 0) != 0 || launches != 3 || finalizations != 3) {
+        return false;
+    }
+
+    struct Interrupted {};
+    try {
+        fn::android::runEmbeddedPython([] { return 0; }, []() -> int { throw Interrupted{}; },
+                                       [&]() noexcept {
+                                           ++finalizations;
+                                           return 0;
+                                       });
+    } catch (const Interrupted &) {
+        return finalizations == 4;
+    }
+    return false;
+}
+
 int main() {
+    if (!testPythonLifecycle()) {
+        return 8;
+    }
     std::expected<int, int> result = 0;
     vstd::move_only_function<int()> callback = [value = std::make_unique<int>(7)] { return *value; };
     vstd::move_only_function<int()> moved;

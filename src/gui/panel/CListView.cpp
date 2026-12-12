@@ -210,13 +210,15 @@ bool CListView::mouseWheelEvent(std::shared_ptr<CGui> gui, SDL_EventType type, i
 bool CListView::mouseEvent(std::shared_ptr<CGui> gui, SDL_EventType type, int button, int x, int y) {
     if (type == SDL_EVENT_MOUSE_BUTTON_UP && button == SDL_BUTTON_LEFT && gui && gui->hasDragSession()) {
         auto self = this->ptr<CListView>();
-        const auto *session = gui->getDragSession();
-        auto sourceList = vstd::cast<CListView>(session->sourceWidget.lock());
-        const bool sourceIsSelf = session->sourceWidget.lock() == self;
+        const auto generation = gui->dragSessionGeneration;
         int index = -1;
         std::shared_ptr<CGameObject> object;
         const bool hitObject = tryGetClickedObject(gui, x, y, index, object, hasTargetDragCallbacks());
-        if (sourceIsSelf) {
+        const auto *session = gui->getDragSession();
+        if (!session || generation != gui->dragSessionGeneration)
+            return true;
+        auto sourceList = vstd::cast<CListView>(session->sourceWidget.lock());
+        if (sourceList == self) {
             if (!session->canceled && dragMoved(*session) && hitObject && hasTargetDragCallbacks()) {
                 return runDropCallbacks(gui, index, object, sourceList, session->sourceIndex, session->payload);
             }
@@ -368,8 +370,10 @@ void CListView::invalidateCollectionIndex() {
 
 bool CListView::collectionIndexIsCurrent(const std::shared_ptr<const CollectionIndex> &index,
                                          const std::shared_ptr<CGui> &gui) {
-    if (!index || !gui || index->revision != indexRevision || index->gui.lock() != gui ||
-        !canInvokeParentCallback(gui, index->parent.lock()) || index->parent.lock() != getParent())
+    if (!index || !gui || index->revision != indexRevision || index->gui.lock() != gui)
+        return false;
+    const auto indexedParent = index->parent.lock();
+    if (!canInvokeParentCallback(gui, indexedParent) || indexedParent != getParent())
         return false;
     const auto game = gui->getGame();
     const auto map = game ? game->getMap() : nullptr;
@@ -615,14 +619,20 @@ bool CListView::hasTargetDragCallbacks() const { return !dragValidate.empty() ||
 bool CListView::runDropCallbacks(std::shared_ptr<CGui> gui, int i, std::shared_ptr<CGameObject> object,
                                  const std::shared_ptr<CListView> &sourceList, int sourceIndex,
                                  std::shared_ptr<CGameObject> sourceObject) {
-    if (!invokeDragValidate(gui, i, object)) {
+    const auto generation = gui->dragSessionGeneration;
+    const bool allowed = invokeDragValidate(gui, i, object);
+    const auto *session = gui->getDragSession();
+    if (!session || generation != gui->dragSessionGeneration)
+        return true;
+    if (!allowed || session->canceled) {
         if (sourceList) {
             sourceList->notifySourceDragCancel(gui, sourceIndex, sourceObject);
         }
         return false;
     }
     invokeDrop(gui, i, object);
-    if (gui) {
+    if (const auto *current = gui->getDragSession();
+        current && generation == gui->dragSessionGeneration && !current->canceled) {
         gui->acceptDragSession(this->ptr<CListView>());
     }
     return true;
@@ -733,8 +743,8 @@ void CListView::addSelectionBox(const std::shared_ptr<CGui> &gui,
 
 void CListView::addItem(const std::shared_ptr<CGui> &gui, std::list<std::shared_ptr<CGameGraphicsObject>> &return_val,
                         const std::unordered_multimap<int, std::shared_ptr<CGameObject>> &indexedCollection,
-                        int itemIndex) const {
-    std::weak_ptr<CListView> weakSelf = const_cast<CListView *>(this)->ptr<CListView>();
+                        int itemIndex) {
+    std::weak_ptr<CListView> weakSelf = ptr<CListView>();
     auto object = indexedCollection.find(itemIndex)->second;
     auto itemAnimation = createListItemAnimation(gui, object);
     std::weak_ptr<CGameGraphicsObject> sourceGraphic = itemAnimation;

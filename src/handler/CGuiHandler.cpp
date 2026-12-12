@@ -45,6 +45,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include <algorithm>
 #include <exception>
+#include <utility>
 
 namespace {
 std::string boundedPresentationText(const std::string &value, std::size_t limit) {
@@ -73,9 +74,17 @@ std::shared_ptr<fn::sdl::TextInputLease> acquireTextInputLease(const std::shared
     return fn::sdl::TextInputLease::acquire(gui ? gui->getWindow() : nullptr);
 }
 
-struct ModalPanelOwner {
-    std::shared_ptr<CGamePanel> panel;
+class ModalPanelOwner {
+  public:
+    explicit ModalPanelOwner(std::shared_ptr<CGamePanel> panel) : panel(std::move(panel)) {}
+    ModalPanelOwner(const ModalPanelOwner &) = delete;
+    ModalPanelOwner &operator=(const ModalPanelOwner &) = delete;
+    ModalPanelOwner(ModalPanelOwner &&) = delete;
+    ModalPanelOwner &operator=(ModalPanelOwner &&) = delete;
     ~ModalPanelOwner() { panel->close(); }
+
+  private:
+    std::shared_ptr<CGamePanel> panel;
 };
 
 template <typename T>

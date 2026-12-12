@@ -733,7 +733,7 @@ class CSerialization {
             return false;
         }
 
-        auto parsed = CJsonUtil::from_string(value);
+        auto parsed = CJsonUtil::fromStringView(value);
         if (parsed && parsed->is_number() && vstd::str(parsed->get<double>()) != value) {
             return value;
         }

@@ -4,11 +4,13 @@ Copyright (C) 2026 Andrzej Lis
 SPDX-License-Identifier: GPL-3.0-or-later
 */
 #include "core/CGame.h"
+#include "core/CScopeExit.h"
 #include "core/CMap.h"
 #include "core/CTypeRegistration.h"
 #include "core/CTypes.h"
 #include "core/CStats.h"
 #include "core/CLoader.h"
+#include "gui/CAnimation.h"
 #include "gui/CGui.h"
 #include "gui/CLayout.h"
 #include "gui/CTextManager.h"
@@ -45,10 +47,37 @@ class WorldInputProbe : public CGameGraphicsObject {
 };
 
 namespace {
+void testDefaultConstructedGraphicsMetrics() {
+    CSelectionBox box;
+    CProxyGraphicsLayout layout;
+    expect_true(box.getThickness() == 0 && layout.getTileSize() == 0,
+                "default graphics metrics must match value-initialized factory objects");
+    box.setThickness(3);
+    layout.setTileSize(32);
+    expect_true(box.getThickness() == 3 && layout.getTileSize() == 32,
+                "explicit graphics metrics must take precedence");
+}
+
+void testPreferencesPathOwnsTheSdlDirectory() {
+    expect_true(UiPreferences::pathInDirectory({}).empty(), "an unavailable SDL directory must disable persistence");
+    UiPreferences::SdlDirectory directory(SDL_strdup("isolated preferences"));
+    const auto path = UiPreferences::pathInDirectory(std::move(directory));
+    expect_true(!directory && path == std::filesystem::path("isolated preferences") / "interface.json",
+                "the preferences path must survive the SDL buffer");
+}
+
 void testPreferencesUseTheSdlEnvironmentOverride() {
     const auto *previous = SDL_getenv("GAME_UI_PREFERENCES_PATH");
+    const bool hadOverride = previous != nullptr;
     const std::string previousPath = previous ? previous : "";
     const char *path = "ui-foundations-preference-roundtrip.json";
+    const CScopeExit restore([&] {
+        std::remove(path);
+        if (hadOverride)
+            SDL_setenv_unsafe("GAME_UI_PREFERENCES_PATH", previousPath.c_str(), 1);
+        else
+            SDL_unsetenv_unsafe("GAME_UI_PREFERENCES_PATH");
+    });
     std::remove(path);
     SDL_setenv_unsafe("GAME_UI_PREFERENCES_PATH", path, 1);
     auto game = std::make_shared<CGame>();
@@ -67,8 +96,6 @@ void testPreferencesUseTheSdlEnvironmentOverride() {
                         "the isolated preferences file must contain the accepted scales");
         }
     }
-    std::remove(path);
-    SDL_setenv_unsafe("GAME_UI_PREFERENCES_PATH", previousPath.c_str(), 1);
 }
 
 void testPreferencesValidateBeforeApplying() {
@@ -361,6 +388,8 @@ int main() {
     type_registration::registerGuiAnimationTypes();
     CTypes::register_type_metadata<FocusTestPanel, CGamePanel, CGameGraphicsObject, CGameObject>();
     testPreferencesValidateBeforeApplying();
+    testDefaultConstructedGraphicsMetrics();
+    testPreferencesPathOwnsTheSdlDirectory();
     testPreferencesUseTheSdlEnvironmentOverride();
     testFocusActivationAndRestoration();
     testHeldDismissalCannotReachTheNextPanelOrWorld();

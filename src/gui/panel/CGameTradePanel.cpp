@@ -281,8 +281,7 @@ int CGameTradePanel::getTotalBuyCost() {
 }
 
 void CGameTradePanel::selectMarket(std::weak_ptr<CItem> selection) {
-    if (selection.lock()) {
-        auto selected = selection.lock();
+    if (auto selected = selection.lock()) {
         auto selectionIt = std::find_if(selectedMarket.begin(), selectedMarket.end(), [selected](const auto &item) {
             return CGameObject::sameInstance(item.lock(), selected);
         });

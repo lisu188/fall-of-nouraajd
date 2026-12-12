@@ -57,7 +57,7 @@ class CCreatureTemplate : public CGameObject {
   public:
     CCreatureTemplate();
 
-    virtual ~CCreatureTemplate();
+    ~CCreatureTemplate() override;
 
     std::shared_ptr<CStats> getStatAdjustments();
 

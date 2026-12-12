@@ -3,6 +3,7 @@ fall-of-nouraajd c++ dark fantasy game
 Copyright (C) 2026 Andrzej Lis
 SPDX-License-Identifier: GPL-3.0-or-later
 */
+#include "ProfileDisplay.h"
 #include "core/CProvider.h"
 #include "core/CRuntimeBridge.h"
 #include "core/CUtil.h"
@@ -28,28 +29,7 @@ double median(std::vector<double> values) {
     return values.at(values.size() / 2);
 }
 
-int main(int argc, char **argv) {
-    if (argc != 3) {
-        std::cerr << "Usage: ui_profile <game res directory> <isolated writable directory>\n";
-        return 2;
-    }
-    SDL_setenv_unsafe("SDL_VIDEO_DRIVER", "dummy", 1);
-    SDL_setenv_unsafe("SDL_AUDIO_DRIVER", "dummy", 1);
-    SDL_setenv_unsafe("SDL_RENDER_DRIVER", "software", 1);
-    const auto preferences = (std::filesystem::path(argv[2]) / "ui-profile-preferences.json").string();
-    SDL_setenv_unsafe("GAME_UI_PREFERENCES_PATH", preferences.c_str(), 1);
-    pybind11::scoped_interpreter interpreter;
-    CRuntimeBridge::set_logger_sink(vstd::logger::sink::disabled, "");
-    if (!CResourcesProvider::configurePlatformRoots(argv[1], argv[2]))
-        return 3;
-    auto gui = std::make_shared<CGui>();
-    const char *rendererName = gui->getRenderer() ? SDL_GetRendererName(gui->getRenderer()) : nullptr;
-    if (!SDL_GetCurrentVideoDriver() || std::string(SDL_GetCurrentVideoDriver()) != "dummy" || !gui->getRenderer() ||
-        !rendererName ||
-        std::string(rendererName) != "software") {
-        std::cerr << "Refusing a non-isolated or non-software renderer.\n";
-        return 4;
-    }
+static int profileText(const std::shared_ptr<CGui> &gui) {
     std::vector<std::string> strings;
     for (int i = 0; i < 200; ++i) {
         strings.push_back(
@@ -60,7 +40,7 @@ int main(int argc, char **argv) {
     std::uint64_t dimensionsChecksum = 0;
     auto viewport = CUtil::rect(0, 0, 600, 180);
     std::cout << std::fixed << std::setprecision(6);
-    std::cout << "video=" << SDL_GetCurrentVideoDriver() << " renderer=" << rendererName
+    std::cout << "video=" << SDL_GetCurrentVideoDriver() << " renderer=" << SDL_GetRendererName(gui->getRenderer())
               << " uniqueStrings=200 width=600 redrawPasses=200 redrawStrings=10 warmups=1 samples=7\n";
     for (int sample = -1; sample < 7; ++sample) {
         auto text = std::make_shared<CTextManager>(gui);
@@ -104,6 +84,18 @@ int main(int argc, char **argv) {
     }
     std::cout << "median coldMs=" << median(coldSamples) << " warmMs=" << median(warmSamples)
               << " redrawMs=" << median(redrawSamples) << " dimensionsChecksum=" << dimensionsChecksum << '\n';
-    gui->shutdown();
     return 0;
+}
+
+int main(int argc, char **argv) {
+    if (argc != 3) {
+        std::cerr << "Usage: ui_profile <game res directory> <isolated writable directory>\n";
+        return 2;
+    }
+    ui_profile::configureDisplay(std::filesystem::path(argv[2]) / "ui-profile-preferences.json");
+    pybind11::scoped_interpreter interpreter;
+    CRuntimeBridge::set_logger_sink(vstd::logger::sink::disabled, "");
+    if (!CResourcesProvider::configurePlatformRoots(argv[1], argv[2]))
+        return 3;
+    return ui_profile::runWithDisplay(profileText);
 }

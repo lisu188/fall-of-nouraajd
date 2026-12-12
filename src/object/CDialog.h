@@ -48,7 +48,7 @@ class CDialogOption : public CGameObject {
     void setNextStateId(const std::string &nextStateId);
 
   private:
-    int number;
+    int number = 0;
 
     std::string text;
     std::string action;

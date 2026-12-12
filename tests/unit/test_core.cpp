@@ -29,6 +29,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "core/CProvider.h"
 #include "core/CRuntimeBridge.h"
 #include "core/CSaveFormat.h"
+#include "core/CScopeExit.h"
 #include "core/CSerialization.h"
 #include "core/CScript.h"
 #include "core/CStats.h"
@@ -51,6 +52,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "object/CItem.h"
 #include "object/CTrigger.h"
 #include "handler/CEventHandler.h"
+#include "ScopedRng.h"
 #include "test_harness.h"
 #include <vhex.h>
 #include "native_crash_diagnostics.h"
@@ -627,7 +629,8 @@ void test_json_parse_expected_success_and_failure() {
     expect_true(!CJsonUtil::isMap(&not_object), "non-object json should not be accepted as maps");
     expect_true(!CJsonUtil::isMap(null_json), "null json should not be accepted as maps");
 
-    auto parsed = CJsonUtil::parse_expected("{\"value\": 3}", "unit-json");
+    const auto slice = std::string_view(R"(prefix{"value":3}suffix)").substr(6, 11);
+    auto parsed = CJsonUtil::parseExpectedView(slice, "unit-json");
     expect_true(parsed.has_value() && parsed->at("value").get<int>() == 3,
                 "parse_expected should return parsed json on success");
 
@@ -637,6 +640,10 @@ void test_json_parse_expected_success_and_failure() {
         expect_true(failed.error().source == "unit-json-error", "parse_expected error should retain source context");
         expect_true(failed.error().preview == "{", "parse_expected error should retain a compact preview");
     }
+    const auto truncated = CJsonUtil::parse_expected(std::string("{") + std::string(200, '\t'), "temporary-input");
+    expect_true(!truncated && truncated.error().preview == "{" + std::string(119, ' ') + "...",
+                "a diagnostic must own the normalized prefix after the input is destroyed");
+
     auto duplicate_key = CJsonUtil::parse_expected(R"({"value": 1, "value": 2})", "unit-json-duplicate");
     expect_true(!duplicate_key.has_value(), "parse_expected should reject duplicate object keys");
     expect_true(CJsonUtil::from_string("{", "unit-json-wrapper") == nullptr,
@@ -724,6 +731,33 @@ void test_sdl_raii_alias_owns_surface() {
     Uint8 a = 0;
     expect_true(SDL_ReadSurfacePixel(surface.get(), 0, 0, &r, &g, &b, &a), "read owned surface");
     expect_true(r == 1 && g == 2 && b == 3 && a == 4, "SurfacePtr should provide raw non-owning access via get");
+}
+
+void testScopeExitOwnership() {
+    int cleanups = 0;
+    auto cleanup = [&] { ++cleanups; };
+    using Guard = CScopeExit<decltype(cleanup)>;
+    static_assert(!std::is_copy_constructible_v<Guard> && !std::is_move_constructible_v<Guard>);
+    static_assert(!std::is_copy_assignable_v<Guard> && !std::is_move_assignable_v<Guard>);
+
+    {
+        CScopeExit guard(cleanup);
+        expect_true(cleanups == 0, "scope cleanup should wait for its owner to leave scope");
+    }
+    expect_true(cleanups == 1, "scope cleanup should run once on normal exit");
+
+    try {
+        CScopeExit guard(cleanup);
+        throw std::runtime_error("unwind");
+    } catch (const std::runtime_error &) {
+        expect_true(cleanups == 2, "scope cleanup should run while unwinding");
+    }
+
+    {
+        CScopeExit guard(cleanup);
+        guard.release();
+    }
+    expect_true(cleanups == 2, "released scope cleanup should stay disarmed");
 }
 
 void testCoreConceptContracts() {
@@ -1370,8 +1404,49 @@ void testGameMapBindingEpochTracksPublicPointerChanges() {
     context->shutdown();
 }
 
+void runReentrantConnectionChanges() {
+    auto game = std::make_shared<CGame>();
+    auto makeProbe = [&] {
+        auto probe = std::make_shared<MapBindingEpochProbe>();
+        probe->setGame(game);
+        return probe;
+    };
+    auto first = makeProbe();
+    auto next = makeProbe();
+    auto survivor = makeProbe();
+    auto added = makeProbe();
+    auto connect = [&](const auto &probe) { game->connect("mapBindingChanged", probe, "onBindingChanged"); };
+    auto disconnect = [&](const auto &probe) { game->disconnect("mapBindingChanged", probe, "onBindingChanged"); };
+    auto emit = [&] { game->signal<true>("mapBindingChanged"); };
+    connect(first);
+    connect(next);
+    connect(survivor);
+    first->callback = [&] {
+        disconnect(next);
+        connect(added);
+        emit();
+    };
+    emit();
+    expect_true(first->epochs.size() == 2 && next->epochs.empty() && survivor->epochs.size() == 2 &&
+                    added->epochs.size() == 1,
+                "a new listener joins the nested emission but cannot join the outer emission already in progress");
+
+    first->callback = [&] {
+        disconnect(first);
+        disconnect(survivor);
+        connect(survivor);
+    };
+    emit();
+    expect_true(first->epochs.size() == 3 && survivor->epochs.size() == 2 && added->epochs.size() == 2,
+                "self-disconnect and replacing the next connection must preserve later listeners");
+    emit();
+    expect_true(first->epochs.size() == 3 && survivor->epochs.size() == 3 && added->epochs.size() == 3,
+                "reconnected listeners must run once on the next emission");
+}
+
 void testGameMapBindingEpochPrecedesReentrantSignals() {
     CTypes::register_type_metadata<MapBindingEpochProbe, CGameObject>();
+    runReentrantConnectionChanges();
     auto game = std::make_shared<CGame>();
     auto first = std::make_shared<CMap>();
     auto second = std::make_shared<CMap>();
@@ -2641,16 +2716,15 @@ void test_playtest_trace_concurrent_file_records_follow_sequence_order() {
     TraceTestDirectory directory;
     const auto path = directory.path / "concurrent.jsonl";
     CPlaytestTrace::configure(true, path.string(), 64, true);
-    std::vector<std::thread> writers;
-    for (int worker = 0; worker < 4; ++worker) {
-        writers.emplace_back([worker]() {
-            for (int index = 0; index < 83; ++index) {
-                CPlaytestTrace::record("concurrent_event", {{"worker", worker}, {"index", index}});
-            }
-        });
-    }
-    for (auto &writer : writers) {
-        writer.join();
+    {
+        std::vector<std::jthread> writers;
+        for (int worker = 0; worker < 4; ++worker) {
+            writers.emplace_back([worker]() {
+                for (int index = 0; index < 83; ++index) {
+                    CPlaytestTrace::record("concurrent_event", {{"worker", worker}, {"index", index}});
+                }
+            });
+        }
     }
     auto diskRecords = readTraceTestFile(directory.path / "concurrent.jsonl.1");
     const auto active = readTraceTestFile(path);
@@ -3055,8 +3129,8 @@ void testSerializationScopeRestoration() {
                 ++isolated;
         }
     };
-    std::thread strict_thread(probe, true);
-    std::thread lenient_thread(probe, false);
+    std::jthread strict_thread(probe, true);
+    std::jthread lenient_thread(probe, false);
     strict_thread.join();
     lenient_thread.join();
     expect_true(isolated == 64, "concurrent operation contexts must never share strict policy or graph state");
@@ -4928,16 +5002,8 @@ void test_generate_name_collision_retry() {
         "generateName throws instead of returning a name when every candidate collides");
 }
 
-class NameFixtureRngRestore {
-  public:
-    ~NameFixtureRngRestore() { vstd::rng() = previous; }
-
-  private:
-    std::mt19937_64 previous = vstd::rng();
-};
-
 void testGeneratedNameFixturesIgnoreAddressesAndRestoreNestedState() {
-    NameFixtureRngRestore restoreRng;
+    ScopedRng restoreRng;
     auto first = std::make_shared<CGameObject>();
     auto second = std::make_shared<CGameObject>();
     expect_true(first.get() != second.get(), "the fixture compares two distinct live allocations");
@@ -4990,7 +5056,7 @@ void testGeneratedNameFixturesIgnoreAddressesAndRestoreNestedState() {
 }
 
 void testGeneratedNameFixturesPreserveRngAndCollisionBounds() {
-    NameFixtureRngRestore restoreRng;
+    ScopedRng restoreRng;
     auto object = std::make_shared<CGameObject>();
     CSerialization::NameFixtureScopeForTests fixture(100);
     vstd::rng().seed(100);
@@ -5039,7 +5105,7 @@ void testGeneratedNameFixturesPreserveRngAndCollisionBounds() {
 void testGeneratedNameFixtureSeedHookRejectsLateAndRepeatedActivation() {
     // These are the final serial core cases: std::rand has no snapshot API, and no
     // subsequent case depends on its seed. The native generator is restored in full.
-    NameFixtureRngRestore restoreRng;
+    ScopedRng restoreRng;
     const auto rejected = [](std::uint32_t seed) {
         const auto before = vstd::rng();
         bool threw = false;
@@ -5184,6 +5250,7 @@ int main() {
     runDiagnosedCase("test_json_parse_expected_success_and_failure", test_json_parse_expected_success_and_failure);
     runDiagnosedCase("test_json_parse_dump_and_type_helpers", test_json_parse_dump_and_type_helpers);
     runDiagnosedCase("test_sdl_raii_alias_owns_surface", test_sdl_raii_alias_owns_surface);
+    runDiagnosedCase("testScopeExitOwnership", testScopeExitOwnership);
     runDiagnosedCase("testCoreConceptContracts", testCoreConceptContracts);
     runDiagnosedCase("test_direction_mapping", test_direction_mapping);
     runDiagnosedCase("test_rect_bounds_inclusion", test_rect_bounds_inclusion);

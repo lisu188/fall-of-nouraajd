@@ -56,7 +56,7 @@ class CCreatureRace : public CGameObject {
   public:
     CCreatureRace();
 
-    virtual ~CCreatureRace();
+    ~CCreatureRace() override;
 
     std::shared_ptr<CStats> getBaseStats();
 

@@ -60,7 +60,7 @@ class CGameTextPanel : public CGamePanel {
     std::shared_ptr<SDL_Rect> getBodyRectForTest() const { return bodyRect; }
     std::shared_ptr<SDL_Rect> getContinueRectForTest() const { return continueRect; }
 #endif
-    ~CGameTextPanel();
+    ~CGameTextPanel() override;
 
     std::string getText();
 

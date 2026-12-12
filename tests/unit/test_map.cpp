@@ -48,6 +48,8 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "veventloop.h"
 
 #include <pybind11/embed.h>
+#include <future>
+#include <thread>
 
 #include <algorithm>
 #include <array>
@@ -1767,7 +1769,11 @@ void test_map_navigation_edges_update_revision() {
                 "adding a navigation edge should bump navigation revision");
 
     const auto revision_after_add = map->getNavigationRevision();
-    const auto &edges = map->getNavigationEdges();
+    const auto edges = map->navigationEdgesSnapshot();
+    expect_true(map->hasEnabledNavigationEdges() && map->hasNavigationEdge(bridge.source, bridge.target, "ropeBridge"),
+                "locked edge queries must normalize wrapped coordinates and match the source");
+    expect_true(!map->hasNavigationEdge(bridge.source, bridge.target, std::nullopt),
+                "an unnamed edge query must not match a named source");
     expect_true(edges.size() == 1, "added navigation edge should be stored by the map");
     expect_true(edges.front().source == Coords(4, 2, 0), "navigation edge source should be normalized");
     expect_true(edges.front().target == Coords(1, 2, 0), "navigation edge target should be normalized");
@@ -1786,8 +1792,33 @@ void test_map_navigation_edges_update_revision() {
     expect_true(map->removeNavigationEdge(Coords(-1, 2, 0), Coords(1, 2, 0), bridge_name),
                 "removing an existing navigation edge should report true");
     expect_true(map->getNavigationEdges().empty(), "removed navigation edge should leave map storage");
+    expect_true(!map->hasEnabledNavigationEdges() && edges.size() == 1 && edges.front().sourceObjectName == bridge_name,
+                "a snapshot must retain the old edge after live removal");
     expect_true(map->getNavigationRevision() > revision_after_add,
                 "removing an existing navigation edge should bump navigation revision");
+
+    // Coordinate a worker read with replacement, without making timing a pass condition.
+    std::promise<void> reading;
+    auto started = reading.get_future();
+    std::vector<CNavigationEdge> observed;
+    std::jthread reader;
+    {
+        std::lock_guard editing(map->getNavigationMutex());
+        reader = std::jthread([&] {
+            reading.set_value();
+            observed = map->navigationEdgesSnapshot();
+        });
+        started.wait();
+        bridge.enabled = false;
+        map->addNavigationEdge(bridge);
+    }
+    reader.join();
+    expect_true(observed.size() == 1 && !observed.front().enabled &&
+                    map->hasNavigationEdge(bridge.source, bridge.target, bridge_name) &&
+                    !map->hasEnabledNavigationEdges(),
+                "a reader must see the completed edit and distinguish registered from enabled edges");
+    expect_true(!contains_coords(map->getNavigationNeighbors(bridge.source), bridge.target),
+                "a disabled bridge must not create a neighbor");
 }
 
 void test_map_navigation_neighbors_include_registered_edges() {

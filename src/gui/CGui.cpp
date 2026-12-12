@@ -52,12 +52,7 @@ std::filesystem::path preferencesPath() {
     // Tests can isolate preferences alongside their other temporary resources.
     if (const auto *path = SDL_getenv("GAME_UI_PREFERENCES_PATH"))
         return std::filesystem::path(path);
-    auto directory = SDL_GetPrefPath("nouraajd", "fall-of-nouraajd");
-    if (!directory)
-        return {};
-    auto path = std::filesystem::path(directory) / "interface.json";
-    SDL_free(directory);
-    return path;
+    return UiPreferences::pathInDirectory(UiPreferences::SdlDirectory(SDL_GetPrefPath("nouraajd", "fall-of-nouraajd")));
 }
 
 void collectFocusable(const std::shared_ptr<CGameGraphicsObject> &root,
@@ -371,11 +366,16 @@ bool CGui::event(SDL_Event *event) {
         if (!hasDragSession() && !hasPointerCapture()) {
             return CGameGraphicsObject::event(this->ptr<CGui>(), event);
         }
+        const auto generation = dragSessionGeneration;
         const auto captured = pointerCapture.lock();
         const bool releaseInsideCapture = isPointerInside(captured, fn::sdl::pixelCoordinate(event->button.x), fn::sdl::pixelCoordinate(event->button.y));
         const bool targetHandled =
             (hasDragSession() || releaseInsideCapture) ? CGameGraphicsObject::event(this->ptr<CGui>(), event) : false;
+        if (generation != dragSessionGeneration)
+            return true;
         const bool capturedHandled = releaseInsideCapture ? false : dispatchPointerCaptureEvent(event);
+        if (generation != dragSessionGeneration)
+            return true;
         if (hasDragSession() && !getDragSession()->acceptedTarget.lock()) {
             cancelDragSession();
         }
@@ -431,6 +431,7 @@ void CGui::startDragSession(std::shared_ptr<CGameGraphicsObject> sourceWidget, s
     session.current = {startX, startY};
     session.sourceCallbackDeferred = sourceCallbackDeferred;
     dragSession = std::move(session);
+    ++dragSessionGeneration;
     syncDragProxyWidget(this->ptr<CGui>(), *dragSession);
 }
 
@@ -667,7 +668,7 @@ void CGui::notifyAt(const std::shared_ptr<CMapObject> &target, const std::string
 std::string CGui::getActionFeedback() const {
     auto target = feedbackTarget.lock();
     auto map = feedbackMap.lock();
-    auto game = const_cast<CGui *>(this)->getGame();
+    const auto game = lockGame();
     return target && map && game && game->getMap() == map && target->getMap() == map &&
                    map->getObjectByName(target->getName()) == target && game_clock::elapsedMilliseconds(notificationTime) < 8000
                ? actionFeedback

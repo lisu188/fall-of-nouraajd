@@ -19,6 +19,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "core/CGeneratedName.h"
 #include "core/CSerialization.h"
 #include "object/CGameObject.h"
+#include "ScopedRng.h"
 #include "test_harness.h"
 #include <vhex.h>
 
@@ -55,14 +56,6 @@ std::string legacyName(const std::shared_ptr<CGameObject> &object, double random
     return vstd::to_hex_hash(vstd::to_hex(object), randomDraw, sequence);
 }
 
-class RestoreNameRng {
-  public:
-    ~RestoreNameRng() { vstd::rng() = previous; }
-
-  private:
-    std::mt19937_64 previous = vstd::rng();
-};
-
 void testHexAndNameFormattingMatchesLegacy() {
     constexpr std::array<std::uintptr_t, 6> addresses = {0,
                                                          1,
@@ -93,7 +86,7 @@ void testHexAndNameFormattingMatchesLegacy() {
 }
 
 void checkProductionNamesPreserveDrawsAndCollisionSequence(const std::shared_ptr<CGameObject> &object) {
-    RestoreNameRng restoreRng;
+    ScopedRng restoreRng;
     constexpr std::array<std::uint32_t, 4> seeds = {0, 1, 100, std::numeric_limits<std::uint32_t>::max()};
     for (const auto seed : seeds) {
         CSerialization::NameFixtureScopeForTests production;
@@ -209,7 +202,7 @@ class RestoreGlobalLocale {
 
 void testGeneratedNamesAvoidNumericStreamFormatting() {
     constexpr std::size_t nameCount = 64;
-    RestoreNameRng restoreRng;
+    ScopedRng restoreRng;
     CSerialization::NameFixtureScopeForTests production;
     const auto object = std::make_shared<CGameObject>();
     auto counts = std::make_shared<NameFormattingCounts>();

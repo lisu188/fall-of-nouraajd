@@ -26,6 +26,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "object/CGameObject.h"
 
 #include <atomic>
+#include <cstdint>
 #include <map>
 #include <optional>
 #include <string>
@@ -226,6 +227,9 @@ class CGui : public CGameGraphicsObject {
     bool ownsGraphicsObject(const std::shared_ptr<CGameGraphicsObject> &root,
                             const std::shared_ptr<CGameGraphicsObject> &object) const;
 
+    // A callback can start a different drag in the same optional storage.
+    friend class CListView;
+    std::uint64_t dragSessionGeneration = 0;
     std::optional<DragSession> dragSession;
 
     std::map<std::string, PanelGeometry> sessionPanelGeometry;

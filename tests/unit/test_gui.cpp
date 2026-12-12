@@ -17,6 +17,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
 #include "core/CGame.h"
+#include <functional>
 #include "test_sdl_helpers.h"
 #include "core/CGameContext.h"
 #include "core/CJsonUtil.h"
@@ -704,7 +705,13 @@ class DragCallbackPanel : public CGamePanel {
         return collection;
     }
 
+    std::function<void()> onTargetCollection;
+    std::function<void()> onValidation;
+    std::function<void()> onDrop;
+
     CListView::collection_pointer targetCollection(std::shared_ptr<CGui>) {
+        if (onTargetCollection)
+            onTargetCollection();
         auto collection = std::make_shared<CListView::collection_type>();
         collection->insert(targetItem);
         return collection;
@@ -738,11 +745,15 @@ class DragCallbackPanel : public CGamePanel {
             last_source_index = session->sourceIndex;
             last_source_object = session->payload;
         }
+        if (onValidation)
+            onValidation();
         return allow_drop;
     }
 
     void targetDrop(std::shared_ptr<CGui> gui, int index, std::shared_ptr<CGameObject> object) {
         ++drops;
+        if (onDrop)
+            onDrop();
         last_target_index = index;
         last_target_object = object;
         if (gui && gui->hasDragSession()) {
@@ -3745,6 +3756,46 @@ void test_list_view_drag_callbacks_validate_and_drop_without_click_fallback() {
                 "target callbacks should receive the target object");
 }
 
+void test_list_view_release_respects_reentrant_drag_changes() {
+    auto harness = create_drag_list_harness();
+    harness.target->setDragValidate("targetDragValidate");
+    harness.target->setDrop("targetDrop");
+    const auto start = [&] {
+        harness.gui->startDragSession(harness.source, harness.panel->sourceItem, 0, 25, 25, true);
+        harness.gui->updateDragSession(125, 25);
+    };
+    const auto release = [&] {
+        return harness.target->mouseEvent(harness.gui, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, 25, 25);
+    };
+
+    start();
+    harness.panel->onTargetCollection = start;
+    expect_true(release() && harness.panel->drag_validations == 0 && harness.panel->drops == 0,
+                "collection replacement with identical data must not receive the previous drag release");
+    harness.panel->onTargetCollection = {};
+
+    start();
+    harness.panel->onValidation = [&] { harness.gui->clearDragSession(); };
+    expect_true(release() && harness.panel->drag_validations == 1 && harness.panel->drops == 0 &&
+                    !harness.gui->hasDragSession(),
+                "a session cleared during validation must not dispatch the drop");
+    harness.panel->onValidation = {};
+
+    start();
+    harness.panel->onDrop = start;
+    SDL_Event event{};
+    event.type = SDL_EVENT_MOUSE_BUTTON_UP;
+    event.button.button = SDL_BUTTON_LEFT;
+    event.button.x = 125;
+    event.button.y = 25;
+    harness.gui->event(&event);
+    harness.panel->onDrop = {};
+    const auto *session = harness.gui->getDragSession();
+    expect_true(harness.panel->drops == 1 && session && session->acceptedTarget.expired() && !session->canceled,
+                "a replacement drag started during the drop must remain independent of the old release");
+    harness.gui->clearDragSession();
+}
+
 void test_list_view_drag_callbacks_cancel_and_preserve_unmoved_clicks() {
     auto harness = create_drag_list_harness();
     harness.source->setDragStart("sourceDragStart");
@@ -5947,6 +5998,7 @@ int main() {
     testListCallbacksKeepMissingAndFailurePolicies();
     testListSelectionAndRightClickFailuresUseFalse();
     test_list_view_drag_callbacks_validate_and_drop_without_click_fallback();
+    test_list_view_release_respects_reentrant_drag_changes();
     test_list_view_drag_callbacks_cancel_and_preserve_unmoved_clicks();
     test_list_view_captured_release_just_outside_source_cancels_instead_of_dropping();
     test_list_view_legacy_click_callback_still_fires_without_drag_callbacks();

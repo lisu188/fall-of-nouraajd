@@ -30,4 +30,8 @@ struct GuiTextureDeleter {
 };
 
 using GuiTexturePtr = std::unique_ptr<SDL_Texture, GuiTextureDeleter>;
+
+[[nodiscard]] inline GuiTexturePtr adoptGuiTexture(TexturePtr texture, const std::weak_ptr<CGui> &owner) noexcept {
+    return GuiTexturePtr(texture.release(), GuiTextureDeleter{owner});
+}
 } // namespace fn::sdl
