@@ -1404,6 +1404,24 @@ void testGameMapBindingEpochTracksPublicPointerChanges() {
     context->shutdown();
 }
 
+void runSignalSenderLifetimeRegression() {
+    auto game = std::make_shared<CGame>();
+    auto sender = std::make_shared<CGameObject>();
+    const std::weak_ptr<CGameObject> lifetime = sender;
+    auto first = std::make_shared<MapBindingEpochProbe>();
+    auto second = std::make_shared<MapBindingEpochProbe>();
+    first->setGame(game);
+    second->setGame(game);
+    bool delivered = false;
+    first->callback = [&] { sender.reset(); };
+    second->callback = [&] { delivered = !sender && !lifetime.expired(); };
+    sender->connect("mapBindingChanged", first, "onBindingChanged");
+    sender->connect("mapBindingChanged", second, "onBindingChanged");
+    sender->signal<true>("mapBindingChanged");
+    expect_true(delivered && lifetime.expired(),
+                "a slot can drop the sender's last external owner without invalidating the rest of the emission");
+}
+
 void runReentrantConnectionChanges() {
     auto game = std::make_shared<CGame>();
     auto makeProbe = [&] {
@@ -1447,6 +1465,7 @@ void runReentrantConnectionChanges() {
 void testGameMapBindingEpochPrecedesReentrantSignals() {
     CTypes::register_type_metadata<MapBindingEpochProbe, CGameObject>();
     runReentrantConnectionChanges();
+    runSignalSenderLifetimeRegression();
     auto game = std::make_shared<CGame>();
     auto first = std::make_shared<CMap>();
     auto second = std::make_shared<CMap>();
@@ -3652,6 +3671,18 @@ void testTypedJsonCodecsOwnResultsAndPreserveErrors() {
                     rejected.error().source == "bad-value" && rejected.error().propertyPath == "number" &&
                     rejected.error().objectType == "Value",
                 "typed codec errors preserve source, property path, object type and code");
+    CSerializationReadContext nested(false, "inventory");
+    {
+        CSerializationReadContext::PropertyScope item(nested, "item", "Container");
+        auto invalid = CSerialization::deserializeExpected<Value>(nullptr, json{{"number", "bad"}}, nested);
+        expect_true(!invalid && invalid.error().code == CSerializationErrorCode::InvalidInput &&
+                        invalid.error().source == "inventory" && invalid.error().propertyPath == "item.number" &&
+                        invalid.error().objectType == "Value" && invalid.error().message == "number must be an integer",
+                    "the erased decoder preserves diagnostics while adding the enclosing property exactly once");
+    }
+    auto recovered = CSerialization::deserializeExpected<Value>(nullptr, document, nested);
+    expect_true(recovered && recovered->number == 11 && nested.path().empty(),
+                "the same read context remains usable after a failed conversion");
     auto wrong_type = CTypes::findCodec(typeid(Value))->serialize(std::any(7));
     expect_true(!wrong_type && wrong_type.error().code == CSerializationErrorCode::TypeMismatch,
                 "erased values are checked only at the codec boundary");
