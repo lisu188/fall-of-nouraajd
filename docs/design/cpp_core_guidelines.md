@@ -1,0 +1,229 @@
+# First-party C++ review
+
+This inventory covers the active game, Android host, native probes and tests. The review starts from
+`22b6245e` and includes the initial pass in #1760. Each file received a source scan for direct allocation,
+ownership and casts, uninitialized scalar declarations, thread and guard usage, Python references, virtual
+interfaces and coroutine bodies. The lists group files by the design constraints used to review the
+results. Retained files needed no change for this pass. Build, runtime and analyzer results are
+reported separately on the pull requests.
+
+## Decisions and exceptions
+
+* **R.1, R.20 and C.35.** Resource handles acquire a deleter at acquisition. Reflective and pybind11
+  objects keep shared ownership. Gameplay mixins are borrowed interfaces with protected destruction.
+  Private constructors in the context and script factories restrict creation. The factory immediately
+  hands the resulting pointer to a smart pointer.
+* **I.11, F.16 and E.6.** JSON parsers borrow text only during a call. Diagnostics own the bounded
+  preview, and legacy by-value functions forward to the implementation. Python override lookup retains
+  a strong reference across calls into Python. Its process-lifetime registry avoids destruction after
+  interpreter teardown. Platform-specific casts in the resource provider pass code addresses to module
+  lookup APIs. CPython type and callback casts follow the C API.
+* **CP.20 and CP.22.** Navigation readers use locked queries or value snapshots. Legacy users of the
+  borrowed vector must hold the map mutex while concurrent edits are possible. Owner addresses in
+  navigation are identity tokens, never a means to recover an owning pointer. Slot dispatch defers
+  pruning to the outermost call. Event hooks finish before the handler captures matching triggers.
+* **C.41, ES.20 and F.53.** Reflection may default-construct GUI and dialogue objects. Initialize scalar
+  state at its declaration. Keep construction-time limits and policy fields in the navigation and
+  serialization constructors. GUI callbacks pin weak owners for the operation and keep renderer
+  lifetimes distinct from texture lifetimes. A generation counter distinguishes a replacement
+  drag session even when the widget, item and index stay the same.
+* **CP.25 and Per.1.** Scope test writers and restore RNG, preferences and working directories even
+  during unwinding. Some tests intentionally join a worker while the GIL is released or at a specific
+  synchronization point. The standalone C++17 JSON probes override allocation functions to measure
+  parser work. Native crash diagnostics and platform profile adapters keep their ABI conversions.
+
+## Repeatable checks
+
+The static workflow compares diagnostics from the same toolchain against the Git base. The selected
+checks cover ownership, polymorphic destruction, member initialization, dangling handles, moves,
+overrides and null pointers. Review the finding reports and the expected source list alongside the job
+result. A failed parse or missing target cannot establish a clean baseline. The wider advisory checks,
+native tests, performance budgets, coverage and isolated MCP routes supply separate evidence.
+See the [C++ Core Guidelines](https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines).
+
+## File dispositions
+
+299 files reviewed. 80 changed from the starting revision.
+
+### `src/core/bindings/` (8)
+
+Python signatures, downcasts, default arguments and exception translation.
+
+Changed (1)
+
+- `CModuleWorld.cpp`
+
+Retained (7)
+
+- `CModuleBindings.h`, `CModuleCallbacks.h`, `CModuleCreatures.cpp`, `CModuleFoundation.cpp`
+- `CModuleGameplay.cpp`, `CModulePanels.cpp`, `CModuleServices.cpp`
+
+### `src/core/` (73)
+
+Engine ownership, type registration, loading and synchronization.
+
+Changed (13)
+
+- `CController.h`, `CGame.h`, `CJson.h`, `CJsonUtil.h`
+- `CLoader.cpp`, `CMap.cpp`, `CMap.h`, `CNativeCombatFacts.cpp`
+- `CPathFinder.cpp`, `CProvider.cpp`, `CPythonOverrides.h`, `CScopeExit.h`
+- `CSerialization.h`
+
+Retained (60)
+
+- `CAsync.h`, `CConcepts.h`, `CController.cpp`, `CCoreTypeRegistration.cpp`
+- `CExport.h`, `CFuture.cpp`, `CGame.cpp`, `CGameContext.cpp`
+- `CGameContext.h`, `CGameplayTypeRegistration.cpp`, `CGameplayTypeTable.h`, `CGeneratedName.h`
+- `CGlobal.h`, `CJson.cpp`, `CJsonParseDiagnostics.h`, `CList.cpp`
+- `CList.h`, `CLoader.h`, `CModule.cpp`, `CModuleEntry.cpp`
+- `CModuleInit.h`, `CModuleRuntime.cpp`, `CMonotonicClock.h`, `CMovementPresenter.h`
+- `CNativeCombatFacts.h`, `CNavigation.cpp`, `CNavigation.h`, `CNavigationFlow.cpp`
+- `CNavigationFlow.h`, `CNavigationSearch.cpp`, `CNavigationSearch.h`, `CPathFinder.h`
+- `CPlatformResources.cpp`, `CPlaytestTrace.cpp`, `CPlaytestTrace.h`, `CProvider.h`
+- `CPythonDiagnostics.h`, `CRuntimeBridge.cpp`, `CRuntimeBridge.h`, `CSaveFormat.cpp`
+- `CSaveFormat.h`, `CSceneManager.cpp`, `CSceneManager.h`, `CScript.cpp`
+- `CScript.h`, `CSdlInput.h`, `CSdlStatus.h`, `CSerialization.cpp`
+- `CSlotConfig.cpp`, `CSlotConfig.h`, `CStats.cpp`, `CStats.h`
+- `CTags.cpp`, `CTags.h`, `CTypeRegistration.h`, `CTypes.cpp`
+- `CTypes.h`, `CUtil.cpp`, `CUtil.h`, `CWrapper.h`
+
+### `src/gui/` (83)
+
+SDL lifetimes, view state, input callbacks and capture safety.
+
+Changed (23)
+
+- `CAnimation.h`, `CGui.cpp`, `CGui.h`, `CLayout.h`
+- `CRenderContext.cpp`, `CSdlReadback.h`, `CSdlResources.h`, `CSdlSurface.h`
+- `CTextManager.cpp`, `CTextureCache.cpp`, `CTextureCache.h`, `CTextureUtil.cpp`
+- `CUiPreferences.h`, `object/CGameGraphicsObject.cpp`, `object/CMinimapGraphicsObject.cpp`, `panel/CGameCampaignBrowserPanel.cpp`
+- `panel/CGameCharacterPanel.h`, `panel/CGameFightPanel.cpp`, `panel/CGameInventoryPanel.cpp`, `panel/CGameTextPanel.h`
+- `panel/CGameTradePanel.cpp`, `panel/CListView.cpp`, `panel/CListView.h`
+
+Retained (60)
+
+- `CAnimation.cpp`, `CAnimationTypeRegistration.cpp`, `CDetailViewport.h`, `CGuiTasks.h`
+- `CGuiTypeRegistration.cpp`, `CLayout.cpp`, `CMovementAnimation.h`, `CMovementBatch.h`
+- `CRenderContext.h`, `CSdlDraw.h`, `CSdlNativeResources.h`, `CSdlRuntime.h`
+- `CSdlText.h`, `CSdlTexture.h`, `CSdlTextureSize.h`, `CTextManager.h`
+- `CTextureUtil.h`, `CTooltip.cpp`, `CTooltip.h`, `CUiArtwork.h`
+- `CUiTheme.h`, `object/CConsoleGraphicsObject.cpp`, `object/CConsoleGraphicsObject.h`, `object/CGameGraphicsObject.h`
+- `object/CGuiWidgetTypeRegistration.cpp`, `object/CMapGraphicsObject.cpp`, `object/CMapGraphicsObject.h`, `object/CMinimapGraphicsObject.h`
+- `object/CProxyGraphicsObject.cpp`, `object/CProxyGraphicsObject.h`, `object/CProxyTargetGraphicsObject.cpp`, `object/CProxyTargetGraphicsObject.h`
+- `object/CSideBar.cpp`, `object/CSideBar.h`, `object/CStatsGraphicsObject.cpp`, `object/CStatsGraphicsObject.h`
+- `object/CWidget.cpp`, `object/CWidget.h`, `panel/CCreatureView.cpp`, `panel/CCreatureView.h`
+- `panel/CGameCampaignBrowserPanel.h`, `panel/CGameCampaignPanel.cpp`, `panel/CGameCampaignPanel.h`, `panel/CGameCharacterPanel.cpp`
+- `panel/CGameDialogPanel.cpp`, `panel/CGameDialogPanel.h`, `panel/CGameFightPanel.h`, `panel/CGameInventoryPanel.h`
+- `panel/CGameLootPanel.cpp`, `panel/CGameLootPanel.h`, `panel/CGamePanel.cpp`, `panel/CGamePanel.h`
+- `panel/CGameQuestPanel.cpp`, `panel/CGameQuestPanel.h`, `panel/CGameQuestionPanel.cpp`, `panel/CGameQuestionPanel.h`
+- `panel/CGameTextPanel.cpp`, `panel/CGameTradePanel.h`, `panel/CGuiPanelTypeRegistration.cpp`, `panel/CManagementActions.h`
+
+### `src/handler/` (25)
+
+Trigger registration, script lifetime, combat and cancellation.
+
+Changed (4)
+
+- `CEventHandler.cpp`, `CEventHandler.h`, `CFightHandler.cpp`, `CGuiHandler.cpp`
+
+Retained (21)
+
+- `CFightHandler.h`, `CGuiHandler.h`, `CHandler.h`, `CHandlerTypeRegistration.cpp`
+- `CObjectHandler.cpp`, `CObjectHandler.h`, `CQuestHandler.cpp`, `CQuestHandler.h`
+- `CRngHandler.cpp`, `CRngHandler.h`, `CScriptHandler.cpp`, `CScriptHandler.h`
+- `CSevenSunsDialogue.cpp`, `CSevenSunsDialogue.h`, `CSevenSunsMerchantDialogue.cpp`, `CSevenSunsMerchantDialogue.h`
+- `CSevenSunsMerchantStock.cpp`, `CSevenSunsMerchantStock.h`, `CSevenSunsMerchantStockData.h`, `CTooltipHandler.cpp`
+- `CTooltipHandler.h`
+
+### `src/object/` (40)
+
+Polymorphism, owner references and reflected object invariants.
+
+Changed (19)
+
+- `CBuilding.h`, `CCreature.cpp`, `CCreature.h`, `CCreatureClass.h`
+- `CCreatureClassTrack.h`, `CCreatureRace.h`, `CCreatureTemplate.h`, `CDialog.h`
+- `CEffect.h`, `CEvent.h`, `CGameObject.cpp`, `CGameObject.h`
+- `CInteraction.h`, `CMapObject.h`, `CMarket.h`, `CPlayer.cpp`
+- `CTile.h`, `CTrigger.cpp`, `CTrigger.h`
+
+Retained (21)
+
+- `CBuilding.cpp`, `CCreatureClass.cpp`, `CCreatureClassTrack.cpp`, `CCreatureRace.cpp`
+- `CCreatureTemplate.cpp`, `CDialog.cpp`, `CEffect.cpp`, `CEvent.cpp`
+- `CInteraction.cpp`, `CItem.cpp`, `CItem.h`, `CMapObject.cpp`
+- `CMarket.cpp`, `CObject.h`, `CObjectTypeRegistration.cpp`, `CPlayer.h`
+- `CQuest.cpp`, `CQuest.h`, `CTile.cpp`, `CWaitState.cpp`
+- `CWaitState.h`
+
+### `src/platform/` (2)
+
+Interpreter startup, interruption and shutdown order.
+
+Changed (2)
+
+- `android/CAndroidMain.cpp`, `android/CAndroidPython.h`
+
+### `scripts/` (7)
+
+Standalone profiler resources, build assumptions and work counts.
+
+Changed (3)
+
+- `ui_text_profile/ProfileDisplay.h`, `ui_text_profile/choice_profile.cpp`, `ui_text_profile/profile.cpp`
+
+Retained (4)
+
+- `navigation_profile/callgrind.cpp`, `navigation_profile/live-client.cpp`, `navigation_profile/profile.cpp`, `pursuit_profile/profile.cpp`
+
+### `android/` (1)
+
+Toolchain and interpreter lifecycle assertions.
+
+Changed (1)
+
+- `tests/toolchain.cpp`
+
+### `tests/json/` (4)
+
+C++17 parser compatibility and allocator instrumentation.
+
+Retained (4)
+
+- `JsonParseBenchmark.cpp`, `JsonParseRegression.cpp`, `LegacyJsonParser.cpp`, `LegacyJsonParser.h`
+
+### `tests/sdl3/` (7)
+
+Driver isolation, texture ownership and pixel bounds.
+
+Changed (1)
+
+- `test_draw.cpp`
+
+Retained (6)
+
+- `test_clock.cpp`, `test_input.cpp`, `test_render_context.cpp`, `test_runtime.cpp`
+- `test_text.cpp`, `test_texture.cpp`
+
+### `tests/unit/` (49)
+
+RAII fixtures, explicit thread joins and behavior guards.
+
+Changed (13)
+
+- `ScopedRng.h`, `test_controller.cpp`, `test_core.cpp`, `test_generated_names.cpp`
+- `test_gui.cpp`, `test_handler.cpp`, `test_map.cpp`, `test_object.cpp`
+- `test_render_context_performance.cpp`, `test_resource.cpp`, `test_serialization_performance.cpp`, `test_ui_foundations.cpp`
+- `test_ui_frontend.cpp`
+
+Retained (36)
+
+- `core_concept_contracts.h`, `native_combat_attempt_regression.h`, `native_combat_boundary_regression.h`, `native_combat_effect_runner_regression.h`
+- `native_combat_facts_regression.h`, `native_crash_diagnostics.h`, `native_test_profile.h`, `native_test_profile_fixture.cpp`
+- `random_map_optimization_main.cpp`, `seven_suns_merchant_fixture.h`, `seven_suns_merchant_stock_cases.h`, `seven_suns_warning_fixture.h`
+- `simulation_region_main.cpp`, `stat_composition_fixture.h`, `test_allied_combat.cpp`, `test_engine_hotspot_performance.cpp`
+- `test_gameplay_type_registration.cpp`, `test_gui_drag_proxy.cpp`, `test_gui_movement.cpp`, `test_harness.h`
+- `test_monster_balance.cpp`, `test_navigation_flow.cpp`, `test_navigation_preview.cpp`, `test_navigation_search.cpp`
+- `test_navigation_snapshot.cpp`, `test_pathfinder_performance.cpp`, `test_performance.cpp`, `test_random_dungeon.cpp`
+- `test_random_map_optimizations.cpp`, `test_sdl_helpers.h`, `test_simulation_regions.cpp`, `test_tile_recipes.cpp`
+- `test_ui_dialogue.cpp`, `test_ui_management.cpp`, `test_ui_navigation.cpp`, `test_vstd.cpp`
