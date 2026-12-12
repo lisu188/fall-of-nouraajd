@@ -3327,7 +3327,7 @@ SANCTIONED_RENDER_COPY_SITES = {
 
 
 def run_command(args):
-    proc = subprocess.run(args, cwd=REPO_ROOT, capture_output=True, text=True)
+    proc = subprocess.run(args, cwd=REPO_ROOT, env=os.environ.copy(), capture_output=True, text=True)
     output = proc.stdout.strip()
     errors = proc.stderr.strip()
     return proc.returncode, output, errors
@@ -27751,6 +27751,16 @@ class TestRunnerSuiteTest(unittest.TestCase):
                 self.assertEqual([0, 2], get_map_proxy_child_counts(g))
             self.assertFalse(gui_contains_class(types.SimpleNamespace(getGui=lambda: None), "CGui"))
         game.jsonify.assert_not_called()
+
+    def testRunCommandPreservesEmptyEnvironmentEntries(self):
+        from unittest.mock import patch
+
+        # On Windows, restoring an empty entry can leave it in Python's mapping but absent from the OS environment.
+        key = f"GAME_TEST_EMPTY_{os.getpid()}"
+        check = "import os, sys; sys.exit(os.environ.get(sys.argv[1]) != '')"
+        with patch.object(os, "environ", {**os.environ, key: ""}):
+            code, _, errors = run_command([sys.executable, "-I", "-S", "-c", check, key])
+        self.assertEqual(0, code, errors or "Child process lost an empty environment entry")
 
     def test_parse_runner_args_accepts_suite_names(self):
         jobs, suite_name, unittest_argv = parse_runner_args(

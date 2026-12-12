@@ -4,7 +4,7 @@
 """Pure Nouraajd service sequencing and finite earned-funding regressions."""
 
 import ast
-from collections import deque
+from collections import ChainMap, deque
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -257,7 +257,7 @@ class GameplayNouraajdServiceRoutesTest(unittest.TestCase):
                     "recovery:completed,cleansing:" + ("good_ending" if saved else "bad_ending") + ",siege:completed"
                 )
                 state = {"order": [], "properties": {}, "branches": []}
-                driver = SimpleNamespace(test=self, player=object(), map_name="nouraajd")
+                driver = SimpleNamespace(test=self, player=object(), map_name="nouraajd", class_id="Sorcerer")
 
                 def start(route_driver, **kwargs):
                     self.assertIs(driver, route_driver)
@@ -268,7 +268,9 @@ class GameplayNouraajdServiceRoutesTest(unittest.TestCase):
                 def victor(route_driver, actual_approach, **kwargs):
                     self.assertIs(driver, route_driver)
                     self.assertEqual(approach, actual_approach)
-                    self.assertEqual({"direct": False, "saved": saved, "start_new": False}, kwargs)
+                    self.assertEqual(
+                        {"direct": False, "saved": saved, "start_new": False, "buy_hunt_potion": saved}, kwargs
+                    )
                     state["order"].append("victor-records")
                     state["properties"].update(
                         campaign_var_nouraajdVictorConfrontation=approach,
@@ -300,13 +302,16 @@ class GameplayNouraajdServiceRoutesTest(unittest.TestCase):
                 with (
                     patch.object(nouraajd, "start", side_effect=start),
                     patch.object(nouraajd, "prepareRolf", side_effect=lambda d: state["order"].append("rolf")),
+                    patch.object(nouraajd, "prepareRescueStock", side_effect=lambda d: state["order"].append("stock")),
                     patch.object(nouraajd, "victorRoute", side_effect=victor),
                     patch.object(nouraajd, "chainRoute", side_effect=chain),
                     patch.object(campaigns, "finishRitualAndSiege", side_effect=finish),
                 ):
                     nouraajd.campaignRoute(driver, outcome)
                 self.assertEqual(
-                    ["start", "rolf", "finishOriginalMainQuest", "victor-records", "LRHB", "ritual-and-siege"],
+                    ["start", "rolf", "finishOriginalMainQuest"]
+                    + (["stock"] if saved else [])
+                    + ["victor-records", "LRHB", "ritual-and-siege"],
                     state["order"],
                 )
                 self.assertEqual(
@@ -484,7 +489,28 @@ class GameplayNouraajdServiceRoutesTest(unittest.TestCase):
             nouraajd.courtyardExitDistances.cache_clear()
 
     def testVictorRecordsEscapeKeepsAllFiveAuthoredPursuersBehindInThePureModel(self):
+        self.assertVictorRecordsEscape()
+
+    def testVictorFleeLeavesTheCourtyardWhenPritzBlockTheEasternRoute(self):
+        # Hold nearby Pritz from each observed layout fixed while all five cultists advance.
+        # The same Inquisitor seed reached the courtyard eight turns earlier on replay.
+        for hero, spawn_turn, pritz in (
+            ("Inquisitor", 1198, [(59, 104, 0), (64, 113, 0), (66, 109, 0)]),
+            ("Sorcerer", 1269, [(35, 113, 0), (59, 105, 0), (59, 113, 0), (61, 101, 0)]),
+            (
+                "Inquisitor",
+                1190,
+                [(31, 70, 0), (45, 71, 0), (61, 113, 0), (64, 109, 0), (69, 107, 0), (64, 92, 0), (67, 101, 0)],
+            ),
+        ):
+            with self.subTest(hero=hero, spawn_turn=spawn_turn):
+                self.assertVictorRecordsEscape(pritz)
+
+    def assertVictorRecordsEscape(self, pritz=()):
         driver, state = self.courtyardFleeFixture()
+        layer = next(layer for layer in state["document"]["layers"] if layer["type"] == "tilelayer")
+        southern_edge = int(layer["properties"]["yBound"])
+        state["walkable"].difference_update({point for point in state["walkable"] if point[1] > southern_edge})
         source = ast.parse(
             (Path(__file__).resolve().parents[1] / "res/maps/nouraajd/script.py").read_text(encoding="utf-8")
         )
@@ -512,9 +538,11 @@ class GameplayNouraajdServiceRoutesTest(unittest.TestCase):
             int(layer["properties"]["level"]),
         )
         driver.object = lambda name, required=False: name if name in enemies and state["leader"] else None
-        driver.coords = lambda actor=None: enemies[actor["__handle__"]] if actor else state["position"]
+        roamers = {f"pritz{index}": position for index, position in enumerate(pritz)}
+        hostiles = ChainMap(enemies, roamers)
+        driver.coords = lambda actor=None: hostiles[actor["__handle__"]] if actor else state["position"]
         driver.game_map.getObjects = lambda: [{"__handle__": "player"}] + (
-            [{"__handle__": name} for name in enemies] if state["leader"] else []
+            [{"__handle__": name} for name in hostiles] if state["leader"] else []
         )
 
         def neighbors(point):
@@ -536,7 +564,8 @@ class GameplayNouraajdServiceRoutesTest(unittest.TestCase):
             for name, enemy in tuple(enemies.items()):
                 options = [point for point in neighbors(enemy) if point in distances]
                 enemies[name] = min(options, key=lambda point: (distances[point], point))
-            self.assertGreater(min(sum(abs(a - b) for a, b in zip(target, enemy)) for enemy in enemies.values()), 1)
+            for hostile in hostiles.values():
+                self.assertGreater(sum(abs(a - b) for a, b in zip(target, hostile)), 1)
             state["position"] = target
             state["steps"].append(target)
             state["expire"]()

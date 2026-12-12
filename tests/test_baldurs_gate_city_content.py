@@ -248,6 +248,9 @@ class CityModel:
     def getMap(self):
         return self.game_map
 
+    def getResourcesProvider(self):
+        return SimpleNamespace(load=lambda path: (ROOT / "res" / path).read_text(encoding="utf-8"))
+
     def getContext(self):
         return self.context
 
@@ -443,6 +446,116 @@ class BaldursGateCityContentTest(unittest.TestCase):
         self.assertTrue(dialog.questFentenShellsComplete())
         self.assertEqual({first, second}, set(actor.getItems()))
         self.assertEqual(gold + 250, model.player.getGold())
+
+    def testNadineFirstRefusalSurvivesAHigherReactionAndEuricNeedsHisMothersQuest(self):
+        model = CityModel(intelligence=6)
+        mother = model.actor("Nadine", "AR0715", sourceCreature="NADINE")
+        son = model.actor("Euric", "AR1306", sourceCreature="EURIC")
+        amulet = model.item("AMUL14")
+        dialog = model.dialog(mother)
+        dialog.talk()
+        self.assertTrue(mother.getBoolProperty("plugin_cityNadineRefusedHelp"))
+        model.player.stats.setNumericProperty("intelligence", 12)
+        self.assertFalse(dialog.acceptNadineEuric())
+        dialog.talk()
+        self.assertFalse(model.game_map.getNumericProperty("plugin_cityNadineJournal"))
+        model.dialog(son).talk()
+        self.assertIn(amulet, model.player.items)
+        self.assertFalse(model.game_map.getBoolProperty("plugin_cityFlag_euricAmuletGiven"))
+        self.assertEqual(0, model.player.getNumericProperty("exp"))
+
+    def testRestoringAnOlderCompletedNadineQuestDoesNotRegrantHerReward(self):
+        model = CityModel()
+        mother = model.actor("Nadine", "AR0715", sourceCreature="NADINE")
+        model.game_map.removeObject(mother)
+        mother.setStringProperty("name", "cityAr0715Actor1")
+        model.game_map.addObject(mother)
+        document = json.loads(json.dumps(DOCUMENT))
+        saved = next(row for row in document["quests"] if row["id"] == "nadineEuric")
+        del saved["classicDialogue"]
+        saved["outcomes"][0]["effects"].pop("departActors")
+        model.clock.setStringProperty("questDefinitions", json.dumps(document))
+        model.resources["cityClock"] = {"properties": {"questDefinitions": json.dumps(DOCUMENT)}}
+        model.game_map.setStringProperty("plugin_cityQuest_nadineEuric", "completed")
+        before = (model.player.getGold(), model.player.getNumericProperty("exp"), tuple(model.player.items))
+        self.assertFalse(model.game_map.getBoolProperty("plugin_cityNadineQuestRestored"))
+        self.assertIs(mother, model.game_map.getObjectByName(mother.getName()))
+        tick = model.game_map.getNumericProperty("plugin_cityTicks")
+        list(model.clock.resumeAfterVerifiedLoadFlow())
+        list(model.clock.resumeAfterVerifiedLoadFlow())
+        self.assertEqual(tick, model.game_map.getNumericProperty("plugin_cityTicks"))
+        self.assertIs(mother, model.clock.getObjectProperty("plugin_cityParked_" + mother.getName()))
+        parked = decodeCityData(model.clock.getStringProperty("plugin_cityParkedActors"))
+        self.assertEqual(1, parked.count(mother.getName()))
+        self.assertTrue(model.game_map.getBoolProperty("plugin_cityNadineQuestRestored"))
+        self.assertEqual(15780, model.game_map.getNumericProperty("plugin_cityNadineJournal"))
+        self.assertIsNone(model.game_map.getObjectByName(mother.getName()))
+        self.assertTrue(mother.getBoolProperty("plugin_cityDeparted"))
+        self.assertEqual(
+            before, (model.player.getGold(), model.player.getNumericProperty("exp"), tuple(model.player.items))
+        )
+
+    def testEuricTakesTheActualCompanionsAmuletOnceAndNadineTransfersHerOwnNecklace(self):
+        model = CityModel(intelligence=12)
+        mother = model.actor("Nadine", "AR0715", sourceCreature="NADINE")
+        son = model.actor("Euric", "AR1306", sourceCreature="EURIC")
+        companion = model.actor("Companion")
+        model.clock.setStringProperty("plugin_cityRoster", json.dumps([companion.getName()]))
+        model.clock.setObjectProperty("plugin_cityCompanion_" + companion.getName(), companion)
+        model.dialog(mother).talk()
+        self.assertEqual(15780, model.game_map.getNumericProperty("plugin_cityNadineJournal"))
+        amulet = next(
+            item for item in model.player.items if item.getStringProperty("plugin_citySourceItem") == "AMUL14"
+        )
+        reward = next(item for item in mother.items if item.getStringProperty("plugin_citySourceItem") == "AMUL01")
+        model.player.removeQuestItem(lambda item: item is amulet)
+        companion.addItem(amulet)
+        dialog = model.dialog(son)
+        self.assertTrue(dialog.canQuestNadineEuricDeliver())
+        dialog.talk()
+        self.assertIn(amulet, son.items)
+        self.assertNotIn(amulet, companion.items)
+        dialog.talk()
+        self.assertEqual(1100, model.player.getNumericProperty("exp"))
+        model.dialog(mother).talk()
+        self.assertIn(reward, model.player.items)
+        self.assertTrue(mother.getBoolProperty("plugin_cityDeparted"))
+        self.assertEqual(1500, model.player.getNumericProperty("exp"))
+
+    def testNadineRewardsOnlyALivingEuricAtAnEligibleReactionAndLeavesOnce(self):
+        for reaction, dead, outcome, award in (
+            (6, False, None, 0),
+            (7, False, "complete", 300),
+            (11, False, "complete", 300),
+            (12, False, "favorable", 400),
+            (11, True, None, 0),
+            (12, True, None, 0),
+        ):
+            with self.subTest(reaction=reaction, dead=dead):
+                model = CityModel(intelligence=10)
+                mother = model.actor("Nadine", "AR0715", sourceCreature="NADINE")
+                son = model.actor("Euric", "AR1306", sourceCreature="EURIC")
+                dialog = model.dialog(mother)
+                self.assertTrue(dialog.acceptNadineEuric())
+                necklace = next(i for i in mother.items if i.getStringProperty("plugin_citySourceItem") == "AMUL01")
+                self.assertTrue(model.dialog(son).questNadineEuricDeliver())
+                if dead:
+                    model.kill(son)
+                model.player.stats.setNumericProperty("intelligence", reaction)
+                dialog = model.dialog(mother)
+                before = model.player.getNumericProperty("exp")
+                visible = [key for key in ("complete", "favorable") if dialog.canQuestOutcome("nadineEuric", key)]
+                self.assertEqual([outcome] if outcome else [], visible)
+                if outcome:
+                    self.assertTrue(dialog.performQuestOutcome("nadineEuric", outcome))
+                    self.assertIn(necklace, model.player.items)
+                    self.assertNotIn(necklace, mother.items)
+                    self.assertTrue(mother.getBoolProperty("plugin_cityDeparted"))
+                    self.assertFalse(dialog.performQuestOutcome("nadineEuric", outcome))
+                else:
+                    self.assertIn(necklace, mother.items)
+                    self.assertFalse(mother.getBoolProperty("plugin_cityDeparted"))
+                self.assertEqual(before + award, model.player.getNumericProperty("exp"))
 
     def testAngelKillSelectorsUseTheSameAuditedAreaCreature(self):
         from tests.gameplay_routes_baldurs_gate import documents, selectorMatches
@@ -2789,6 +2902,64 @@ class BaldursGateCityContentTest(unittest.TestCase):
         with patch.object(owner, "SCRIPT", source), patch.object(owner, "CityModel", return_value=model):
             with self.assertRaisesRegex(AssertionError, "next"):
                 self.testResourceCallbacksUseOnlyNativeAllowedBuiltins()
+
+    def eltanReportModel(self):
+        model = CityModel()
+        duke = model.actor("Duke Eltan", "AR0608", sourceCreature="DELTAN")
+        model.game_map.setStringProperty("plugin_cityQuest_scarSewers", "completed")
+        dialog = model.dialog(duke)
+        self.assertTrue(dialog.acceptEltanIronThrone())
+        return model, dialog
+
+    def testEltanReportCreditsEachIronThroneFloorOnce(self):
+        for area in ("AR0616", "AR0612", "AR0613", "AR0614", "AR0615"):
+            with self.subTest(area=area):
+                model, dialog = self.eltanReportModel()
+                self.assertFalse(dialog.canQuestEltanIronThroneComplete())
+                model.game_map.setStringProperty("plugin_cityVisitedAreas", json.dumps([area]))
+                gold = model.player.getGold()
+                self.assertTrue(dialog.canQuestEltanIronThroneComplete())
+                self.assertTrue(dialog.questEltanIronThroneComplete())
+                self.assertEqual("completed", model.game_map.getStringProperty("plugin_cityQuest_eltanIronThrone"))
+                self.assertTrue(model.game_map.getBoolProperty("plugin_cityFlag_cityInterludeReady"))
+                self.assertFalse(dialog.questEltanIronThroneComplete())
+                self.assertEqual(gold + 2000, model.player.getGold())
+
+    def testEltanReportRejectsMerchantLettersBasementAndRoof(self):
+        model, dialog = self.eltanReportModel()
+        for code in ("SCRL2O", "SCRL2P"):
+            model.item(code)
+        gold = model.player.getGold()
+        model.game_map.setStringProperty("plugin_cityVisitedAreas", json.dumps(["AR0128", "AR0611", "AR0621"]))
+        self.assertFalse(dialog.canQuestEltanIronThroneComplete())
+        self.assertFalse(dialog.questEltanIronThroneComplete())
+        self.assertEqual("active", model.game_map.getStringProperty("plugin_cityQuest_eltanIronThrone"))
+        self.assertFalse(model.game_map.getBoolProperty("plugin_cityFlag_cityInterludeReady"))
+        self.assertEqual(gold, model.player.getGold())
+
+    def testRetainedEltanReportUsesVisitsWithoutReplayingCompletedStage(self):
+        model, dialog = self.eltanReportModel()
+        model.resources["cityClock"] = {
+            "class": "BaldursGateClock",
+            "properties": {"questDefinitions": "city-json:" + json.dumps(DOCUMENT)},
+        }
+        retained = json.loads(json.dumps(DOCUMENT))
+        quest = next(row for row in retained["quests"] if row["id"] == "eltanIronThrone")
+        report = next(row for row in quest["outcomes"] if row["id"] == "complete")
+        report["conditions"] = {"items": [{"anyOf": [code], "count": 1} for code in ("SCRL2O", "SCRL2P")]}
+        model.game_map.setStringProperty("plugin_cityVisitedAreas", json.dumps(["AR0616"]))
+        report["conditions"]["items"][0]["count"] = 2
+        model.clock.setStringProperty("questDefinitions", "city-json:" + json.dumps(retained))
+        self.assertFalse(dialog.canQuestEltanIronThroneComplete(), "A custom requirement must remain in force")
+        report["conditions"]["items"][0]["count"] = 1
+        saved = "city-json:" + json.dumps(retained)
+        model.clock.setStringProperty("questDefinitions", saved)
+        gold = model.player.getGold()
+        self.assertTrue(dialog.questEltanIronThroneComplete())
+        self.assertEqual(saved, model.clock.getStringProperty("questDefinitions"))
+        self.assertEqual("completed", model.game_map.getStringProperty("plugin_cityQuest_eltanIronThrone"))
+        self.assertFalse(dialog.questEltanIronThroneComplete())
+        self.assertEqual(gold + 2000, model.player.getGold())
 
     def eltanDeliveryModel(self, carry=True):
         model = CityModel()

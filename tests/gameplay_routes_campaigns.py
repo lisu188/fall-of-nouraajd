@@ -550,7 +550,7 @@ def castleNavigate(d, coords, walkable, portals, reserved):
         d.test.assertEqual(tuple(arrival), d.coords())
 
 
-def castleNearestDefender(remaining, objects, walkable, portals, origin, reserved):
+def castleDistances(walkable, portals, origin, reserved):
     distances = {tuple(origin): 0}
     queue = deque([tuple(origin)])
     available = walkable - {reserved}
@@ -566,8 +566,35 @@ def castleNearestDefender(remaining, objects, walkable, portals, origin, reserve
                 continue
             distances[arrival] = distances[point] + 1
             queue.append(arrival)
+    return distances
+
+
+def castleNearestDefender(remaining, objects, walkable, portals, origin, reserved):
+    distances = castleDistances(walkable, portals, origin, reserved)
     reachable = [name for name in remaining if objects[name]["coords"] in distances]
     return min(reachable, key=lambda name: (distances[objects[name]["coords"]], name), default=None)
+
+
+def castlePortalRoute(objects, walkable, portals, origin, reserved):
+    """Visit each directed connector from its nearest reachable entrance, including return passages."""
+    remaining = {name for name, value in objects.items() if value.get("class") == "CastlePortal"}
+    while remaining:
+        distances = castleDistances(walkable, portals, origin, reserved)
+        candidates = []
+        for name in remaining:
+            x, y, z = objects[name]["coords"]
+            if objects[name]["properties"].get("campaign_portalKind") == "diagonalPassage":
+                approaches = [(x, y, z)]
+            else:
+                approaches = [(x + dx, y + dy, z) for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))]
+            candidates.extend((distances[point], name, point) for point in approaches if point in distances)
+        if not candidates:
+            raise AssertionError(("No natural connector approach", origin, sorted(remaining)))
+        _, name, approach = min(candidates)
+        remaining.remove(name)
+        target = tuple(int(objects[name]["properties"]["campaign_target" + axis]) for axis in "XYZ")
+        yield name, approach, target
+        origin = target
 
 
 def castleTownRest(d, objects, walkable, portals, reserved, mission):
@@ -624,10 +651,21 @@ def castleTownRest(d, objects, walkable, portals, reserved, mission):
         blocked.discard(value["coords"])
         castleNavigate(d, value["coords"], walkable - blocked, portals, reserved)
         d.test.assertTrue(d.flag("campaign_castleSupply_" + name))
+    # These starting bonuses can end nearly every available fight before the defender attacks.
+    # Pack the offensive gear once, while healthy, so only combat can earn a paid rest.
+    slots = {"Assasin": ("0",), "Inquisitor": ("0", "3")}.get(d.class_id, ())
+    packed = {}
     paid_rest_seen = False
     recovery = d.recoveryEnabled
     d.recoveryEnabled = False
     try:
+        if slots:
+            equipped = d.call(d.player, "getEquipped")
+            for slot in slots:
+                item = equipped[slot]
+                d.call(d.player, "equipItem", slot, None)
+                packed[slot] = item
+            d.test.assertEqual(d.call(d.player, "getHpMax"), d.call(d.player, "getHp"))
         for _distance, name in sorted(defenders):
             if d.object(name, required=False) is None:
                 continue
@@ -654,6 +692,12 @@ def castleTownRest(d, objects, walkable, portals, reserved, mission):
             paid_rest_seen = True
     finally:
         d.recoveryEnabled = recovery
+        for slot, item in packed.items():
+            d.call(d.player, "equipItem", slot, item)
+        if packed:
+            restored = d.call(d.player, "getEquipped")
+            for slot, item in packed.items():
+                d.test.assertEqual(item["__handle__"], restored[slot]["__handle__"])
     d.test.fail(("Authored encounters did not produce enough natural injuries to exhaust paid town rest", d.gold()))
 
 
@@ -744,29 +788,13 @@ def castleChapter(d, map_name, rest=False):
     for name in supplies:
         castleSupply(d, name, objects, walkable, portals, reserved)
     # Visit every connector before the last required capture can end this chapter.
-    for name, value in sorted(objects.items()):
-        if value.get("class") != "CastlePortal":
-            continue
-        source = value["coords"]
-        target = tuple(int(value["properties"]["campaign_target" + axis]) for axis in "XYZ")
-        if value["properties"].get("campaign_portalKind") == "diagonalPassage":
-            castleNavigate(d, source, walkable, portals, reserved)
+    for name, approach, target in castlePortalRoute(objects, walkable, portals, d.coords(), reserved):
+        castleNavigate(d, approach, walkable, portals, reserved)
+        source = objects[name]["coords"]
+        if approach == source:
             d.navigateCoords(target)
-            d.check(prefix + ".portal." + name, d.coords() == target)
-            continue
-        candidates = [(source[0] + dx, source[1] + dy, source[2]) for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))]
-        approaches = []
-        for candidate in candidates:
-            if candidate not in walkable or candidate == reserved:
-                continue
-            try:
-                route = shortestRoute(walkable - {reserved}, portals, d.coords(), candidate)
-            except AssertionError:
-                continue
-            approaches.append((len(route), candidate))
-        d.test.assertTrue(approaches, (map_name, "No natural connector approach", name))
-        castleNavigate(d, min(approaches)[1], walkable, portals, reserved)
-        d.step(source)
+        else:
+            d.step(source)
         d.check(prefix + ".portal." + name, d.coords() == target)
     for name in mission["captureIds"]:
         if name == final_name:

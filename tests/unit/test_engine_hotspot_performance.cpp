@@ -26,6 +26,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "core/CGame.h"
 #include "core/CMap.h"
 #include "core/CNavigation.h"
+#include "core/CNavigationFlow.h"
 #include "core/CStats.h"
 #include "core/CSlotConfig.h"
 #include "core/CTypes.h"
@@ -830,6 +831,8 @@ class PlannedMoveWorkProbe : public CController {
 
     vstd::task<Coords> controlAsync(std::shared_ptr<CCreature> creature) override {
         ++plans;
+        if (beforePlan)
+            beforePlan();
         order.push_back(creature);
         const auto current = creature->getCoords();
         co_return Coords((current.x + 1) % 8, current.y, current.z);
@@ -846,6 +849,7 @@ class PlannedMoveWorkProbe : public CController {
 
     void onTurnEnded(std::shared_ptr<CCreature>) override { ++endedTurns; }
 
+    std::function<void()> beforePlan;
     std::function<void(std::shared_ptr<CCreature>)> afterCommit;
     int plans = 0;
     int commits = 0;
@@ -855,6 +859,62 @@ class PlannedMoveWorkProbe : public CController {
   private:
     std::vector<std::shared_ptr<CCreature>> &order;
 };
+
+void testMixedMapPlansShareOnePursuitBatch() {
+    constexpr int ACTORS = 8;
+    auto fixture = make_open_map(16, 2 * ACTORS);
+    add_object(fixture, make_object(fixture, "mixedGoal", Coords(15, ACTORS, 0)));
+    for (int index = 0; index < ACTORS; ++index) {
+        auto actor = make_actor(fixture, "mixedActor" + std::to_string(index), Coords(0, 2 * index, 0), "mixedGoal");
+        actor->setCanStep(true);
+        add_object(fixture, actor);
+    }
+    // Interleave scalar plans with chasers in the actual traversal order, independent of registry hashing.
+    std::vector<std::shared_ptr<CCreature>> actors;
+    fixture.map->forObjects([&](auto object) { actors.push_back(std::static_pointer_cast<CCreature>(object)); },
+                            [](auto object) { return std::dynamic_pointer_cast<CCreature>(object) != nullptr; });
+    expect_true(actors.size() == ACTORS, "the mixed turn must visit all eight actors");
+    if (actors.size() != ACTORS)
+        return;
+
+    std::vector<std::shared_ptr<CCreature>> order;
+    auto first = std::make_shared<PlannedMoveWorkProbe>(order);
+    auto stale = std::make_shared<PlannedMoveWorkProbe>(order);
+    auto replacement = std::make_shared<PlannedMoveWorkProbe>(order);
+    actors[1]->setController(first);
+    actors[3]->setController(stale);
+    first->beforePlan = [later = actors[3], replacement] {
+        later->setController(replacement);
+        later->relocateWithoutMoveHooks(Coords(2, later->getPosY(), 0));
+    };
+
+    const auto service = fixture.map->getNavigationService();
+    const auto before = service->flowStatistics();
+    const auto searches = service->searchCount();
+    const auto revision = fixture.map->getNavigationRevision();
+    fixture.map->move();
+    const auto after = service->flowStatistics();
+    expect_true(after.batchRequests == before.batchRequests + 1 && after.fieldsCreated == before.fieldsCreated + 1 &&
+                    service->searchCount() == searches,
+                "six interleaved chasers must share one batch and one field without per-actor path searches");
+    expect_true(order.size() == 2 && order[0] == actors[1] && order[1] == actors[3] && first->plans == 1 &&
+                    replacement->plans == 1 && stale->plans == 0 && first->commits == 1 && replacement->commits == 1 &&
+                    actors[3]->getPosX() == 3 && fixture.map->getNavigationRevision() == revision + ACTORS + 1,
+                "two inline plans must use the live controller and relocated origin with exactly eight commits");
+    std::cout << "mixed map turn: chasers=" << ACTORS - 2 << " batches=" << after.batchRequests - before.batchRequests
+              << "/1 fields=" << after.fieldsCreated - before.fieldsCreated << "/1 scalarPlans=" << order.size()
+              << "/2 stalePlans=" << stale->plans << "/0\n";
+
+    // The first actor already has a batch slot when the inline plan relocates it.
+    const Coords relocated(10, actors[0]->getPosY(), 0);
+    first->beforePlan = [chaser = actors[0], relocated] { chaser->relocateWithoutMoveHooks(relocated); };
+    order.clear();
+    fixture.map->move();
+    expect_true(actors[0]->getCoords() == relocated && order.size() == 2 && stale->plans == 0 &&
+                    service->flowStatistics().batchRequests == after.batchRequests + 1 &&
+                    service->searchCount() == searches,
+                "a chaser relocated during the batch must reject its stale step without restarting the shared search");
+}
 
 void testStalePlannedMapMoveWorkIsBounded() {
     constexpr int TURNS = 4;
@@ -2566,6 +2626,7 @@ void run_engine_hotspot_performance_tests() {
     testEquipmentTailChecksKeepFixedWork();
     testStationaryMapTurnsCompleteBeforeRendering();
     testMovementBatchInteractionSchedulingIsLinear();
+    testMixedMapPlansShareOnePursuitBatch();
     testStalePlannedMapMoveWorkIsBounded();
     test_bulk_inventory_property_notifications_are_count_bounded();
     testHealingItemSelectionWorkAndCallbacksAreBounded();

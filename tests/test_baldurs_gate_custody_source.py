@@ -47,7 +47,7 @@ def selectedSupport(path, names, namespace):
     exec(compile(ast.Module(body=nodes, type_ignores=[]), str(path), "exec"), namespace)
 
 
-class NativeObject:
+class NativeGameObject:
     def __init__(self):
         self.properties = {}
         self.game = None
@@ -65,9 +65,6 @@ class NativeObject:
 
     def getGame(self):
         return self.game
-
-    def getMap(self):
-        return self.game.getMap()
 
     def getName(self):
         return self.properties.get("name", "")
@@ -140,13 +137,22 @@ class NativeObject:
                 self.completed.append(quest)
 
 
+class NativeObject(NativeGameObject):
+    def getMap(self):
+        return self.game.getMap()
+
+
 class NativeScroll(NativeObject):
     def isDisposable(self):
         return False
 
 
 class Creature(NativeObject):
-    pass
+    def getHp(self):
+        return self.hp
+
+    def getLevel(self):
+        return self.properties.get("level", 0)
 
 
 class Player(Creature):
@@ -174,6 +180,14 @@ class CompactGame:
 
     def getMap(self):
         return self.fixture.world
+
+    def getResourcesProvider(self):
+        def load(path):
+            if path != "maps/baldursGate/data/containerArtwork.json":
+                raise ValueError("Unexpected city resource " + path)
+            return (ROOT / "res" / path).read_text(encoding="utf-8")
+
+        return SimpleNamespace(load=load)
 
     def getMapBindingEpoch(self):
         return self.map_epoch
@@ -260,7 +274,8 @@ class Fixture:
             "CBuilding": NativeObject,
             "CScrollBase": NativeScroll,
             "CCreature": Creature,
-            "CGameObject": NativeObject,
+            "CGameObject": NativeGameObject,
+            "CMapObject": NativeObject,
             "CGame": CompactGame,
             "CMap": CompactMap,
             "CPlayer": Player,
@@ -553,6 +568,14 @@ class BaldursGateCustodySourceTest(unittest.TestCase):
         self.assertEqual(1, m.world.getNumericProperty("plugin_cityGuardKills"))
         self.assertTrue(m.world.getBoolProperty("plugin_cityCombatObserved_AR0800"))
 
+    def testCustodyChecksMapOwnershipOnNativeMapObjects(self):
+        m = self.model
+        patrol = m.installCustody()
+        binding = m.owner.captureCustodyBinding(patrol)
+        self.assertFalse(hasattr(binding["objectClass"], "getMap"))
+        for owner in (m.owner, m.clock, m.player, patrol):
+            self.assertIs(m.world, binding["mapObjectClass"].getMap(owner))
+
     def testSurrenderPreservesPossessionsAndZeroRewardsUsingActualGraph(self):
         m = self.model
         guard = m.installCustody()
@@ -566,6 +589,25 @@ class BaldursGateCustodySourceTest(unittest.TestCase):
         self.assertEqual(before, (m.player.getNumericProperty("gold"), m.player.getNumericProperty("exp")))
         self.assertEqual([item], m.player.getItems())
         self.assertEqual([26844, 26842, 26841], m.stored("plugin_cityCustodyJournal", []))
+
+    def testSurrenderHandlesMissingNativeActorPropertiesAndRetainsAngelo(self):
+        m = self.model
+        guard = m.installCustody()
+
+        def strictObjectProperty(key):
+            if key not in m.owner.properties:
+                raise IndexError("Missing native reflected object property: " + key)
+            return m.owner.properties[key]
+
+        m.owner.getObjectProperty = strictObjectProperty
+        m.runDialogue(guard, ["0", "5"])
+        self.assertEqual(
+            [("FFHUNT", 0), ("FFHUNT", 5), ("FLAMC7", 13), ("ANGELO", 5), ("ANGELO", 15)],
+            [(row["dialogue"], row["edge"]) for row in m.stored("plugin_cityCustodyTrace", [])],
+        )
+        self.assertEqual("jailed", m.world.getStringProperty("plugin_cityCustodyState"))
+        self.assertIsNone(m.world.getObjectByName("cityCustodyAngelo"))
+        self.assertIs(m.owner.getObjectProperty("plugin_cityActor_cityCustodyAngelo"), m.owner.participant("ANGELO"))
 
     def testCancelledHearingRetainsCursorWithoutRepeatingArrest(self):
         m = self.model
@@ -1228,6 +1270,56 @@ class BaldursGateCustodySourceTest(unittest.TestCase):
         self.assertEqual([actor], initialized)
         self.assertEqual(name, actor.getTypeId())
 
+    def testOnlyFreshLevelZeroEscortCanAwaitInitialHealth(self):
+        for hp, level, registered_hp in ((0, 0, 10), (0, 0, 0), (0, 1, 10), (-1, 0, 10)):
+            with self.subTest(hp=hp, level=level, registered_hp=registered_hp):
+                m = Fixture()
+                name = self.freshCustodyEscort(m)
+                escort = m.game.createObject(name)
+                escort.hp = hp
+                escort.setNumericProperty("level", level)
+                m.game.createObject = lambda key: escort
+                register, registered, initialized = m.world.addObject, [], []
+
+                def add(actor):
+                    registered.append(actor)
+                    actor.hp = registered_hp
+                    actor.setNumericProperty("level", 1)
+                    register(actor)
+
+                m.world.addObject = add
+                m.clock.initializeActor = initialized.append
+                actor, error = self.callCustodyWithoutLeakingError(lambda: m.owner.spawnActor(name))
+                self.assertEqual([escort] if (hp, level) == (0, 0) else [], registered)
+                if (hp, level) == (0, 0) and registered_hp > 0:
+                    self.assertIsNone(error)
+                    self.assertIs(escort, actor)
+                    self.assertIs(escort, m.owner.participant(name))
+                    self.assertEqual([escort], initialized)
+                else:
+                    self.assertIsInstance(error, m.owner.CustodyBindingChanged)
+                    self.assertEqual([], initialized)
+                    self.assertNotIn("plugin_cityActor_" + name, m.owner.properties)
+
+    def testLivingEscortCannotReenterInitialHealthStateDuringPlacement(self):
+        m = self.model
+        name = self.freshCustodyEscort(m)
+        escort = m.game.createObject(name)
+        self.assertTrue(escort.isAlive())
+        set_property = escort.setStringProperty
+
+        def loseHealth(key, value):
+            set_property(key, value)
+            escort.hp = 0
+
+        escort.setStringProperty = loseHealth
+        m.game.createObject = lambda key: escort
+        with self.assertRaises(m.owner.CustodyBindingChanged):
+            m.owner.spawnActor(name)
+        self.assertEqual(0, escort.getHp())
+        self.assertIsNone(m.world.getObjectByName(name))
+        self.assertNotIn("plugin_cityActor_" + name, m.owner.properties)
+
     def testFactoryConstructorRebindStopsPlacementAndRegistration(self):
         for fault in ("world", "generation", "foreignGame", "wrongType", "alreadyRegistered"):
             with self.subTest(fault=fault):
@@ -1828,7 +1920,6 @@ class BaldursGateCustodySourceTest(unittest.TestCase):
         m.owner.custodyCall(binding, m.world, "setNumericProperty", "plugin_cityCustodyTransitionCount", 1)
         self.assertEqual(1, m.world.getNumericProperty("plugin_cityCustodyTransitionCount"))
         self.assertEqual([], calls)
-
 
     def testFirstCityStartDefaultsCustodyHearingWithoutResettingRevisits(self):
         namespace = {}

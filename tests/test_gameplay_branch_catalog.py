@@ -227,6 +227,12 @@ class GameplayBranchCatalogTest(unittest.TestCase):
                 self.assertTrue(mapping[identity + ".onEnter"])
                 self.assertEqual(mapping[identity + ".onEnter"], mapping[identity + ".onTurn"])
 
+    def testBranchReceiptResourcesAreCopiedByteForByte(self):
+        rules = set((catalog.ROOT / "CMakeLists.txt").read_text(encoding="utf-8").splitlines())
+        resources = {name for case in catalog.getCases() for name in case.sources if name.startswith("res/")}
+        required = {f"configure_file({name} {name.removeprefix('res/')} COPYONLY)" for name in resources}
+        self.assertFalse(required - rules, sorted(required - rules))
+
     def testEveryAuthoredMapAndApplicableClassHasNamedRoutes(self):
         cases = catalog.getCases()
         self.assertEqual(len(cases), len({case.id for case in cases}))

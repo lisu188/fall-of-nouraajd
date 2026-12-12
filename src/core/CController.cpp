@@ -20,6 +20,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
+#include <mutex>
 #include <set>
 #include <typeinfo>
 #include <utility>
@@ -151,6 +152,12 @@ Coords find_shared_target_next_step(const std::shared_ptr<CMap> &map, const std:
     return step;
 }
 
+bool matchesBatchPosition(const CMap &map, CMapObject &object, const Coords &expected) {
+    // Inline controllers can relocate an actor while the pursuit worker checks its snapshot.
+    std::lock_guard lock(map.getNavigationMutex());
+    return map.normalizeCoords(object.getCoords()) == expected;
+}
+
 struct NativePursuitWork {
     explicit NativePursuitWork(std::shared_ptr<CTargetController::NativeBatch> batch)
         : batch(std::move(batch)), contexts(this->batch->allocationBudget.get()),
@@ -192,7 +199,7 @@ bool CTargetController::NativeBatch::isCurrent() const {
         }
         return map->getRoutingEpoch() == routingEpoch &&
                (targetName.empty() || map->getObjectByName(targetName) == target) &&
-               map->normalizeCoords(target->getCoords()) == goal;
+               matchesBatchPosition(*map, *target, goal);
     } catch (const std::exception &) {
         return false;
     }
@@ -251,7 +258,7 @@ vstd::task<void> CTargetController::controlNativeBatchAsync(std::shared_ptr<Nati
             std::shared_ptr<CMap> map;
             if (!request.controller || typeid(*request.controller) != typeid(CTargetController) ||
                 !resolve_deferred_creature_context(work->contexts[index], creature, map) || map != batch->map ||
-                map->normalizeCoords(creature->getCoords()) != request.origin || request.origin == batch->goal ||
+                !matchesBatchPosition(*map, *creature, request.origin) || request.origin == batch->goal ||
                 std::abs(static_cast<std::int64_t>(request.origin.x) - batch->goal.x) > 256 ||
                 std::abs(static_cast<std::int64_t>(request.origin.y) - batch->goal.y) > 256)
                 continue;
@@ -278,7 +285,7 @@ vstd::task<void> CTargetController::controlNativeBatchAsync(std::shared_ptr<Nati
         return resolve_deferred_creature_context(work->contexts[index], creature, map) && map == batch->map &&
                creature == request.creature && creature->getController() == request.controller &&
                request.controller->getTarget() == batch->targetName &&
-               map->normalizeCoords(creature->getCoords()) == request.origin;
+               matchesBatchPosition(*map, *creature, request.origin);
     };
     for (std::size_t index = 0; index < work->indices.size(); ++index) {
         const auto requestIndex = work->indices[index];

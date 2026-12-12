@@ -25,17 +25,23 @@ class NavigationCallbackTest(unittest.TestCase):
             assert current.getGui() is None
             owner_thread = threading.get_ident()
             factory_threads = []
+            owner_callback = threading.Event()
             worker_callback = threading.Event()
             main_callbacks = []
+            worker_callbacks = []
             observing_move = False
             def makeMountain():
                 caller = threading.get_ident()
                 if observing_move:
                     factory_threads.append(caller)
+                    # Neither side can leave its first factory call until both
+                    # controllers have entered it, regardless of which runs first.
                     if caller == owner_thread:
+                        owner_callback.set()
                         main_callbacks.append(worker_callback.wait(5))
                     else:
                         worker_callback.set()
+                        worker_callbacks.append(owner_callback.wait(5))
                 # A supported Python factory can release the GIL. It must not
                 # retain the map mutex while another controller queries tiles.
                 time.sleep(.001)
@@ -77,6 +83,7 @@ class NavigationCallbackTest(unittest.TestCase):
             assert factory_threads, 'The route must actually exercise the dynamic fallback factory'
             assert any(thread != owner_thread for thread in factory_threads), factory_threads
             assert main_callbacks and all(main_callbacks), 'Synchronous controller must overlap worker callbacks'
+            assert worker_callbacks and all(worker_callbacks), 'Worker must overlap the synchronous callback'
             ranged_coords = range_actor.getCoords()
             assert ranged_coords.z == 0
             assert max(abs(ranged_coords.x - 6), abs(ranged_coords.y - 3)) <= 1

@@ -48,7 +48,7 @@ class AndroidPortScaffoldTest(unittest.TestCase):
         if cmake is None:
             self.skipTest("CMake is required for Android package-discovery regression")
         source = (ROOT / "android/CMakeLists.txt").read_text(encoding="utf-8")
-        discovery = source[source.index("get_filename_component(") : source.index("add_library(game_android_python")]
+        discovery = source[source.index("get_filename_component(") : source.index("add_library(simdjson_android")]
         with tempfile.TemporaryDirectory(prefix="nouraajd-android-packages-") as temporary:
             project = Path(temporary)
             prefix = project / "target dependencies"
@@ -95,7 +95,8 @@ class AndroidPortScaffoldTest(unittest.TestCase):
                 f'set(GAME_ANDROID_PYTHON_INCLUDE_DIR "{python_include.as_posix()}" CACHE PATH "Fixture headers")\n'
                 f'set(GAME_ANDROID_PYTHON_LIBRARY "{python_library.as_posix()}" CACHE FILEPATH "Fixture library")\n'
                 + discovery
-                + "\n"
+                + '\nfile(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/python-$<CONFIG>.txt" '
+                'CONTENT "$<TARGET_FILE:game_android_python>")\n'
                 + "".join(
                     f'if (NOT TARGET {target})\nmessage(FATAL_ERROR "Missing target package: {target}")\nendif ()\n'
                     for targets in packages.values()
@@ -112,13 +113,15 @@ class AndroidPortScaffoldTest(unittest.TestCase):
                 encoding="utf-8",
             )
             completed = subprocess.run(
-                [cmake, "-S", str(project), "-B", str(project / "build")],
+                [cmake, "-S", str(project), "-B", str(project / "build"), "-DCMAKE_BUILD_TYPE=Debug"],
                 capture_output=True,
                 text=True,
                 timeout=60,
             )
             self.assertEqual(0, completed.returncode, completed.stdout + completed.stderr)
             self.assertIn("Android target packages resolved without host fallback", completed.stdout)
+            resolved = (project / "build/python-Debug.txt").read_text(encoding="utf-8")
+            self.assertEqual(python_library, Path(resolved))
 
     def testAndroidCmakeRequiresTheGameCxx26Standard(self):
         source = (ROOT / "android/CMakeLists.txt").read_text(encoding="utf-8")
@@ -225,6 +228,7 @@ class AndroidPortScaffoldTest(unittest.TestCase):
         self.assertIn('"-DANDROID_STL=c++_shared"', gradle)
         self.assertIn('from(File(dependencyPrefix, "lib"))', gradle)
         self.assertIn('include("*.so")', gradle)
+        self.assertIn('exclude("libb2.so", "libmpdec.so", "libpng.so")', gradle)
         self.assertIn('ignoreAssetsPattern = "fall-of-nouraajd-dont-ignore-anything"', gradle)
         self.assertIn('File(repositoryRoot, "android/CMakeLists.txt")', gradle)
         self.assertIn('abiFilters += "arm64-v8a"', gradle)
@@ -275,6 +279,8 @@ class AndroidPortScaffoldTest(unittest.TestCase):
             (dependency_libs / "libpython3.15.so").touch()
             (dependency_libs / "libcrypto_python.so").write_text("vcpkg Python support", encoding="utf-8")
             (dependency_libs / "libc++_shared.so").touch()
+            for name in ("libb2.so", "libmpdec.so", "libpng.so"):
+                (dependency_libs / name).touch()
             for name in ("libSDL3.so", "libSDL3_image.so", "libSDL3_ttf.so"):
                 (dependency_libs / name).write_text(f"release {name}", encoding="utf-8")
             preserved_libraries = {
@@ -299,7 +305,7 @@ class AndroidPortScaffoldTest(unittest.TestCase):
                 + generated_directories
                 + 'val repositoryRoot = file("repository")\n'
                 'val pythonPrefix = file("official")\n'
-                'val pythonLibrary = selectPythonLibrary(pythonPrefix)\n'
+                "val pythonLibrary = selectPythonLibrary(pythonPrefix)\n"
                 'val dependencyPrefix = file("dependencies")\n'
                 'val pythonStdlibDir = file("official/lib/python3.14")\n'
                 + staging_tasks
@@ -328,6 +334,9 @@ class AndroidPortScaffoldTest(unittest.TestCase):
                 "        check(prepareRuntimeAssets.get().destinationDir == assetsSource)\n"
                 '        check(prepareNativeLibraries.get().destinationDir == File(nativeSource, "arm64-v8a"))\n'
                 '        val staged = File(nativeSource, "arm64-v8a")\n'
+                '        for (name in listOf("libb2.so", "libmpdec.so", "libpng.so")) {\n'
+                '            check(!File(staged, name).exists()) { "Unexpected vcpkg library $name" }\n'
+                "        }\n"
                 '        for (name in listOf("libSDL3.so", "libSDL3_image.so", "libSDL3_ttf.so", "libc++_shared.so", "libpython3.14.so", "libpython3.13.so", "libpython3.15.so")) {\n'
                 '            check(!File(staged, name).exists()) { "Unexpected staged library $name" }\n'
                 "        }\n"

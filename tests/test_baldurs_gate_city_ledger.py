@@ -24,6 +24,7 @@ WARNING_PATH = "tests/fixtures/baldurs_gate_seven_suns_warning.json"
 DOPMER_PATH = "tests/fixtures/baldurs_gate_seven_suns_merchants.json"
 STOCK_PATH = "tests/fixtures/baldurs_gate_seven_suns_stock.json"
 FENTEN_STATE_IDS = {f"FENTEN.DLG:classicState{state}" for state in range(6)}
+NADINE_STATE_IDS = {f"NADIN.DLG:classicState{state}" for state in range(7)}
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -70,6 +71,8 @@ def expectedIds(source, quests, warning=None, dopmer=None, stock=None, *, poison
     for quest in quests["quests"]:
         if quest["id"] == "fentenShells":
             result.update(FENTEN_STATE_IDS)
+        if quest["id"] == "nadineEuric" and "classicDialogue" in quest:
+            result.update(NADINE_STATE_IDS)
         result.add(f"quest:{quest['id']}:accept")
         result.update(f"quest:{quest['id']}:{choice['id']}" for choice in quest["outcomes"])
     if tamoko is not None:
@@ -1047,8 +1050,9 @@ class BaldursGateSevenSunsWarningLedgerTest(unittest.TestCase):
         updated = buildLedger(source, quests, {}, "", warning=self.warning)
         old_ids = {row["id"] for row in original["entries"]}
         new_ids = {row["id"] for row in updated["entries"]}
-        self.assertEqual(7472, len(old_ids - FENTEN_STATE_IDS))
-        self.assertEqual(7501, len(new_ids - FENTEN_STATE_IDS))
+        self.assertTrue(NADINE_STATE_IDS <= old_ids & new_ids)
+        self.assertEqual(7472, len(old_ids - FENTEN_STATE_IDS - NADINE_STATE_IDS))
+        self.assertEqual(7501, len(new_ids - FENTEN_STATE_IDS - NADINE_STATE_IDS))
         self.assertTrue(old_ids < new_ids)
         self.assertEqual(expectedIds(source, quests, self.warning), new_ids)
         self.assertEqual(29, len(self.warningRows(updated)))
@@ -1223,8 +1227,9 @@ class BaldursGateClock:
         updated = buildLedger(self.full_source, self.full_quests, {}, "", warning=self.warning, dopmer=self.dopmer)
         before = {row["id"]: row for row in original["entries"]}
         after = {row["id"]: row for row in updated["entries"]}
-        self.assertEqual(7501, len(before.keys() - FENTEN_STATE_IDS))
-        self.assertEqual(7549, len(after.keys() - FENTEN_STATE_IDS))
+        self.assertTrue(NADINE_STATE_IDS <= before.keys() & after.keys())
+        self.assertEqual(7501, len(before.keys() - FENTEN_STATE_IDS - NADINE_STATE_IDS))
+        self.assertEqual(7549, len(after.keys() - FENTEN_STATE_IDS - NADINE_STATE_IDS))
         self.assertEqual(before, {key: after[key] for key in before})
         self.assertEqual(expectedIds(self.full_source, self.full_quests, self.warning, self.dopmer), set(after))
         rows = self.dopmerRows(updated)
@@ -1502,7 +1507,8 @@ class BaldursGateClock:
         )
         before = {row["id"]: row for row in original["entries"]}
         after = {row["id"]: row for row in updated["entries"]}
-        self.assertEqual(7552, len(after.keys() - FENTEN_STATE_IDS))
+        self.assertTrue(NADINE_STATE_IDS <= before.keys() & after.keys())
+        self.assertEqual(7552, len(after.keys() - FENTEN_STATE_IDS - NADINE_STATE_IDS))
         self.assertEqual(before, {key: after[key] for key in before})
         self.assertEqual(
             expectedIds(self.full_source, self.full_quests, self.warning, self.dopmer, self.stock), set(after)

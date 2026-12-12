@@ -38,8 +38,9 @@ class AndroidApkVerifierTest(unittest.TestCase):
             VERIFIER.verify_apk(self.apk, "unused", {"libc.so"})
 
     def test_complete_native_payload(self):
-        self.entries.append(("assets/python/lib/python3.14/lib-dynload/_ssl.so",
-                             {"needed": ["libpython3.14.so", "libc.so"]}))
+        self.entries.append(
+            ("assets/python/lib/python3.14/lib-dynload/_ssl.so", {"needed": ["libpython3.14.so", "libc.so"]})
+        )
         self.verify()
 
     def test_missing_transitive_dependency(self):

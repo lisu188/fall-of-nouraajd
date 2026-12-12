@@ -16,6 +16,7 @@ from unittest.mock import patch
 
 from scripts import build_baldurs_gate_city as builder
 from tests.city_item_art_review import normalizeItemAnimations
+from tests.test_baldurs_gate_city_container_art import EXPECTED as CONTAINER_ART
 from tests.test_baldurs_gate_city_environment import normalizeEnvironmentAnimations
 from tests.city_material_review import normalizeFloorMaterials
 
@@ -54,7 +55,50 @@ def withoutAppearance(document, config, geometry, dialogs):
     normalizeItemAnimations(config)
     for row in sourceActors(config).values():
         row["properties"].pop("animation", None)
+    # Compare against the pre-AR0111 gameplay digest only after verifying the complete added records.
+    captive = "cityAr0111Actor4"
+    layer = next(layer for layer in document["layers"] if layer["name"] == "City objects 1")
+    addition = [config.pop(captive), config.pop(captive + "Dialog"), layer["objects"].pop()]
+    if digest(addition) != "865cb696cc689a1b98d04e0d34589307d59f4588111027cb69f23cfe8593d3e9":
+        raise ValueError("Unreviewed palace captive, dialogue, or placement")
+    document["nextobjectid"] -= 1
+    chest = config["cityAr0111Container1"]["properties"]
+    if (chest["sourceLockDifficulty"], chest["forbidPicking"], chest["forbidForcing"]) != (100, True, True):
+        raise ValueError("Unreviewed palace basement lock")
+    chest.update(sourceLockDifficulty=90, forbidPicking=False, forbidForcing=False)
+    restoreEarlierQuestDefinitions(document, config["cityClock"]["properties"])
     return {"map": document, "config": config, "geometry": geometry, "dialogs": dialogs}
+
+
+def restoreEarlierQuestDefinitions(document, clock):
+    definitions = json.loads(clock["questDefinitions"].removeprefix("city-json:"))
+    # Verify the full replacement from the reviewed Nadine branch before comparing the older city snapshot.
+    nadine = next(row for row in definitions["quests"] if row["id"] == "nadineEuric")
+    if digest(nadine) != "6394251304a51c4df5a8b4f0637da96b11fde370ed9d654e1b3a7193f9e72e07":
+        raise ValueError("Unreviewed Nadine quest or dialogue")
+    for key, initial in (("plugin_cityNadineQuestRestored", True), ("plugin_cityFlag_euricAmuletGiven", False)):
+        if document["properties"].pop(key) is not initial or document["propertytypes"].pop(key) != "bool":
+            raise ValueError("Unreviewed Nadine map state")
+    favorable, ordinary, delivery = nadine["outcomes"]
+    for reward in (favorable, ordinary):
+        del reward["conditions"]["not"], reward["effects"]["departActors"]
+    del ordinary["conditions"]["minSocial"]
+    del delivery["conditions"]["items"][0]["fromParty"], delivery["effects"]["takeItems"][0]["fromParty"]
+    nadine["sources"].pop()
+    nadine["sourceStatus"] = "classic-guide-supported; original-data parity pending"
+    nadine["acceptanceGaps"] = []
+    del nadine["classicDialogue"]
+
+    quest = next(row for row in definitions["quests"] if row["id"] == "eltanIronThrone")
+    report = quest["outcomes"][0]
+    floors = ("AR0616", "AR0612", "AR0613", "AR0614", "AR0615")
+    if report["conditions"] != {"any": [{"visitedAreas": [area]} for area in floors]}:
+        raise ValueError("Unreviewed Iron Throne visit condition")
+    report["conditions"] = {"items": [{"anyOf": [code], "count": 1} for code in ("SCRL2O", "SCRL2P")]}
+    quest["acceptanceGaps"] = [
+        "Exact revealing letter IDs require original-source confirmation before parity approval."
+    ]
+    clock["questDefinitions"] = "city-json:" + json.dumps(definitions, separators=(",", ":"))
 
 
 class BaldursGateCityAppearanceTest(unittest.TestCase):
@@ -189,7 +233,8 @@ class BaldursGateCityAppearanceTest(unittest.TestCase):
 
     def testOnlySourceActorAppearanceAndDeclaredAssetsDifferFromFrozenGameplay(self):
         actors = sourceActors(self.config)
-        self.assertEqual(1327, len(actors.keys() - {"citySevenSunsRevealedDoppss"}))
+        self.assertEqual(1328, len(actors.keys() - {"citySevenSunsRevealedDoppss"}))
+        self.assertEqual(PREFIX + "commonerMan", actors["cityAr0111Actor4"]["properties"]["animation"])
         self.assertEqual(PREFIX + "doppelganger", actors["citySevenSunsRevealedDoppss"]["properties"]["animation"])
         self.assertEqual(
             GAMEPLAY_SHA256_WITH_SEVEN_SUNS,
@@ -237,7 +282,7 @@ class BaldursGateCityAppearanceTest(unittest.TestCase):
         self.assertEqual(425, len(codes))
         self.assertEqual(len(codes), len(set(codes)))
         self.assertEqual(
-            {row["properties"]["sourceCreature"] for row in sourceActors(self.config).values()}, set(codes)
+            {row["properties"]["sourceCreature"] for row in sourceActors(self.config).values()}, set(codes) | {"SLAVE4"}
         )
         source = deepcopy(self.source)
         source["creatures"] = dict(reversed(list(source["creatures"].items())))
@@ -314,7 +359,8 @@ class BaldursGateCityAppearanceTest(unittest.TestCase):
         assets = self.document.get("assets")
         self.assertIsInstance(assets, list)
         self.assertEqual(41, sum(row["path"].startswith("images/npc/") for row in assets))
-        self.assertEqual(73, len(assets))
+        self.assertEqual(83, len(assets))
+        self.assertIn({"kind": "file", "path": "data/containerArtwork.json"}, assets)
         cmake_source = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
         match = re.search(r"(?ms)^function\(stage_map_declared_assets map_name\).*?^endfunction\(\)", cmake_source)
         self.assertIsNotNone(match)
@@ -323,7 +369,7 @@ class BaldursGateCityAppearanceTest(unittest.TestCase):
         self.assertIn("baldursGate", registered.group(1).split())
         self.assertIn("install(DIRECTORY res/maps DESTINATION fall-of-nouraajd)", cmake_source)
         cmake = [shutil.which("cmake")] if shutil.which("cmake") else [sys.executable, "-m", "cmake"]
-        # Exercise the new item and interaction PNGs themselves through the production CMake copy hook.
+        # Exercise the actual sprites and saved-container index through the production CMake copy hook.
         payload = b"synthetic city appearance staging fixture\x00\xff"
         with tempfile.TemporaryDirectory(prefix="city-appearance-staging-") as temporary:
             root = Path(temporary)
@@ -336,7 +382,7 @@ class BaldursGateCityAppearanceTest(unittest.TestCase):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 data = (
                     (MAP_ROOT / row["path"]).read_bytes()
-                    if row["path"].startswith(("images/items/", "images/interactions/"))
+                    if row["path"].startswith(("images/items/", "images/interactions/", "data/"))
                     else payload
                 )
                 target.write_bytes(data)
@@ -354,7 +400,7 @@ class BaldursGateCityAppearanceTest(unittest.TestCase):
             staged_root = staged / "maps/baldursGate"
             self.assertEqual(
                 set(row["path"] for row in assets),
-                {p.relative_to(staged_root).as_posix() for p in staged_root.rglob("*.png")},
+                {p.relative_to(staged_root).as_posix() for p in staged_root.rglob("*") if p.is_file()},
             )
             for row in assets:
                 self.assertEqual(
@@ -374,8 +420,14 @@ class BaldursGateCityAppearanceAssetTest(unittest.TestCase):
             if row["path"].startswith(("images/items/", "images/interactions/"))
         }
         expected = {row["path"].removeprefix("res/maps/baldursGate/"): row for row in manifest["assets"]}
-        self.assertEqual(paths, expected.keys())
-        self.assertEqual(8, len(paths))
+        containers = {
+            path.removeprefix("maps/baldursGate/") + ".png"
+            for path in CONTAINER_ART.values()
+            if path.startswith("maps/baldursGate/images/interactions/")
+        }
+        self.assertEqual(8, len(expected))
+        self.assertEqual(17, len(paths))
+        self.assertEqual(paths, expected.keys() | containers)
         self.assertEqual(8, len({row["sha256"] for row in expected.values()}))
         for name, record in expected.items():
             with self.subTest(name=name):

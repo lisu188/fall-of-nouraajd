@@ -48,7 +48,7 @@ class MonsterBalanceRunnerTest(unittest.TestCase):
                 encoding="utf-8",
             )
             result = runner.runMatrix(
-                [sys.executable, str(fixture), mode],
+                [sys.executable, "-I", "-S", str(fixture), mode],
                 timeout=timeout,
                 emit=lines.append,
                 diagnostic_output_dir=diagnostic_output_dir,

@@ -1590,6 +1590,12 @@ vstd::task<void> CMap::moveOwnedAsync(std::shared_ptr<CMap> map, CMovementPresen
                 }
             }
         }
+        auto startPlan = [&](auto plan) {
+            return transitionContext ? transitionContext->spawnTask(std::move(plan))
+                                     : standalone_plans.spawn(std::move(plan), vstd::loopScheduler(loop));
+        };
+        auto stay = [](Coords origin) -> vstd::task<Coords> { co_return origin; };
+        auto firstDeferred = actors.size();
         for (auto creature : actors) {
             if (!canApplyDeferredMoveWork()) {
                 break;
@@ -1629,32 +1635,42 @@ vstd::task<void> CMap::moveOwnedAsync(std::shared_ptr<CMap> map, CMovementPresen
                         }
                         continue;
                     } catch (const std::bad_alloc &) {
-                        auto plan = [](Coords origin) -> vstd::task<Coords> { co_return origin; }(origin);
-                        pending.push_back(transitionContext
-                                              ? transitionContext->spawnTask(std::move(plan))
-                                              : standalone_plans.spawn(std::move(plan), vstd::loopScheduler(loop)));
+                        pending.push_back(startPlan(stay(origin)));
                         continue;
                     }
                 }
             }
-            auto plan = controller->controlAsync(creature);
-            pending.push_back(transitionContext ? transitionContext->spawnTask(std::move(plan))
-                                                : standalone_plans.spawn(std::move(plan), vstd::loopScheduler(loop)));
+            // Spawning runs synchronous controllers inline. Once a pursuit is pending, submit
+            // its complete batch before a later controller can block in a shared tile factory.
+            if (pursuitBatches) {
+                firstDeferred = std::min(firstDeferred, pending.size());
+                pending.emplace_back();
+            } else {
+                pending.push_back(startPlan(controller->controlAsync(creature)));
+            }
         }
         if (pursuitBatches) {
             for (const auto &batch : *pursuitBatches) {
                 if (batch->requests.empty())
                     continue;
-                auto plan = CTargetController::controlNativeBatchAsync(batch);
-                const auto completion = transitionContext
-                                            ? transitionContext->spawnTask(std::move(plan))
-                                            : standalone_plans.spawn(std::move(plan), vstd::loopScheduler(loop));
+                const auto completion = startPlan(CTargetController::controlNativeBatchAsync(batch));
                 for (std::size_t index = 0; index < batch->requests.size(); ++index) {
-                    auto result = CTargetController::nativeBatchStepAsync(batch, index, completion);
                     pending[batch->requests[index].outputIndex] =
-                        transitionContext ? transitionContext->spawnTask(std::move(result))
-                                          : standalone_plans.spawn(std::move(result), vstd::loopScheduler(loop));
+                        startPlan(CTargetController::nativeBatchStepAsync(batch, index, completion));
                 }
+            }
+            for (auto index = firstDeferred; index < pending.size(); ++index) {
+                if (pending[index])
+                    continue;
+                auto &planned = plannedCreatures[index];
+                if (!canApplyDeferredMoveWork() || !is_active_creature(planned.creature)) {
+                    pending[index] = startPlan(stay(planned.origin));
+                    continue;
+                }
+                // An earlier inline plan can relocate this actor or replace its controller.
+                planned.origin = map->normalizeCoords(planned.creature->getCoords());
+                planned.controller = planned.creature->getController();
+                pending[index] = startPlan(planned.controller->controlAsync(planned.creature));
             }
         }
 

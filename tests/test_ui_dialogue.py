@@ -397,6 +397,13 @@ def poisonSourceContentFacts(config, source, document, dialogue, followup):
         and isinstance(row.get("properties", {}).get("states"), list)
         and name not in new_dialogues
     }
+    # The original AR0111 placement has its own dialogue, separate from the poison quest's frozen set.
+    captive = legacy.pop("cityAr0111Actor4Dialog", None)
+    require(
+        hashlib.sha256(json.dumps(captive, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        == "122d4f0c51afb13343bb1acd52b54d67ffae696bb42d7e478c1cca1376a9efbf",
+        "The palace captive's dialogue, speaker, or conditions changed",
+    )
     tamoko = "cityAr0800ScriptActorTamokoDialog"
     require(tamoko in legacy, "Tamoko's dialogue owner is missing")
     legacy[tamoko] = beforeTamokoMeetingChoices(legacy[tamoko])
@@ -980,6 +987,9 @@ class DialogueContentTest(unittest.TestCase):
                     documents.append(value)
 
             if map_dir.name == "baldursGate":
+                captive = "cityAr0111Actor4"
+                self.assertEqual("SLAVE4", definitions[captive]["properties"]["sourceDialogue"])
+                self.assertEqual(captive, definitions[captive + "Dialog"]["properties"]["actorId"])
                 custody_facts = assertCustodyDialogueProvenance(
                     self, definitions, readJson("tests/fixtures/baldurs_gate_city_prison_source.json")
                 )
@@ -1029,7 +1039,7 @@ class DialogueContentTest(unittest.TestCase):
                         self.assertEqual(len(numbers), len(set(numbers)))
         self.assertEqual(
             {
-                "baldursGate": 2124 + len(custody_facts) + len(poison_facts["dialogueIds"]),
+                "baldursGate": 2125 + len(custody_facts) + len(poison_facts["dialogueIds"]),
                 "candlekeep": 84,
                 "castleGriffinCliff": 2,
                 "castleGuardianAngels": 2,
