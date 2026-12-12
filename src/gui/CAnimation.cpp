@@ -225,7 +225,26 @@ void CSelectionBox::setThickness(int _thickness) { this->thickness = _thickness;
 int CSelectionBox::getThickness() { return thickness; }
 
 void CSelectionBox::renderObject(std::shared_ptr<CGui> gui, std::shared_ptr<SDL_Rect> rect, int frameTime) {
-    CUtil::setRenderDrawColor(gui->getRenderer(), UiTheme::Accent);
+    if (getBoolProperty("gridSlot")) {
+        const int edge = std::min(rect->w, rect->h);
+        const int inset = edge / 48;
+        const int band = std::max(1, edge / 24);
+        const int arm = std::max(band, edge / 4);
+        const auto brass = gui->isHighContrast() ? UiTheme::Ivory : SDL_Color{255, 207, 106, 255};
+        auto renderer = gui->getRenderer();
+        UiTheme::stroke(renderer, *rect, UiTheme::Ink);
+        UiTheme::stroke(renderer, *UiTheme::inset(rect, inset), brass);
+        for (bool right : {false, true}) {
+            for (bool bottom : {false, true}) {
+                const int x = rect->x + (right ? rect->w - inset - arm : inset);
+                const int y = rect->y + (bottom ? rect->h - inset - arm : inset);
+                UiTheme::fill(renderer, {x, y + (bottom ? arm - band : 0), arm, band}, brass);
+                UiTheme::fill(renderer, {x + (right ? arm - band : 0), y, band, arm}, brass);
+            }
+        }
+        return;
+    }
+    CUtil::setRenderDrawColor(gui->getRenderer(), gui->isHighContrast() ? UiTheme::Ivory : UiTheme::Accent);
     SDL_Rect tmp = {rect->x, rect->y, thickness, rect->h};
     SDL_Rect tmp2 = {rect->x, rect->y, rect->w, thickness};
     SDL_Rect tmp3 = {rect->x, rect->y + rect->h - thickness, rect->w, thickness};
@@ -234,6 +253,8 @@ void CSelectionBox::renderObject(std::shared_ptr<CGui> gui, std::shared_ptr<SDL_
     fn::sdl::fillRect(gui->getRenderer(), &tmp2);
     fn::sdl::fillRect(gui->getRenderer(), &tmp3);
     fn::sdl::fillRect(gui->getRenderer(), &tmp4);
+    if (thickness >= 3)
+        UiTheme::stroke(gui->getRenderer(), {rect->x + 1, rect->y + 1, rect->w - 2, rect->h - 2}, UiTheme::Ivory);
 }
 
 bool CSelectionBox::mouseEvent(std::shared_ptr<CGui> gui, SDL_EventType type, int button, int x, int y) {

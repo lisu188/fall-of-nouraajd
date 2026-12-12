@@ -18,7 +18,10 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "CGameCharacterPanel.h"
 #include "core/CJsonUtil.h"
 #include "core/CMap.h"
+#include "gui/CDetailViewport.h"
 #include "gui/CTextManager.h"
+#include "gui/CUiArtwork.h"
+#include "gui/CUiTheme.h"
 #include "gui/CLayout.h"
 #include "object/CPlayer.h"
 #include "object/CInteraction.h"
@@ -224,28 +227,94 @@ void CGameCharacterPanel::renderCharacterSheet(std::shared_ptr<CGui> gui, std::s
         auto found = std::find_if(lines.begin(), lines.end(), [&key](const auto &line) { return line.first == key; });
         return found == lines.end() ? std::string("Unknown") : found->second;
     };
-    auto stats = player->getStats();
-    std::string text =
-        "IDENTITY\n" + value("Race") + " / " + value("Class") + "\nLevel " + std::to_string(player->getLevel()) +
-        "\nExperience: " + std::to_string(player->getExp()) + " / " + std::to_string(player->getExpForNextLevel()) +
-        "\nGold: " + std::to_string(player->getGold()) + "\n\nRESOURCES\nHealth: " + std::to_string(player->getHp()) +
-        " / " + std::to_string(player->getHpMax()) + "\nMana: " + std::to_string(player->getMana()) + " / " +
-        std::to_string(player->getManaMax()) + "\nMana regeneration: " + std::to_string(player->getManaRegRate()) +
-        " per turn\n\nATTRIBUTES\n";
-    if (stats) {
-        text += "Strength: " + std::to_string(stats->getStrength()) +
-                "    Agility: " + std::to_string(stats->getAgility()) +
-                "\nStamina: " + std::to_string(stats->getStamina()) +
-                "    Intelligence: " + std::to_string(stats->getIntelligence()) +
-                "\n\nCOMBAT\nAttack: " + std::to_string(stats->getAttack()) +
-                "    Armor: " + std::to_string(std::min(95, stats->getArmor())) +
-                "%\nDamage: " + std::to_string(stats->getDmgMin()) + " - " + std::to_string(stats->getDmgMax());
-    }
     sheetViewport = *rect;
-    sheetMaximum =
-        std::max(0, gui->getTextManager()->getWrappedTextureSize(text, std::max(1, rect->w)).second - rect->h);
+    const auto manager = gui->getTextManager();
+    const int side = std::min(rect->w / 3, UiTheme::scaled(gui, 184));
+    const int gap = UiTheme::scaled(gui, 20);
+    const auto [longestLabel, rowHeight] = manager->measureText("Mana regeneration", 0);
+    const int minimumValueWidth = manager->measureText("9999 / 99999", 0).first;
+    if (side > gap && !player->getAnimation().empty() && rect->w - side - gap * 2 >= longestLabel + minimumValueWidth) {
+        if (auto portrait = gui->getTextureCache()->getTexture(player->getAnimation())) {
+            const SDL_Rect frame{rect->x + rect->w - side, rect->y, side, std::min(side, rect->h)};
+            UiTheme::chart(gui, frame);
+            const SDL_Rect inner{frame.x + gap / 2, frame.y + gap / 2, frame.w - gap, frame.h - gap};
+            UiTheme::paper(gui, inner);
+            int w = 0, h = 0;
+            if (fn::sdl::queryTextureSize(portrait, w, h))
+                UiArtwork::draw(gui, portrait, UiArtwork::fit(w, h, inner), inner, 0);
+            rect = CUtil::rect(rect->x, rect->y, rect->w - side - gap, rect->h);
+        }
+    }
+    const int labelWidth = std::min(std::max(longestLabel, rect->w * 2 / 5), std::max(1, rect->w / 2));
+    const int valueWidth = std::max(1, rect->w - labelWidth - gap);
+    const int headingHeight = manager->measureText("Attributes", rect->w, "heading").second + gap / 4;
+    struct Row {
+        const char *label;
+        std::string text;
+        int top;
+        int height;
+    };
+    std::vector<Row> rows;
+    rows.reserve(19);
+    int total = 0;
+    auto heading = [&](const char *name) {
+        if (total)
+            total += gap / 2;
+        rows.push_back({nullptr, name, total, headingHeight});
+        total += headingHeight;
+    };
+    auto field = [&](const char *label, std::string text, bool freeText = false) {
+        // Most values are short numbers. Only variable-length or cramped cells need individual metrics.
+        int height = rowHeight;
+        if (labelWidth < longestLabel)
+            height = std::max(height, manager->measureText(label, labelWidth).second);
+        if (freeText || text.size() > 12 || valueWidth < minimumValueWidth)
+            height = std::max(height, manager->measureText(text, valueWidth).second);
+        rows.push_back({label, std::move(text), total, height});
+        total += height;
+    };
+    auto ratio = [](int current, int maximum) { return std::to_string(current) + " / " + std::to_string(maximum); };
+    heading("Identity");
+    field("Race", value("Race"), true);
+    field("Class", value("Class"), true);
+    field("Level", std::to_string(player->getLevel()));
+    field("Experience", ratio(player->getExp(), player->getExpForNextLevel()));
+    field("Gold", std::to_string(player->getGold()));
+    heading("Resources");
+    field("Health", ratio(player->getHp(), player->getHpMax()));
+    field("Mana", ratio(player->getMana(), player->getManaMax()));
+    field("Mana regeneration", std::to_string(player->getManaRegRate()) + " per turn");
+    if (auto stats = player->getStats()) {
+        heading("Attributes");
+        field("Strength", std::to_string(stats->getStrength()));
+        field("Agility", std::to_string(stats->getAgility()));
+        field("Stamina", std::to_string(stats->getStamina()));
+        field("Intelligence", std::to_string(stats->getIntelligence()));
+        heading("Combat");
+        field("Attack", std::to_string(stats->getAttack()));
+        field("Armor", std::to_string(std::min(95, stats->getArmor())) + "%");
+        field("Damage", std::to_string(stats->getDmgMin()) + " - " + std::to_string(stats->getDmgMax()));
+    }
+
+    const auto content = DetailViewport::contentRect(gui, rect, total);
+    sheetMaximum = std::max(0, total - content->h);
     sheetOffset = std::clamp(sheetOffset, 0, sheetMaximum);
-    gui->getTextManager()->drawTextScrolled(text, rect, -sheetOffset);
+    const auto labels = CUtil::rect(content->x, content->y, labelWidth, content->h);
+    const auto values = CUtil::rect(content->x + labelWidth + gap, content->y, valueWidth, content->h);
+    for (const auto &row : rows) {
+        const int y = row.top - sheetOffset;
+        if (y + row.height <= 0 || y >= content->h)
+            continue;
+        if (row.label) {
+            manager->drawTextStyled(row.label, labels, "body", UiTheme::Muted, false, y);
+            manager->drawTextStyled(row.text, values, "body", UiTheme::Ink, false, y);
+        } else {
+            manager->drawTextStyled(row.text, content, "heading", UiTheme::Accent, false, y);
+            if (y >= 0 && y + row.height <= content->h && values->w > gap * 2)
+                UiTheme::rule(gui, {values->x, content->y + y, values->w, row.height});
+        }
+    }
+    DetailViewport::drawScrollHint(gui, rect, content, sheetOffset, sheetMaximum);
 }
 
 std::string CGameCharacterPanel::getAbilityDetails(std::shared_ptr<CGui> gui) {

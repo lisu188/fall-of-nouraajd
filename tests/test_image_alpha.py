@@ -540,7 +540,7 @@ class ImageAlphaTest(unittest.TestCase):
         resized = [entry for entry in review["images"] if "resize" in entry]
         unchanged = [entry for entry in review["images"] if "resize" not in entry]
         self.assertEqual(50, len(resized))
-        self.assertEqual(142, len(unchanged))
+        self.assertEqual(143, len(unchanged))
         for entry in resized:
             with self.subTest(path=entry["path"]):
                 self.assertEqual([2048, 2048], entry["size"], "retain the original alpha-mask dimensions")
@@ -564,8 +564,8 @@ class ImageAlphaTest(unittest.TestCase):
     def testEveryRealAssetMatchesItsReviewedDimensionsRgbAndResultHash(self):
         review = json.loads((ROOT / "docs/image-alpha-review.json").read_text(encoding="utf-8"))
         assets = {path.relative_to(ROOT / "res/images").as_posix() for path in (ROOT / "res/images").rglob("*.png")}
-        self.assertEqual(192, len(assets))
-        self.assertEqual(192, len(review["images"]))
+        self.assertEqual(193, len(assets))
+        self.assertEqual(193, len(review["images"]))
         self.assertEqual(assets, {entry["path"] for entry in review["images"]})
         self.assertEqual(0, self.tool.processImages(ROOT, review))
         for entry in review["images"]:

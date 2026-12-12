@@ -14,8 +14,12 @@ SPDX-License-Identifier: GPL-3.0-or-later
 #include "core/CTypes.h"
 #include "gui/CGui.h"
 #include "gui/CLayout.h"
+#include "gui/CSdlReadback.h"
 #include "gui/CTextManager.h"
+#include "gui/CTextureCache.h"
 #include "gui/object/CMapGraphicsObject.h"
+#include "gui/object/CMinimapGraphicsObject.h"
+#include "gui/object/CStatsGraphicsObject.h"
 #include "gui/object/CWidget.h"
 #include "gui/panel/CGameInventoryPanel.h"
 #include "gui/panel/CGameQuestPanel.h"
@@ -439,6 +443,58 @@ void testRowPagerFitsEnlargedTextIndependentlyOfUiScale() {
     }
     expect_true(h.gui->applyUiPreferences(originalPreferences), "pager fixture must restore preferences");
 }
+
+void testGaugeKeepsAnEmptyWellAndReusesItsArtwork() {
+    NavigationHarness h;
+    const auto turn = h.map->getTurn();
+    h.player->setHp(35);
+    auto draw = [&] { CStatsGraphicsUtil::drawStats(h.gui, h.player, 0, 0, 312, 88, true, false); };
+    draw();
+    const auto loads = h.gui->getTextureCache()->getTextureLoadCountForTesting();
+    const auto textLoads = h.gui->getTextManager()->getTextureLoadCount();
+    draw();
+    const SDL_Rect sample{0, 16, 312, 1};
+    const auto row = fn::sdl::readRendererRgba(h.gui->getRenderer(), &sample);
+    expect_true(row.bytes[4 * 48] > row.bytes[4 * 264] + 50 && row.bytes[4 * 264] < 64,
+                "a half-full health gauge must have a red fill and a dark empty well under ivory lettering");
+    expect_true(loads > 0 && h.gui->getTextureCache()->getTextureLoadCountForTesting() == loads && textLoads > 0 &&
+                    h.gui->getTextManager()->getTextureLoadCount() == textLoads,
+                "an unchanged gauge redraw must reuse its backing and numeric labels");
+    expect_true(h.map->getTurn() == turn && h.player->getHp() == 35, "drawing gauges must be read-only");
+}
+
+void testExpandedMapKeepsTheLandmarkButtonReadable() {
+    NavigationHarness h;
+    h.gui->setWidth(1280);
+    h.gui->setHeight(720);
+    const auto originalPreferences = h.gui->getUiPreferences();
+    auto minimap = h.game->createObject<CMinimapGraphicsObject>();
+    minimap->expandMap(h.gui);
+    const auto action = findAction(h.gui, "browseLandmarks");
+    const auto view = action ? vstd::cast<CMinimapGraphicsObject>(action->getParent()) : nullptr;
+    expect_true(view != nullptr, "expanding the map must expose a landmark button");
+    if (!view)
+        return;
+    for (int uiScale : {100, 200}) {
+        expect_true(h.gui->applyUiPreferences(json{{"uiScale", uiScale}, {"textScale", 200}}.dump()),
+                    "the map fixture must apply enlarged text");
+        auto draw = [&] { view->renderObject(h.gui, view->getLayout()->getRect(view), 0); };
+        draw();
+        const auto button = action->getLayout()->getRect(action);
+        const auto area = view->getLayout()->getRect(view);
+        const int padding = static_cast<int>(16 * h.gui->getUiScale());
+        const int labelHeight = h.gui->getTextManager()->measureText("Browse landmarks", button->w - padding).second;
+        expect_true(button->h >= labelHeight + padding && button->y > area->y + area->h / 2 &&
+                        button->y + button->h <= area->y + area->h && button->x >= area->x &&
+                        button->x + button->w <= area->x + area->w,
+                    "the map must retain a visible viewport above a readable, in-bounds landmark action");
+        const auto builds = view->getTerrainTextureBuildCount();
+        draw();
+        expect_true(builds > 0 && view->getTerrainTextureBuildCount() == builds,
+                    "a framed map must reuse its terrain across unchanged redraws");
+    }
+    expect_true(h.gui->applyUiPreferences(originalPreferences), "the map fixture must restore preferences");
+}
 } // namespace
 
 int main() {
@@ -466,6 +522,8 @@ int main() {
     testMapAndPlayerReplacementInvalidatePendingTravel();
     testQuestRowsUseTheAuthoredQuestDescription();
     testRowPagerFitsEnlargedTextIndependentlyOfUiScale();
+    testGaugeKeepsAnEmptyWellAndReusesItsArtwork();
+    testExpandedMapKeepsTheLandmarkButtonReadable();
     std::remove(preferencesPath);
     return finish_tests();
 }

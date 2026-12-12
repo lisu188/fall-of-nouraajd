@@ -89,6 +89,8 @@ class CGamePanel : public CGameGraphicsObject {
     void applySessionGeometry(const std::shared_ptr<CGui> &gui);
 
   protected:
+    virtual void fitContent(const std::shared_ptr<CGui> &) {}
+
     // Claims resize-handle presses (and the matching release while a resize is active) before child
     // dispatch, so a child covering the bottom-right corner cannot swallow the resize interaction.
     bool event(std::shared_ptr<CGui> gui, SDL_Event *event) override;
