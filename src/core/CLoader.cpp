@@ -213,17 +213,24 @@ PyObject *safe_json_dumps(PyObject *self, PyObject *args, PyObject *kwargs) {
     return safe_json_call(self, args, kwargs, "dumps");
 }
 
+template <typename T = pybind11::object> T takePythonReference(PyObject *reference) {
+    if (!reference) {
+        throw pybind11::error_already_set();
+    }
+    return pybind11::reinterpret_steal<T>(reference);
+}
+
 PyObject *build_safe_json_proxy_module() {
-    pybind11::module_ proxy = pybind11::reinterpret_steal<pybind11::module_>(PyModule_New("json"));
+    pybind11::module_ proxy = takePythonReference<pybind11::module_>(PyModule_New("json"));
     proxy.attr("__name__") = "json";
     proxy.attr("__package__") = pybind11::none();
     proxy.attr("__builtins__") = build_restricted_plugin_builtins();
     auto jsonModule = initialized_proxy_module("json");
     constexpr auto exceptionCache = "_nouraajd_resource_decode_error";
     const bool cachedError = pybind11::hasattr(jsonModule, exceptionCache);
-    auto decodeError = cachedError ? jsonModule.attr(exceptionCache).cast<pybind11::object>()
-                                   : pybind11::reinterpret_steal<pybind11::object>(
-                                         PyErr_NewException("json.JSONDecodeError", PyExc_ValueError, nullptr));
+    auto decodeError = cachedError
+                           ? jsonModule.attr(exceptionCache).cast<pybind11::object>()
+                           : takePythonReference(PyErr_NewException("json.JSONDecodeError", PyExc_ValueError, nullptr));
     if (!cachedError) {
         decodeError.attr("__init__") = pybind11::cpp_function(
             [](pybind11::object self, pybind11::str msg, pybind11::str doc, pybind11::ssize_t pos) {
@@ -245,10 +252,8 @@ PyObject *build_safe_json_proxy_module() {
                                       METH_VARARGS | METH_KEYWORDS, nullptr};
     static PyMethodDef dumpsMethod = {"dumps", reinterpret_cast<PyCFunction>(safe_json_dumps),
                                       METH_VARARGS | METH_KEYWORDS, nullptr};
-    proxy.attr("loads") =
-        pybind11::reinterpret_steal<pybind11::object>(PyCFunction_New(&loadsMethod, decodeError.ptr()));
-    proxy.attr("dumps") =
-        pybind11::reinterpret_steal<pybind11::object>(PyCFunction_New(&dumpsMethod, decodeError.ptr()));
+    proxy.attr("loads") = takePythonReference(PyCFunction_New(&loadsMethod, decodeError.ptr()));
+    proxy.attr("dumps") = takePythonReference(PyCFunction_New(&dumpsMethod, decodeError.ptr()));
     proxy.attr("JSONDecodeError") = decodeError;
     return proxy.release().ptr();
 }
@@ -306,8 +311,7 @@ pybind11::object clone_python_function(pybind11::handle function, pybind11::dict
 pybind11::object clone_python_class(pybind11::handle type, pybind11::dict globals) {
     pybind11::dict classDict;
     auto mapping = pybind11::reinterpret_borrow<pybind11::object>(type).attr("__dict__");
-    auto originalDict = pybind11::reinterpret_steal<pybind11::dict>(
-        PyObject_CallFunctionObjArgs(reinterpret_cast<PyObject *>(&PyDict_Type), mapping.ptr(), nullptr));
+    const pybind11::dict originalDict{pybind11::object(mapping)};
     for (const auto &item : originalDict) {
         const auto attrName = pybind11::str(item.first).cast<std::string>();
         if (attrName == "__dict__" || attrName == "__weakref__") {
@@ -322,8 +326,8 @@ pybind11::object clone_python_class(pybind11::handle type, pybind11::dict global
 
     pybind11::object name = pybind11::reinterpret_borrow<pybind11::object>(type).attr("__name__");
     pybind11::object bases = pybind11::reinterpret_borrow<pybind11::object>(type).attr("__bases__");
-    return pybind11::reinterpret_steal<pybind11::object>(PyObject_CallFunctionObjArgs(
-        reinterpret_cast<PyObject *>(&PyType_Type), name.ptr(), bases.ptr(), classDict.ptr(), nullptr));
+    return takePythonReference(PyObject_CallFunctionObjArgs(reinterpret_cast<PyObject *>(&PyType_Type), name.ptr(),
+                                                            bases.ptr(), classDict.ptr(), nullptr));
 }
 
 bool is_trusted_helper_type(pybind11::handle value) {
@@ -392,17 +396,18 @@ bool has_trusted_function_builtins(pybind11::handle function) {
 void protect_helper_class(pybind11::handle type) {
     auto klass = pybind11::reinterpret_borrow<pybind11::object>(type);
     auto mapping = klass.attr("__dict__");
-    auto attributes = pybind11::reinterpret_steal<pybind11::dict>(
-        PyObject_CallFunctionObjArgs(reinterpret_cast<PyObject *>(&PyDict_Type), mapping.ptr(), nullptr));
+    const pybind11::dict attributes{pybind11::object(mapping)};
     for (const auto &item : attributes) {
         const auto name = pybind11::str(item.first).cast<std::string>();
         if (name == "__dataclass_fields__" || name == "__dataclass_params__" || name == "__wrapped__") {
-            PyObject_DelAttrString(klass.ptr(), name.c_str());
+            pybind11::delattr(klass, name.c_str());
         } else if (has_trusted_function_builtins(item.second)) {
             klass.attr(name.c_str()) =
                 wrap_helper_function(pybind11::reinterpret_borrow<pybind11::object>(item.second), klass);
-        } else if (PyObject_IsInstance(item.second.ptr(), reinterpret_cast<PyObject *>(&PyStaticMethod_Type)) == 1 ||
-                   PyObject_IsInstance(item.second.ptr(), reinterpret_cast<PyObject *>(&PyClassMethod_Type)) == 1) {
+        } else if (pybind11::isinstance(item.second,
+                                        pybind11::handle(reinterpret_cast<PyObject *>(&PyStaticMethod_Type))) ||
+                   pybind11::isinstance(item.second,
+                                        pybind11::handle(reinterpret_cast<PyObject *>(&PyClassMethod_Type)))) {
             auto descriptor = pybind11::reinterpret_borrow<pybind11::object>(item.second);
             auto function = descriptor.attr("__func__");
             if (has_trusted_function_builtins(function)) {
@@ -410,7 +415,8 @@ void protect_helper_class(pybind11::handle type) {
                 klass.attr(name.c_str()) =
                     pybind11::reinterpret_borrow<pybind11::object>(descriptorType)(wrap_helper_function(function));
             }
-        } else if (PyObject_IsInstance(item.second.ptr(), reinterpret_cast<PyObject *>(&PyProperty_Type)) == 1) {
+        } else if (pybind11::isinstance(item.second,
+                                        pybind11::handle(reinterpret_cast<PyObject *>(&PyProperty_Type)))) {
             auto property = pybind11::reinterpret_borrow<pybind11::object>(item.second);
             auto protectAccessor = [](pybind11::object accessor) {
                 return has_trusted_function_builtins(accessor) ? wrap_helper_function(accessor) : accessor;
@@ -499,7 +505,7 @@ PyObject *build_safe_proxy_module(const std::string &name) {
     }
 
     pybind11::module_ realModule = pybind11::reinterpret_steal<pybind11::module_>(modulePtr);
-    pybind11::module_ proxy = pybind11::reinterpret_steal<pybind11::module_>(PyModule_New(name.c_str()));
+    pybind11::module_ proxy = takePythonReference<pybind11::module_>(PyModule_New(name.c_str()));
     pybind11::dict realDict = realModule.attr("__dict__");
 
     if (name == "game") {
@@ -631,7 +637,7 @@ pybind11::dict build_restricted_plugin_builtins() {
     static PyMethodDef importMethod = {"__import__", reinterpret_cast<PyCFunction>(restricted_plugin_import),
                                        METH_VARARGS | METH_KEYWORDS,
                                        "Import allow-listed modules for Python resource plugins."};
-    safeBuiltins["__import__"] = pybind11::reinterpret_steal<pybind11::object>(PyCFunction_New(&importMethod, nullptr));
+    safeBuiltins["__import__"] = takePythonReference(PyCFunction_New(&importMethod, nullptr));
     return safeBuiltins;
 }
 
