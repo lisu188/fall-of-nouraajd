@@ -137,6 +137,16 @@ def cityMovementCells(avoid_interactions=False):
     return frozenset(walkable - interactions), frozenset(portals)
 
 
+def cityTransitCells(d, destination=None):
+    if getattr(getattr(d, "case", None), "isolated_gui", False) is not True:
+        return cityMovementCells()
+    walkable, portals = cityMovementCells(avoid_interactions=True)
+    endpoints = {tuple(d.coords())}
+    if destination is not None:
+        endpoints.add(tuple(destination))
+    return walkable | (endpoints & cityMovementCells()[0]), portals
+
+
 def cityApproachParents(origin, bounds, walkable, portals):
     """Reach street cells and portal endpoints without continuing through a compulsory entrance."""
     origin = tuple(origin)
@@ -216,7 +226,7 @@ def approachCityObject(d, name, *, reenter=False, movement_cells=None):
     area_id, origin = currentArea(d), d.coords()
     target_object = d.object(name)
     target = d.coords(target_object)
-    walkable, portals = movement_cells or cityMovementCells()
+    walkable, portals = movement_cells or cityTransitCells(d, target)
     bounds = documents()["geometry"]["atlas"][area_id]["bounds"]
     initial_turns = d.turns
     budget = max(128, 4 * sum(abs(a - b) for a, b in zip(origin, target)) + 128)
@@ -268,7 +278,7 @@ def contactCityObject(d, name):
     area_id = currentArea(d)
     d.test.assertEqual(area_id, currentArea(d, actor), ("City contact target left its area", name))
     bounds = documents()["geometry"]["atlas"][area_id]["bounds"]
-    walkable, portals = cityMovementCells()
+    walkable, portals = cityTransitCells(d, target)
     if target not in cityApproachParents(origin, bounds, walkable, portals):
         travel(d, area_id, destination_point=target)
         actor = d.object(name, required=False)
@@ -339,7 +349,7 @@ def travel(d, destination, *, destination_point=None, target=None, movement_cell
         geometry["connections"],
         allowed,
         geometry["atlas"],
-        *(movement_cells or cityMovementCells()),
+        *(movement_cells or cityTransitCells(d, target if target is not None else destination_point)),
         **destination_options,
     )
     traversed = []
@@ -799,13 +809,23 @@ class QuestRoute:
         travel(self.d, area_id, target=self.d.coords(actor) if actor else None)
         contactCityObject(self.d, name)
 
+    def reply(self, dialog, action, *, reader=False, quest=None):
+        phase_quests = ("scarSevenSuns", "scarDoppelgangers", "scarSewers", "eltanIronThrone")
+        if getattr(getattr(self.d, "case", None), "isolated_gui", False) is True and (
+            quest is None or quest in phase_quests
+        ):
+            if reader:
+                return self.d.chooseUi(dialog, action, dialogue_choices=[])
+            return self.d.chooseUi(dialog, action, immediate=True)
+        return self.d.choose(dialog, action)
+
     def ensurePhase(self, minimum):
         if self.d.number("plugin_cityPhase") >= minimum:
             return
         self.settle("eltanIronThrone", "complete")
         self.contact("cityStart")
-        self.d.choose("cityStartDialog", "cityInterlude")
-        self.d.choose("cityStartDialog", "returnFromInterlude")
+        self.reply("cityStartDialog", "cityInterlude", reader=True)
+        self.reply("cityStartDialog", "returnFromInterlude")
         self.d.test.assertEqual(7, self.d.number("plugin_cityPhase"))
 
     def accept(self, key):
@@ -836,7 +856,7 @@ class QuestRoute:
             self.contact(name)
             self.d.choose(name + "Dialog", "restoreStatue")
             self.d.test.assertFalse(self.d.call(self.d.object(name), "getBoolProperty", "plugin_cityPetrified"))
-        self.d.choose(name + "Dialog", "accept" + upperFirst(key))
+        self.reply(name + "Dialog", "accept" + upperFirst(key), quest=key)
         self.d.test.assertEqual("active", state(self.d, key), key)
         self.d.test.assertIn("city" + upperFirst(key) + "Quest", self.d.questNames())
 
@@ -1057,7 +1077,7 @@ class QuestRoute:
             ):
                 merchantPrerequisiteTalk(self.d, name)
             else:
-                self.d.choose(name + "Dialog", "talk")
+                self.reply(name + "Dialog", "talk", reader=True)
         for requirement in condition.get("items", []):
             self.item(requirement)
         for area_id in condition.get("visitedAreas", []):
@@ -1215,7 +1235,7 @@ class QuestRoute:
                 choices = ("appealChoice", "notEnemy", "philosophy") if outcome["id"] == "complete" else ("threaten",)
                 tamokoFinalNativeChoice(self.d, name, choices, outcome_key=outcome["id"])
             else:
-                self.d.choose(name + "Dialog", action)
+                self.reply(name + "Dialog", action, quest=key)
             if delivery_before is not None:
                 self.d.test.assertEqual(
                     (delivery_before[0] - 1, delivery_before[1]),
