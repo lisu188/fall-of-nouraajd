@@ -2418,11 +2418,12 @@ def load(self, context):
             return self.getStringProperty("rewardText") or "The recorded choice determines the reward."
 
         def getHint(self):
-            if self.getStringProperty("questKey") == "sarevokFinale":
+            quest_key = self.getStringProperty("questKey")
+            if quest_key == "sarevokFinale":
                 if world(self).getBoolProperty("plugin_cityFlag_cityCompleted"):
                     return "The city is safe from Sarevok."
                 return "The Thieves' Guild has a passage into the maze."
-            source_row = clock(self).poisonQuestPresentation(self.getStringProperty("questKey"))
+            source_row = clock(self).poisonQuestPresentation(quest_key)
             if source_row is not None and source_row.get("hint"):
                 return source_row["hint"]
             return self.getStringProperty("hintText") or "Follow the named people, source items and city journal."
