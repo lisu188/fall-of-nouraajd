@@ -19,6 +19,7 @@ from tests.city_item_art_review import normalizeItemAnimations
 from tests.test_baldurs_gate_city_container_art import normalizeContainerAnimations
 from tests.test_baldurs_gate_city_environment import normalizeDoorAnimations, normalizeEnvironmentAnimations
 from tests.city_material_review import normalizeFloorMaterials
+from tests.test_ui_dialogue import beforeEltanReports
 
 ROOT = Path(__file__).resolve().parents[1]
 MAP_ROOT = ROOT / "res/maps/baldursGate"
@@ -51,8 +52,50 @@ def sourceActors(config):
     }
 
 
+def projectReviewedCityChanges(config):
+    """Project the patrol and Eltan reports back to the appearance baseline at b8437d06."""
+    custody = config["cityCustody"]["properties"]
+    patrol = (
+        "I doubt the charges against you. The Fist trusted Scar more than we trust Angelo. "
+        "Still, Angelo commands us now, and even for a friend I must carry out his orders."
+    )
+    encoded = custody["custodyDefinitions"]
+    reply = json.loads(encoded.removeprefix("city-json:"))["dialogues"]["FFHUNT"][1]
+    if reply["text"] != patrol or encoded.count(patrol) != 1:
+        raise ValueError("The reviewed FFHUNT reply changed")
+    custody["custodyDefinitions"] = encoded.replace(
+        patrol,
+        "I distrust these charges too, but Angelo commands the Fist now. Friendship cannot release me from his orders.",
+    )
+
+    duke, rescue = "cityAr0608ScriptActorDeltanDialog", "cityAr0608ScriptActorDeltan2Dialog"
+    config[duke], config[rescue] = beforeEltanReports(config[duke], config[rescue])
+    clock = config["cityClock"]["properties"]
+    definitions = json.loads(clock["questDefinitions"].removeprefix("city-json:"))
+    if clock["questDefinitions"] != "city-json:" + json.dumps(definitions, separators=(",", ":")):
+        raise ValueError("Noncanonical city quest encoding")
+    (quest,) = (row for row in definitions["quests"] if row["id"] == "eltanIronThrone")
+    # Pin the complete source-backed DELTAN quest from 68562e8d before undoing its two report paths.
+    if digest(quest) != "2efbf4166fc93499f2c95d6c85bc93ae3c48ab8a733b49ed1011705a5b42c72f":
+        raise ValueError("Eltan's reviewed Iron Throne investigation changed")
+    del quest["phaseMax"]
+    quest["givers"] = [{"label": "Duke Eltan", "area": "AR0608"}]
+    complete, _ = quest["outcomes"]
+    complete["text"] = "Complete: Eltan: investigate the Iron Throne"
+    complete["conditions"] = {"items": [{"anyOf": [code], "count": 1} for code in ("SCRL2O", "SCRL2P")]}
+    del complete["effects"]["items"]
+    quest["outcomes"] = [complete]
+    quest["sources"] = quest["sources"][:1]
+    quest["sourceStatus"] = "classic-guide-supported; original-data parity pending"
+    quest["acceptanceGaps"] = [
+        "Exact revealing letter IDs require original-source confirmation before parity approval."
+    ]
+    clock["questDefinitions"] = "city-json:" + json.dumps(definitions, separators=(",", ":"))
+
+
 def withoutAppearance(document, config, geometry, dialogs):
     document, config = deepcopy(document), deepcopy(config)
+    projectReviewedCityChanges(config)
     document.pop("assets", None)
     assert config.pop("cityCharmEffect") == {
         "class": "CEffect",
@@ -66,7 +109,6 @@ def withoutAppearance(document, config, geometry, dialogs):
     for row in sourceActors(config).values():
         row["properties"].pop("animation", None)
     return {"map": document, "config": config, "geometry": geometry, "dialogs": dialogs}
-
 
 
 def withoutItemNameRestoration(value):
@@ -260,6 +302,20 @@ class BaldursGateCityAppearanceTest(unittest.TestCase):
         self.assertEqual(1, len(corpses))
         self.assertEqual("EMITAR2", corpses[0]["sourceCreature"])
         self.assertEqual(PREFIX + "corpse", corpses[0]["animation"])
+
+    def testAppearanceProjectionRejectsUnreviewedCustodyAndEltanChanges(self):
+        names = ("cityCustody", "cityClock", "cityAr0608ScriptActorDeltanDialog", "cityAr0608ScriptActorDeltan2Dialog")
+        for owner, field, before, after in (
+            ("cityCustody", "custodyDefinitions", "The Fist trusted Scar", "The Fist trusted Angelo"),
+            ("cityClock", "questDefinitions", "SCRL3C", "SCRL2O"),
+        ):
+            with self.subTest(owner=owner):
+                config = {name: deepcopy(self.config[name]) for name in names}
+                props = config[owner]["properties"]
+                self.assertIn(before, props[field])
+                props[field] = props[field].replace(before, after)
+                with self.assertRaises(ValueError):
+                    projectReviewedCityChanges(config)
 
     def testOnlySourceActorAppearanceAndDeclaredAssetsDifferFromFrozenGameplay(self):
         actors = sourceActors(self.config)
