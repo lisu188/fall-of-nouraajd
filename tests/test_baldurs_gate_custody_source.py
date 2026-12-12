@@ -47,7 +47,7 @@ def selectedSupport(path, names, namespace):
     exec(compile(ast.Module(body=nodes, type_ignores=[]), str(path), "exec"), namespace)
 
 
-class NativeObject:
+class NativeGameObject:
     def __init__(self):
         self.properties = {}
         self.game = None
@@ -65,9 +65,6 @@ class NativeObject:
 
     def getGame(self):
         return self.game
-
-    def getMap(self):
-        return self.game.getMap()
 
     def getName(self):
         return self.properties.get("name", "")
@@ -140,13 +137,23 @@ class NativeObject:
                 self.completed.append(quest)
 
 
+class NativeObject(NativeGameObject):
+    def getMap(self):
+        return self.game.getMap()
+
+
 class NativeScroll(NativeObject):
     def isDisposable(self):
         return False
 
 
-class Creature(NativeObject):
+class NativeEffect(NativeGameObject):
     pass
+
+
+class Creature(NativeObject):
+    def getEffects(self):
+        return self.properties.get("effects", ())
 
 
 class Player(Creature):
@@ -260,7 +267,9 @@ class Fixture:
             "CBuilding": NativeObject,
             "CScrollBase": NativeScroll,
             "CCreature": Creature,
-            "CGameObject": NativeObject,
+            "CEffect": NativeEffect,
+            "CGameObject": NativeGameObject,
+            "CMapObject": NativeObject,
             "CGame": CompactGame,
             "CMap": CompactMap,
             "CPlayer": Player,
@@ -432,6 +441,58 @@ class BaldursGateCustodySourceTest(unittest.TestCase):
         portal.setNumericProperty("targetX", 2)
         m.world.setStringProperty("plugin_cityCustodyState", "hearing")
         self.assertFalse(portal.usable())
+
+    def testPatrolTalkSelectsCharmOnlyFromAnActiveEffectOnTheSpeaker(self):
+        for active, kind, duration, deadline, area, other_owner in (
+            (True, "cityCharmEffect", 1, 21, "AR0800", False),
+            (False, "cityCharmEffect", 0, 21, "AR0800", False),
+            (False, "someOtherEffect", 3, 21, "AR0800", False),
+            (False, "cityCharmEffect", 2, 20, "AR0800", False),
+            (False, "cityCharmEffect", 2, 21, "AR1100", False),
+            (False, "cityCharmEffect", 2, 21, "AR0800", True),
+        ):
+            with self.subTest(kind=kind, duration=duration, deadline=deadline, area=area, other_owner=other_owner):
+                m = Fixture()
+                guard = m.installCustody()
+                effect = NativeEffect()
+                effect.kind = kind
+                effect.properties.update(timeLeft=duration, plugin_cityCharmArea=area, plugin_cityCharmExpiresAt=deadline)
+                holder = m.player if other_owner else guard
+                holder.properties["effects"] = [effect]
+                m.world.setNumericProperty("plugin_cityTicks", 20)
+                guard.setBoolProperty("plugin_cityCharmed", not active)
+                states = m.owner.data()["dialogues"]["FFHUNT"]
+                flow = m.dialog(guard).talkFlow()
+                try:
+                    opening = next(flow)
+                    self.assertEqual("showReader", opening["operation"])
+                    self.assertEqual(states[int(active)]["text"], opening["args"][-1])
+                    if active:
+                        self.assertEqual("gui.checkQuests", flow.send(None)["operation"])
+                        trace = m.stored("plugin_cityCustodyTrace", [])
+                        self.assertEqual((1, 3), (trace[-1]["state"], trace[-1]["edge"]))
+                        self.assertEqual("", m.world.getStringProperty("plugin_cityCustodyState"))
+                    else:
+                        self.assertEqual("choose", flow.send(None)["operation"])
+                finally:
+                    flow.close()
+
+    def testCharmedPatrolLedgerLinksTheSourceStateAndBothClassicTextRecords(self):
+        ledger = json.loads((ROOT / "tests/fixtures/baldurs_gate_city_ledger.json").read_bytes())
+        row = next(entry for entry in ledger["entries"] if entry["id"] == "FFHUNT.DLG:behavior")
+        facts = row["facts"]["charm"]
+        source = boundedFixture()
+        state = source["dialogues"]["FFHUNT"][facts["eeDialogueState"]]
+        self.assertEqual(source["sourceFingerprints"]["FFHUNT.DLG"]["sha256"], row["evidence"][0]["sha256"])
+        self.assertEqual(state["strref"], facts["originalEnglishReply"])
+        self.assertEqual(11755, facts["originalEnglishJournal"])
+        self.assertEqual(["Myself", "STATE_CHARMED"], [arg["symbol"] for arg in state["conditions"][0]["args"]])
+        self.assertEqual("partial", row["implementation"]["status"])
+        self.assertEqual("pending", row["testStatus"]["native"])
+        config = json.loads((ROOT / "res/maps/baldursGate/config.json").read_bytes())
+        key = row["nativeConversion"]["charm"]["effect"]
+        self.assertEqual("CEffect", config[key]["class"])
+        self.assertEqual(0, config[key]["properties"]["plugin_cityCharmExpiresAt"])
 
     def testExistingTalkDelegatesActualCustodyConversation(self):
         m = self.model

@@ -1415,6 +1415,9 @@ def compileCity(source, quests=None):
     )
     place("cityCustody", usablePosition("AR0800", [3560, 1380], reserve=True))
     config["cityCustodyQuest"] = definition("BaldursGateCustodyQuest", description="The Flaming Fist pursuit")
+    config["cityCharmEffect"] = definition(
+        "CEffect", label="Charmed", plugin_cityCharmArea="", plugin_cityCharmExpiresAt=0
+    )
     for source_id, qid, description in (
         (27461, "cityTamokoWarningJournalQuest", "Tamoko's warning"),
         (27462, "cityTamokoRefusalJournalQuest", "Tamoko's rejected request"),
