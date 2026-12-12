@@ -775,7 +775,7 @@ std::recursive_mutex &CMap::getNavigationMutex() const { return navigationMutex;
 
 std::uint64_t CMap::getRoutingEpoch() const {
     std::lock_guard lock(navigationMutex);
-    auto game = const_cast<CMap *>(this)->getGame();
+    auto game = lockGame();
     auto revision = game ? game->getObjectHandler()->getNavigationConfigRevision() : 0;
     if (revision != routingConfigRevision) {
         routingConfigRevision = revision;
