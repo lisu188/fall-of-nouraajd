@@ -224,6 +224,8 @@ class CGameObject : public vstd::stringable, public std::enable_shared_from_this
 
         // A slot can disconnect itself, replace a later connection or emit recursively. Each emission
         // visits its original prefix. Only the outermost emission can reclaim disconnected nodes.
+        // A synchronous slot may release the last external owner before the iterator and guard are done.
+        const auto sender = now ? weak_from_this().lock() : nullptr;
         const bool nested = std::exchange(dispatchingSignals, true);
         const CScopeExit finish{[this, nested]() noexcept {
             dispatchingSignals = nested;

@@ -1800,12 +1800,14 @@ void test_map_navigation_edges_update_revision() {
     // Coordinate a worker read with replacement, without making timing a pass condition.
     std::promise<void> reading;
     auto started = reading.get_future();
+    std::uint64_t observed_revision = 0;
     std::vector<CNavigationEdge> observed;
     std::jthread reader;
     {
         std::lock_guard editing(map->getNavigationMutex());
         reader = std::jthread([&] {
             reading.set_value();
+            observed_revision = map->getNavigationRevision();
             observed = map->navigationEdgesSnapshot();
         });
         started.wait();
@@ -1813,6 +1815,8 @@ void test_map_navigation_edges_update_revision() {
         map->addNavigationEdge(bridge);
     }
     reader.join();
+    expect_true(observed_revision == map->getNavigationRevision(),
+                "the navigation revision must not be read in the middle of a locked edit");
     expect_true(observed.size() == 1 && !observed.front().enabled &&
                     map->hasNavigationEdge(bridge.source, bridge.target, bridge_name) &&
                     !map->hasEnabledNavigationEdges(),
