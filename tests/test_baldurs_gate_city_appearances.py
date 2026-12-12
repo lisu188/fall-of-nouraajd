@@ -54,6 +54,17 @@ def withoutAppearance(document, config, geometry, dialogs):
     normalizeItemAnimations(config)
     for row in sourceActors(config).values():
         row["properties"].pop("animation", None)
+    # Compare against the pre-AR0111 gameplay digest only after verifying the complete added records.
+    captive = "cityAr0111Actor4"
+    layer = next(layer for layer in document["layers"] if layer["name"] == "City objects 1")
+    addition = [config.pop(captive), config.pop(captive + "Dialog"), layer["objects"].pop()]
+    if digest(addition) != "865cb696cc689a1b98d04e0d34589307d59f4588111027cb69f23cfe8593d3e9":
+        raise ValueError("Unreviewed palace captive, dialogue, or placement")
+    document["nextobjectid"] -= 1
+    chest = config["cityAr0111Container1"]["properties"]
+    if (chest["sourceLockDifficulty"], chest["forbidPicking"], chest["forbidForcing"]) != (100, True, True):
+        raise ValueError("Unreviewed palace basement lock")
+    chest.update(sourceLockDifficulty=90, forbidPicking=False, forbidForcing=False)
     return {"map": document, "config": config, "geometry": geometry, "dialogs": dialogs}
 
 
@@ -189,7 +200,8 @@ class BaldursGateCityAppearanceTest(unittest.TestCase):
 
     def testOnlySourceActorAppearanceAndDeclaredAssetsDifferFromFrozenGameplay(self):
         actors = sourceActors(self.config)
-        self.assertEqual(1327, len(actors.keys() - {"citySevenSunsRevealedDoppss"}))
+        self.assertEqual(1328, len(actors.keys() - {"citySevenSunsRevealedDoppss"}))
+        self.assertEqual(PREFIX + "commonerMan", actors["cityAr0111Actor4"]["properties"]["animation"])
         self.assertEqual(PREFIX + "doppelganger", actors["citySevenSunsRevealedDoppss"]["properties"]["animation"])
         self.assertEqual(
             GAMEPLAY_SHA256_WITH_SEVEN_SUNS,
@@ -237,7 +249,7 @@ class BaldursGateCityAppearanceTest(unittest.TestCase):
         self.assertEqual(425, len(codes))
         self.assertEqual(len(codes), len(set(codes)))
         self.assertEqual(
-            {row["properties"]["sourceCreature"] for row in sourceActors(self.config).values()}, set(codes)
+            {row["properties"]["sourceCreature"] for row in sourceActors(self.config).values()}, set(codes) | {"SLAVE4"}
         )
         source = deepcopy(self.source)
         source["creatures"] = dict(reversed(list(source["creatures"].items())))

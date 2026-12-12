@@ -351,6 +351,59 @@ class SevenSunsMerchantRoutesTest(unittest.TestCase):
         self.assertIn('not self.d.call(actor, "isNpc")', body)
         self.assertIn('condition.get("talked", [])', body)
 
+    def testQuestMerchantChoiceReturnsToHeadlessMovementWithItsNativeReceipt(self):
+        lineage = routes.SEVEN_SUNS_MERCHANT_LINEAGES[0]
+        for reveal, count, edges, loot in (
+            (False, 0, [0, 3], False),
+            (True, 1, [14, 17], False),
+            (True, 1, [14, 17], True),
+        ):
+            with self.subTest(reveal=reveal, loot=loot):
+                game, game_map = object(), object()
+                driver = SimpleNamespace(
+                    test=self,
+                    game=game,
+                    game_map=game_map,
+                    case=SimpleNamespace(collect_combat_loot=loot),
+                    object=lambda name: name,
+                )
+                talked, row = {}, {}
+                gui = None
+
+                def chooseUi(dialog, action, *, dialogue_choices):
+                    nonlocal gui
+                    self.assertEqual((lineage + "Dialog", "talk", [str(edges[0])]), (dialog, action, dialogue_choices))
+                    gui = object()
+                    talked[lineage] = {"creature": "DOPMER", "area": "AR0601", "label": "Merchant"}
+                    row.update(status="closed", edges=edges, lastEdge=edges[-1])
+                    return {"nativeOptionSeq": 2501}
+
+                def reloadGame(label):
+                    nonlocal gui
+                    self.assertIsNotNone(gui)
+                    self.assertEqual(edges, row["edges"])
+                    driver.game, driver.game_map, gui = object(), object(), None
+
+                def call(owner, method, *args):
+                    if method == "getGui":
+                        self.assertIs(owner, driver.game)
+                        return gui
+                    if method == "getTurn":
+                        return 248
+                    self.assertEqual(
+                        (lineage, "getNumericProperty", ("plugin_cityDopmerTalkCount",)), (owner, method, args)
+                    )
+                    return count
+
+                driver.chooseUi, driver.call, driver.saveAndReload = chooseUi, call, reloadGame
+                with patch.object(routes, "read", return_value=talked), patch.object(
+                    routes, "merchantRow", return_value=row
+                ):
+                    result = routes.merchantPrerequisiteTalk(driver, lineage, reveal=reveal)
+                self.assertEqual(2501, result["nativeOptionSeq"])
+                self.assertEqual(loot, game_map is driver.game_map)
+                self.assertEqual(loot, gui is not None)
+
     def testSettlementUsesActualMovementAndNativeTraceNeverDirectMcpIntent(self):
         source = (ROOT / "tests/gameplay_routes_baldurs_gate.py").read_text(encoding="utf-8")
         tree = ast.parse(source)
