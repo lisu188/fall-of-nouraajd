@@ -36,6 +36,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "handler/CFightHandler.h"
 #include "handler/CEventHandler.h"
 #include "object/CTrigger.h"
+#include "ScopedEnvironmentVariable.h"
 #include "test_harness.h"
 #include "veventloop.h"
 
@@ -338,28 +339,7 @@ void testScalarPropertyMetadataWorkIsBounded() {
 }
 
 void testSerializationProgressRecordBudget() {
-    class DiagnosticEnvironment {
-      public:
-        DiagnosticEnvironment() {
-            if (const char *value = std::getenv("GAME_SAVE_STAGE_DIAGNOSTICS"))
-                previous = value;
-        }
-        ~DiagnosticEnvironment() { set(previous ? previous->c_str() : nullptr); }
-        static void set(const char *value) {
-#ifdef _WIN32
-            _putenv_s("GAME_SAVE_STAGE_DIAGNOSTICS", value ? value : "");
-#else
-            if (value)
-                setenv("GAME_SAVE_STAGE_DIAGNOSTICS", value, 1);
-            else
-                unsetenv("GAME_SAVE_STAGE_DIAGNOSTICS");
-#endif
-        }
-
-      private:
-        std::optional<std::string> previous;
-    } environment;
-    DiagnosticEnvironment::set("1");
+    ScopedEnvironmentVariable environment("GAME_SAVE_STAGE_DIAGNOSTICS", "1");
     constexpr std::size_t visits = 65536;
     constexpr int independentRoots = 512;
     for (int index = 0; index < independentRoots; ++index) {
@@ -381,7 +361,7 @@ void testSerializationProgressRecordBudget() {
                     counts.mapEntries == 0 && counts.arrayEntries == 0 && counts.records == 11 &&
                     counts.records <= 32 && counts.bytes <= counts.records * 512,
                 "fixed serialization visits must emit only begin, nine power-of-four progress records, and end");
-    DiagnosticEnvironment::set("0");
+    environment.set("0");
     progress.begin("read");
     for (std::size_t index = 0; index < visits; ++index)
         progress.visit(CSerializationVisit::Property);

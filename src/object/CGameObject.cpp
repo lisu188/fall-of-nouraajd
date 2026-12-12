@@ -383,27 +383,80 @@ std::shared_ptr<CAnimation> CGameObject::getGraphicsObject() {
     });
 }
 
+CGameObject::Connections::Connections(const Connections &other) {
+    const std::lock_guard lock(other.mutex);
+    entries = other.entries;
+}
+
+CGameObject::Connections &CGameObject::Connections::operator=(const Connections &other) {
+    if (this != &other) {
+        Connections copy(other);
+        const std::lock_guard lock(mutex);
+        for (auto &entry : entries) {
+            entry.target.reset();
+        }
+        pruneLocked();
+        entries.splice(entries.end(), copy.entries);
+    }
+    return *this;
+}
+
+CGameObject::Connections::Emission CGameObject::Connections::beginEmission() {
+    const std::lock_guard lock(mutex);
+    if (!entries.empty()) {
+        ++active;
+    }
+    return {entries.cbegin(), entries.size()};
+}
+
+CGameObject::Connections::Listener CGameObject::Connections::next(Emission &pending, const std::string &name) {
+    const std::lock_guard lock(mutex);
+    while (pending.remaining) {
+        --pending.remaining;
+        const auto &entry = *pending.position++;
+        if (entry.target.expired()) {
+            prunePending = true;
+        } else if (entry.signal == name) {
+            auto slot = entry.slot;
+            if (auto target = entry.target.lock()) {
+                return {std::move(target), std::move(slot)};
+            }
+            prunePending = true;
+        }
+    }
+    return {};
+}
+
+void CGameObject::Connections::endEmission() noexcept {
+    const std::lock_guard lock(mutex);
+    if (--active == 0 && prunePending) {
+        pruneLocked();
+    }
+}
+
+void CGameObject::Connections::pruneLocked() noexcept {
+    // Recursion and overlapping emissions can finish in any order. Keep the original
+    // nodes stable until every reader has finished scanning its initial prefix.
+    prunePending = active != 0;
+    if (!prunePending) {
+        entries.remove_if([](const Connection &entry) { return entry.target.expired(); });
+    }
+}
+
 void CGameObject::connect(std::string signal, std::shared_ptr<CGameObject> object, std::string slot) {
-    connections.push_back({std::move(signal), object, std::move(slot)});
+    const std::lock_guard lock(connections.mutex);
+    connections.entries.push_back({std::move(signal), object, object.get(), std::move(slot)});
 }
 
 void CGameObject::disconnect(const std::string &signal, const std::shared_ptr<CGameObject> &object,
                              const std::string &slot) {
-    for (auto &connection : connections) {
-        if (connection.signal == signal && connection.slot == slot && connection.target.lock() == object) {
-            connection.target.reset();
+    const std::lock_guard lock(connections.mutex);
+    for (auto &entry : connections.entries) {
+        if (entry.signal == signal && entry.slot == slot && !entry.target.expired() && entry.identity == object.get()) {
+            entry.target.reset();
         }
     }
-    if (dispatchingSignals) {
-        prunePending = true;
-    } else {
-        pruneConnections();
-    }
-}
-
-void CGameObject::pruneConnections() noexcept {
-    connections.remove_if([](const Connection &connection) { return connection.target.expired(); });
-    prunePending = false;
+    connections.pruneLocked();
 }
 
 void CGameObject::notifyPropertyChanged(const std::string &name) {

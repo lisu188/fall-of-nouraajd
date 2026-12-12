@@ -63,6 +63,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "object/CTrigger.h"
 #include "object/CTile.h"
 #include "ScopedRng.h"
+#include "ScopedEnvironmentVariable.h"
 #include "test_harness.h"
 #include "native_test_profile.h"
 #if defined(_WIN32)
@@ -331,34 +332,6 @@ class ReplacingOnStartFightController : public NoProgressFightController {
             me->setFightController(replacement);
         }
     }
-};
-
-void set_environment_variable(const std::string &name, const std::optional<std::string> &value) {
-#ifdef _WIN32
-    _putenv_s(name.c_str(), value ? value->c_str() : "");
-#else
-    if (value) {
-        setenv(name.c_str(), value->c_str(), 1);
-    } else {
-        unsetenv(name.c_str());
-    }
-#endif
-}
-
-class ScopedEnvironmentVariable {
-  public:
-    ScopedEnvironmentVariable(std::string name, std::optional<std::string> value) : name(std::move(name)) {
-        if (const char *existing = std::getenv(this->name.c_str())) {
-            previous = std::string(existing);
-        }
-        set_environment_variable(this->name, value);
-    }
-
-    ~ScopedEnvironmentVariable() { set_environment_variable(name, previous); }
-
-  private:
-    std::string name;
-    std::optional<std::string> previous;
 };
 
 class LethalEffect : public CEffect {
