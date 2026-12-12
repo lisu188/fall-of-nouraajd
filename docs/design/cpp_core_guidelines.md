@@ -77,8 +77,12 @@ It still reports additional occurrences. No suppression is needed for these case
 
 ## File dispositions
 
-300 files reviewed. 83 changed from the starting revision. The 297 files in the planning inventory
+301 files reviewed. 86 changed relative to `0a2d98ac`. The 297 files in the planning inventory
 include the first two headers from #1760. Three more headers support Android and native test fixtures.
+We also reviewed the 38 C++ changes in #1766, including the new `CUiTheme.cpp`. The theme helpers
+borrow textures from the cache for synchronous draws. The updated main branch already handles
+SDL modifier flags in the campaign browser. The shared drawing helper skips a translucent fill if
+the previous renderer state cannot be read. Scoped restoration also covers interrupted draws.
 
 ### `src/core/bindings/` (8)
 
@@ -122,36 +126,37 @@ Retained (60)
 - `CTags.cpp`, `CTags.h`, `CTypeRegistration.h`, `CTypes.cpp`
 - `CTypes.h`, `CUtil.cpp`, `CUtil.h`, `CWrapper.h`
 
-### `src/gui/` (83)
+### `src/gui/` (84)
 
 SDL lifetimes, view state, input callbacks and capture safety.
 
-Changed (23)
+Changed (26)
 
 - `CAnimation.h`, `CGui.cpp`, `CGui.h`, `CLayout.h`
-- `CRenderContext.cpp`, `CSdlReadback.h`, `CSdlResources.h`, `CSdlSurface.h`
-- `CTextManager.cpp`, `CTextureCache.cpp`, `CTextureCache.h`, `CTextureUtil.cpp`
-- `CUiPreferences.h`, `object/CGameGraphicsObject.cpp`, `object/CMinimapGraphicsObject.cpp`, `panel/CGameCampaignBrowserPanel.cpp`
-- `panel/CGameCharacterPanel.h`, `panel/CGameFightPanel.cpp`, `panel/CGameInventoryPanel.cpp`, `panel/CGameTextPanel.h`
-- `panel/CGameTradePanel.cpp`, `panel/CListView.cpp`, `panel/CListView.h`
+- `CRenderContext.cpp`, `CSdlDraw.h`, `CSdlReadback.h`, `CSdlResources.h`
+- `CSdlSurface.h`, `CTextManager.cpp`, `CTextureCache.cpp`, `CTextureCache.h`
+- `CTextureUtil.cpp`, `CUiPreferences.h`, `CUiTheme.cpp`, `CUiTheme.h`
+- `object/CGameGraphicsObject.cpp`, `object/CMinimapGraphicsObject.cpp`, `panel/CGameCharacterPanel.h`, `panel/CGameFightPanel.cpp`
+- `panel/CGameInventoryPanel.cpp`, `panel/CGamePanel.cpp`, `panel/CGameTextPanel.h`, `panel/CGameTradePanel.cpp`
+- `panel/CListView.cpp`, `panel/CListView.h`
 
-Retained (60)
+Retained (58)
 
 - `CAnimation.cpp`, `CAnimationTypeRegistration.cpp`, `CDetailViewport.h`, `CGuiTasks.h`
 - `CGuiTypeRegistration.cpp`, `CLayout.cpp`, `CMovementAnimation.h`, `CMovementBatch.h`
-- `CRenderContext.h`, `CSdlDraw.h`, `CSdlNativeResources.h`, `CSdlRuntime.h`
-- `CSdlText.h`, `CSdlTexture.h`, `CSdlTextureSize.h`, `CTextManager.h`
-- `CTextureUtil.h`, `CTooltip.cpp`, `CTooltip.h`, `CUiArtwork.h`
-- `CUiTheme.h`, `object/CConsoleGraphicsObject.cpp`, `object/CConsoleGraphicsObject.h`, `object/CGameGraphicsObject.h`
-- `object/CGuiWidgetTypeRegistration.cpp`, `object/CMapGraphicsObject.cpp`, `object/CMapGraphicsObject.h`, `object/CMinimapGraphicsObject.h`
-- `object/CProxyGraphicsObject.cpp`, `object/CProxyGraphicsObject.h`, `object/CProxyTargetGraphicsObject.cpp`, `object/CProxyTargetGraphicsObject.h`
-- `object/CSideBar.cpp`, `object/CSideBar.h`, `object/CStatsGraphicsObject.cpp`, `object/CStatsGraphicsObject.h`
-- `object/CWidget.cpp`, `object/CWidget.h`, `panel/CCreatureView.cpp`, `panel/CCreatureView.h`
-- `panel/CGameCampaignBrowserPanel.h`, `panel/CGameCampaignPanel.cpp`, `panel/CGameCampaignPanel.h`, `panel/CGameCharacterPanel.cpp`
-- `panel/CGameDialogPanel.cpp`, `panel/CGameDialogPanel.h`, `panel/CGameFightPanel.h`, `panel/CGameInventoryPanel.h`
-- `panel/CGameLootPanel.cpp`, `panel/CGameLootPanel.h`, `panel/CGamePanel.cpp`, `panel/CGamePanel.h`
-- `panel/CGameQuestPanel.cpp`, `panel/CGameQuestPanel.h`, `panel/CGameQuestionPanel.cpp`, `panel/CGameQuestionPanel.h`
-- `panel/CGameTextPanel.cpp`, `panel/CGameTradePanel.h`, `panel/CGuiPanelTypeRegistration.cpp`, `panel/CManagementActions.h`
+- `CRenderContext.h`, `CSdlNativeResources.h`, `CSdlRuntime.h`, `CSdlText.h`
+- `CSdlTexture.h`, `CSdlTextureSize.h`, `CTextManager.h`, `CTextureUtil.h`
+- `CTooltip.cpp`, `CTooltip.h`, `CUiArtwork.h`, `object/CConsoleGraphicsObject.cpp`
+- `object/CConsoleGraphicsObject.h`, `object/CGameGraphicsObject.h`, `object/CGuiWidgetTypeRegistration.cpp`, `object/CMapGraphicsObject.cpp`
+- `object/CMapGraphicsObject.h`, `object/CMinimapGraphicsObject.h`, `object/CProxyGraphicsObject.cpp`, `object/CProxyGraphicsObject.h`
+- `object/CProxyTargetGraphicsObject.cpp`, `object/CProxyTargetGraphicsObject.h`, `object/CSideBar.cpp`, `object/CSideBar.h`
+- `object/CStatsGraphicsObject.cpp`, `object/CStatsGraphicsObject.h`, `object/CWidget.cpp`, `object/CWidget.h`
+- `panel/CCreatureView.cpp`, `panel/CCreatureView.h`, `panel/CGameCampaignBrowserPanel.cpp`, `panel/CGameCampaignBrowserPanel.h`
+- `panel/CGameCampaignPanel.cpp`, `panel/CGameCampaignPanel.h`, `panel/CGameCharacterPanel.cpp`, `panel/CGameDialogPanel.cpp`
+- `panel/CGameDialogPanel.h`, `panel/CGameFightPanel.h`, `panel/CGameInventoryPanel.h`, `panel/CGameLootPanel.cpp`
+- `panel/CGameLootPanel.h`, `panel/CGamePanel.h`, `panel/CGameQuestPanel.cpp`, `panel/CGameQuestPanel.h`
+- `panel/CGameQuestionPanel.cpp`, `panel/CGameQuestionPanel.h`, `panel/CGameTextPanel.cpp`, `panel/CGameTradePanel.h`
+- `panel/CGuiPanelTypeRegistration.cpp`, `panel/CManagementActions.h`
 
 ### `src/handler/` (25)
 
