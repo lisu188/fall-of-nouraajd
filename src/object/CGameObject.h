@@ -27,6 +27,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include <exception>
 #include <list>
 #include <memory>
+#include <mutex>
 #include <set>
 #include <utility>
 #include <vector>
@@ -218,34 +219,19 @@ class CGameObject : public vstd::stringable, public std::enable_shared_from_this
     void notifyPropertiesChanged(const std::set<std::string> &names);
 
     template <bool now = false, typename... Args> void signal(std::string signal, Args... args) {
-        if (connections.empty()) {
+        auto pending = connections.beginEmission();
+        if (!pending.remaining) {
             return;
         }
-
-        // A slot can disconnect itself, replace a later connection or emit recursively. Each emission
-        // visits its original prefix. Only the outermost emission can reclaim disconnected nodes.
-        // A synchronous slot may release the last external owner before the iterator and guard are done.
+        // A synchronous slot can release the sender's last external owner.
         const auto sender = now ? weak_from_this().lock() : nullptr;
-        const bool nested = std::exchange(dispatchingSignals, true);
-        const CScopeExit finish{[this, nested]() noexcept {
-            dispatchingSignals = nested;
-            if (!nested && prunePending) {
-                pruneConnections();
-            }
-        }};
-        auto next = connections.begin();
-        for (auto remaining = connections.size(); remaining != 0; --remaining) {
-            const auto &connection = *next++;
-            auto target = connection.target.lock();
+        const CScopeExit finish{[this]() noexcept { connections.endEmission(); }};
+        while (pending.remaining) {
+            auto [target, slot] = connections.next(pending, signal);
             if (!target) {
-                prunePending = true;
-                continue;
+                break;
             }
-            if (connection.signal != signal) {
-                continue;
-            }
-
-            auto task = [target = std::move(target), slot = connection.slot, args...] {
+            auto task = [target = std::move(target), slot = std::move(slot), args...] {
                 if (slot.empty()) {
                     return;
                 }
@@ -274,12 +260,36 @@ class CGameObject : public vstd::stringable, public std::enable_shared_from_this
     struct Connection {
         std::string signal;
         std::weak_ptr<CGameObject> target;
+        const CGameObject *identity; // Comparison only. A shared_ptr alias can have a different owner.
         std::string slot;
     };
 
-    void pruneConnections() noexcept;
+    struct Connections {
+        struct Emission {
+            std::list<Connection>::const_iterator position;
+            std::size_t remaining;
+        };
+        struct Listener {
+            std::shared_ptr<CGameObject> target;
+            std::string slot;
+        };
 
-    std::list<Connection> connections;
+        Connections() = default;
+        Connections(const Connections &other);
+        Connections &operator=(const Connections &other);
+
+        Emission beginEmission();
+        Listener next(Emission &pending, const std::string &name);
+        void endEmission() noexcept;
+        void pruneLocked() noexcept;
+
+        mutable std::mutex mutex;
+        std::list<Connection> entries;
+        std::size_t active = 0;
+        bool prunePending = false;
+    };
+
+    Connections connections;
 
     std::shared_ptr<CGameObject> _clone();
 
@@ -316,8 +326,6 @@ class CGameObject : public vstd::stringable, public std::enable_shared_from_this
     std::weak_ptr<CMap> owningMap;
 
     int propertyNotificationBatchDepth = 0;
-    bool dispatchingSignals = false;
-    bool prunePending = false;
     std::vector<std::string> directPropertyNotificationSuppressedNames;
     std::set<std::string> batchedPropertyNotifications;
 };
