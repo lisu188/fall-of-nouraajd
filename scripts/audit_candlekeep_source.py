@@ -210,6 +210,34 @@ class ResourceIndex:
             if size > MAX_RESOURCE_BYTES:
                 raise AuditError(f"oversized override {path.name}: {size}")
             return path.read_bytes(), {"source": "override", "path": str(path.relative_to(self.root))}
+        path, origin = self.archiveRecord(name, ext, view)
+        size = origin["size"]
+        if size > MAX_RESOURCE_BYTES:
+            raise AuditError(f"oversized resource {name}.{ext}: {size}")
+        with path.open("rb") as stream:
+            stream.seek(origin["offset"])
+            data = stream.read(size)
+        if len(data) != size:
+            raise AuditError(f"truncated resource {name}.{ext}")
+        return data, origin
+
+    def fingerprintTileset(self, name):
+        """Hash exactly the base archive's stored span, including headerless BIFF tile records."""
+        path, origin = self.archiveRecord(name, "TIS", "base")
+        remaining = origin["size"]
+        digest = hashlib.sha256()
+        with path.open("rb") as stream:
+            stream.seek(origin["offset"])
+            while remaining:
+                chunk = stream.read(min(remaining, 1024 * 1024))
+                if not chunk:
+                    raise AuditError(f"truncated resource {name}.TIS")
+                digest.update(chunk)
+                remaining -= len(chunk)
+        return {"sha256": digest.hexdigest(), "origin": origin}
+
+    def archiveRecord(self, name, ext, view):
+        key = (name.upper(), ext)
         if key not in self.entries:
             raise AuditError(f"missing {view} resource {name}.{ext}")
         locator = self.entries[key]
@@ -224,8 +252,10 @@ class ResourceIndex:
                 header = Binary(stream.read(20))
                 header.signature(b"BIFFV1  ", 20)
                 count = header.number(8)
+                tile_entries = header.number(12)
                 offset = header.number(16)
-                if count > MAX_RECORDS or offset > size or count * 16 > size - offset:
+                table_size = count * 16 + tile_entries * 20
+                if count + tile_entries > MAX_RECORDS or offset > size or table_size > size - offset:
                     raise AuditError(f"invalid BIFF table {descriptor['path']}")
                 stream.seek(offset)
                 table = Binary(stream.read(count * 16))
@@ -235,30 +265,43 @@ class ResourceIndex:
                     if entry[0] > size or entry[1] > size - entry[0]:
                         raise AuditError(f"BIFF payload outside archive {descriptor['path']}")
                     entries[(table.number(position) & 0x3FFF, table.number(position + 12, "H"))] = entry
-                self.biff_tables[biff_index] = (path, entries)
+                tile_table = Binary(stream.read(tile_entries * 20))
+                tilesets = {}
+                for position in tile_table.table(0, tile_entries, 20):
+                    tile_index = (tile_table.number(position) >> 14) & 0x3F
+                    start = tile_table.number(position + 4)
+                    tile_count = tile_table.number(position + 8)
+                    tile_size = tile_table.number(position + 12)
+                    length = tile_count * tile_size
+                    if tile_table.number(position + 16, "H") != TYPE_CODES["TIS"] or tile_index in tilesets:
+                        raise AuditError(f"invalid BIFF tileset entry {descriptor['path']}")
+                    if start > size or length > size - start:
+                        raise AuditError(f"BIFF tileset payload outside archive {descriptor['path']}")
+                    tilesets[tile_index] = (start, length, tile_count, tile_size)
+                self.biff_tables[biff_index] = (path, entries, tilesets)
                 self.biff_evidence[descriptor["path"]] = {
                     "size": size,
                     "header_and_file_table_sha256": sha256(header.data + table.data),
                     "whole_archive_hashed": False,
                 }
-        path, entries = self.biff_tables[biff_index]
-        location = entries.get((locator & 0x3FFF, TYPE_CODES[ext]))
-        if location is None:
-            raise AuditError(f"KEY/BIFF locator mismatch for {name}.{ext}")
-        offset, size = location
-        if size > MAX_RESOURCE_BYTES:
-            raise AuditError(f"oversized resource {name}.{ext}: {size}")
-        with path.open("rb") as stream:
-            stream.seek(offset)
-            data = stream.read(size)
-        if len(data) != size:
-            raise AuditError(f"truncated resource {name}.{ext}")
-        return data, {
+        path, entries, tilesets = self.biff_tables[biff_index]
+        tile_index = (locator >> 14) & 0x3F
+        tile_shape = {}
+        if ext == "TIS" and tile_index in tilesets:
+            offset, size, tile_count, tile_size = tilesets[tile_index]
+            tile_shape = {"tile_count": tile_count, "tile_size": tile_size}
+        else:
+            location = entries.get((locator & 0x3FFF, TYPE_CODES[ext]))
+            if location is None or (ext == "TIS" and tile_index):
+                raise AuditError(f"KEY/BIFF locator mismatch for {name}.{ext}")
+            offset, size = location
+        return path, {
             "source": "key_biff",
             "path": str(path.relative_to(self.root)),
             "offset": offset,
             "size": size,
             "locator": locator,
+            **tile_shape,
         }
 
 
@@ -1086,7 +1129,7 @@ def attachText(value, talk):
 
 
 def auditInstallation(
-    game_root, language="en_US", area="AR2600", encoding=None, scope="candlekeep", *, itemEffects=False
+    game_root, language="en_US", area="AR2600", encoding=None, scope="candlekeep", *, itemEffects=False, tilesets=False
 ):
     if scope == "city":
         try:
@@ -1094,11 +1137,14 @@ def auditInstallation(
         except ModuleNotFoundError:
             from build_baldurs_gate_source_fixture import buildCityFixture
 
-        if itemEffects:
-            return buildCityFixture(game_root, language, encoding, itemEffects=True)
-        return buildCityFixture(game_root, language, encoding)
+        options = {"itemEffects": True} if itemEffects else {}
+        if tilesets:
+            options["tilesets"] = True
+        return buildCityFixture(game_root, language, encoding, **options)
     if scope != "candlekeep":
         raise AuditError(f"unsupported audit scope: {scope}")
+    if tilesets:
+        raise AuditError("--tilesets requires --scope city")
     if area.upper() != "AR2600":
         raise AuditError("only the Candlekeep prologue root AR2600 is supported")
     if not re.fullmatch(r"[A-Za-z]{2}_[A-Za-z]{2}", language):
@@ -1267,14 +1313,19 @@ def main(argv=None):
         action="store_true",
         help="decode bounded ITM V1 inline fields; no effect execution or resource follows",
     )
+    parser.add_argument(
+        "--tilesets", action="store_true", help="fingerprint base archive tilesets for city WED overlays"
+    )
     args = parser.parse_args(argv)
     try:
         output = args.output_dir.resolve()
         game_root = args.game_root.resolve()
         if output == game_root or output.is_relative_to(game_root):
             raise AuditError("output must be outside the game installation")
-        item_options = {"itemEffects": True} if args.item_effects else {}
-        report = auditInstallation(game_root, args.language, args.area, args.encoding, args.scope, **item_options)
+        options = {"itemEffects": True} if args.item_effects else {}
+        if args.tilesets:
+            options["tilesets"] = True
+        report = auditInstallation(game_root, args.language, args.area, args.encoding, args.scope, **options)
         output.mkdir(parents=True, exist_ok=True)
         destination = output / ("city-source-audit.json.gz" if args.scope == "city" else "source-audit.json.gz")
         with gzip.open(destination, "wt", encoding="utf-8") as stream:

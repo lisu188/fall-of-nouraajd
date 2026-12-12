@@ -163,7 +163,7 @@ def dialogueSpawnFacts(parsed, action_ids, trigger_ids):
     return facts
 
 
-def buildCityFixture(game_root, language="en_US", encoding=None, *, itemEffects=False):
+def buildCityFixture(game_root, language="en_US", encoding=None, *, itemEffects=False, tilesets=False):
     index = source.ResourceIndex(game_root)
     if not re.fullmatch(r"[A-Za-z]{2}_[A-Za-z]{2}", language):
         raise source.AuditError("language must be a locale such as en_US")
@@ -236,6 +236,8 @@ def buildCityFixture(game_root, language="en_US", encoding=None, *, itemEffects=
             "Dudleyville includes explicitly labelled DudleyFixes branches; those do not establish original behavior",
         ],
     }
+    if tilesets:
+        fixture["tilesets"] = {}
     pending_refs = set()
     resource_areas, children, spawn_facts = {}, {}, {}
     ids = {name: source.parseIds(index.read(name, "IDS", "base")[0]) for name in ("ACTION", "TRIGGER")}
@@ -269,6 +271,19 @@ def buildCityFixture(game_root, language="en_US", encoding=None, *, itemEffects=
         parsed["sha256"] = source.sha256(data)
         parsed["origin"] = origin
         parsed["wedSha256"] = source.sha256(wed_data)
+        if tilesets:
+            parsed["tilesetOverlays"] = []
+            for slot, pos in enumerate(wed.table(overlay, wed.number(8), 24)):
+                name = wed.ref(pos + 4)
+                if not name:
+                    continue
+                parsed["tilesetOverlays"].append({"slot": slot, "resource": name + ".TIS"})
+                if name not in fixture["tilesets"]:
+                    try:
+                        fixture["tilesets"][name] = index.fingerprintTileset(name)
+                    except (source.AuditError, OSError) as error:
+                        fixture["tilesets"][name] = {"error": str(error)}
+                        fixture["unresolved"].append({"resource": name + ".TIS", "error": str(error)})
         parsed["classification"] = (
             "exterior"
             if area_id in source.CITY_EXTERIORS
@@ -545,12 +560,17 @@ def main(argv=None):
     parser.add_argument(
         "--item-effects", action="store_true", help="decode bounded ITM V1 inline fields without following resources"
     )
+    parser.add_argument(
+        "--tilesets", action="store_true", help="fingerprint base archive tilesets for city WED overlays"
+    )
     args = parser.parse_args(argv)
     root, output = args.game_root.resolve(), args.output.resolve()
     if output == root or output.is_relative_to(root):
         parser.error("output must be outside the original game installation")
-    item_options = {"itemEffects": True} if args.item_effects else {}
-    fixture = buildCityFixture(root, args.language, args.encoding, **item_options)
+    options = {"itemEffects": True} if args.item_effects else {}
+    if args.tilesets:
+        options["tilesets"] = True
+    fixture = buildCityFixture(root, args.language, args.encoding, **options)
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(json.dumps(fixture, ensure_ascii=False, separators=(",", ":")) + "\n", encoding="utf-8")
     print(

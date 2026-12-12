@@ -86,17 +86,19 @@ def talkTable(strings):
     return bytes(data)
 
 
-def installation(root, resources):
+def installation(root, resources, tilesets=()):
     name = b"data/test.bif\0"
     data_dir = root / "data"
     data_dir.mkdir()
-    payload = bytearray(20 + 16 * len(resources))
+    payload = bytearray(20 + 16 * len(resources) + 20 * len(tilesets))
     putText(payload, 0, "BIFFV1  ")
     putNumber(payload, 8, len(resources))
+    putNumber(payload, 12, len(tilesets))
     putNumber(payload, 16, 20)
-    key = bytearray(24 + 12 + len(name) + 14 * len(resources))
+    resource_count = len(resources) + len(tilesets)
+    key = bytearray(24 + 12 + len(name) + 14 * resource_count)
     putText(key, 0, "KEY V1  ")
-    for offset, value in ((8, 1), (12, len(resources)), (16, 24), (20, 36 + len(name)), (28, 36)):
+    for offset, value in ((8, 1), (12, resource_count), (16, 24), (20, 36 + len(name)), (28, 36)):
         putNumber(key, offset, value)
     putNumber(key, 32, len(name), "H")
     key[36 : 36 + len(name)] = name
@@ -113,10 +115,48 @@ def installation(root, resources):
         putText(key, offset, name)
         putNumber(key, offset + 8, audit.TYPE_CODES[ext], "H")
         putNumber(key, offset + 10, locator)
+    for index, (name, tile_index, count, size, content) in enumerate(tilesets):
+        file_offset = 20 + len(resources) * 16 + index * 20
+        struct.pack_into("<4I2H", payload, file_offset, (tile_index << 14) | 11, len(payload), count, size, 1003, 0)
+        payload.extend(content)
+        key_offset = 36 + len(b"data/test.bif\0") + (len(resources) + index) * 14
+        putText(key, key_offset, name)
+        putNumber(key, key_offset + 8, 1003, "H")
+        putNumber(key, key_offset + 10, (tile_index << 14) | 53)
     putNumber(key, 24, len(payload))
     (data_dir / "test.bif").write_bytes(payload)
     (root / "chitin.key").write_bytes(key)
     (root / "dialog.tlk").write_bytes(talkTable(["synthetic NPC", "synthetic answer", "synthetic journal"]))
+
+
+def cityInstallation(root):
+    resources = []
+    for area_id in sorted(audit.CITY_AREA_IDS):
+        area = bytearray(areaWithItem()) if area_id == "AR0100" else emptyArea()
+        putText(area, 8, "TESTWED")
+        resources.append((area_id, "ARE", bytes(area)))
+    wed = bytearray(32 + 3 * 24)
+    putNumber(wed, 8, 3)
+    putText(wed, 36, "TILES")
+    putText(wed, 84, "MISSING")
+    putText(wed, 0, "WED V1.3")
+    putNumber(wed, 16, 32)
+    world = bytearray(16)
+    putText(world, 0, "WMAPV1.0")
+    game = bytearray(0xB4)
+    putText(game, 0, "GAMEV1.1")
+    resources.extend(
+        [
+            ("TESTWED", "WED", bytes(wed)),
+            ("WORLDMAP", "WMP", bytes(world)),
+            ("BALDUR", "GAM", bytes(game)),
+            ("ACTION", "IDS", b"IDS V1.0\n"),
+            ("TRIGGER", "IDS", b"IDS V1.0\n"),
+            ("TOKEN", "ITM", bytes(itemWithInlineEffects())),
+            ("REPUTATI", "2DA", b"2DA V1.0\n0\nBASE_CHURCH MONEY_CHURCH\n1 100 1\n"),
+        ]
+    )
+    installation(root, resources, [("TILES", 1, 2, 12, bytes(range(24)))])
 
 
 def itemWithInlineEffects(ability_counts=(1,), equipping=(0, 0)):
@@ -723,35 +763,38 @@ class SourceAuditTests(unittest.TestCase):
                 self.assertEqual([309], [row["opcodeU16"] for row in effect["effects"]])
             self.assertEqual(original, detailed)
 
+    def testCityTilesetCliReportsOverlayOrderStoredBytesAndMissingReferences(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            game = root / "game"
+            game.mkdir()
+            cityInstallation(game)
+            output = root / "report"
+            with patch("sys.stdout", new_callable=io.StringIO):
+                result = audit.main(
+                    ["--game-root", str(game), "--scope", "city", "--tilesets", "--output-dir", str(output)]
+                )
+            self.assertEqual(2, result)
+            with gzip.open(output / "city-source-audit.json.gz", "rt", encoding="utf-8") as stream:
+                report = json.load(stream)
+            expected = [{"slot": 0, "resource": "TILES.TIS"}, {"slot": 2, "resource": "MISSING.TIS"}]
+            self.assertEqual(set(audit.CITY_AREA_IDS), set(report["areas"]))
+            for area in report["areas"].values():
+                self.assertEqual(expected, area["tilesetOverlays"])
+            self.assertEqual({"TILES", "MISSING"}, set(report["tilesets"]))
+            self.assertEqual(audit.sha256(bytes(range(24))), report["tilesets"]["TILES"]["sha256"])
+            self.assertEqual(1, sum(row["resource"] == "MISSING.TIS" for row in report["unresolved"]))
+            self.assertIn("error", report["tilesets"]["MISSING"])
+            original = audit.auditInstallation(game, scope="city")
+            self.assertNotIn("tilesets", original)
+            self.assertFalse(any("tilesetOverlays" in area for area in original["areas"].values()))
+
     def testCityItemEffectsOptInPreservesDefaultFixtureAndReadClosure(self):
         from scripts.build_baldurs_gate_source_fixture import buildCityFixture
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            resources = []
-            for area_id in sorted(audit.CITY_AREA_IDS):
-                area = bytearray(areaWithItem()) if area_id == "AR0100" else emptyArea()
-                putText(area, 8, "TESTWED")
-                resources.append((area_id, "ARE", bytes(area)))
-            wed = bytearray(36)
-            putText(wed, 0, "WED V1.3")
-            putNumber(wed, 16, 32)
-            world = bytearray(16)
-            putText(world, 0, "WMAPV1.0")
-            game = bytearray(0xB4)
-            putText(game, 0, "GAMEV1.1")
-            resources.extend(
-                [
-                    ("TESTWED", "WED", bytes(wed)),
-                    ("WORLDMAP", "WMP", bytes(world)),
-                    ("BALDUR", "GAM", bytes(game)),
-                    ("ACTION", "IDS", b"IDS V1.0\n"),
-                    ("TRIGGER", "IDS", b"IDS V1.0\n"),
-                    ("TOKEN", "ITM", bytes(itemWithInlineEffects())),
-                    ("REPUTATI", "2DA", b"2DA V1.0\n0\nBASE_CHURCH MONEY_CHURCH\n1 100 1\n"),
-                ]
-            )
-            installation(root, resources)
+            cityInstallation(root)
             original = buildCityFixture(root)
             detailed = buildCityFixture(root, itemEffects=True)
             self.assertNotIn("item_effects", original["items"]["TOKEN"])
@@ -795,19 +838,21 @@ class SourceAuditTests(unittest.TestCase):
                         parsed = json.load(stream)["views"]["base"]["resources"]["TOKEN.ITM"]["parsed"]
                     self.assertEqual(enabled, "item_effects" in parsed)
 
-    def testCityBuilderCliForwardsOnlyExplicitItemEffectsFlag(self):
+    def testCityBuilderCliForwardsOnlyExplicitAuditOptions(self):
         from scripts import build_baldurs_gate_source_fixture as city
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            for enabled in (False, True):
-                arguments = ["--game-root", str(root / "game"), "--output", str(root / str(enabled))] + (
-                    ["--item-effects"] if enabled else []
-                )
+            for flags, options in (
+                ([], {}),
+                (["--item-effects"], {"itemEffects": True}),
+                (["--tilesets", "--item-effects"], {"tilesets": True, "itemEffects": True}),
+            ):
+                arguments = ["--game-root", str(root / "game"), "--output", str(root / "fixture.json"), *flags]
                 with patch.object(city, "buildCityFixture", return_value={"counts": {}, "unresolved": []}) as build:
                     with patch("sys.stdout", new_callable=io.StringIO):
                         self.assertEqual(0, city.main(arguments))
-                self.assertEqual({"itemEffects": True} if enabled else {}, build.call_args.kwargs)
+                self.assertEqual(options, build.call_args.kwargs)
 
     def testChapterSevenDepartureRuleRetainsExactConditionsAndAllIronThroneActors(self):
         from scripts.build_baldurs_gate_source_fixture import chapterDepartureRule
@@ -1025,6 +1070,69 @@ class SourceAuditTests(unittest.TestCase):
             data, origin = index.read("ACTOR", "CRE")
             self.assertEqual(audit.parseCreature(data)[0]["dialogue"], "OTHER")
             self.assertEqual(origin["source"], "override")
+
+    def testFixedTilesetLocatorUsesTheTileIndexAndRetainsStoredBytes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            classic = bytes(range(256)) * 20
+            enhanced = struct.pack("<3i", 1, 64, 32) * 2
+            installation(
+                root,
+                [("ACTOR", "CRE", creature())],
+                [("CLASSIC", 8, 1, 5120, classic), ("ENHANCED", 3, 2, 12, enhanced)],
+            )
+            index = audit.ResourceIndex(root)
+            for name, tiles, count, size in (("CLASSIC", classic, 1, 5120), ("ENHANCED", enhanced, 2, 12)):
+                with self.subTest(name=name):
+                    data, origin = index.read(name, "TIS", "base")
+                    self.assertEqual(tiles, data)
+                    self.assertEqual((count, size), (origin["tile_count"], origin["tile_size"]))
+                    with patch.object(audit, "MAX_RESOURCE_BYTES", 1):
+                        with self.assertRaisesRegex(audit.AuditError, "oversized resource"):
+                            index.read(name, "TIS", "base")
+                        self.assertEqual(
+                            {"sha256": audit.sha256(tiles), "origin": origin}, index.fingerprintTileset(name)
+                        )
+            self.assertEqual(creature(), index.read("ACTOR", "CRE")[0])
+            self.assertEqual(1, len(index.biff_tables))
+            (root / "override").mkdir()
+            (root / "override/classic.tis").write_bytes(b"custom tileset")
+            index = audit.ResourceIndex(root)
+            self.assertEqual(b"custom tileset", index.read("CLASSIC", "TIS")[0])
+            self.assertEqual(audit.sha256(classic), index.fingerprintTileset("CLASSIC")["sha256"])
+
+    def testFixedTilesetReferencesRequireDistinctMatchingIndicesAndCompleteReads(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            installation(root, [], [("FIRST", 1, 1, 12, bytes(12)), ("SECOND", 2, 1, 12, bytes(12))])
+            index = audit.ResourceIndex(root)
+            index.entries[("FIRST", "TIS")] = 3 << 14
+            with self.assertRaisesRegex(audit.AuditError, "locator mismatch"):
+                index.fingerprintTileset("FIRST")
+            p = root / "data/test.bif"
+            data = bytearray(p.read_bytes())
+            p.write_bytes(data[:-1])
+            with self.assertRaisesRegex(audit.AuditError, "truncated resource"):
+                index.read("SECOND", "TIS")
+            with self.assertRaisesRegex(audit.AuditError, "truncated resource"):
+                index.fingerprintTileset("SECOND")
+            putNumber(data, 40, 1 << 14)
+            p.write_bytes(data)
+            with self.assertRaisesRegex(audit.AuditError, "invalid BIFF tileset entry"):
+                audit.ResourceIndex(root).read("FIRST", "TIS")
+        with self.assertRaisesRegex(audit.AuditError, "requires --scope city"):
+            audit.auditInstallation("unused", tilesets=True)
+
+    def testFixedTilesetSpansStayInsideTheirArchive(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            installation(root, [], [("SHORT", 2, 2, 5120, bytes(5120))])
+            with self.assertRaisesRegex(audit.AuditError, "outside archive"):
+                audit.ResourceIndex(root).read("SHORT", "TIS")
+            p = root / "data/test.bif"
+            p.write_bytes(p.read_bytes()[:39])
+            with self.assertRaisesRegex(audit.AuditError, "invalid BIFF table"):
+                audit.ResourceIndex(root).read("SHORT", "TIS")
 
     def testMalformedBiffPayloadAndUnsafeKeyPath(self):
         with tempfile.TemporaryDirectory() as directory:
