@@ -2790,6 +2790,64 @@ class BaldursGateCityContentTest(unittest.TestCase):
             with self.assertRaisesRegex(AssertionError, "next"):
                 self.testResourceCallbacksUseOnlyNativeAllowedBuiltins()
 
+    def eltanReportModel(self):
+        model = CityModel()
+        duke = model.actor("Duke Eltan", "AR0608", sourceCreature="DELTAN")
+        model.game_map.setStringProperty("plugin_cityQuest_scarSewers", "completed")
+        dialog = model.dialog(duke)
+        self.assertTrue(dialog.acceptEltanIronThrone())
+        return model, dialog
+
+    def testEltanReportCreditsEachIronThroneFloorOnce(self):
+        for area in ("AR0616", "AR0612", "AR0613", "AR0614", "AR0615"):
+            with self.subTest(area=area):
+                model, dialog = self.eltanReportModel()
+                self.assertFalse(dialog.canQuestEltanIronThroneComplete())
+                model.game_map.setStringProperty("plugin_cityVisitedAreas", json.dumps([area]))
+                gold = model.player.getGold()
+                self.assertTrue(dialog.canQuestEltanIronThroneComplete())
+                self.assertTrue(dialog.questEltanIronThroneComplete())
+                self.assertEqual("completed", model.game_map.getStringProperty("plugin_cityQuest_eltanIronThrone"))
+                self.assertTrue(model.game_map.getBoolProperty("plugin_cityFlag_cityInterludeReady"))
+                self.assertFalse(dialog.questEltanIronThroneComplete())
+                self.assertEqual(gold + 2000, model.player.getGold())
+
+    def testEltanReportRejectsMerchantLettersBasementAndRoof(self):
+        model, dialog = self.eltanReportModel()
+        for code in ("SCRL2O", "SCRL2P"):
+            model.item(code)
+        gold = model.player.getGold()
+        model.game_map.setStringProperty("plugin_cityVisitedAreas", json.dumps(["AR0128", "AR0611", "AR0621"]))
+        self.assertFalse(dialog.canQuestEltanIronThroneComplete())
+        self.assertFalse(dialog.questEltanIronThroneComplete())
+        self.assertEqual("active", model.game_map.getStringProperty("plugin_cityQuest_eltanIronThrone"))
+        self.assertFalse(model.game_map.getBoolProperty("plugin_cityFlag_cityInterludeReady"))
+        self.assertEqual(gold, model.player.getGold())
+
+    def testRetainedEltanReportUsesVisitsWithoutReplayingCompletedStage(self):
+        model, dialog = self.eltanReportModel()
+        model.resources["cityClock"] = {
+            "class": "BaldursGateClock",
+            "properties": {"questDefinitions": "city-json:" + json.dumps(DOCUMENT)},
+        }
+        retained = json.loads(json.dumps(DOCUMENT))
+        quest = next(row for row in retained["quests"] if row["id"] == "eltanIronThrone")
+        report = next(row for row in quest["outcomes"] if row["id"] == "complete")
+        report["conditions"] = {"items": [{"anyOf": [code], "count": 1} for code in ("SCRL2O", "SCRL2P")]}
+        model.game_map.setStringProperty("plugin_cityVisitedAreas", json.dumps(["AR0616"]))
+        report["conditions"]["items"][0]["count"] = 2
+        model.clock.setStringProperty("questDefinitions", "city-json:" + json.dumps(retained))
+        self.assertFalse(dialog.canQuestEltanIronThroneComplete(), "A custom requirement must remain in force")
+        report["conditions"]["items"][0]["count"] = 1
+        saved = "city-json:" + json.dumps(retained)
+        model.clock.setStringProperty("questDefinitions", saved)
+        gold = model.player.getGold()
+        self.assertTrue(dialog.questEltanIronThroneComplete())
+        self.assertEqual(saved, model.clock.getStringProperty("questDefinitions"))
+        self.assertEqual("completed", model.game_map.getStringProperty("plugin_cityQuest_eltanIronThrone"))
+        self.assertFalse(dialog.questEltanIronThroneComplete())
+        self.assertEqual(gold + 2000, model.player.getGold())
+
     def eltanDeliveryModel(self, carry=True):
         model = CityModel()
         model.game_map.setNumericProperty("plugin_cityPhase", 7)

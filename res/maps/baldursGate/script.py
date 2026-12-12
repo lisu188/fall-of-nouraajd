@@ -648,7 +648,19 @@ def load(self, context):
         return document.get("quests", []) if isinstance(document, dict) else document
 
     def quest(obj, key):
-        return firstMatch((entry for entry in definitions(obj) if entry["id"] == key), None)
+        entry = firstMatch((row for row in definitions(obj) if row["id"] == key), None)
+        if key == "eltanIronThrone" and entry:
+            # Old saves embedded a report requiring two unrelated Merchant League letters.
+            legacy = {"items": [{"anyOf": [code], "count": 1} for code in ("SCRL2O", "SCRL2P")]}
+            reports = entry["outcomes"]
+            if len(reports) == 1 and reports[0]["id"] == "complete" and reports[0].get("conditions") == legacy:
+                authored = read(obj.getGame().createObject("cityClock"), "questDefinitions", {})
+                current = firstMatch((row for row in authored.get("quests", []) if row["id"] == key), None)
+                if current:
+                    report = firstMatch((row for row in current["outcomes"] if row["id"] == "complete"), None)
+                    if report:
+                        return {**entry, "outcomes": [{**reports[0], "conditions": report["conditions"]}]}
+        return entry
 
     def stage(obj, key):
         return world(obj).getStringProperty("plugin_cityQuest_" + key) or "notStarted"

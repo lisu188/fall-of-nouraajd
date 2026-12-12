@@ -65,7 +65,20 @@ def withoutAppearance(document, config, geometry, dialogs):
     if (chest["sourceLockDifficulty"], chest["forbidPicking"], chest["forbidForcing"]) != (100, True, True):
         raise ValueError("Unreviewed palace basement lock")
     chest.update(sourceLockDifficulty=90, forbidPicking=False, forbidForcing=False)
+    restoreEarlierEltanReport(config["cityClock"]["properties"])
     return {"map": document, "config": config, "geometry": geometry, "dialogs": dialogs}
+
+
+def restoreEarlierEltanReport(clock):
+    definitions = json.loads(clock["questDefinitions"].removeprefix("city-json:"))
+    quest = next(row for row in definitions["quests"] if row["id"] == "eltanIronThrone")
+    report = quest["outcomes"][0]
+    floors = ("AR0616", "AR0612", "AR0613", "AR0614", "AR0615")
+    if report["conditions"] != {"any": [{"visitedAreas": [area]} for area in floors]}:
+        raise ValueError("Unreviewed Iron Throne visit condition")
+    report["conditions"] = {"items": [{"anyOf": [code], "count": 1} for code in ("SCRL2O", "SCRL2P")]}
+    quest["acceptanceGaps"] = ["Exact revealing letter IDs require original-source confirmation before parity approval."]
+    clock["questDefinitions"] = "city-json:" + json.dumps(definitions, separators=(",", ":"))
 
 
 class BaldursGateCityAppearanceTest(unittest.TestCase):

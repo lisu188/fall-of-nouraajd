@@ -2351,19 +2351,12 @@
           "id": "complete",
           "text": "Complete: Eltan: investigate the Iron Throne",
           "conditions": {
-            "items": [
-              {
-                "anyOf": [
-                  "SCRL2O"
-                ],
-                "count": 1
-              },
-              {
-                "anyOf": [
-                  "SCRL2P"
-                ],
-                "count": 1
-              }
+            "any": [
+              {"visitedAreas": ["AR0616"]},
+              {"visitedAreas": ["AR0612"]},
+              {"visitedAreas": ["AR0613"]},
+              {"visitedAreas": ["AR0614"]},
+              {"visitedAreas": ["AR0615"]}
             ]
           },
           "effects": {
@@ -2380,7 +2373,7 @@
       ],
       "sourceStatus": "classic-guide-supported; original-data parity pending",
       "acceptanceGaps": [
-        "Exact revealing letter IDs require original-source confirmation before parity approval."
+        "The visit report follows the base EE SearchIronThrone area triggers. The invitation report and original conditions remain unverified in this adaptation."
       ]
     },
     {
