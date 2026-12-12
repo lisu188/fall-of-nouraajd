@@ -464,7 +464,9 @@ class GameplayNouraajdHuntPreparationTest(unittest.TestCase):
             patch.object(routes, "purchaseCallbackItem", return_value=items["life"]) as purchase,
         ):
             with self.assertRaises(StopIteration):
-                routes.victorRoute(driver, "deescalated", direct=False, saved=True, start_new=False)
+                routes.victorRoute(
+                    driver, "deescalated", direct=False, saved=True, start_new=False, buy_hunt_potion=True
+                )
         driver.navigateTo.assert_called_once_with("nouraajdTownHall")
         self.assertEqual("good_end", state["victor"])
         purchase.assert_called_once_with(

@@ -1000,7 +1000,7 @@ def retreatVictorWithCollectedScroll(d):
     )
 
 
-def victorRoute(d, approach, direct, saved, start_new=True, ask_girl=True):
+def victorRoute(d, approach, direct, saved, start_new=True, ask_girl=True, *, buy_hunt_potion=False):
     if start_new:
         start(d, deed=ask_girl)
         prepareRolf(d)
@@ -1022,7 +1022,7 @@ def victorRoute(d, approach, direct, saved, start_new=True, ask_girl=True):
         # Movement combat can finish after this turn's native quest check.
         d.call(d.player, "checkQuests")
         d.test.assertIn("victorQuest", d.questNames(completed=True))
-        if not start_new and d.class_id == "Sorcerer":
+        if buy_hunt_potion:
             buyVictorHuntPotion(d, huntQuestBoundary(d))
     else:
         if start_new and direct:
@@ -1058,9 +1058,10 @@ def campaignRoute(d, outcome):
     start(d, gate=gate, deed=True)
     prepareRolf(d)
     d.hunt("finishOriginalMainQuest")
-    if saved and d.class_id == "Sorcerer":
+    prepare_hunt = saved and d.class_id == "Sorcerer"
+    if prepare_hunt:
         prepareRescueStock(d)
-    victorRoute(d, approach, direct=False, saved=saved, start_new=False)
+    victorRoute(d, approach, direct=False, saved=saved, start_new=False, buy_hunt_potion=prepare_hunt)
     chainRoute(d, "LRHB", start_new=False)
     d.check(
         "nouraajd.campaign.toRitual",

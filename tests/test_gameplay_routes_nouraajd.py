@@ -268,7 +268,9 @@ class GameplayNouraajdServiceRoutesTest(unittest.TestCase):
                 def victor(route_driver, actual_approach, **kwargs):
                     self.assertIs(driver, route_driver)
                     self.assertEqual(approach, actual_approach)
-                    self.assertEqual({"direct": False, "saved": saved, "start_new": False}, kwargs)
+                    self.assertEqual(
+                        {"direct": False, "saved": saved, "start_new": False, "buy_hunt_potion": saved}, kwargs
+                    )
                     state["order"].append("victor-records")
                     state["properties"].update(
                         campaign_var_nouraajdVictorConfrontation=approach,
