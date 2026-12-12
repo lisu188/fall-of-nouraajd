@@ -253,8 +253,12 @@ void testRegionRoundTripInvalidatesPendingControllerPlans() {
     RegionFixture fixture;
     fixture.floor(ZERO);
     fixture.floor(EAST);
-    auto actor = fixture.actor("roundTrip", "north");
+    fixture.actor("roundTrip", "north");
+    fixture.actor("waiting", "north");
+    auto actors = snapshotOrder(fixture);
+    auto actor = actors[0];
     auto controller = fixture.controller(actor);
+    auto waiting = fixture.controller(actors[1]);
     controller->step = EAST;
     controller->onPlan = [map = std::weak_ptr<CMap>(fixture.map)] {
         map.lock()->setActiveSimulationRegion("south");
@@ -265,6 +269,8 @@ void testRegionRoundTripInvalidatesPendingControllerPlans() {
     expect_true(actor->getCoords() == ZERO && controller->controls == 1 && controller->interrupts == 1 &&
                     controller->commits == 0 && controller->turnEnds == 0 && fixture.map->getTurn() == 1,
                 "changing away and back must invalidate a pending plan even when the final region string matches");
+    expect_true(waiting->controls == 0 && waiting->interrupts == 0 && waiting->turnEnds == 0,
+                "a later ordinary controller that never started must receive no cancellation or turn callbacks");
     controller->onPlan = {};
     fixture.map->move();
     expect_true(actor->getCoords() == EAST && controller->commits == 1 && fixture.map->getTurn() == 2,

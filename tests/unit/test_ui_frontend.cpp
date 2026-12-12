@@ -326,8 +326,14 @@ void testNamedSaveInputEditingAndCancellation() {
     browser->appendInput("e");
     browser->appendInput("\ninvalid");
     expect_true(browser->getInputText() == "Before the gate", "control characters cannot enter a single-line name");
+    const auto oldModifiers = SDL_GetModState();
+    SDL_SetModState(SDL_KMOD_LCTRL);
+    browser->keyboardEvent(nullptr, SDL_EVENT_KEY_DOWN, SDLK_A);
+    SDL_SetModState(oldModifiers);
+    browser->appendInput("City gate");
+    expect_true(browser->getInputText() == "City gate", "typing after Ctrl+A replaces the full save name");
     browser->clickSelect(nullptr);
-    expect_true(browser->awaitChoice() == "Before the gate", "save name is returned only on confirmation");
+    expect_true(browser->awaitChoice() == "City gate", "save name is returned only on confirmation");
     browser->configureTextInput("Save", "Name", "");
     browser->clickSelect(nullptr);
     expect_true(!browser->hasChoice(), "empty names cannot confirm");

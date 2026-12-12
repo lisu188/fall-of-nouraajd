@@ -97,6 +97,11 @@ def addCaptiveObligations(source, config, methods, add):
             proof(pointer, "SLAVE4.DLG") + [originalTextProof(state["speakerStrref"])],
             prerequisites={"entryConditions": state["entryConditions"], "triggerIndex": state["triggerIndex"]},
             choices=[edge["sourceId"] for edge in state["edges"]],
+            conversion=(
+                {"effect": "cityCharmEffect", "area": "AR0111", "requiresUnexpiredEffect": True}
+                if state_names[i] == "CHARMED"
+                else None
+            ),
             facts={
                 "nativeState": state_names[i] if state_target else None,
                 "sourceOrphanState": i == 4,

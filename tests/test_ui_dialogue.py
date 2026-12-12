@@ -282,6 +282,47 @@ def beforeTamokoMeetingChoices(dialog):
     return result
 
 
+def beforeEltanReports(duke_dialog, rescue_dialog):
+    """Check DELTAN's two Chapter 5 reports and DELTAN2's rescue-only role before projecting the legacy pair."""
+
+    def report(number, text, suffix):
+        return {
+            "class": "CDialogOption",
+            "properties": {
+                "number": number,
+                "text": text,
+                "action": "questEltanIronThrone" + suffix,
+                "condition": "canQuestEltanIronThrone" + suffix,
+                "nextStateId": "ENTRY",
+            },
+        }
+
+    duke, rescue = copy.deepcopy((duke_dialog, rescue_dialog))
+    first = duke["properties"]["states"][0]["properties"]["options"]
+    sick = rescue["properties"]["states"][0]["properties"]["options"]
+    if len(first) != 9 or first[2:4] != [
+        report(2, "Report that Rieltar has taken the evidence to Candlekeep.", "Complete"),
+        report(3, "Report Tuth’s invitation to meet the Iron Throne leaders at Candlekeep.", "Invitation"),
+    ]:
+        raise ValueError("Eltan's Iron Throne report choices changed")
+    if len(sick) != 6 or rescue["properties"].get("questIds") != "cityRescueEltanQuest":
+        raise ValueError("Sick Eltan's rescue dialogue changed")
+    for options in (first, sick):
+        for index, option in enumerate(options):
+            number = option["properties"].get("number")
+            if type(number) is not int or number != index:
+                raise ValueError("Eltan's dialogue option numbering changed")
+
+    first[2]["properties"]["text"] = "Complete: Eltan: investigate the Iron Throne"
+    del first[3]
+    rescue["properties"]["questIds"] = "cityEltanIronThroneQuest,cityRescueEltanQuest"
+    sick[1:1] = copy.deepcopy(first[1:3])
+    for options in (first, sick):
+        for index, option in enumerate(options):
+            option["properties"]["number"] = index
+    return duke, rescue
+
+
 def poisonSourceContentFacts(config, source, document, dialogue, followup):
     """Validate the finite source-owned poison additions before deriving structural audit counts."""
 
@@ -396,10 +437,14 @@ def poisonSourceContentFacts(config, source, document, dialogue, followup):
         if isinstance(row, dict)
         and isinstance(row.get("properties", {}).get("states"), list)
         and name not in new_dialogues
+        and name != "cityAr0111Actor4Dialog"
     }
     tamoko = "cityAr0800ScriptActorTamokoDialog"
     require(tamoko in legacy, "Tamoko's dialogue owner is missing")
     legacy[tamoko] = beforeTamokoMeetingChoices(legacy[tamoko])
+    duke, rescue = "cityAr0608ScriptActorDeltanDialog", "cityAr0608ScriptActorDeltan2Dialog"
+    require(duke in legacy and rescue in legacy, "An Eltan dialogue owner is missing")
+    legacy[duke], legacy[rescue] = beforeEltanReports(legacy[duke], legacy[rescue])
     legacy_sha = hashlib.sha256(json.dumps(legacy, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     require(
         len(legacy) == 1323 and legacy_sha == "621bc6f055fe8c143a6ebe3480fdc6093ec8734d737ae3c4e248dff5b09c430a",
@@ -980,6 +1025,9 @@ class DialogueContentTest(unittest.TestCase):
                     documents.append(value)
 
             if map_dir.name == "baldursGate":
+                captive_id = "cityAr0111Actor4"
+                self.assertEqual("SLAVE4", definitions[captive_id]["properties"]["sourceDialogue"])
+                self.assertEqual(captive_id, definitions[captive_id + "Dialog"]["properties"]["actorId"])
                 custody_facts = assertCustodyDialogueProvenance(
                     self, definitions, readJson("tests/fixtures/baldurs_gate_city_prison_source.json")
                 )
@@ -1029,7 +1077,7 @@ class DialogueContentTest(unittest.TestCase):
                         self.assertEqual(len(numbers), len(set(numbers)))
         self.assertEqual(
             {
-                "baldursGate": 2124 + len(custody_facts) + len(poison_facts["dialogueIds"]),
+                "baldursGate": 2125 + len(custody_facts) + len(poison_facts["dialogueIds"]),
                 "candlekeep": 84,
                 "castleGriffinCliff": 2,
                 "castleGuardianAngels": 2,
@@ -1284,6 +1332,30 @@ class DialogueContentTest(unittest.TestCase):
             changed["properties"]["states"][0]["properties"]["options"][index]["properties"][field] = value
             with self.subTest(index=index, field=field), self.assertRaises(ValueError):
                 beforeTamokoMeetingChoices(changed)
+
+    def testEltanReportProjectionRetainsBothOriginalDialogues(self):
+        config = readJson("res/maps/baldursGate/config.json")
+        pair = (config["cityAr0608ScriptActorDeltanDialog"], config["cityAr0608ScriptActorDeltan2Dialog"])
+        original = beforeEltanReports(*pair)
+        canonical = json.dumps(original, sort_keys=True, separators=(",", ":")).encode()
+        self.assertEqual(
+            "14304fead2e6b89156c8c841787f25801f1b2b03dc8ca374f7893065ea0482a0", hashlib.sha256(canonical).hexdigest()
+        )
+        for owner, index, field, value in (
+            (0, 2, "text", "Different evidence"),
+            (0, 3, "condition", "always"),
+            (0, 3, "action", "questEltanIronThroneComplete"),
+            (1, 1, "number", True),
+        ):
+            changed = copy.deepcopy(pair)
+            options = changed[owner]["properties"]["states"][0]["properties"]["options"]
+            options[index]["properties"][field] = value
+            with self.subTest(owner=owner, field=field), self.assertRaises(ValueError):
+                beforeEltanReports(*changed)
+        changed = copy.deepcopy(pair)
+        changed[1]["properties"]["questIds"] = "cityEltanIronThroneQuest,cityRescueEltanQuest"
+        with self.assertRaises(ValueError):
+            beforeEltanReports(*changed)
 
     def testPoisonSourceFactoryCountsComeFromExactOwnedBlueprints(self):
         args = self.poisonSourceFixture()

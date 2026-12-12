@@ -19,6 +19,43 @@ python scripts/build_baldurs_gate_source_fixture.py --game-root "C:\Program File
 
 The general auditor retains its existing Candlekeep invocation. Use `--scope city --area AR0800` with `scripts/audit_candlekeep_source.py` to audit the bounded city dependency closure. Audit output belongs outside the original installation and outside resource configuration directories.
 
+## Nadine and Euric
+
+Nadine lives downstairs in AR0715. Her seven dialogue states are present in the international BG1 1.1.4315 patch. A first reaction below 7 consumes her introductory refusal. A first reaction of 7 or higher starts journal entry 15780 and transfers the amulet she owns. Until delivery she reminds the player to find her son. After delivery a reaction from 7 to 11 earns 300 XP, and a reaction of 12 or higher earns 400 XP. Both rewards require Euric to have survived and grant one local reputation point. Nadine gives her remaining necklace and leaves. A stolen necklace stays with its current owner.
+
+At the southeastern inn in AR1306, Euric recognizes one AMUL14 carried by the hero or a living recruited companion once his mother has asked for help. Handing it over earns 1,100 XP once. The original English talk table contains Euric’s greeting, two delivery lines and later greeting. The installed EE base supplies his state order and party-item action. Original English entry 15244 acknowledges delivery. The international 1.1.4315 executable rejects EE's action 204. It implements the older party-item action 116, but the original dialogue resource is still needed to identify Euric's action and where the amulet went. EE assigns journals 27301 on acceptance, 27051 on delivery, and 27302 on completion. All three are beyond the original patch talk table’s 22,186 entries. The scenario uses Nadine’s original 15780 and updates the existing quest objective on delivery. Original EURIC.DLG and its journal behavior remain outstanding. [Central district walkthrough](https://www.forgottenwars.com/bg1/ar0700.htm) and [southeastern district walkthrough](https://www.forgottenwars.com/bg1/ar1300.htm).
+
+## Custody journal correspondence
+
+The English BG1 1.1.4315 patch TLK has 22,186 strings (SHA-256
+`5dcbcbab5df9f808b42d0d1ffa88e63ce264f0aeb3f8682f4da2e7d661635678`).
+The audited installed BGEE English TLK has 34,581 strings (SHA-256
+`a530306b14439e680f3c2d9f4b368b418b529fef9a015ac76d19a0b229be1d96`).
+The EE entries all share a quest heading. The table compares their bodies against every original English string.
+
+| EE reference | Original reference | Content and evidence |
+|---|---|---|
+| 26841 | 6537 | Eltan no longer commands the Fist and Angelo claims command. Only spacing differs. |
+| 26842 | 6538 | Angelo sentences the company to hang. The body is identical. |
+| 26843 | 11755 | The charmed guard distrusts Angelo but must obey him. The journal anticipates further attacks and the cost of killing guards. EE adds Angelo's surname and revises the wording of future attacks. |
+| 26844 | 11754 | The company surrenders while doubting the outcome. Fighting the Fist would count against it. Only commas differ. |
+| 26845 | 11753 | The party refuses arrest and intends to evade the guards. The original identifies Angelo Dosan by surname where EE says “person.” |
+| 26846 | 7088 | Neb reports Eltan's illness and Scar's death. EE adds that Angelo imprisoned the party. The classic source identifies Neb as the informant. |
+| 26847 | 6539 | The party believes Shar-Teel is Angelo's daughter and credits her with its release. Only spacing differs. |
+| 27317, 32175 | Open | Neb helps the party escape or the party follows him out. The original dialogue supports the events. Neither EE journal body has a five-word consecutive match in the original TLK. The native map preserves both existing IDs pending original journal evidence. |
+
+Original state text 15207 and the EE guard response have the same 48 words. A historical conversion independently
+associates FFHUNT states 1, 2 and 5 with 11755, 11754 and 11753, and NEB state 3 with 7088. Its FFHUNT
+state 1 uses one unconditional journal exit. The EE archive also has a later exit conditional on prior capture.
+The international patch package lacks FFHUNT.DLG. Whether the unmodded original included that second exit is
+open. [Historic FFHUNT conversion](https://github.com/Spellhold-Studios/BGT-WeiDU/blob/2432cac96b692f85ea1c84aeb8d3c3398b53b1ff/bgt/base/d_bg1/ffhunt.d)
+and [journal concordance](https://github.com/Spellhold-Studios/BGT-WeiDU/blob/2432cac96b692f85ea1c84aeb8d3c3398b53b1ff/bgt/help/devdoc/journal.txt#L1905-L1907).
+
+The native custody journal records the seven identified original references and shows authored summaries in
+the quest details. Loading an older city save converts known references in place, keeping their first
+occurrence and acquisition order. Previously erased entries cannot be reconstructed. The save retains both
+unresolved escape references and entries that belong to other city quests.
+
 ## Disabled poison source foundation
 
 The city builder stages seven retained poison dialogue graphs, including TENYA2: 84 states, 135 transitions and
@@ -466,3 +503,58 @@ MCP route requires a fresh native victory against every counted actor, checkpoin
 and later ordinary turns. The route is pending until executed against the exact
 staged binary. Pre-transformation lethal attacks, attack-attempt timing, the basement
 body/stock/reward conversion and the original Scar outcome conditions remain open.
+
+### Ducal Palace basement
+
+The official original 1.1.4315 patch places a fourth actor, SLAVE4, beside the forge at
+(996, 278) in AR0111. The first chest has lock difficulty 100. The supporting Enhanced
+Edition area omits this captive and sets the lock to 90. The city uses the patched
+placement and lock, including on first basement access from older saves. A fresh chest
+rejects both picking and bashing even when the hero qualifies for ordinary checks.
+An older save retains gold or items already removed from the chest. The original
+patched BGMain.exe reads the ARE lock field at offset 0x26 into the container's
+field at 0x4C8. The lockpick and bash actions each branch to failure when this field
+is 100 or greater. The original English dialog.tlk identifies the respective failure
+messages as 16518 and 9914. The development auditor reproduces these field reads,
+branch targets, feedback table entries and string fingerprints from the original
+patch with `--classic-engine` and `--classic-tlk` alongside the area and EE root.
+Its output contains no executable bytes or dialogue text.
+
+The Cloakwood workers' starting-history choice controls the captive's presence. In the
+supporting scripts, paying the mine leader sets FREESLAV and the captive's separate
+script removes him. Recording this as outside history grants no city quest credit and
+costs no starting gold. While the captive remains, either reply at the forge allows
+another conversation. Even telling him he can leave grants no item or reward and leaves
+him at the forge. A live charm effect selects his separate charmed reply. The source
+ledger tracks the unattached warning state, the supporting creature and dialogue records,
+and the outstanding alarm, flight and hostile AI branches individually.
+
+## Eltan's Chapter 5 investigation report
+
+The English dialogue table supplied by the official 1.1.4315 patch retains both
+of Eltan's reports. Choice 1455 reports that the Iron Throne leaders are at
+Candlekeep. Choice 1456 adds that Rieltar has the evidence. Replies 1441 and
+1442 direct the party to the library with a valuable admission book and the
+promised reward. The classic table identifies Tuth's invitation as 8916 and
+names the book *History of the Nether Scrolls* at 16675. Thaldorn tells the
+party where Brunos and Rieltar went at 1461 and that Rieltar carries the
+evidence at 1462. The party may spare Thaldorn or turn him hostile. The two
+Merchant League letters about Shalak and Aldeth use 8923 and 8924.
+[Classic docks walkthrough](https://www.forgottenwars.com/bg1/ar1200.htm) ·
+[Classic Flaming Fist walkthrough](https://www.forgottenwars.com/bg1/ar1100.htm)
+
+In the installed base EE archives, DELTAN.DLG state 7 offers edge 19 when the
+party has SCRL3C and edge 20 when SearchIronThrone equals 1. Both terminal
+actions give 2,000 gold and transfer BOOK68 from Eltan. The party retains
+SCRL3C. Eltan's CRE contains one stealable copy of BOOK68. The search flag
+is set by entry to any of AR0616 (ground floor), AR0612, AR0613, AR0614 or
+AR0615, even before accepting the investigation. The city uses the persisted
+visit to any one of these areas. The basement and roof have no corresponding
+setter. The invitation is in AR0615 container 3. Either report can be chosen
+when both are available. Departure uses the scenario's existing interlude.
+
+The original patch includes the English text table (SHA-256
+`5dcbcbab5df9f808b42d0d1ffa88e63ce264f0aeb3f8682f4da2e7d661635678`).
+It omits DELTAN.DLG and these five area scripts. Their original executable
+conditions, alternative access to Eltan through Scar, and later dialogue
+branches still require an unmodified classic installation.
