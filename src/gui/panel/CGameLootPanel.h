@@ -50,6 +50,7 @@ class CGameLootPanel : public CGamePanel {
     bool mouseWheelEvent(std::shared_ptr<CGui> gui, SDL_EventType type, int x, int y, int wheelX, int wheelY) override;
 
   private:
+    void fitContent(const std::shared_ptr<CGui> &gui) override;
     DetailViewport::Layout detailLayout;
     int detailsOffset = 0;
     int detailsMaximum = 0;

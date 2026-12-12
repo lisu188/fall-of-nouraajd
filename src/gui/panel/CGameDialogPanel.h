@@ -57,6 +57,7 @@ class CGameDialogPanel : public CGamePanel {
 #endif
 
   protected:
+    void fitContent(const std::shared_ptr<CGui> &gui) override;
     bool event(std::shared_ptr<CGui> gui, SDL_Event *event) override;
 
   private:
@@ -82,6 +83,8 @@ class CGameDialogPanel : public CGamePanel {
     int focusedChoice = -1;
     int measuredWidth = 0;
     int measuredHeight = 0;
+    int windowWidth = 0;
+    int windowHeight = 0;
     double measuredScale = 0;
     double measuredTextScale = 0;
     bool readingHistory = false;

@@ -13,6 +13,14 @@ from scripts import capture_castle_landmarks as capture
 
 
 class CastleLandmarkCaptureTest(unittest.TestCase):
+    def testCastleStartsBeforeTheGuiCanBlockOnTheChapterIntroduction(self):
+        loader = mock.Mock()
+        game = types.SimpleNamespace(CGameLoader=loader)
+        loader.startGameWithPlayer.side_effect = RuntimeError("chapter startup")
+        with self.assertRaisesRegex(RuntimeError, "chapter startup"):
+            capture.captureScenes(game, None, 32)
+        loader.loadGui.assert_not_called()
+
     def simulation(self, *, cell_size=32, player_position=(64, 64), include_landmark=True, landmark_z=1):
         player = types.SimpleNamespace(getName=lambda: "player", getCoords=lambda: types.SimpleNamespace(z=1))
         landmark = types.SimpleNamespace(

@@ -5,7 +5,7 @@ import re
 import unittest
 from pathlib import Path
 
-from PIL import ImageFont
+from PIL import Image, ImageFont
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -38,8 +38,25 @@ class UiAccessibilityTest(unittest.TestCase):
         for foreground in ("Text", "Muted", "Accent", "Danger", "Success"):
             for background in ("Background", "Panel", "Selection"):
                 with self.subTest(foreground=foreground, background=background):
-                    ratio = (luminance(palette[foreground]) + 0.05) / (luminance(palette[background]) + 0.05)
+                    light, dark = sorted((luminance(palette[foreground]), luminance(palette[background])), reverse=True)
+                    ratio = (light + 0.05) / (dark + 0.05)
                     self.assertGreaterEqual(ratio, 4.5)
+
+    def testInkContrastOnOriginalButtonFacesAndManuscript(self):
+        # Bound contrast using each channel's minimum, including the darkest engraved line beneath the writing.
+        for name, margin, ink, wash, opacity in (
+            ("manuscript", 0.005, (104, 49, 16), (255, 234, 189), 161),
+            ("button_off", 0.15, (39, 25, 15), (0, 0, 0), 0),
+            ("button_on", 0.15, (39, 25, 15), (241, 223, 184), 123),
+            ("button_off", 0.15, (84, 58, 38), (213, 196, 160), 227),
+            ("tooltip", 0.1, (104, 49, 16), (241, 223, 184), 199),
+        ):
+            with self.subTest(asset=name, opacity=opacity), Image.open(ROOT / f"res/images/{name}.png") as texture:
+                w, h = texture.size
+                x, y = int(w * margin), int(h * margin)
+                darkest = [low for low, _ in texture.convert("RGB").crop((x, y, w - x, h - y)).getextrema()]
+                background = [(a * (255 - opacity) + b * opacity) // 255 for a, b in zip(darkest, wash)]
+                self.assertGreaterEqual((luminance(background) + 0.05) / (luminance(ink) + 0.05), 4.5)
 
     def testBundledSmallestFontHasReadableGlyphHeight(self):
         # XAG 101 measures the visible ascender-to-descender body, not the nominal font size.

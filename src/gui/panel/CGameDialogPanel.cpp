@@ -136,6 +136,12 @@ std::string CGameDialogPanel::getFooterHint() const {
                                 : "1-9 Reply | Arrows + Enter | H History | O Objective";
 }
 
+void CGameDialogPanel::fitContent(const std::shared_ptr<CGui> &gui) {
+    if (windowWidth != gui->getWidth() || windowHeight != gui->getHeight() || measuredScale != gui->getUiScale() ||
+        measuredTextScale != gui->getTextScale())
+        reload();
+}
+
 void CGameDialogPanel::reload() {
     auto self = this->ptr<CGameDialogPanel>();
     auto gui = getGui();
@@ -191,7 +197,14 @@ void CGameDialogPanel::reload() {
         appendHistory(speaker, bodyText, "speech");
         recordedStateId = currentStateId;
     }
-    const auto rect = getLayout()->getRect(self);
+    const bool fit = !isResizable() && vstd::cast<CCenteredLayout>(getLayout());
+    windowWidth = gui->getWidth();
+    windowHeight = gui->getHeight();
+    if (fit) {
+        getLayout()->setRuntimeW(std::min(windowWidth * 94 / 100, UiTheme::scaled(gui, 1120)));
+        getLayout()->setRuntimeH(windowHeight * 94 / 100);
+    }
+    auto rect = getLayout()->getRect(self);
     measuredWidth = rect->w;
     measuredHeight = rect->h;
     measuredScale = gui->getUiScale();
@@ -200,23 +213,17 @@ void CGameDialogPanel::reload() {
     const int header = getShellHeaderHeight(gui) + UiTheme::scaled(gui, 16);
     const int gap = UiTheme::scaled(gui, 8);
     const int width = std::max(1, rect->w - padding * 2);
-    const int footer = std::max(UiTheme::scaled(gui, 56),
-                                gui->getTextManager()->measureText(getFooterHint(), width, "caption").second + gap * 2);
-    footerRect = CUtil::rect(rect->x + padding, rect->y + rect->h - footer + gap, width, footer - gap * 2);
+    const int footer = std::max(UiTheme::scaled(gui, 64),
+                                gui->getTextManager()->measureText(getFooterHint(), width, "caption").second + gap * 4);
     const int available = std::max(1, rect->h - header - footer);
     const int contextHeight =
         reading || questContext.empty()
             ? 0
             : std::min(available / 3,
                        gui->getTextManager()->measureText("Current objective\n" + questContext, width).second + gap);
-    const int bodyHeight = reading ? available : std::max(1, (available - contextHeight) * 42 / 100);
-    bodyRect = CUtil::rect(rect->x + padding, rect->y + header, width, bodyHeight);
-    questRect = contextHeight > 0
-                    ? CUtil::rect(rect->x + padding, rect->y + header + bodyHeight + gap, width, contextHeight)
-                    : nullptr;
     paragraphs.clear();
     int contentHeight = 0;
-    const int lineHeight = std::max(1, gui->getTextManager()->measureText("Ag", width).second);
+    const int lineHeight = std::max(1, gui->getTextManager()->measureText("Ag", width, "dialogue").second);
     const auto texts =
         readingHistory ? historyText : std::vector<std::string>{readingObjective ? questContext : bodyText};
     for (const auto &text : texts) {
@@ -230,7 +237,8 @@ void CGameDialogPanel::reload() {
                     --end;
                 }
                 const auto chunk = line.substr(offset, end - offset);
-                const int height = std::max(lineHeight, gui->getTextManager()->measureText(chunk, width).second);
+                const int height =
+                    std::max(lineHeight, gui->getTextManager()->measureText(chunk, width, "dialogue").second);
                 paragraphs.push_back({chunk, contentHeight, height});
                 contentHeight += height;
                 offset = end;
@@ -239,6 +247,9 @@ void CGameDialogPanel::reload() {
         if (readingHistory)
             contentHeight += UiTheme::scaled(gui, 20);
     }
+    const int bodyLimit = reading ? available : std::max(1, (available - contextHeight) * 42 / 100);
+    const int bodyHeight = std::min(bodyLimit, std::max(lineHeight, contentHeight) + gap * 2);
+    int end = header + bodyHeight + contextHeight + gap * 2;
     bodyMaximum = std::max(0, contentHeight - bodyHeight);
     bodyScroll = std::clamp(bodyScroll, 0, bodyMaximum);
 
@@ -247,7 +258,7 @@ void CGameDialogPanel::reload() {
         auto options = getCurrentOptions();
         choiceStart = std::clamp(choiceStart, 0, std::max(0, static_cast<int>(options.size()) - 1));
         choiceEnd = choiceStart;
-        int y = header + bodyHeight + contextHeight + gap * 2;
+        int y = end;
         const int bottom = rect->h - footer;
         for (const auto &[index, option] : options) {
             if (index < choiceStart) {
@@ -284,7 +295,18 @@ void CGameDialogPanel::reload() {
             choiceEnd = index + 1;
             y += height + gap;
         }
+        end = y;
     }
+    if (fit) {
+        getLayout()->setRuntimeH(std::min(rect->h, end + footer + gap * 2));
+        rect = getLayout()->getRect(self);
+        measuredHeight = rect->h;
+    }
+    bodyRect = CUtil::rect(rect->x + padding, rect->y + header, width, bodyHeight);
+    questRect = contextHeight > 0
+                    ? CUtil::rect(rect->x + padding, rect->y + header + bodyHeight + gap, width, contextHeight)
+                    : nullptr;
+    footerRect = CUtil::rect(rect->x + padding, rect->y + rect->h - footer + gap, width, footer - gap * 4);
     setChildren(widgets);
 }
 
@@ -306,17 +328,18 @@ void CGameDialogPanel::renderObject(std::shared_ptr<CGui> gui, std::shared_ptr<S
     if (questRect) {
         questRect->x = bodyRect->x;
         questRect->y = bodyRect->y + bodyRect->h + UiTheme::scaled(gui, 8);
+        UiTheme::rule(gui, {questRect->x, questRect->y - UiTheme::scaled(gui, 6), questRect->w, 1});
         textManager->drawTextStyled("Current objective\n" + questContext, questRect, "body", UiTheme::Muted);
     }
     for (const auto &paragraph : paragraphs) {
         if (paragraph.y + paragraph.height > bodyScroll && paragraph.y < bodyScroll + bodyRect->h) {
-            textManager->drawTextStyled(paragraph.text, bodyRect, "body", UiTheme::Text, false,
+            textManager->drawTextStyled(paragraph.text, bodyRect, "dialogue", UiTheme::Text, false,
                                         paragraph.y - bodyScroll);
         }
     }
     if (footerRect) {
         footerRect->x = bodyRect->x;
-        footerRect->y = rect->y + rect->h - footerRect->h - UiTheme::scaled(gui, 8);
+        footerRect->y = rect->y + rect->h - footerRect->h - UiTheme::scaled(gui, 24);
         textManager->drawTextStyled(getFooterHint(), footerRect, "caption", UiTheme::Muted);
     }
 }
