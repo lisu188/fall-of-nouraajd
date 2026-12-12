@@ -20,6 +20,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
+#include <mutex>
 #include <set>
 #include <typeinfo>
 #include <utility>
@@ -119,36 +120,49 @@ bool creature_can_follow_step(const std::shared_ptr<CMap> &map, const std::share
 
 Coords find_shared_target_next_step(const std::shared_ptr<CMap> &map, const std::shared_ptr<CCreature> &creature,
                                     const std::shared_ptr<CMapObject> &targetObject) {
-    if (!map || !creature || !targetObject) {
-        return creature ? creature->getCoords() : ZERO;
-    }
-
-    auto start = map->normalizeCoords(creature->getCoords());
-    auto goal = map->normalizeCoords(targetObject->getCoords());
-    if (start == goal || !map->canStep(goal)) {
+    std::unique_lock lock(map->getNavigationMutex());
+    const auto start = map->normalizeCoords(creature->getCoords());
+    const auto goal = map->normalizeCoords(targetObject->getCoords());
+    if (start == goal) {
         return start;
     }
 
+    // Tile factories can run Python or relocate an actor. Only lock the position snapshots.
+    lock.unlock();
     // Preserve the existing raw-axis chase leash, including on wrapped maps.
     constexpr int maxChaseDistance = 256;
-    if (std::abs(static_cast<std::int64_t>(start.x) - goal.x) > maxChaseDistance ||
+    if (!map->canStep(goal) || std::abs(static_cast<std::int64_t>(start.x) - goal.x) > maxChaseDistance ||
         std::abs(static_cast<std::int64_t>(start.y) - goal.y) > maxChaseDistance) {
-        return start;
+        lock.lock();
+        return map->normalizeCoords(creature->getCoords());
     }
 
     const auto result = map->getNavigationService()->nextStep(map, targetObject, start, goal, map->getTurn());
-    if (map->normalizeCoords(creature->getCoords()) != start ||
-        map->normalizeCoords(targetObject->getCoords()) != goal) {
+    lock.lock();
+    const auto moved = [&] {
+        return map->normalizeCoords(creature->getCoords()) != start ||
+               map->normalizeCoords(targetObject->getCoords()) != goal;
+    };
+    if (moved()) {
         return creature->getCoords();
     }
     if (result.status != CNavigationFlowStatus::Complete) {
         return start;
     }
-    auto step = map->normalizeCoords(result.step);
-    if (!creature_can_follow_step(map, creature, step)) {
-        return start;
+    const auto step = map->normalizeCoords(result.step);
+    lock.unlock();
+    const bool walkable = step != start && map->canStep(step);
+    lock.lock();
+    if (moved()) {
+        return creature->getCoords();
     }
-    return step;
+    return walkable && contains_navigation_neighbor(map, start, step) ? step : start;
+}
+
+bool matchesBatchPosition(const CMap &map, CMapObject &object, const Coords &expected) {
+    // Inline controllers can relocate an actor while the pursuit worker checks its snapshot.
+    std::lock_guard lock(map.getNavigationMutex());
+    return map.normalizeCoords(object.getCoords()) == expected;
 }
 
 struct NativePursuitWork {
@@ -192,7 +206,7 @@ bool CTargetController::NativeBatch::isCurrent() const {
         }
         return map->getRoutingEpoch() == routingEpoch &&
                (targetName.empty() || map->getObjectByName(targetName) == target) &&
-               map->normalizeCoords(target->getCoords()) == goal;
+               matchesBatchPosition(*map, *target, goal);
     } catch (const std::exception &) {
         return false;
     }
@@ -251,7 +265,7 @@ vstd::task<void> CTargetController::controlNativeBatchAsync(std::shared_ptr<Nati
             std::shared_ptr<CMap> map;
             if (!request.controller || typeid(*request.controller) != typeid(CTargetController) ||
                 !resolve_deferred_creature_context(work->contexts[index], creature, map) || map != batch->map ||
-                map->normalizeCoords(creature->getCoords()) != request.origin || request.origin == batch->goal ||
+                !matchesBatchPosition(*map, *creature, request.origin) || request.origin == batch->goal ||
                 std::abs(static_cast<std::int64_t>(request.origin.x) - batch->goal.x) > 256 ||
                 std::abs(static_cast<std::int64_t>(request.origin.y) - batch->goal.y) > 256)
                 continue;
@@ -278,7 +292,7 @@ vstd::task<void> CTargetController::controlNativeBatchAsync(std::shared_ptr<Nati
         return resolve_deferred_creature_context(work->contexts[index], creature, map) && map == batch->map &&
                creature == request.creature && creature->getController() == request.controller &&
                request.controller->getTarget() == batch->targetName &&
-               map->normalizeCoords(creature->getCoords()) == request.origin;
+               matchesBatchPosition(*map, *creature, request.origin);
     };
     for (std::size_t index = 0; index < work->indices.size(); ++index) {
         const auto requestIndex = work->indices[index];
