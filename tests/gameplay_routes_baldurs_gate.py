@@ -821,7 +821,17 @@ class QuestRoute:
             self.d.test.assertEqual("active", state(self.d, key), "Only the informed terminal may admit the diary lead")
             self.d.test.assertIn("cityCythandriaDiaryQuest", self.d.questNames())
             return
-        self.conditions(row.get("acceptConditions", {}))
+        if key == "eltanIronThrone" and (
+            self.d.number("plugin_cityScarMission") == 7 or self.d.number("plugin_cityScarKilled") == 2
+        ):
+            pass
+        else:
+            self.conditions(row.get("acceptConditions", {}))
+            if key == "eltanIronThrone":
+                scar = "cityAr0607ScriptActorScar"
+                self.contact(scar)
+                self.d.choose(scar + "Dialog", "acceptScarAudience")
+                self.d.test.assertEqual(7, self.d.number("plugin_cityScarMission"))
         if key == "jalanthaBook" and not self.d.flag("plugin_cityFlag_jalanthaSummoned"):
             attendant = self.actorName([{"creature": "PUMBERL", "area": "AR0609"}])
             self.contact(attendant)
@@ -4836,3 +4846,143 @@ for _owner, _method in (
 ):
     _identity = "res/maps/baldursGate/script.py:" + _owner + "." + _method
     SOURCE_BRANCHES[_identity] = tuple(dict.fromkeys((*SOURCE_BRANCHES.get(_identity, ()), *SEVEN_SUNS_DEATH_BRANCHES)))
+
+SCAR_AUDIENCE_PREFIX = "baldursGate.scarAudience."
+
+
+class ScarAudienceQuestRoute(QuestRoute):
+    def contact(self, name):
+        actor = self.d.object(name)
+        x, y, z = self.d.coords(actor)
+        walkable, portals = cityMovementCells(avoid_interactions=True)
+        adjacents = ((x + 1, y, z), (x - 1, y, z), (x, y + 1, z), (x, y - 1, z))
+        doorstep = next(point for point in adjacents if point in walkable and point not in portals)
+        approachCitySpeakerUi(self.d, name, doorstep)
+
+
+def scarAudienceRoute(d, *, origin):
+    start(d)
+    scar, duke = "cityAr0607ScriptActorScar", "cityAr0608ScriptActorDeltan"
+    d.test.assertIsNone(d.object(duke, required=False))
+    if origin in ("denied", "declined"):
+        d.navigateTo("cityStart")
+        historyDialogUi(d, "historyScarDenied" if origin == "denied" else "historyScarDeclined")
+        historyDialogUi(d, "finishHistoryChoices")
+        d.saveAndReload("scar-bridge-history-" + origin)
+        d.test.assertEqual(origin, read(d, d.game_map, "plugin_cityHistory", {})["scarBridge"])
+        d.test.assertEqual(8, d.number("plugin_cityScarMission"))
+    elif origin == "killed":
+        # Scar is a veteran officer. Recruit his opponents through normal city conversations.
+        d.navigateTo("cityStart")
+        historyDialogUi(d, "historyEldothJoined")
+        d.chooseUi("cityStartDialog", "encounterQuayle", immediate=True)
+        planner = ScarAudienceQuestRoute(d)
+        for name in ("cityCampaignNpc13", "cityCampaignNpc19", "cityCampaignNpc15"):
+            planner.contact(name)
+            d.chooseUi(name + "Dialog", "recruit", immediate=True)
+        d.test.assertEqual(4, len(read(d, d.object("cityClock"), "plugin_cityRoster", [])))
+        planner.contact(scar)
+        nativeVictory(d, scar)
+        d.test.assertEqual(1, d.number("plugin_cityScarKilled"))
+        d.saveAndReload("scar-fallen-before-audience")
+        d.test.assertIsNone(d.object(duke, required=False))
+        travel(d, "AR0608", movement_cells=cityMovementCells(avoid_interactions=True))
+        d.test.assertEqual(2, d.number("plugin_cityScarKilled"))
+    elif origin == "sewerOffer":
+        approachCitySpeakerUi(d, scar, (159, 82, 3))
+        d.chooseUi(scar + "Dialog", "acceptScarSevenSuns", immediate=True)
+        merchant = "cityAr0601Actor1"
+        ScarAudienceQuestRoute(d).contact(merchant)
+        merchantPrerequisiteTalk(d, merchant)
+        approachCitySpeakerUi(d, scar, (159, 82, 3))
+        d.chooseUi(scar + "Dialog", "questScarSevenSunsComplete", immediate=True)
+        d.chooseUi(scar + "Dialog", "acceptScarDoppelgangers", immediate=True)
+        gold, exp = resources(d)[:2]
+        d.chooseUi(scar + "Dialog", "talk", dialogue_choices=["failedClearance", "hearSewerJob", "declineSewers"])
+        d.test.assertEqual((gold + 2000, exp), resources(d)[:2])
+        d.test.assertEqual("closedUnsolved", state(d, "scarDoppelgangers"))
+        d.test.assertEqual("notStarted", state(d, "scarSewers"))
+        d.test.assertEqual(5, d.number("plugin_cityScarMission"))
+    else:
+        approachCitySpeakerUi(d, scar, (159, 82, 3))
+        d.chooseUi(scar + "Dialog", "acceptScarSevenSuns", immediate=True)
+        if origin == "report":
+            merchant = SEVEN_SUNS_WARNING_ACTOR
+            x, y, z = d.coords(d.object(merchant))
+            approachCitySpeakerUi(d, merchant, (x + 1, y, z))
+            d.chooseUi(merchant + "Dialog", "talk", dialogue_choices=["0", "7"])
+            d.test.assertEqual([0, 7, 9], sevenSunsReceipt(d)["edges"])
+            approachCitySpeakerUi(d, scar, (159, 82, 3))
+        gold, exp = resources(d)[:2]
+        answer = "reportAndStop" if origin == "report" else "noFindings"
+        d.chooseUi(scar + "Dialog", "talk", selected_id=answer)
+        if origin == "report":
+            d.test.assertEqual("completed", state(d, "scarSevenSuns"))
+            d.test.assertEqual((gold + 4000, exp + 5000), resources(d)[:2])
+        else:
+            d.test.assertEqual("closedUnsolved", state(d, "scarSevenSuns"))
+            d.test.assertEqual((gold, exp), resources(d)[:2])
+        d.test.assertEqual(5, d.number("plugin_cityScarMission"))
+    if origin != "killed":
+        approachCitySpeakerUi(d, scar, (29, 149, 0))
+        if origin == "denied":
+            d.chooseUi(scar + "Dialog", "talk", dialogue_choices=["refuse", "persist"])
+            d.test.assertEqual(6, d.number("plugin_cityScarMission"))
+            d.saveAndReload("scar-outside-after-refusal")
+            d.chooseUi(scar + "Dialog", "talk", selected_id="refuseAgain")
+            d.test.assertEqual(6, d.number("plugin_cityScarMission"))
+        before = resources(d)[:2]
+        if origin == "declined":
+            d.chooseUi(scar + "Dialog", "talk", dialogue_choices=["refuse", "accept"])
+        elif origin == "nothing":
+            d.chooseUi(scar + "Dialog", "acceptScarAudience", immediate=True)
+        else:
+            d.chooseUi(scar + "Dialog", "talk", selected_id="accept")
+        d.test.assertEqual(7, d.number("plugin_cityScarMission"))
+        d.test.assertEqual(before, resources(d)[:2])
+        d.test.assertEqual("AR0608", currentArea(d))
+        d.test.assertEqual("AR0608", currentArea(d, d.object(scar)))
+    d.test.assertEqual("notStarted", state(d, "scarSewers"))
+    d.test.assertEqual("notStarted", state(d, "eltanIronThrone"))
+    d.saveAndReload("scar-audience-admitted-" + origin)
+    d.test.assertEqual("AR0608", currentArea(d))
+    x, y, z = d.coords(d.object(duke))
+    approachCitySpeakerUi(d, duke, (x + 1, y, z))
+    d.chooseUi(duke + "Dialog", "acceptEltanIronThrone", immediate=True)
+    d.test.assertEqual("active", state(d, "eltanIronThrone"))
+    d.test.assertEqual("notStarted", state(d, "scarSewers"))
+    d.check(
+        SCAR_AUDIENCE_PREFIX + origin,
+        True,
+        audience=currentArea(d),
+        cause=origin,
+        scarMission=d.number("plugin_cityScarMission"),
+        scarKilled=d.number("plugin_cityScarKilled"),
+    )
+
+
+for _origin in ("denied", "declined", "nothing", "report", "sewerOffer", "killed"):
+    CASES += (
+        RouteCase(
+            "baldurs-gate-scar-audience-" + _origin,
+            MAP,
+            (MAP,),
+            (SCAR_AUDIENCE_PREFIX + _origin,),
+            partial(scarAudienceRoute, origin=_origin),
+            classes=("Warrior",),
+            sources=SOURCES,
+            duration_seconds=900,
+            isolated_gui=True,
+            collect_combat_loot=True,
+        ),
+    )
+for _method, _origins in {
+    "historyScarDenied": ("denied",),
+    "historyScarDeclined": ("declined",),
+    "canRecordScarHistory": ("denied", "declined"),
+    "canAcceptScarAudience": ("denied", "declined", "nothing"),
+    "acceptScarAudience": ("nothing",),
+}.items():
+    SOURCE_BRANCHES["res/maps/baldursGate/script.py:BaldursGateDialog." + _method] = tuple(
+        SCAR_AUDIENCE_PREFIX + origin for origin in _origins
+    )

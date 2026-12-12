@@ -159,6 +159,7 @@ FAST_TEST_PREFIXES = (
     "BaldursGateTamokoFinalMeetingTest.",
     "BaldursGateTamokoEarlyRoutesTest.",
     "BaldursGateTamokoFinalRoutesTest.",
+    "ScarAudienceTest.",
     "BaldursGateCityContentTest.",
     "SevenSunsWarningSourceTest.",
     "SevenSunsWarningPresentationTest.",
@@ -28468,6 +28469,7 @@ if SOURCE_UI_TESTS_AVAILABLE:
     from tests.test_baldurs_gate_tamoko_final_routes import (
         BaldursGateTamokoFinalRoutesTest as _BaldursGateTamokoFinalRoutesTest,
     )
+    from tests.test_baldurs_gate_scar_audience import ScarAudienceTest as _ScarAudienceTest
     from tests.test_baldurs_gate_city_content import BaldursGateCityContentTest as _BaldursGateCityContentTest
     from tests.test_baldurs_gate_seven_suns_warning import (
         SevenSunsWarningSourceTest as _SevenSunsWarningSourceTest,
@@ -28640,6 +28642,9 @@ if SOURCE_UI_TESTS_AVAILABLE:
         pass
 
     class BaldursGateTamokoFinalRoutesTest(_BaldursGateTamokoFinalRoutesTest):
+        pass
+
+    class ScarAudienceTest(_ScarAudienceTest):
         pass
 
     class BaldursGateCityContentTest(_BaldursGateCityContentTest):
@@ -29064,6 +29069,7 @@ if SOURCE_UI_TESTS_AVAILABLE:
     del _BaldursGateTamokoFinalMeetingTest
     del _BaldursGateTamokoEarlyRoutesTest
     del _BaldursGateTamokoFinalRoutesTest
+    del _ScarAudienceTest
     del _BaldursGateCityContentTest, _BaldursGateCityDataTest
     del _BaldursGateCustodySourceTest
     del _BaldursGateCustodyPatrolSourceTest
