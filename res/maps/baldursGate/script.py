@@ -2386,6 +2386,7 @@ def load(self, context):
             staged = {
                 "id": row["id"],
                 "name": native.getName(actor),
+                "awaitingInitialHealth": CCreature.getHp(actor) == 0 and CCreature.getLevel(actor) == 0,
                 "row": dict(row),
                 "source": {
                     key: native.getStringProperty(actor, key)
@@ -2406,13 +2407,18 @@ def load(self, context):
             rows = decodeData(binding["actorDefinitions"] or "[]")
             matching = [row for row in rows if row.get("id") == staged["id"]]
             expected = actor if registered else None
+            # CMap.addObject initializes a new level-zero creature's health during registration.
+            if not registered and staged["awaitingInitialHealth"]:
+                valid_health = CCreature.getHp(actor) == 0 and CCreature.getLevel(actor) == 0
+            else:
+                valid_health = CCreature.isAlive(actor)
             if (
                 matching != [staged["row"]]
                 or native.getGame(actor) is not binding["game"].resolve()
                 or native.getTypeId(actor) != staged["id"]
                 or native.getName(actor) != staged["name"]
                 or binding["mapObjectClass"].getMap(actor) is not binding["map"]
-                or not CCreature.isAlive(actor)
+                or not valid_health
                 or native_map.getObjectByName(binding["map"], staged["id"]) is not expected
                 or native_map.getObjectByName(binding["map"], staged["name"]) is not expected
                 or any(native.getStringProperty(actor, key) != value for key, value in staged["source"].items())

@@ -21,7 +21,14 @@ class NoNative(importlib.abc.MetaPathFinder):
             raise AssertionError("Native import forbidden for source-only evidence")
 
 
-from tests.test_baldurs_gate_custody_source import Creature, Fixture, NativeObject, CompactMap, CompactGame
+from tests.test_baldurs_gate_custody_source import (
+    CompactGame,
+    CompactMap,
+    Creature,
+    Fixture,
+    NativeGameObject,
+    NativeObject,
+)
 
 
 def addExp(actor, value):
@@ -787,10 +794,11 @@ class BaldursGatePoisonSourceTest(unittest.TestCase):
             (),
             {
                 name: staticmethod(value)
-                for name, value in NativeObject.__dict__.items()
-                if callable(value) and not name.startswith("__") and name != "getMap"
+                for name, value in NativeGameObject.__dict__.items()
+                if callable(value) and not name.startswith("__")
             },
         )
+        self.assertTrue(hasattr(native_base, "getStringProperty"))
         self.assertFalse(hasattr(native_base, "getMap"))
         importer = self.fixture.namespace["__builtins__"]["__import__"]
         for cell in importer.__closure__:

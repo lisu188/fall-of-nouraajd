@@ -148,7 +148,11 @@ class NativeScroll(NativeObject):
 
 
 class Creature(NativeObject):
-    pass
+    def getHp(self):
+        return self.hp
+
+    def getLevel(self):
+        return self.properties.get("level", 0)
 
 
 class Player(Creature):
@@ -1265,6 +1269,56 @@ class BaldursGateCustodySourceTest(unittest.TestCase):
         self.assertIs(actor, m.owner.getObjectProperty("plugin_cityActor_" + name))
         self.assertEqual([actor], initialized)
         self.assertEqual(name, actor.getTypeId())
+
+    def testOnlyFreshLevelZeroEscortCanAwaitInitialHealth(self):
+        for hp, level, registered_hp in ((0, 0, 10), (0, 0, 0), (0, 1, 10), (-1, 0, 10)):
+            with self.subTest(hp=hp, level=level, registered_hp=registered_hp):
+                m = Fixture()
+                name = self.freshCustodyEscort(m)
+                escort = m.game.createObject(name)
+                escort.hp = hp
+                escort.setNumericProperty("level", level)
+                m.game.createObject = lambda key: escort
+                register, registered, initialized = m.world.addObject, [], []
+
+                def add(actor):
+                    registered.append(actor)
+                    actor.hp = registered_hp
+                    actor.setNumericProperty("level", 1)
+                    register(actor)
+
+                m.world.addObject = add
+                m.clock.initializeActor = initialized.append
+                actor, error = self.callCustodyWithoutLeakingError(lambda: m.owner.spawnActor(name))
+                self.assertEqual([escort] if (hp, level) == (0, 0) else [], registered)
+                if (hp, level) == (0, 0) and registered_hp > 0:
+                    self.assertIsNone(error)
+                    self.assertIs(escort, actor)
+                    self.assertIs(escort, m.owner.participant(name))
+                    self.assertEqual([escort], initialized)
+                else:
+                    self.assertIsInstance(error, m.owner.CustodyBindingChanged)
+                    self.assertEqual([], initialized)
+                    self.assertNotIn("plugin_cityActor_" + name, m.owner.properties)
+
+    def testLivingEscortCannotReenterInitialHealthStateDuringPlacement(self):
+        m = self.model
+        name = self.freshCustodyEscort(m)
+        escort = m.game.createObject(name)
+        self.assertTrue(escort.isAlive())
+        set_property = escort.setStringProperty
+
+        def loseHealth(key, value):
+            set_property(key, value)
+            escort.hp = 0
+
+        escort.setStringProperty = loseHealth
+        m.game.createObject = lambda key: escort
+        with self.assertRaises(m.owner.CustodyBindingChanged):
+            m.owner.spawnActor(name)
+        self.assertEqual(0, escort.getHp())
+        self.assertIsNone(m.world.getObjectByName(name))
+        self.assertNotIn("plugin_cityActor_" + name, m.owner.properties)
 
     def testFactoryConstructorRebindStopsPlacementAndRegistration(self):
         for fault in ("world", "generation", "foreignGame", "wrongType", "alreadyRegistered"):
