@@ -10,10 +10,23 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from scripts.run_clang_tidy import baseOverlay, findings, newFindings, projectSources, scan, targetSources
+from scripts.run_clang_tidy import (
+    GATED_CHECKS,
+    TARGETS,
+    baseOverlay,
+    findings,
+    newFindings,
+    projectSources,
+    scan,
+    targetSources,
+)
 
 
 class StaticAnalysisSourceSelectionTest(unittest.TestCase):
+    def testIndependentEngineAndTestJobsCoverDesktopWithoutOverlap(self):
+        self.assertEqual(set(TARGETS["desktop"]), set(TARGETS["engine"]) | set(TARGETS["unit"]))
+        self.assertTrue(set(TARGETS["engine"]).isdisjoint(TARGETS["unit"]))
+
     def testWindowsProfileTargetsEnableSdlArchitectureProbe(self):
         # SDL3ConfigVersion.cmake uses try_compile on SDL_detect_arch.c before importing its targets.
         root = Path(__file__).resolve().parents[1]
@@ -36,7 +49,12 @@ class StaticAnalysisSourceSelectionTest(unittest.TestCase):
                 source.write_text("int main() { return 0; }\n", encoding="utf-8")
             database = root / "compile_commands.json"
             database.write_text(
-                json.dumps([{"directory": str(root), "file": str(source)} for source in sources]),
+                json.dumps(
+                    [
+                        {"directory": str(root), "file": str(source), "arguments": ["clang++", "-c", str(source)]}
+                        for source in sources
+                    ]
+                ),
                 encoding="utf-8",
             )
 
@@ -88,6 +106,30 @@ class AnalysisGateTest(unittest.TestCase):
             ):
                 targetSources(self.database, self.root, "desktop", set())
 
+    def testDatabaseEntryWithoutCompileCommandDoesNotCountAsCoverage(self):
+        for fields in ({}, {"arguments": []}, {"arguments": [None]}, {"command": "  "}):
+            entry = {"directory": str(self.root), "file": self.path, **fields}
+            self.database.write_text(json.dumps([entry]), encoding="utf-8")
+            with self.subTest(fields=fields), patch(
+                "scripts.run_clang_tidy.gitPaths", return_value={self.path}
+            ), self.assertRaisesRegex(ValueError, "missing expected"):
+                targetSources(self.database, self.root, "desktop", None)
+
+    def testCurrentAndBaseRunIdenticalFocusedChecks(self):
+        proc = subprocess.CompletedProcess([], 0, "", "")
+        args = ([self.source], self.root, self.root, self.root / "output", "clang-tidy", 1, {})
+        with patch("scripts.run_clang_tidy.subprocess.run", return_value=proc) as tool:
+            scan(*args)
+            scan(*args, overlay=self.root / "baseline.json")
+            scan(*args, advisory=True)
+        current, base, broad = [call.args[0] for call in tool.call_args_list]
+        checks = "--checks=-*," + ",".join(sorted(GATED_CHECKS))
+        self.assertIn(checks, current)
+        self.assertIn(checks, base)
+        self.assertNotIn(checks, broad)
+        self.assertNotIn(f"--vfsoverlay={self.root / 'baseline.json'}", current)
+        self.assertIn(f"--vfsoverlay={self.root / 'baseline.json'}", base)
+
     def testHeaderAndConfigurationChangesInvalidateWholeTarget(self):
         with patch("scripts.run_clang_tidy.gitPaths", return_value={self.path}):
             for path in (
@@ -118,7 +160,10 @@ class AnalysisGateTest(unittest.TestCase):
                 source = self.root / path
                 source.parent.mkdir(parents=True)
                 source.touch()
-                self.database.write_text(json.dumps([{"directory": str(self.root), "file": path}]), encoding="utf-8")
+                self.database.write_text(
+                    json.dumps([{"directory": str(self.root), "file": path, "command": "clang++ -c " + path}]),
+                    encoding="utf-8",
+                )
                 self.assertEqual([source], targetSources(self.database, self.root, target, {path}))
 
     def diagnostic(self, line, check="modernize-use-nullptr"):
@@ -150,6 +195,7 @@ class AnalysisGateTest(unittest.TestCase):
             (1, "compile failed"),
             (0, "Skipping Test.cpp. Compile command not found."),
             (0, "Error while processing source"),
+            (0, "File.h:8:2: error: failed to parse [clang-diagnostic-error]"),
         ):
             result = subprocess.CompletedProcess([], status, "", output)
             with self.subTest(output=output), patch("scripts.run_clang_tidy.subprocess.run", return_value=result):

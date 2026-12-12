@@ -9,13 +9,17 @@ import re
 import subprocess
 import tempfile
 from collections import Counter
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Sequence
 
+ENGINE_PATHS = ("src", "native_plugins")
+UNIT_PATHS = ("tests/unit",)
 TARGETS = {
-    "desktop": ("src", "native_plugins", "tests/unit"),
+    "desktop": ENGINE_PATHS + UNIT_PATHS,
+    "engine": ENGINE_PATHS,
+    "unit": UNIT_PATHS,
     "json": ("tests/json", "src/core/CJson.cpp"),
     "sdl3": ("tests/sdl3", "src/gui/CRenderContext.cpp", "src/gui/CTextureUtil.cpp"),
     "navigation": ("scripts/navigation_profile/profile.cpp",),
@@ -74,6 +78,14 @@ def projectSources(database: Path, repository: Path, changed: set[str] | None = 
             continue
         directory, filename = row.get("directory"), row.get("file")
         if not isinstance(directory, str) or not isinstance(filename, str):
+            continue
+        command, arguments = row.get("command"), row.get("arguments")
+        if not (isinstance(command, str) and command.strip()) and not (
+            isinstance(arguments, list)
+            and arguments
+            and all(isinstance(arg, str) for arg in arguments)
+            and arguments[0].strip()
+        ):
             continue
         source = (Path(directory) / filename).resolve()
         try:
@@ -140,7 +152,7 @@ def findings(output: str, root: Path, originals: dict[Path, Path]) -> set[Findin
         if not match:
             continue
         filename, line, column, message, checks = match.groups()
-        selected = GATED_CHECKS.intersection(checks.split(","))
+        selected = GATED_CHECKS.intersection(check.strip() for check in checks.split(","))
         path = (root / filename).resolve()
         if not selected or not path.is_relative_to(root):
             continue
@@ -186,13 +198,16 @@ def scan(
     jobs: int,
     originals: dict[Path, Path],
     overlay: Path | None = None,
+    *,
+    advisory: bool = False,
 ) -> set[Finding]:
     checks = ",".join(sorted(GATED_CHECKS))
-    command = [executable, "--quiet", "--use-color=false", "-p", str(build_dir)]
+    # Reset inherited checks for both sides of the comparison. The advisory report uses
+    # the complete .clang-tidy configuration independently of the gate.
+    selection = checks if advisory else "-*," + checks
+    command = [executable, "--quiet", "--use-color=false", "--checks=" + selection, "-p", str(build_dir)]
     if overlay:
-        command.extend([f"--vfsoverlay={overlay}", "--checks=-*," + checks])
-    else:
-        command.append("--checks=" + checks)
+        command.append(f"--vfsoverlay={overlay}")
 
     def analyze(source: Path) -> set[Finding]:
         relative = source.relative_to(repository)
@@ -209,7 +224,11 @@ def scan(
         destination = report_dir / relative.with_suffix(".txt")
         destination.parent.mkdir(parents=True, exist_ok=True)
         destination.write_text(output or "No findings.\n", encoding="utf-8")
-        if proc.returncode or re.search(r"^(Skipping |Error while processing)", output, re.MULTILINE):
+        if (
+            proc.returncode
+            or "[clang-diagnostic-error]" in output
+            or re.search(r"^(Skipping |Error while processing)", output, re.MULTILINE)
+        ):
             raise RuntimeError(f"{relative}: clang-tidy analysis failed ({proc.returncode})\n{output[-5000:]}")
         print(f"{report_dir.name}: scanned {relative}", flush=True)
         return findings(output, repository, originals)
@@ -217,8 +236,14 @@ def scan(
     results: set[Finding] = set()
     report_dir.mkdir(parents=True, exist_ok=True)
     with ThreadPoolExecutor(max_workers=jobs) as executor:
-        for result in executor.map(analyze, sources):
-            results.update(result)
+        pending = [executor.submit(analyze, source) for source in sources]
+        try:
+            for future in as_completed(pending):
+                results.update(future.result())
+        except BaseException:
+            for future in pending:
+                future.cancel()
+            raise
     (report_dir / "findings.json").write_text(
         json.dumps([asdict(f) for f in sorted(results)], indent=2), encoding="utf-8"
     )
@@ -232,6 +257,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--report-dir", type=Path, default=Path("analysis-reports/clang-tidy"))
     parser.add_argument("--changed-base")
     parser.add_argument("--target", choices=tuple(TARGETS), default="desktop")
+    parser.add_argument("--advisory", action="store_true", help="Run the broader report without comparing findings")
     parser.add_argument("--all", action="store_true", help="Scan every target source regardless of the diff")
     parser.add_argument("--jobs", type=int, default=2)
     parser.add_argument("--executable", default="clang-tidy-22")
@@ -260,8 +286,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         raise RuntimeError(f"clang-tidy cannot run required checks: {sorted(missing)}")
 
     report_dir = args.report_dir.resolve() / args.target
-    current = scan(sources, repository, build_dir, report_dir / "current", args.executable, args.jobs, {})
-    if not base:
+    advisory = args.advisory or not base
+    current = scan(
+        sources, repository, build_dir, report_dir / "current", args.executable, args.jobs, {}, advisory=advisory
+    )
+    if advisory:
         print(f"Advisory scan: {len(current)} selected diagnostics")
         return 0
     added = gitPaths(repository, "diff", "--name-only", "-z", "--no-renames", "--diff-filter=A", base, "HEAD")

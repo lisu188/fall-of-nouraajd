@@ -154,6 +154,12 @@ jobs:
           retention-days: 14
 
   native-static:
+    # Broad engine checks and Cppcheck alone consumed 108 of the available 120 minutes on #1760.
+    name: ${{ matrix.job }}
+    strategy:
+      fail-fast: false
+      matrix:
+        job: [native-static, native-tests-static, native-tidy-advisory, native-cppcheck]
     runs-on: ubuntu-26.04
     timeout-minutes: 120
     env:
@@ -188,24 +194,45 @@ jobs:
             -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
             -DGAME_ENABLE_UNITY_BUILD=OFF \
             -DGAME_ENABLE_PCH=OFF
+      - name: Configure standalone native tests and Linux profile tools
+        if: matrix.job == 'native-tests-static'
+        run: |
           for target in json sdl3; do
             cmake -G Ninja -S "tests/$target" -B "cmake-build-$target-static" \
               -DCMAKE_BUILD_TYPE=Release -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
           done
           python3 scripts/analysis_commands.py linux-profiles cmake-build-linux-profiles-static
       - name: Check C++ Core Guidelines against the base revision
+        if: matrix.job == 'native-static' || matrix.job == 'native-tests-static'
         shell: bash
+        env:
+          ANALYSIS_JOB: ${{ matrix.job }}
         run: |
-          python3 -m unittest tests.test_static_analysis
           args=(--changed-base "$TIDY_BASE" --jobs 2)
           if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then
             args+=(--all)
           fi
+          if [[ "$ANALYSIS_JOB" == native-static ]]; then
+            python3 -m unittest tests.test_static_analysis
+            python3 scripts/run_clang_tidy.py --target engine --build-dir cmake-build-clang22-static-release "${args[@]}"
+          else
+            python3 scripts/run_clang_tidy.py --target unit --build-dir cmake-build-clang22-static-release "${args[@]}"
+            for target in json sdl3 linux-profiles; do
+              python3 scripts/run_clang_tidy.py --target "$target" --build-dir "cmake-build-$target-static" "${args[@]}"
+            done
+          fi
+      - name: Broader engine clang-tidy report
+        if: matrix.job == 'native-tidy-advisory'
+        continue-on-error: true
+        shell: bash
+        run: |
+          args=(--advisory --target engine --jobs 2)
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            args+=(--changed-base "$TIDY_BASE")
+          fi
           python3 scripts/run_clang_tidy.py --build-dir cmake-build-clang22-static-release "${args[@]}"
-          for target in json sdl3 linux-profiles; do
-            python3 scripts/run_clang_tidy.py --target "$target" --build-dir "cmake-build-$target-static" "${args[@]}"
-          done
       - name: Cppcheck (advisory until baseline review)
+        if: matrix.job == 'native-cppcheck'
         continue-on-error: true
         run: |
           mkdir -p analysis-reports
@@ -215,7 +242,7 @@ jobs:
             --suppress=missingIncludeSystem --error-exitcode=1 \
             --xml --xml-version=2 2> analysis-reports/cppcheck.xml
       - name: Clang Static Analyzer (scheduled and manual, advisory)
-        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        if: matrix.job == 'native-cppcheck' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
         continue-on-error: true
         run: |
           CC=clang-22 CXX=clang++-22 scan-build-22 --use-cc clang-22 --use-c++ clang++-22 \
@@ -229,7 +256,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
-          name: static-analysis-native
+          name: ${{ matrix.job == 'native-static' && 'static-analysis-native' || format('static-analysis-{0}', matrix.job) }}
           path: analysis-reports/
           if-no-files-found: warn
           retention-days: 14
