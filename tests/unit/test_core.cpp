@@ -3671,6 +3671,18 @@ void testTypedJsonCodecsOwnResultsAndPreserveErrors() {
                     rejected.error().source == "bad-value" && rejected.error().propertyPath == "number" &&
                     rejected.error().objectType == "Value",
                 "typed codec errors preserve source, property path, object type and code");
+    CSerializationReadContext nested(false, "inventory");
+    {
+        CSerializationReadContext::PropertyScope item(nested, "item", "Container");
+        auto invalid = CSerialization::deserializeExpected<Value>(nullptr, json{{"number", "bad"}}, nested);
+        expect_true(!invalid && invalid.error().code == CSerializationErrorCode::InvalidInput &&
+                        invalid.error().source == "inventory" && invalid.error().propertyPath == "item.number" &&
+                        invalid.error().objectType == "Value" && invalid.error().message == "number must be an integer",
+                    "the erased decoder preserves diagnostics while adding the enclosing property exactly once");
+    }
+    auto recovered = CSerialization::deserializeExpected<Value>(nullptr, document, nested);
+    expect_true(recovered && recovered->number == 11 && nested.path().empty(),
+                "the same read context remains usable after a failed conversion");
     auto wrong_type = CTypes::findCodec(typeid(Value))->serialize(std::any(7));
     expect_true(!wrong_type && wrong_type.error().code == CSerializationErrorCode::TypeMismatch,
                 "erased values are checked only at the codec boundary");
