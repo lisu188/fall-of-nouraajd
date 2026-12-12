@@ -103,6 +103,22 @@ def pathBetween(start_area, destination, connections, allowed):
     raise AssertionError(f"No currently permitted source route from {start_area} to {destination}")
 
 
+def blocksCityTransit(definition):
+    kind = definition.get("class")
+    if kind != "CCreature":
+        return kind in {"BaldursGateContainer", "BaldursGateDoor", "BaldursGateRegion"}
+    properties = definition["properties"]
+    # Every cardinal approach to the temple crosses a passable bat. The presented turn
+    # dismisses its incidental panel with Escape while still walking through the cell.
+    return not (
+        properties.get("sourceArea") == "AR0123"
+        and properties.get("sourceCreature") == "BAT_DOOR"
+        and properties.get("sourceDialogue") == "NONE"
+        and properties.get("npc") is True
+        and properties.get("canStep") is True
+    )
+
+
 @lru_cache(maxsize=2)
 def cityMovementCells(avoid_interactions=False):
     document = json.loads((ROOT / "res/maps/baldursGate/map.json").read_text(encoding="utf-8"))
@@ -128,8 +144,7 @@ def cityMovementCells(avoid_interactions=False):
                 interactions.update(
                     (int(row["x"] // document["tilewidth"]), int(row["y"] // document["tileheight"]), level)
                     for row in layer["objects"]
-                    if definitions[row["name"]].get("class")
-                    in {"CCreature", "BaldursGateContainer", "BaldursGateDoor", "BaldursGateRegion"}
+                    if blocksCityTransit(definitions[row["name"]])
                 )
             portals.update(
                 (int(row["x"] // document["tilewidth"]), int(row["y"] // document["tileheight"]), level)

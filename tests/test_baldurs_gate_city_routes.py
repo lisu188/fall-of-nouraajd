@@ -103,6 +103,56 @@ class BaldursGateCityRoutesTest(unittest.TestCase):
         self.assertIn((202, 97, 3), streets)
         self.assertNotIn((203, 97, 3), streets)  # Fenten is reached from the adjacent empty floor.
 
+    def testPresentedTempleApproachCrossesDoorBatsButStillRequiresPalaceClearance(self):
+        data = routes.documents()
+        geometry = data["geometry"]
+        start = (207, 85, 0)
+        driver = mock.Mock(test=self)
+        driver.case.isolated_gui = True
+        driver.coords.return_value = start
+        streets, portals = routes.cityTransitCells(driver)
+
+        def plan(cleared):
+            def allowed(link):
+                properties = data["config"][link["object"]]["properties"]
+                return link["to"] != "AR0108" and (
+                    not properties.get("requiredFlag") or cleared and properties["requiredFlag"] == "palaceCleared"
+                )
+
+            return routes.cityTravelPath(
+                start, "AR0800", "AR0125", geometry["connections"], allowed, geometry["atlas"], streets, portals
+            )
+
+        with self.assertRaisesRegex(AssertionError, "No currently permitted source route"):
+            plan(False)
+        path = plan(True)
+        self.assertEqual(["AR0150", "AR0153", "AR0146", "AR0123", "AR0125"], [link["to"] for link in path])
+        entrance = path[-1]
+        self.assertEqual("cityAr0123Portal1", entrance["object"])
+        approach = routes.cityApproachPath(
+            path[-2]["target"], entrance["origin"], geometry["atlas"]["AR0123"]["bounds"], streets, portals
+        )
+        self.assertIn(approach[-2], {(31, 126, 1), (30, 127, 1)})
+        self.assertFalse(set(approach[:-1]) & portals)
+        self.assertNotIn((80, 121, 1), streets)  # The unrelated BAT_OUT is still an incidental contact.
+        self.assertNotIn((45, 121, 1), streets)
+
+    def testDoorBatTransitRequiresThePassableNonSpeakingUndercityNpc(self):
+        bat = routes.documents()["config"]["cityAr0123Actor12"]
+        self.assertFalse(routes.blocksCityTransit(bat))
+        for key, value in (
+            ("sourceArea", "AR0146"),
+            ("sourceCreature", "BAT_OUT"),
+            ("sourceDialogue", "VOLETA"),
+            ("npc", False),
+            ("canStep", False),
+        ):
+            with self.subTest(key=key):
+                changed = {**bat, "properties": {**bat["properties"], key: value}}
+                self.assertTrue(routes.blocksCityTransit(changed))
+        for kind in ("BaldursGateDoor", "BaldursGateRegion", "BaldursGateContainer"):
+            self.assertTrue(routes.blocksCityTransit({**bat, "class": kind}))
+
     def testJailRouteCanReachNebWithoutSteppingOntoHisBlockingDialog(self):
         data = routes.documents()
         custody = decodeCityData(data["config"]["cityCustody"]["properties"]["custodyDefinitions"])
