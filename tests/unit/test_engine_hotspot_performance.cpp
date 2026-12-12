@@ -2378,6 +2378,38 @@ void testMapTileTraversalProbeCountsActualSnapshotsAndVisits() {
     fixture.game->getContext()->shutdown();
 }
 
+void testTriggerDispatchWorkIsBounded() {
+    constexpr int emissions = 1024;
+    constexpr int matches = 4;
+    constexpr int registered = 32;
+    int delivered = 0;
+    int unrelated = 0;
+    auto handler = std::make_shared<CEventHandler>();
+    auto object = std::make_shared<CMapObject>();
+    object->setName("dispatchGuard");
+    const auto event = std::make_shared<CGameEvent>(CGameEvent::CType::onTurn);
+    for (int i = 0; i < registered; ++i) {
+        const bool selected = i < matches;
+        auto trigger = std::make_shared<CCustomTrigger>(selected ? object->getName() : "other" + std::to_string(i),
+                                                        event->getType(), [&, selected](auto, auto) {
+                                                            if (selected) {
+                                                                ++delivered;
+                                                            } else {
+                                                                ++unrelated;
+                                                            }
+                                                        });
+        trigger->setName("dispatchGuardTrigger" + std::to_string(i));
+        handler->registerTrigger(trigger);
+    }
+    for (int i = 0; i < emissions; ++i) {
+        handler->gameEvent(object, event);
+    }
+    expect_true(handler->getTriggers().size() == registered && delivered == emissions * matches && unrelated == 0,
+                "every emission must visit each matching listener exactly once without growing the trigger registry");
+    std::cout << "Trigger dispatch guard emissions=" << emissions << " delivered=" << delivered
+              << " unrelated=" << unrelated << '\n';
+}
+
 void testNativeCombatFactWorkRemainsIndexedAndBounded() {
     auto fixture = make_open_map(8, 8);
     auto attacker = make_actor(fixture, "unitFactAttacker", Coords(0, 0, 0), "");
@@ -2579,6 +2611,7 @@ void run_engine_hotspot_performance_tests() {
     testAssignedPlayerQueriesAreMutationAndCallbackBounded();
     testMinimapTerrainCacheBuildsOnlyOnRelevantChanges();
     testMapTileTraversalProbeCountsActualSnapshotsAndVisits();
+    testTriggerDispatchWorkIsBounded();
     testNativeCombatFactWorkRemainsIndexedAndBounded();
     testSevenSunsWarningThreeEdgesAnd128ReplaysAreBounded();
     testSevenSunsMerchantFourLineagesAnd128CoordinatorReplaysStayBounded();
