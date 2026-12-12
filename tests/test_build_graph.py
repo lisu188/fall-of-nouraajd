@@ -79,6 +79,26 @@ def projectBuildGraph(cmake, source_root=ROOT):
 
 
 class ProductionGraphConfigurationTest(unittest.TestCase):
+
+    @unittest.skipUnless(shutil.which("cmake"), "CMake is required")
+    def testMapScriptsKeepSourceBytes(self):
+        cmake = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
+        commands = re.findall(r"^configure_file\(res/maps/[^/]+/script\.py [^\n)]+\)$", cmake, re.MULTILINE)
+        scripts = [script.relative_to(ROOT / "res") for script in (ROOT / "res/maps").glob("*/script.py")]
+        self.assertTrue(scripts)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            # Map loading compares the file bytes, including CRLF and literal CMake-like strings.
+            for script in scripts:
+                source = root / "res" / script
+                source.parent.mkdir(parents=True, exist_ok=True)
+                source.write_bytes(f"# {script.as_posix()}\n".encode() + b'marker = "@name@ ${CMAKE_VERSION}"\r\n')
+            (root / "stage.cmake").write_text("\n".join(commands), encoding="utf-8")
+            subprocess.run(["cmake", "-P", "stage.cmake"], cwd=root, check=True, timeout=30)
+            for script in scripts:
+                with self.subTest(script=script):
+                    self.assertEqual((root / "res" / script).read_bytes(), (root / script).read_bytes())
+
     def testProjectedGraphKeepsNestedTestSourcesOutsideTheTemporaryRoot(self):
         projected = projectBuildGraph((ROOT / "CMakeLists.txt").read_text(encoding="utf-8"))
         self.assertIn(
