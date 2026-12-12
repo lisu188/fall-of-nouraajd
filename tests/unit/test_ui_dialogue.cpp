@@ -129,6 +129,26 @@ callbacks = DialogueCallbacks()
     void key(SDL_Keycode value) { panel->keyboardEvent(gui, SDL_EVENT_KEY_DOWN, value); }
 };
 
+void testCenteredSpeechFitsItsContentAndGrowsForLongText() {
+    DialogueHarness harness;
+    harness.gui->setLayout(std::make_shared<CLayout>());
+    harness.gui->setWidth(1920);
+    harness.gui->setHeight(1080);
+    auto layout = std::make_shared<CCenteredLayout>();
+    harness.panel->setLayout(layout);
+    harness.panel->reload();
+    const auto shortSpeech = layout->getRect(harness.panel);
+    expect_true(shortSpeech->h < 540 && shortSpeech->y == 540 - shortSpeech->h / 2,
+                "short conversations must use a centered half-height sheet or smaller");
+    harness.entry->setText(std::string(3000, 'W'));
+    harness.panel->reload();
+    const auto longSpeech = layout->getRect(harness.panel);
+    expect_true(longSpeech->h > shortSpeech->h &&
+                    harness.panel->getBodyRectForTest()->y + harness.panel->getBodyRectForTest()->h <
+                        harness.panel->getFooterRectForTest()->y,
+                "long conversations grow without hiding the replies or footer");
+}
+
 void testEscapeAndUnfocusedEnterNeverCommitAReply() {
     DialogueHarness harness;
     const auto history = harness.history();
@@ -489,6 +509,7 @@ int main() {
     type_registration::registerGuiTypes();
     type_registration::registerGuiPanelTypes();
     type_registration::registerGuiWidgetTypes();
+    testCenteredSpeechFitsItsContentAndGrowsForLongText();
     testEscapeAndUnfocusedEnterNeverCommitAReply();
     testArrowSelectedReplyAcceptsEachActivationKey();
     testQuestContextOnlyShowsRelatedActiveObjectivesAndIsReadOnly();

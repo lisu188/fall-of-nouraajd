@@ -86,6 +86,21 @@ void CGameQuestionPanel::clickYes(std::shared_ptr<CGui>) {
     close();
 }
 
+void CGameQuestionPanel::fitContent(const std::shared_ptr<CGui> &gui) {
+    const int width = std::min(gui->getWidth() * 94 / 100, UiTheme::scaled(gui, 880));
+    auto layout = getLayout();
+    layout->setRuntimeW(width);
+    auto manager = gui->getTextManager();
+    const int maxHeight = gui->getHeight() * 94 / 100;
+    const int inset = UiTheme::scaled(gui, 80);
+    const int body =
+        question.size() > 1024 ? maxHeight : manager->measureText(question, std::max(1, width - inset)).second;
+    const int buttonWidth = std::max(1, (width - UiTheme::scaled(gui, 96)) / 2);
+    const int button = std::max(manager->measureText(confirmLabel, buttonWidth).second,
+                                manager->measureText(cancelLabel, buttonWidth).second);
+    layout->setRuntimeH(std::min(maxHeight, getShellHeaderHeight(gui) + body + button + UiTheme::scaled(gui, 150)));
+}
+
 void CGameQuestionPanel::renderObject(std::shared_ptr<CGui> gui, std::shared_ptr<SDL_Rect> rect, int) {
     if (!gui || !rect)
         return;

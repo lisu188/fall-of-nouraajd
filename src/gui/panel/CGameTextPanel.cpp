@@ -68,6 +68,22 @@ void CGameTextPanel::measureContent(const std::shared_ptr<CGui> &gui, int width,
     scrollOffset = std::clamp(scrollOffset, 0, scrollMaximum);
 }
 
+void CGameTextPanel::fitContent(const std::shared_ptr<CGui> &gui) {
+    auto layout = getLayout();
+    const int width = std::min(gui->getWidth() * 94 / 100, UiTheme::scaled(gui, 1060));
+    layout->setRuntimeW(width);
+    const int maxHeight = gui->getHeight() * 94 / 100;
+    const int padding = UiTheme::scaled(gui, 24);
+    const int textWidth = std::max(1, width - 2 * padding);
+    measureContent(gui, textWidth, 0);
+    const int body = paragraphs.empty() ? 0 : paragraphs.back().y + paragraphs.back().height;
+    const auto label = getCloseable() ? "Continue | PgUp / PgDn to read" : "Please wait | PgUp / PgDn to read";
+    const int button = std::max(UiTheme::scaled(gui, 44),
+                                gui->getTextManager()->measureText(label, std::max(1, textWidth - padding)).second +
+                                    UiTheme::scaled(gui, 16));
+    layout->setRuntimeH(std::min(maxHeight, getShellHeaderHeight(gui) + body + button + padding * 4));
+}
+
 void CGameTextPanel::renderObject(std::shared_ptr<CGui> gui, std::shared_ptr<SDL_Rect> rect, int) {
     if (!gui || !rect || rect->w <= 0 || rect->h <= 0) {
         return;
@@ -98,10 +114,8 @@ void CGameTextPanel::renderObject(std::shared_ptr<CGui> gui, std::shared_ptr<SDL
     }
     auto button = CUtil::rect(rect->x + padding, rect->y + rect->h - padding - buttonHeight, width, buttonHeight);
     continueRect = closeable ? button : nullptr;
-    if (closeable) {
-        CUtil::setRenderDrawColor(gui->getRenderer(), UiTheme::Selection);
-        fn::sdl::fillRect(gui->getRenderer(), button.get());
-    } else {
+    UiTheme::plate(gui, *button, continuePressed, closeable, false);
+    if (!closeable) {
         continuePressed = false;
     }
     textManager->drawTextStyled(scrollMaximum ? buttonLabel
