@@ -20,6 +20,8 @@ POISON_DIALOGUE = ROOT / "tests/fixtures/baldurs_gate_city_poison_dialogue.json"
 POISON_FOLLOWUP = ROOT / "tests/fixtures/baldurs_gate_city_poison_followup.json"
 POISON_TEXT = ROOT / "tests/fixtures/baldurs_gate_city_poison_semantic.json"
 MERCHANT_STOCK_SOURCE = ROOT / "tests/fixtures/baldurs_gate_seven_suns_stock.json"
+PALACE_SOURCE = ROOT / "tests/fixtures/baldurs_gate_palace_scene_audit.json"
+PALACE_ASSASSINS = ("GDOPP7", "GDOPP71", "GDOPP72", "GDOPP73", "GDOPP74", "GDOPP75")
 CHEST_SOURCE = ROOT / "tests/fixtures/baldurs_gate_city_chests.json"
 CONTAINER_TYPES = ROOT / "tests/fixtures/baldurs_gate_city_container_types.json"
 CONTAINER_ART_INDEX = "data/containerArtwork.json"
@@ -369,6 +371,8 @@ def cityActorAppearance(properties, source, appearances):
         ):
             raise ValueError("Unreviewed palace captive appearance")
         return CITY_APPEARANCE_PREFIX + "commonerMan"
+    if code in PALACE_ASSASSINS:
+        return CITY_APPEARANCE_PREFIX + "doppelganger"
     creature = source["creatures"][code]
     if code not in appearances:
         raise ValueError("Unaudited City appearance for " + code)
@@ -601,6 +605,45 @@ def protectCityDefinitions(document):
         elif isinstance(row, list):
             pending.extend(row)
     return document
+
+
+def addPalaceAssassins(config):
+    audit = json.loads(PALACE_SOURCE.read_text(encoding="utf-8"))
+    for shape in audit["transformations"]:
+        (replacement,) = shape["replacements"]
+        code = replacement["creature"]
+        disguise = config[identity("AR0108 Script Actor " + shape["disguise"])]["properties"]
+        creature = audit["creatureMetadata"][code]
+        if replacement["opcode"] != 151 or replacement["mode"] != 0 or code != creature["death_variable"]:
+            raise ValueError("Palace replacement identity changed: " + code)
+        properties = copy.deepcopy(config["cityAr0603Actor2"]["properties"])
+        properties.update(
+            label="Greater doppelganger",
+            sourceArea="AR0108",
+            simulationRegion="AR0108",
+            sourceActor=disguise["sourceSpawnFact"] + "/" + shape["spell"],
+            sourceCreature=code,
+            sourceDisguise=shape["disguise"],
+            sourceSchedule=disguise["sourceSchedule"],
+            phaseMin=7,
+            phaseMax=7,
+            sourceKillXp=creature["kill_xp"],
+            gold=creature["gold"],
+            sourceItemSlots=json.dumps(creature["itemSlots"], separators=(",", ":")),
+            sourceInventory=json.dumps(
+                [
+                    dict(item, sourceIndex=index)
+                    for index, item in enumerate(creature["items"])
+                    if item["item"] != "RNDTRE05"
+                ],
+                separators=(",", ":"),
+            ),
+            pendingTreasure="RNDTRE05",
+        )
+        properties["baseStats"]["properties"]["stamina"] = math.ceil(creature["hit_points"] / 7)
+        config[identity("Palace " + code)] = definition("CCreature", **properties)
+    if {row["replacements"][0]["creature"] for row in audit["transformations"]} != set(PALACE_ASSASSINS):
+        raise ValueError("Palace transformations must bind the six audited death variables")
 
 
 def sevenSunsMerchantProperties(name, creature, source_creature):
@@ -841,6 +884,28 @@ def addDucalCaptive(source, facts, config, place, usablePosition):
     )
 
 
+def voletaDialogStates(classic, utilities):
+    states = []
+    for index, row in enumerate(classic["states"]):
+        options = []
+        for number, reply in enumerate(row["choices"]):
+            destination = reply["next"]
+            props = {"text": reply["text"], "nextStateId": "EXIT" if destination is None else f"STATE{destination}"}
+            if index == 0:
+                props.update(condition="canAcceptVoletaMaze", action="acceptVoletaMaze")
+            if reply.get("journal") == 11735:
+                props.update(condition="canQuestVoletaMazeHear", action="questVoletaMazeHear")
+            options.append(definition("CDialogOption", number=number, **props))
+        if index == 0:
+            for option in utilities:
+                option["properties"]["number"] = len(options)
+                options.append(option)
+        states.append(
+            definition("CDialogState", stateId=f"STATE{index}" if index else "ENTRY", text=row["text"], options=options)
+        )
+    return states
+
+
 def compileCity(source, quests=None):
     quests = quests or json.loads(QUESTS.read_text(encoding="utf-8"))
     source = copy.deepcopy(source)
@@ -857,6 +922,10 @@ def compileCity(source, quests=None):
     container_types = json.loads(CONTAINER_TYPES.read_text(encoding="utf-8"))["areas"]
     if source["areas"].keys() != container_types.keys():
         raise ValueError("City areas differ from the audited container records")
+    palace_original = json.loads(
+        (ROOT / "tests/fixtures/baldurs_gate_palace_original.json").read_text(encoding="utf-8")
+    )
+    original_dukes = palace_original["original"]["dukes"]
     custody_source = json.loads(CUSTODY_SOURCE.read_text(encoding="utf-8"))
     prepareCustodyActors(source, custody_source)
     departure_rule = source.get("scriptSourceRules", {}).get("LEAVECH7.BCS", {})
@@ -1157,6 +1226,8 @@ def compileCity(source, quests=None):
                 else identity(actor.get("sourceId", area_id + " Actor " + str(index)))
             )
             cre = source["creatures"].get(actor.get("creatureMetadata", actor["creature"]), {})
+            if area_id == "AR0108" and actor["creature"] in original_dukes:
+                cre = dict(cre, max_hit_points=original_dukes[actor["creature"]]["maxHp"])
             props = nativeActorProperties(actor, area_id, cre)
             props.update(sevenSunsMerchantProperties(name, actor["creature"], cre))
             if "LEAVECH7" in cre.get("scripts", []):
@@ -1401,6 +1472,14 @@ def compileCity(source, quests=None):
                 states=[definition("CDialogState", stateId="ENTRY", text=props["label"], options=options)]
                 + shop_states,
             )
+            if props["sourceActor"] == "AR0146#actor8" and props["sourceDialogue"] == "VOLETA":
+                classic = next(row["classicDialogue"] for row in quests["quests"] if row["id"] == "voletaMaze")
+                town_actions = [
+                    option
+                    for option in options
+                    if option["properties"].get("action") in ("showInventory", "pickPocket", "attack", None)
+                ]
+                config[name + "Dialog"]["properties"]["states"] = voletaDialogStates(classic, town_actions)
             if not config[name + "Dialog"]["properties"]["questIds"]:
                 del config[name + "Dialog"]["properties"]["questIds"]
         area_types = container_types[area_id]
@@ -1703,6 +1782,7 @@ def compileCity(source, quests=None):
         json.loads(POISON_TEXT.read_text(encoding="utf-8")),
         usablePosition,
     )
+    addPalaceAssassins(config)
     document["assets"] = sorted(
         applyCityAppearances(source, config)
         + applyCityEnvironmentAppearances(source, config)

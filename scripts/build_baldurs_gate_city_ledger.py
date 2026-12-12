@@ -52,9 +52,11 @@ else:
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE_PATH = "tests/fixtures/baldurs_gate_city_source.json"
+PALACE_PATH = "tests/fixtures/baldurs_gate_palace_scene_audit.json"
 QUEST_PATH = "tests/fixtures/baldurs_gate_city_quests.json"
 CONFIG_PATH = "res/maps/baldursGate/config.json"
 SCRIPT_PATH = "res/maps/baldursGate/script.py"
+PALACE_ORIGINAL_PATH = "tests/fixtures/baldurs_gate_palace_original.json"
 OUTPUT_PATH = "tests/fixtures/baldurs_gate_city_ledger.json"
 ROUTES_PATH = "tests/gameplay_routes_baldurs_gate.py"
 STATUSES = {"missing", "planned", "partial", "excluded"}
@@ -119,6 +121,8 @@ def buildLedger(
     tamoko=None,
     tamoko_routes="",
     captive=None,
+    palace=None,
+    original_palace=None,
 ):
     """All obligations originate in source rows, never in the set of implemented objects."""
     entries = []
@@ -691,6 +695,56 @@ def buildLedger(
         )
 
     for index, row in enumerate(quests.get("quests", [])):
+        if row["id"] == "voletaMaze" and "classicDialogue" in row:
+            classic = row["classicDialogue"]
+            dialog_id = "cityAr0146Actor8Dialog"
+            wired_states = {
+                item["properties"]["stateId"]: item["properties"]
+                for item in config.get(dialog_id, {}).get("properties", {}).get("states", [])
+            }
+            for state, original in enumerate(classic["states"]):
+                state_id = "ENTRY" if state == 0 else f"STATE{state}"
+                options = wired_states.get(state_id, {}).get("options", [])
+                for slot, edge in enumerate(original["choices"]):
+                    dest = edge["next"]
+                    option = options[slot]["properties"] if slot < len(options) else {}
+                    action, condition = None, None
+                    if state == 0:
+                        action, condition = "acceptVoletaMaze", "canAcceptVoletaMaze"
+                    elif edge.get("journal"):
+                        action, condition = "questVoletaMazeHear", "canQuestVoletaMazeHear"
+                    callbacks = [name for name in (action, condition) if name]
+                    mapped = (
+                        wired_states.get(state_id, {}).get("text") == original["text"]
+                        and option.get("number") == slot
+                        and option.get("text") == edge["text"]
+                        and option.get("nextStateId") == ("EXIT" if dest is None else f"STATE{dest}")
+                        and option.get("action") == action
+                        and option.get("condition") == condition
+                        and set(callbacks) <= methods.get("BaldursGateDialog", set())
+                    )
+                    entry = add(
+                        f"VOLETA.DLG:classicTransition{edge['transition']}",
+                        "dialogueEdge",
+                        [
+                            evidence(
+                                f"/quests/{index}/classicDialogue/states/{state}/choices/{slot}",
+                                classic["sha256"],
+                                classic["resource"],
+                                quest=True,
+                            )
+                        ],
+                        area="AR0146",
+                        facts={"state": state, "line": original["line"], "slot": slot, "reply": edge["reply"]},
+                        phase={"source": "No chapter check in the dialogue; the maze entrance controls access."},
+                        prerequisites={"entryTrigger": classic["entryTrigger"], "actor": "AR0146#actor8"},
+                        choices=[{"nextState": dest}],
+                        effects={"journal": edge["journal"]} if edge.get("journal") else {},
+                        targets=[dialog_id] if mapped else [],
+                        callbacks=callbacks if mapped else [],
+                    )
+                    entry["editionDifferences"] = [classic["editionDifference"]]
+                    entry["testStatus"]["nativeCases"] = ["baldurs-gate-voleta-maze-warning_Warrior"]
         if row["id"] == "fentenShells" and "classicDialogue" in row:
             classic = row["classicDialogue"]
             sale = "baldurs-gate-fenten-shells"
@@ -786,6 +840,44 @@ def buildLedger(
             for outcome in row["outcomes"]
         ]
         for choice_id, selectors, conditions, effects, action, condition in choices:
+            if row["id"] == "sarevokFinale" and effects.get("finale"):
+                spawn_id = "AR0125.BCS#spawn0"
+                boss = "cityAr0125ScriptActorSarevo"
+                spawn = next((entry for entry in entries if entry["id"] == spawn_id), None)
+                properties = actor_configs.get(boss, {})
+                mapped = (
+                    spawn is not None
+                    and spawn["facts"].get("creature") == "SAREVO"
+                    and spawn["facts"].get("areas") == ["AR0125"]
+                    and properties.get("sourceActor") == boss
+                    and properties.get("sourceCreature") == "SAREVO"
+                    and properties.get("sourceArea") == "AR0125"
+                    and properties.get("sourceSpawnFact") == spawn_id
+                    and "trigger" in methods.get("BaldursGateDeathTrigger", set())
+                )
+                entry = add(
+                    f"quest:{row['id']}:{choice_id}",
+                    "questChoice",
+                    [evidence(f"/quests/{index}", fingerprint(row), quest=True)] + (spawn["evidence"] if spawn else []),
+                    area="AR0125",
+                    phase={"sourceGuideChapter": row["phase"], "adaptation": row["phase"]},
+                    facts={"questId": row["id"], "sourceSpawnFact": spawn_id, "sourceCreature": "SAREVO"},
+                    prerequisites={**conditions, "deathOf": boss},
+                    choices=[choice_id],
+                    effects=effects,
+                    ownership={"rule": "The defeated actor supplies the combat reward once."},
+                    conversion={"completion": "Automatic on the temple boss death after palace clearance."},
+                    targets=[boss] if mapped else [],
+                    status="partial" if mapped else "missing",
+                    callbacks=["BaldursGateDeathTrigger.trigger"],
+                    gaps=list(row.get("acceptanceGaps", []))
+                    + [
+                        "Original temple spawn, confrontation dialogue, battle scripts and ending timing require review."
+                    ],
+                    urls=row.get("sources", []),
+                )
+                entry["testStatus"]["nativeCases"] = ["baldurs-gate-quest-sarevokFinale-complete_Warrior"]
+                continue
             targets = selectTargets(selectors)
             wired = [
                 name
@@ -801,9 +893,14 @@ def buildLedger(
                 gaps.append("Actor exists but no configured dialog exposes both this action and condition.")
             if not {action, condition} <= callbacks:
                 gaps.append("Concrete action/condition callback methods are missing.")
-            gaps.append(
-                "Guide-supported selected choice; original DLG branch completeness and native outcome evidence pending."
-            )
+            if row["id"] == "voletaMaze" and "classicDialogue" in row:
+                gaps.append(
+                    "Original dialogue verified. The native route and journal receipt remain separate evidence."
+                )
+            else:
+                gaps.append(
+                    "Guide-supported selected choice; original DLG branch completeness and native outcome evidence pending."
+                )
             add(
                 f"quest:{row['id']}:{choice_id}",
                 "questChoice",
@@ -844,9 +941,95 @@ def buildLedger(
     if stock is not None:
         addStockItemObligations(source, config, stock, add)
 
+    if palace is not None:
+        for index, shape in enumerate(palace["transformations"]):
+            (replacement,) = shape["replacements"]
+            code = replacement["creature"]
+            facts = palace["creatureMetadata"][code]
+            candidates = indexed[("sourceCreature", code)]
+            targets = [
+                name
+                for name in candidates
+                if config[name]["properties"].get("sourceDisguise") == shape["disguise"]
+                and config[name]["properties"].get("sourceArea") == "AR0108"
+                and "revealPalaceAssassins" in methods.get("BaldursGateClock", set())
+            ]
+            proof = [
+                {
+                    "fixture": PALACE_PATH,
+                    "pointer": f"/transformations/{index}",
+                    "resource": shape["spell"] + ".SPL",
+                    "sha256": palace["resourceFingerprints"][shape["spell"] + ".SPL"]["sha256"],
+                },
+                {
+                    "fixture": PALACE_PATH,
+                    "pointer": "/creatureMetadata/" + code,
+                    "resource": code + ".CRE",
+                    "sha256": facts["sha256"],
+                },
+            ]
+            row = add(
+                code + ":palaceReplacement",
+                "palaceTransformation",
+                proof,
+                area="AR0108",
+                facts={
+                    "disguise": shape["disguise"],
+                    "spell": shape["spell"],
+                    "deathVariable": facts["death_variable"],
+                },
+                phase={"scenarioChapters": [7]},
+                prerequisites={"quest": "ducalPalace", "stage": "active"},
+                effects={"replacement": code, "sourceHitPoints": facts["hit_points"], "sourceKillXp": facts["kill_xp"]},
+                ownership={"sourceItems": [item["item"] for item in facts["items"]], "unresolvedTreasure": "RNDTRE05"},
+                conversion={"nativeLife": "city stamina conversion", "deathCheck": "named corpse and death record"},
+                targets=targets,
+                callbacks=["BaldursGateClock.revealPalaceAssassins"] if targets else [],
+                urls=[palace["sources"]["classicWalkthrough"]],
+                gaps=[
+                    "Original replacement resources, ceremony scheduling, protected-duke combat and random treasure."
+                ],
+            )
+            row["testStatus"]["model"] = "testPalaceNeedsSixRealDeathsButOnlyOneSurvivingDukeAndAlternativeEvidence"
+            row["testStatus"]["nativeCases"] = ["baldurs-gate-quest-ducalPalace-complete_Warrior"]
+
     addSevenSunsDeathObligation(source, config, methods, add, script=script)
     if captive is not None:
         addCaptiveObligations(captive, config, methods, add)
+
+    if original_palace is not None:
+        original = original_palace["original"]
+        rows = {entry["id"]: entry for entry in entries}
+        records = (
+            ("BELT:creature", "BELT.CRE", "dukes/BELT"),
+            ("LIIA:creature", "LIIA.CRE", "dukes/LIIA"),
+            ("SAREVO.DLG:behavior", "SAREVO.DLG", "timerDialogue"),
+            ("SAREVOK.BCS:behavior", "SAREVOK.BCS", "timerAndHpBlocks"),
+        )
+        for key, resource, pointer in records:
+            if key not in rows:
+                continue
+            row = rows[key]
+            row["evidence"].append(
+                {
+                    "fixture": PALACE_ORIGINAL_PATH,
+                    "pointer": "/original/" + pointer,
+                    "resource": resource,
+                    "sha256": original["resources"][resource]["sha256"],
+                }
+            )
+            if resource.endswith(".CRE"):
+                duke = resource.split(".")[0]
+                hp = original["dukes"][duke]["maxHp"]
+                ee_hp = original_palace["enhancedEdition"]["dukes"][duke]["maxHp"]
+                row["editionDifferences"].append(f"Patched original maximum HP {hp}; EE base maximum HP {ee_hp}.")
+                row["nativeConversion"][
+                    "palaceVitality"
+                ] = "Ducal Palace base stamina is original maximum HP divided by seven, rounded up."
+            else:
+                row["gaps"].append(
+                    "Original timer and dialogue facts are audited; native extraction and cutscene parity remain open."
+                )
 
     entries.sort(key=lambda row: row["id"])
     return {
@@ -858,6 +1041,7 @@ def buildLedger(
         "inputs": {
             SOURCE_PATH: fingerprint(source),
             **({CAPTIVE_PATH: fingerprint(captive)} if captive is not None else {}),
+            **({PALACE_ORIGINAL_PATH: fingerprint(original_palace)} if original_palace is not None else {}),
             QUEST_PATH: fingerprint(quests),
             CONFIG_PATH: fingerprint(config),
             SCRIPT_PATH: hashlib.sha256(script.encode()).hexdigest(),
@@ -874,6 +1058,7 @@ def buildLedger(
             **({WARNING_PATH: fingerprint(warning)} if warning is not None else {}),
             **({DOPMER_PATH: fingerprint(dopmer)} if dopmer is not None else {}),
             **({STOCK_PATH: fingerprint(stock)} if stock is not None else {}),
+            **({PALACE_PATH: fingerprint(palace)} if palace is not None else {}),
             **(
                 {ROUTES_PATH: hashlib.sha256(routes.encode()).hexdigest()}
                 if dopmer is not None and routes is not None
@@ -971,10 +1156,16 @@ def validateLedger(ledger, expected=None, require_mapped=False, require_acceptan
                 WARNING_PATH,
                 DOPMER_PATH,
                 STOCK_PATH,
+                PALACE_PATH,
+                PALACE_ORIGINAL_PATH,
             }:
                 problems.append("Invalid source pointer: " + key)
             if proof.get("fixture") == CAPTIVE_PATH and CAPTIVE_PATH not in ledger.get("inputs", {}):
                 problems.append("Missing palace captive input fingerprint: " + key)
+            if proof.get("fixture") == PALACE_PATH and PALACE_PATH not in ledger.get("inputs", {}):
+                problems.append("Missing palace input fingerprint: " + key)
+            if proof.get("fixture") == PALACE_ORIGINAL_PATH and PALACE_ORIGINAL_PATH not in ledger.get("inputs", {}):
+                problems.append("Missing original palace input fingerprint: " + key)
             if proof.get("fixture") == WARNING_PATH and WARNING_PATH not in ledger.get("inputs", {}):
                 problems.append("Missing warning input fingerprint: " + key)
             if proof.get("fixture") == DOPMER_PATH and DOPMER_PATH not in ledger.get("inputs", {}):
@@ -1019,8 +1210,10 @@ def main(argv=None):
         readJson(ROOT / QUEST_PATH),
         readJson(ROOT / CONFIG_PATH),
         (ROOT / SCRIPT_PATH).read_text(encoding="utf-8"),
+        palace=readJson(ROOT / PALACE_PATH) if (ROOT / PALACE_PATH).is_file() else None,
         tamoko=readJson(ROOT / TAMOKO_PATH),
         tamoko_routes=(ROOT / TAMOKO_ROUTES_PATH).read_text(encoding="utf-8"),
+        original_palace=readJson(ROOT / PALACE_ORIGINAL_PATH) if (ROOT / PALACE_ORIGINAL_PATH).is_file() else None,
         poison=readJson(ROOT / POISON_PATH),
         followup=readJson(ROOT / FOLLOWUP_PATH),
         captive=readJson(ROOT / CAPTIVE_PATH),

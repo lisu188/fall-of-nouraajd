@@ -75,6 +75,25 @@ Unlinked branches remain in the inventory without a claim of natural reachabilit
 are refused before mutation. These holds and the original-versus-EE differences remain acceptance requirements;
 staging these graphs does not close their ledger obligations.
 
+## Voleta Stiletto in the Thieves' Maze
+
+The wounded thief at the guild entrance recognizes Sarevok from the Iron Throne. A threat, a question about her
+injuries and reassurance lead to different accounts. She can explain the guild's false escape route, describe
+the mage Sarevok dragged past her, or refuse to guide the party. All six paths reach her account of the Undercity.
+The conversation can be repeated after returning to the maze. [Thieves' Maze walkthrough](https://www.forgottenwars.com/bg1/ar0146.htm).
+
+The international 1.1.4315 patch provides all nine states and fourteen transitions in VOLETA.DLG. Its English
+talk table identifies the speaker lines, replies and journal text. The sole original journal action is entry 11735
+on transition 12, after the farewell. It awards no experience, items or gold. The Enhanced Edition inserts journal
+27505 at six earlier replies. The native journal follows the original timing and can finish an active entry from
+an earlier city save. The city quest fixture records the source identifiers, edition differences and reworded
+dialogue. The palace and chapter prerequisites apply at the guild's maze entrance.
+
+The original AR0146 area record places Voleta at (488, 2662) with an all-hours schedule and no local dialogue or script override.
+Her placed dialogue can be reopened after the first meeting. The installed EE actor script additionally initiates
+the first conversation on seeing the party after a short wait. The original actor script and its exact timing
+remain unverified. The dialogue route exercises player-initiated conversation.
+
 ## Fenten and the ankheg trade
 
 Fenten’s house in AR0619 uses the six states in the international BG1 1.1.4315 patch dialogue.
@@ -89,6 +108,14 @@ possession. This choice records imported inventory without awarding a quest or c
 The native acceptance route is `baldurs-gate-fenten-shells` for the Inquisitor.
 
 ### Original patch evidence
+
+The international 1.1.4315 patch provides four palace records for a direct edition comparison. In the original CRE files, Belt has 102 current and maximum HP and Liia has 53. EE base retains Belt at 102 and places Liia at 46. The city projects original maximum HP into stamina by rounding HP divided by seven upward, giving Belt 15 and Liia 8.
+
+On a palace turn in an older save, living Liia receives the corrected base stamina once and retains the amount of damage already taken. Existing deaths remain recorded.
+
+Original `SAREVO.DLG` state 10 transition 11 sets `SarevokBehavior` to 4, closes four doors, starts the global `SarevokRun` timer at 10, shouts and turns hostile. Original `SAREVOK.BCS` block 4 requires an expired timer, behavior 4, a visible target and Winski's absence. It creates Winski at (693, 578), reopens the doors and starts `EndCut01`. Its separate block 1 tests HP below 150 and starts `narrat2`. Original cutscene contents, timer conversion into native turns and exhaustive scene parity remain open. The factual comparison reports both resource hashes and the staged EE opcode tables used for decoding.
+
+Run `python scripts/audit_baldurs_gate_original_palace.py --game-root <ee-installation> --original-override <patch-Override-directory> --output <new-report.json>` to regenerate the four-resource comparison saved in `tests/fixtures/baldurs_gate_palace_original.json`.
 
 The international BG1 1.1.4315 patch contains 45 resources in the audited city closure, including 18 dialogues,
 four areas, twelve creatures, nine items and two compiled scripts. The installer fingerprint matches the
@@ -253,6 +280,20 @@ cloning and saves. The runtime accepts protected and legacy plain JSON text and 
 The encoding changes only structured text, leaving native references and typed properties intact. An older save
 whose metadata was already coerced into native object collections cannot be reconstructed or safely reseeded by
 this repair. Focused source/model checks and deferred native loading/save probes remain separate evidence classes.
+
+## Palace combatants
+
+The six AR0108 disguises have individual identities. The city replaces NOBLPA with GDOPP7 and NOBLPA1 through
+NOBLPA5 with GDOPP71 through GDOPP75 at the six actors' current positions. All six use the city's doppelganger art.
+The surviving duke's evidence choice requires each named replacement's death record and corpse. An older active save
+may already contain the first hostile impostor's corpse. That verified death carries forward once without granting
+experience or loot again. The other five must still be defeated.
+
+The installed replacement records specify 58 HP, 4,000 kill XP, three fixed equipment entries and a random-treasure
+table reference. Current native stamina maps 58 source HP to 63 maximum HP. The unresolved random-treasure table has
+no collectible placeholder. Original transformation spell bytes, ceremony timing, protected-duke combat and the
+Sarevok/Winski sequence remain open. The classic guide corroborates the transformation and the need to protect
+the dukes. [Dudleyville, Chapter 7](https://www.forgottenwars.com/bg1/ar0200b.htm)
 
 ## Bounded palace source audits
 

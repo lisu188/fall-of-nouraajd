@@ -25,6 +25,8 @@ DOPMER_PATH = "tests/fixtures/baldurs_gate_seven_suns_merchants.json"
 STOCK_PATH = "tests/fixtures/baldurs_gate_seven_suns_stock.json"
 FENTEN_STATE_IDS = {f"FENTEN.DLG:classicState{state}" for state in range(6)}
 NADINE_STATE_IDS = {f"NADIN.DLG:classicState{state}" for state in range(7)}
+VOLETA_EDGE_IDS = {f"VOLETA.DLG:classicTransition{edge}" for edge in range(14)}
+LATER_QUEST_IDS = FENTEN_STATE_IDS | NADINE_STATE_IDS | VOLETA_EDGE_IDS | {"quest:eltanIronThrone:invitation"}
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -33,7 +35,19 @@ def readJson(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def expectedIds(source, quests, warning=None, dopmer=None, stock=None, *, poison=None, followup=None, tamoko=None, captive=None):
+def expectedIds(
+    source,
+    quests,
+    warning=None,
+    dopmer=None,
+    stock=None,
+    *,
+    poison=None,
+    followup=None,
+    tamoko=None,
+    captive=None,
+    palace=None,
+):
     """Enumerate audited records independently from implementation/config mapping."""
     result = set()
     for area_id, area in source["areas"].items():
@@ -73,8 +87,12 @@ def expectedIds(source, quests, warning=None, dopmer=None, stock=None, *, poison
             result.update(FENTEN_STATE_IDS)
         if quest["id"] == "nadineEuric" and "classicDialogue" in quest:
             result.update(NADINE_STATE_IDS)
+        if quest["id"] == "voletaMaze":
+            result.update(VOLETA_EDGE_IDS)
         result.add(f"quest:{quest['id']}:accept")
         result.update(f"quest:{quest['id']}:{choice['id']}" for choice in quest["outcomes"])
+    if palace is not None:
+        result.update(code + ":palaceReplacement" for code in palace["creatureMetadata"])
     if tamoko is not None:
         result.update(f"TAMOKO.DLG:state{index}" for index in range(26))
         result.update(f"TAMOKO.DLG:edge{index}" for index in range(50))
@@ -650,11 +668,13 @@ class BaldursGateCityLedgerUnitTest(unittest.TestCase):
             (ROOT / "res/maps/baldursGate/script.py").read_text(encoding="utf-8"),
         )
 
-    def sevenSunsDeathLedger(self, inputs, *, poison=None, followup=None, tamoko=None):
+    def sevenSunsDeathLedger(self, inputs, *, poison=None, followup=None, tamoko=None, palace=None):
         return buildLedger(
             *inputs,
             captive=readJson(ROOT / ledger_builder.CAPTIVE_PATH),
+            palace=palace,
             warning=readJson(ROOT / WARNING_PATH),
+            original_palace=readJson(ROOT / ledger_builder.PALACE_ORIGINAL_PATH),
             dopmer=readJson(ROOT / DOPMER_PATH),
             stock=readJson(ROOT / STOCK_PATH),
             routes=(ROOT / "tests/gameplay_routes_baldurs_gate.py").read_text(encoding="utf-8"),
@@ -667,6 +687,7 @@ class BaldursGateCityLedgerUnitTest(unittest.TestCase):
     def testFixedDeathCounterAddsOnlyOneAndPreservesEveryOtherSavedEntryExactly(self):
         ledger = self.sevenSunsDeathLedger(
             self.sevenSunsDeathInputs(),
+            palace=readJson(ROOT / ledger_builder.PALACE_PATH),
             poison=readJson(ROOT / POISON_PATH),
             followup=readJson(ROOT / FOLLOWUP_PATH),
             tamoko=readJson(ROOT / TAMOKO_PATH),
@@ -791,7 +812,11 @@ class BaldursGateCityLedgerUnitTest(unittest.TestCase):
         source, quests, config, script = self.sevenSunsDeathInputs()
         ledger = self.sevenSunsDeathLedger((source, quests, {}, ""))
         expected = expectedIds(
-            source, quests, readJson(ROOT / WARNING_PATH), readJson(ROOT / DOPMER_PATH), readJson(ROOT / STOCK_PATH),
+            source,
+            quests,
+            readJson(ROOT / WARNING_PATH),
+            readJson(ROOT / DOPMER_PATH),
+            readJson(ROOT / STOCK_PATH),
             captive=readJson(ROOT / ledger_builder.CAPTIVE_PATH),
         )
         self.assertEqual(expected, {row["id"] for row in ledger["entries"]})
@@ -1073,9 +1098,9 @@ class BaldursGateSevenSunsWarningLedgerTest(unittest.TestCase):
         updated = buildLedger(source, quests, {}, "", warning=self.warning)
         old_ids = {row["id"] for row in original["entries"]}
         new_ids = {row["id"] for row in updated["entries"]}
-        self.assertTrue(NADINE_STATE_IDS | {"quest:eltanIronThrone:invitation"} <= old_ids & new_ids)
-        self.assertEqual(7472, len(old_ids - FENTEN_STATE_IDS - NADINE_STATE_IDS - {"quest:eltanIronThrone:invitation"}))
-        self.assertEqual(7501, len(new_ids - FENTEN_STATE_IDS - NADINE_STATE_IDS - {"quest:eltanIronThrone:invitation"}))
+        self.assertTrue(LATER_QUEST_IDS <= old_ids & new_ids)
+        self.assertEqual(7472, len(old_ids - LATER_QUEST_IDS))
+        self.assertEqual(7501, len(new_ids - LATER_QUEST_IDS))
         self.assertTrue(old_ids < new_ids)
         self.assertEqual(expectedIds(source, quests, self.warning), new_ids)
         self.assertEqual(29, len(self.warningRows(updated)))
@@ -1250,9 +1275,9 @@ class BaldursGateClock:
         updated = buildLedger(self.full_source, self.full_quests, {}, "", warning=self.warning, dopmer=self.dopmer)
         before = {row["id"]: row for row in original["entries"]}
         after = {row["id"]: row for row in updated["entries"]}
-        self.assertTrue(NADINE_STATE_IDS | {"quest:eltanIronThrone:invitation"} <= before.keys() & after.keys())
-        self.assertEqual(7501, len(before.keys() - FENTEN_STATE_IDS - NADINE_STATE_IDS - {"quest:eltanIronThrone:invitation"}))
-        self.assertEqual(7549, len(after.keys() - FENTEN_STATE_IDS - NADINE_STATE_IDS - {"quest:eltanIronThrone:invitation"}))
+        self.assertTrue(LATER_QUEST_IDS <= before.keys() & after.keys())
+        self.assertEqual(7501, len(before.keys() - LATER_QUEST_IDS))
+        self.assertEqual(7549, len(after.keys() - LATER_QUEST_IDS))
         self.assertEqual(before, {key: after[key] for key in before})
         self.assertEqual(expectedIds(self.full_source, self.full_quests, self.warning, self.dopmer), set(after))
         rows = self.dopmerRows(updated)
@@ -1533,8 +1558,8 @@ class BaldursGateClock:
         )
         before = {row["id"]: row for row in original["entries"]}
         after = {row["id"]: row for row in updated["entries"]}
-        self.assertTrue(NADINE_STATE_IDS | {"quest:eltanIronThrone:invitation"} <= before.keys() & after.keys())
-        self.assertEqual(7552, len(after.keys() - FENTEN_STATE_IDS - NADINE_STATE_IDS - {"quest:eltanIronThrone:invitation"}))
+        self.assertTrue(LATER_QUEST_IDS <= before.keys() & after.keys())
+        self.assertEqual(7552, len(after.keys() - LATER_QUEST_IDS))
         self.assertEqual(before, {key: after[key] for key in before})
         self.assertEqual(
             expectedIds(self.full_source, self.full_quests, self.warning, self.dopmer, self.stock), set(after)
@@ -1648,8 +1673,10 @@ class BaldursGateCityLedgerFixtureTest(unittest.TestCase):
             if cls.dopmer is not None
             else None
         )
+        cls.original_palace = readJson(ROOT / ledger_builder.PALACE_ORIGINAL_PATH)
         cls.tamoko = readJson(ROOT / TAMOKO_PATH)
         cls.tamoko_routes = (ROOT / TAMOKO_ROUTES_PATH).read_text(encoding="utf-8")
+        cls.palace = readJson(ROOT / ledger_builder.PALACE_PATH)
         cls.expected = buildLedger(
             cls.source,
             cls.quests,
@@ -1661,10 +1688,23 @@ class BaldursGateCityLedgerFixtureTest(unittest.TestCase):
             stock=cls.stock,
             poison=cls.poison,
             followup=cls.followup,
+            original_palace=cls.original_palace,
             tamoko=cls.tamoko,
             tamoko_routes=cls.tamoko_routes,
             captive=cls.captive,
+            palace=cls.palace,
         )
+
+    def testVoletaMapsAllOriginalTransitionsToThePlacedThiefAndTerminalJournal(self):
+        rows = {r["id"]: r for r in self.ledger["entries"] if r["id"] in VOLETA_EDGE_IDS}
+        self.assertEqual(VOLETA_EDGE_IDS, rows.keys())
+        for edge in range(14):
+            row = rows[f"VOLETA.DLG:classicTransition{edge}"]
+            self.assertEqual("AR0146#actor8", row["prerequisites"]["actor"])
+            self.assertEqual(["cityAr0146Actor8Dialog"], row["implementation"]["targets"])
+            self.assertEqual({"journal": 11735} if edge == 12 else {}, row["effects"])
+            self.assertEqual(["baldurs-gate-voleta-maze-warning_Warrior"], row["testStatus"]["nativeCases"])
+            self.assertEqual("pending", row["testStatus"]["native"])
 
     def testSavedLedgerCoversEverySourceObligationAndMatchesCurrentInputs(self):
         self.assertEqual(
@@ -1678,12 +1718,52 @@ class BaldursGateCityLedgerFixtureTest(unittest.TestCase):
                 followup=self.followup,
                 tamoko=self.tamoko,
                 captive=self.captive,
+                palace=self.palace,
             ),
             {row["id"] for row in self.ledger["entries"]},
         )
         self.assertEqual([], validateLedger(self.ledger, expected=self.expected))
         self.assertEqual(212, len(self.source["areas"]))
         self.assertGreater(len(self.ledger["entries"]), 7000)
+
+    def testOriginalPalaceRecordsLinkFourExistingObligationsToPatchPayloads(self):
+        fixture_path = ledger_builder.PALACE_ORIGINAL_PATH
+        self.assertEqual(ledger_builder.fingerprint(self.original_palace), self.ledger["inputs"][fixture_path])
+        links = {
+            entry["id"]: (proof["resource"], proof["sha256"])
+            for entry in self.ledger["entries"]
+            for proof in entry["evidence"]
+            if proof["fixture"] == fixture_path
+        }
+        source = self.original_palace["original"]["resources"]
+        self.assertEqual(
+            {
+                key: (name, source[name]["sha256"])
+                for key, name in (
+                    ("BELT:creature", "BELT.CRE"),
+                    ("LIIA:creature", "LIIA.CRE"),
+                    ("SAREVO.DLG:behavior", "SAREVO.DLG"),
+                    ("SAREVOK.BCS:behavior", "SAREVOK.BCS"),
+                )
+            },
+            links,
+        )
+
+    def testFinaleMapsTheDeathTriggerAndItsNativeCaseToTheScriptedTempleActor(self):
+        from tests.gameplay_routes_baldurs_gate import CASES
+
+        rows = {row["id"]: row for row in self.ledger["entries"]}
+        ending = rows["quest:sarevokFinale:complete"]
+        spawn = rows["AR0125.BCS#spawn0"]
+        self.assertIn(spawn["evidence"][0], ending["evidence"])
+        self.assertEqual(["cityAr0125ScriptActorSarevo"], ending["implementation"]["targets"])
+        self.assertEqual(["BaldursGateDeathTrigger.trigger"], ending["implementation"]["callbacks"])
+        self.assertEqual("partial", ending["implementation"]["status"])
+        self.assertEqual("pending", ending["testStatus"]["native"])
+        case_id, hero = ending["testStatus"]["nativeCases"][0].rsplit("_", 1)
+        case = next(case for case in CASES if case.id == case_id)
+        self.assertIn(hero, case.classes)
+        self.assertIn("baldursGate.quest.sarevokFinale.complete", case.branches)
 
     def testEveryReachableClassicFentenStateNamesAnIsolatedCharacterRoute(self):
         from tests.gameplay_routes_baldurs_gate import CASES
@@ -1718,6 +1798,8 @@ class BaldursGateCityLedgerFixtureTest(unittest.TestCase):
             FOLLOWUP_PATH: self.followup,
             TAMOKO_PATH: self.tamoko,
             ledger_builder.CAPTIVE_PATH: self.captive,
+            ledger_builder.PALACE_PATH: self.palace,
+            ledger_builder.PALACE_ORIGINAL_PATH: self.original_palace,
             **({WARNING_PATH: self.warning} if self.warning is not None else {}),
             **({DOPMER_PATH: self.dopmer} if self.dopmer is not None else {}),
             **({STOCK_PATH: self.stock} if self.stock is not None else {}),

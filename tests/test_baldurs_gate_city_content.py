@@ -493,6 +493,91 @@ class BaldursGateCityContentTest(unittest.TestCase):
             "notStarted", model.game_map.getStringProperty("plugin_cityQuest_fentenShells") or "notStarted"
         )
 
+    def testVoletaOriginalChoicesKeepTheirOrderAndOnlyTheFarewellRecordsHerWarning(self):
+        config = json.loads((ROOT / "res/maps/baldursGate/config.json").read_bytes())
+        dialog = config["cityAr0146Actor8Dialog"]["properties"]
+        classic = next(row["classicDialogue"] for row in DOCUMENT["quests"] if row["id"] == "voletaMaze")
+        self.assertEqual("42492a57619c219735b7c15a7bfd559388f0677f5889ce6a09303f42840e1b21", classic["sha256"])
+        self.assertEqual(
+            [10833, 10834, 10835, 10840, 10843, 10844, 10848, 11733, 11734],
+            [state["line"] for state in classic["states"]],
+        )
+        edges = [edge for state in classic["states"] for edge in state["choices"]]
+        self.assertEqual(list(range(14)), [edge["transition"] for edge in edges])
+        self.assertEqual(
+            [10836, 10838, 10839, 10837, 10842, 10849, 10850, 10845, 10846, 11730, 11729, 11727, None, 10029],
+            [edge["reply"] for edge in edges],
+        )
+        self.assertEqual([(12, 11735)], [(edge["transition"], edge["journal"]) for edge in edges if "journal" in edge])
+        states = {row["properties"]["stateId"]: row["properties"] for row in dialog["states"]}
+        expected = [[1, 3, 2], [4, 5], [6, 5], [6, 5], [8], [8], [8], [None], [7]]
+        self.assertEqual({"ENTRY", *(f"STATE{i}" for i in range(1, 9))}, states.keys())
+        for index, destinations in enumerate(expected):
+            state = states["ENTRY" if index == 0 else f"STATE{index}"]
+            options = [opt["properties"] for opt in state["options"]]
+            replies = options[: len(destinations)]
+            self.assertEqual(list(range(len(replies))), [opt["number"] for opt in replies])
+            self.assertEqual(
+                ["EXIT" if dst is None else f"STATE{dst}" for dst in destinations],
+                [opt["nextStateId"] for opt in replies],
+            )
+            if index == 0:
+                self.assertEqual(
+                    {"showInventory", "pickPocket", "attack", None},
+                    {opt.get("action") for opt in options[len(replies) :]},
+                )
+            else:
+                self.assertEqual(len(replies), len(options))
+            if index == 7:
+                self.assertEqual("questVoletaMazeHear", replies[0]["action"])
+            else:
+                self.assertNotIn("questVoletaMazeHear", [opt.get("action") for opt in replies])
+
+    def testVoletaWarningPersistsOnceAndCanBeHeardAgainAfterOldOrNewCompletion(self):
+        for prior in ("", "active", "completed"):
+            with self.subTest(prior=prior):
+                model = CityModel()
+                actor = model.actor(
+                    "Voleta Stiletto",
+                    "AR0146",
+                    sourceActor="AR0146#actor8",
+                    sourceCreature="VOLETA",
+                    sourceDialogue="VOLETA",
+                )
+                dialog = model.dialog(actor)
+                actor.setStringProperty("sourceCreature", "IMPOSTOR")
+                self.assertFalse(dialog.canAcceptVoletaMaze())
+                self.assertFalse(dialog.questVoletaMazeHear())
+                actor.setStringProperty("sourceCreature", "VOLETA")
+                game_map = model.game_map
+                key = "cityVoletaMazeQuest"
+                if prior:
+                    model.player.addQuest(key)
+                    game_map.setStringProperty("plugin_cityQuest_voletaMaze", prior)
+                    model.player.checkQuests()
+                before = model.player.getGold(), model.player.getNumericProperty("exp"), set(model.player.items)
+                self.assertTrue(dialog.acceptVoletaMaze())
+                self.assertEqual(prior, game_map.getStringProperty("plugin_cityQuest_voletaMaze"))
+                self.assertEqual(0, game_map.getNumericProperty("plugin_cityVoletaJournal"))
+                self.assertTrue(dialog.questVoletaMazeHear())
+                self.assertTrue(dialog.acceptVoletaMaze())
+                self.assertTrue(dialog.questVoletaMazeHear())
+                self.assertEqual(11735, game_map.getNumericProperty("plugin_cityVoletaJournal"))
+                self.assertEqual("completed", game_map.getStringProperty("plugin_cityQuest_voletaMaze"))
+                self.assertTrue(game_map.getBoolProperty("plugin_cityFlag_voletaWarned"))
+                self.assertEqual(1, len(model.player.getCompletedQuests()))
+                self.assertFalse(model.player.getQuests())
+                entry = next(iter(model.player.getCompletedQuests()))
+                self.assertIn("Undercity", entry.getObjective())
+                self.assertIn("jellies", entry.getObjective())
+                self.assertEqual("No reward.", entry.getReward())
+                self.assertEqual(
+                    before, (model.player.getGold(), model.player.getNumericProperty("exp"), set(model.player.items))
+                )
+                model.player.moveTo(20, 20, 0)
+                self.assertFalse(dialog.canAcceptVoletaMaze())
+                self.assertFalse(dialog.questVoletaMazeHear())
+
     def testFentenUsesFirstReactionBeforeCheckingThePartyShells(self):
         for reaction, expected in ((6, "departed"), (7, "ordinary"), (11, "ordinary"), (12, "favorable")):
             with self.subTest(reaction=reaction):
@@ -1556,23 +1641,113 @@ class BaldursGateCityContentTest(unittest.TestCase):
         self.assertFalse(dialog.excursionNesterRecover())
         self.assertEqual("active", model.game_map.getStringProperty("plugin_cityQuest_quinnDagger"))
 
-    def testPalaceNeedsSixRealDeathsButOnlyOneSurvivingDukeAndAlternativeEvidence(self):
+    def palaceModel(self):
         model = CityModel()
+        config = json.loads((ROOT / "res/maps/baldursGate/config.json").read_text(encoding="utf-8"))
+        model.resources.update(config)
+        clock_properties = config["cityClock"]["properties"]
+        model.clock.setStringProperty("actorDefinitions", clock_properties["actorDefinitions"])
         model.game_map.setNumericProperty("plugin_cityPhase", 7)
-        belt = model.actor("Belt", "AR0108")
-        liia = model.actor("Liia Jannath", "AR0108")
-        dialog = model.dialog(belt)
+        model.clock.spawnActors("BELT")
+        model.clock.spawnActors("LIIA")
+        belt = model.game_map.getObjectByName("cityAr0108ScriptActorBelt")
         model.item("MISC78")
+        return model, model.dialog(belt)
+
+    def testPalaceNeedsSixRealDeathsButOnlyOneSurvivingDukeAndAlternativeEvidence(self):
+        model, dialog = self.palaceModel()
         self.assertTrue(dialog.acceptDucalPalace())
         model.game_map.setBoolProperty("plugin_cityFlag_assassinsExposed", True)
-        model.kill(liia)
-        for index in range(5):
-            model.kill(model.actor("Noble", "AR0108", sourceCreature="NOBLPA"))
+        with patch.object(
+            model.clock, "getObjectProperty", side_effect=AssertionError("absent native object property")
+        ):
+            self.assertFalse(dialog.canQuestDucalPalaceComplete())
+        audit = json.loads((ROOT / "tests/fixtures/baldurs_gate_palace_scene_audit.json").read_text(encoding="utf-8"))
+        replacements = []
+        for shape in audit["transformations"]:
+            code = shape["replacements"][0]["creature"]
+            old_name = "cityAr0108ScriptActor" + shape["disguise"].capitalize()
+            name = "cityPalace" + code.capitalize()
+            creature = model.game_map.getObjectByName(name)
+            self.assertIsNotNone(creature, name)
+            self.assertIsNone(model.game_map.getObjectByName(old_name))
+            self.assertEqual(code, creature.getStringProperty("sourceCreature"))
+            self.assertEqual("AR0108", creature.getStringProperty("sourceArea"))
+            self.assertEqual("cityHostile", creature.getStringProperty("affiliation"))
+            self.assertEqual(4000, creature.getNumericProperty("sourceKillXp"))
+            self.assertEqual("maps/baldursGate/images/npc/doppelganger", creature.getStringProperty("animation"))
+            self.assertFalse(creature.getBoolProperty("npc"))
+            replacements.append(creature)
+        model.kill(model.game_map.getObjectByName("cityAr0108ScriptActorLiia"))
+        for actor in replacements[:-1]:
+            model.kill(actor)
+        for code in ("NOBLPA", "NOBLPA5", "GDOPP75"):
+            model.kill(model.actor("Unrelated creature", "AR0108", sourceCreature=code))
         self.assertFalse(dialog.canQuestDucalPalaceComplete())
-        model.kill(model.actor("Noble", "AR0108", sourceCreature="NOBLPA"))
-        self.assertTrue(dialog.canQuestDucalPalaceComplete())
+        model.clock.spawnActors()
+        self.assertIs(replacements[-1], model.game_map.getObjectByName(replacements[-1].getName()))
+        self.assertIsNone(model.game_map.getObjectByName(replacements[0].getName()))
+        model.kill(replacements[-1])
         self.assertTrue(dialog.questDucalPalaceComplete())
+        self.assertFalse(dialog.questDucalPalaceComplete())
         self.assertTrue(model.game_map.getBoolProperty("plugin_cityFlag_palaceCleared"))
+
+    def testPalaceRevealResumesAnInterruptedReplacementAtItsOriginalPosition(self):
+        model, dialog = self.palaceModel()
+        with patch.object(type(model.clock), "revealPalaceAssassins"):
+            self.assertTrue(dialog.acceptDucalPalace())
+        old = model.game_map.getObjectByName("cityAr0108ScriptActorNoblpa")
+        before = old.getCoords()
+        add_object = model.game_map.addObject
+
+        def interrupt(actor):
+            if actor.getName() == "cityPalaceGdopp7":
+                raise RuntimeError("interrupted replacement")
+            add_object(actor)
+
+        with patch.object(model.game_map, "addObject", side_effect=interrupt):
+            with self.assertRaisesRegex(RuntimeError, "interrupted replacement"):
+                model.clock.revealPalaceAssassins()
+        self.assertIsNone(model.game_map.getObjectByName(old.getName()))
+        self.assertIsNone(model.game_map.getObjectByName("cityPalaceGdopp7"))
+        model.clock.revealPalaceAssassins()
+        actor = model.game_map.getObjectByName("cityPalaceGdopp7")
+        self.assertEqual(before, actor.getCoords())
+        inventory = actor.getItems(), actor.getEquipped()
+        model.clock.revealPalaceAssassins()
+        self.assertIs(actor, model.game_map.getObjectByName(actor.getName()))
+        self.assertEqual(inventory, (actor.getItems(), actor.getEquipped()))
+
+    def testPalaceResumesLegacyActiveFightWithoutRecreatingOrRepayingItsFallenAttacker(self):
+        model, dialog = self.palaceModel()
+        old_document = json.loads(json.dumps(DOCUMENT))
+        palace = next(row for row in old_document["quests"] if row["id"] == "ducalPalace")
+        palace["acceptEffects"] = {"hostile": [{"creature": "NOBLPA", "area": "AR0108"}]}
+        conditions = palace["outcomes"][0]["conditions"]
+        del conditions["palaceAssassinsDefeated"]
+        conditions["kills"] = [{"creature": "NOBLPA", "area": "AR0108", "minimum": 6}]
+        model.clock.setStringProperty("questDefinitions", "city-json:" + json.dumps(old_document))
+        with patch.object(type(model.clock), "revealPalaceAssassins"):
+            self.assertTrue(dialog.acceptDucalPalace())
+        old = model.game_map.getObjectByName("cityAr0108ScriptActorNoblpa")
+        old.setStringProperty("affiliation", "cityHostile")
+        old.setBoolProperty("npc", False)
+        model.kill(old)
+        before_xp = model.player.getNumericProperty("exp")
+        model.clock.revealPalaceAssassins()
+        self.assertTrue(model.clock.getBoolProperty("plugin_cityPalaceLegacyDefeat"))
+        self.assertIsNone(model.game_map.getObjectByName("cityPalaceGdopp7"))
+        self.assertIs(old, model.clock.getObjectProperty("plugin_cityCorpse_" + old.getName()))
+        self.assertEqual(before_xp, model.player.getNumericProperty("exp"))
+        model.game_map.setBoolProperty("plugin_cityFlag_assassinsExposed", True)
+        for suffix in ("1", "2", "3", "4", "5"):
+            self.assertFalse(dialog.canQuestDucalPalaceComplete())
+            revealed = model.game_map.getObjectByName("cityPalaceGdopp7" + suffix)
+            self.assertEqual(3, len(revealed.getItems()) + len(revealed.getEquipped()))
+            model.kill(revealed)
+        self.assertTrue(dialog.questDucalPalaceComplete())
+        model.clock.revealPalaceAssassins()
+        self.assertFalse(dialog.canQuestDucalPalaceComplete())
 
     def testFiniteStockInsufficientFundsAndSharedStoreOwnership(self):
         model = CityModel()
@@ -1646,8 +1821,7 @@ class BaldursGateCityContentTest(unittest.TestCase):
         )
         model.clock.spawnActors()
         actor = model.game_map.getObjectByName("scriptGuard")
-        self.assertEqual("cityHostile", actor.getStringProperty("affiliation"))
-        self.assertFalse(actor.getBoolProperty("npc"))
+        self.assertNotEqual("cityHostile", actor.getStringProperty("affiliation"))
         model.clock.spawnActors()
         self.assertIs(actor, model.game_map.getObjectByName("scriptGuard"))
         model.kill(actor)
@@ -2341,16 +2515,88 @@ class BaldursGateCityContentTest(unittest.TestCase):
         self.assertNotIn(item, merchant.items)
         self.assertEqual(50, model.player.getGold())
 
+    def templeBoss(self, model, **overrides):
+        identity = "cityAr0125ScriptActorSarevo"
+        config = json.loads((SCRIPT.parent / "config.json").read_bytes())
+        properties = dict(config[identity]["properties"])
+        properties.update(overrides)
+        actor = CityCreature(model, identity, **properties)
+        model.game_map.addObject(actor)
+        return actor
+
     def testFinaleRequiresSarevokDeathAndDoesNotDuplicateActiveJournal(self):
         model = CityModel()
         model.game_map.setBoolProperty("plugin_cityFlag_palaceCleared", True)
         model.player.addQuest("citySarevokFinaleQuest")
-        actor = model.actor("Sarevok", "AR0125")
+        journal = model.player.getQuests()[0]
+        self.assertIn("Undercity", journal.getObjective())
+        self.assertIn("Guild", journal.getHint())
+        actor = self.templeBoss(model, label="The armored challenger")
         model.kill(actor)
         self.assertTrue(model.game_map.getBoolProperty("plugin_cityFlag_cityCompleted"))
         self.assertEqual(1, len(model.player.getCompletedQuests()))
         self.assertEqual(0, model.player.getNumericProperty("exp"))
         self.assertEqual([], model.player.getQuests())
+        self.assertIn("defeated", journal.getObjective())
+        self.assertIn("safe", journal.getHint())
+        self.assertIn("battle", journal.getReward())
+
+    def testFinaleRejectsNamesakesAndMismatchedSourceRecords(self):
+        for changed in (
+            {"sourceActor": "cityAr0108ScriptActorSarevo2"},
+            {"sourceCreature": "SAREVO2"},
+            {"sourceArea": "AR0108"},
+            {"sourceSpawnFact": "AR0108.BCS#spawn0"},
+        ):
+            with self.subTest(changed=changed):
+                model = CityModel()
+                model.game_map.setBoolProperty("plugin_cityFlag_palaceCleared", True)
+                model.kill(self.templeBoss(model, **changed))
+                self.assertFalse(model.game_map.getBoolProperty("plugin_cityFlag_cityCompleted"))
+                self.assertEqual([], model.player.getCompletedQuests())
+
+        model = CityModel()
+        model.game_map.setBoolProperty("plugin_cityFlag_palaceCleared", True)
+        model.player.addQuest("citySarevokFinaleQuest")
+        model.game_map.setStringProperty("plugin_cityQuest_sarevokFinale", "active")
+        decoy = model.actor(
+            "Sarevok",
+            "AR0125",
+            sourceCreature="SAREVO",
+            sourceActor="cityAr0125ScriptActorSarevo",
+            sourceSpawnFact="AR0125.BCS#spawn0",
+        )
+        model.kill(decoy)
+        self.assertFalse(model.game_map.getBoolProperty("plugin_cityFlag_cityCompleted"))
+        self.assertEqual("active", model.game_map.getStringProperty("plugin_cityQuest_sarevokFinale"))
+        start = model.actor("cityStart")
+        dialog = model.dialog(start)
+        self.assertFalse(dialog.canQuestSarevokFinaleComplete())
+        self.assertFalse(dialog.questSarevokFinaleComplete())
+        self.assertFalse(model.game_map.getBoolProperty("plugin_cityFlag_cityCompleted"))
+
+    def testTempleVictoryIsAutomaticOnceAndLeavesUnfinishedQuestsActive(self):
+        model = CityModel()
+        model.game_map.setBoolProperty("plugin_cityFlag_palaceCleared", True)
+        model.player.addQuest("cityFentenShellsQuest")
+        model.game_map.setStringProperty("plugin_cityQuest_fentenShells", "active")
+        actor = self.templeBoss(model)
+        trigger = model.createObject("BaldursGateDeathTrigger")
+        trigger.trigger(actor, None)
+        self.assertFalse(model.game_map.getBoolProperty("plugin_cityFlag_cityCompleted"))
+        model.kill(actor)
+        trigger.trigger(actor, None)
+        self.assertTrue(model.game_map.getBoolProperty("plugin_cityFlag_cityCompleted"))
+        self.assertEqual("completed", model.game_map.getStringProperty("plugin_cityQuest_sarevokFinale"))
+        self.assertEqual(["citySarevokFinaleQuest"], [entry.getTypeId() for entry in model.player.getCompletedQuests()])
+        self.assertEqual(["cityFentenShellsQuest"], [entry.getTypeId() for entry in model.player.getQuests()])
+        self.assertEqual("active", model.game_map.getStringProperty("plugin_cityQuest_fentenShells"))
+
+    def testTempleVictoryRequiresPalaceClearance(self):
+        model = CityModel()
+        model.kill(self.templeBoss(model))
+        self.assertFalse(model.game_map.getBoolProperty("plugin_cityFlag_cityCompleted"))
+        self.assertEqual([], model.player.getCompletedQuests())
 
     def testPalacePortalRequiresSwitchesThenLockAndLaterInvitation(self):
         model = CityModel(agility=12)
