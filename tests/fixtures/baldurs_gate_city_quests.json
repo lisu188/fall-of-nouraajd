@@ -1664,11 +1664,15 @@
             "flags": [
               "euricAmuletGiven"
             ],
-            "minSocial": 12
+            "minSocial": 12,
+            "not": {
+              "kills": [{"creature": "EURIC", "area": "AR1306"}]
+            }
           },
           "effects": {
             "xp": 400,
             "standing": 1,
+            "departActors": [{"creature": "NADINE", "area": "AR0715"}],
             "items": [
               {
                 "item": "AMUL01",
@@ -1685,11 +1689,16 @@
             "flags": [
               "euricAmuletGiven"
             ],
-            "maxSocial": 11
+            "minSocial": 7,
+            "maxSocial": 11,
+            "not": {
+              "kills": [{"creature": "EURIC", "area": "AR1306"}]
+            }
           },
           "effects": {
             "xp": 300,
             "standing": 1,
+            "departActors": [{"creature": "NADINE", "area": "AR0715"}],
             "items": [
               {
                 "item": "AMUL01",
@@ -1714,6 +1723,7 @@
                 "anyOf": [
                   "AMUL14"
                 ],
+                "fromParty": true,
                 "count": 1
               }
             ]
@@ -1725,6 +1735,7 @@
                 "anyOf": [
                   "AMUL14"
                 ],
+                "fromParty": true,
                 "count": 1
               }
             ],
@@ -1736,10 +1747,28 @@
         }
       ],
       "sources": [
-        "https://www.forgottenwars.com/bg1/ar0700.htm"
+        "https://www.forgottenwars.com/bg1/ar0700.htm",
+        "https://www.forgottenwars.com/bg1/ar1300.htm"
       ],
-      "sourceStatus": "classic-guide-supported; original-data parity pending",
-      "acceptanceGaps": []
+      "sourceStatus": "Patched classic NADIN.DLG states 3 and 6 require a living Euric, give reputation and AMUL01, and make Nadine leave. EURIC.DLG is supported by the installed EE base and classic walkthrough.",
+      "classicDialogue": {
+        "resource": "NADIN.DLG",
+        "patch": "BG1 international 1.1.4315",
+        "sha256": "03bbe6001ffc6264f39b886acfd2188d56254b071dde483da178af85fa3974cc",
+        "bytes": 1324,
+        "states": [
+          {"priority": 0, "textRef": 15235, "behavior": "The first unfavorable introduction ends without a quest or reward."},
+          {"priority": 1, "textRef": 15236, "journal": 15780, "behavior": "On an ordinary or favorable first introduction, give the owned AMUL14 and set GivenEuricQuest."},
+          {"priority": 2, "textRef": 15237, "behavior": "Remind the player to find Euric while GivenEuricQuest is set and HelpEuric is zero."},
+          {"priority": 3, "textRef": 15238, "behavior": "At HelpEuric 1, a living Euric and an ordinary reaction set HelpEuric 2, give 300 XP, one reputation and the owned AMUL01, then leave."},
+          {"priority": 6, "textRef": 15239, "behavior": "At HelpEuric 2, acknowledge the necklace if Nadine is still present and no earlier state applies."},
+          {"priority": 4, "textRef": 15240, "behavior": "Constant false entry with no incoming transition."},
+          {"priority": 5, "textRef": 15241, "behavior": "At HelpEuric 1 or 2, a living Euric and a favorable reaction set HelpEuric 2, give 400 XP, one reputation and the owned AMUL01, then leave."}
+        ]
+      },
+      "acceptanceGaps": [
+        "Original EURIC.DLG is absent from the partial classic patch. Confirm the original item transaction, inventory destination, state order, repeats and journal. Original English entry 15244 acknowledges delivery. BGMain.exe 1.1.4315 (SHA-256 eeff4ad22b7aef78b8a94ccb599a37634cec9806ceb0916f86bcb99e5776c131) rejects action 204 used in EE EURIC.DLG (SHA-256 1cedfd09dacf5599baa67e378062f441793a60486fab892631e9bc73ac9cb319)."
+      ]
     },
     {
       "id": "fergusRing",

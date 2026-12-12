@@ -586,6 +586,25 @@ class BaldursGateCustodySourceTest(unittest.TestCase):
         self.assertEqual([item], m.player.getItems())
         self.assertEqual([26844, 26842, 26841], m.stored("plugin_cityCustodyJournal", []))
 
+    def testSurrenderHandlesMissingNativeActorPropertiesAndRetainsAngelo(self):
+        m = self.model
+        guard = m.installCustody()
+
+        def strictObjectProperty(key):
+            if key not in m.owner.properties:
+                raise IndexError("Missing native reflected object property: " + key)
+            return m.owner.properties[key]
+
+        m.owner.getObjectProperty = strictObjectProperty
+        m.runDialogue(guard, ["0", "5"])
+        self.assertEqual(
+            [("FFHUNT", 0), ("FFHUNT", 5), ("FLAMC7", 13), ("ANGELO", 5), ("ANGELO", 15)],
+            [(row["dialogue"], row["edge"]) for row in m.stored("plugin_cityCustodyTrace", [])],
+        )
+        self.assertEqual("jailed", m.world.getStringProperty("plugin_cityCustodyState"))
+        self.assertIsNone(m.world.getObjectByName("cityCustodyAngelo"))
+        self.assertIs(m.owner.getObjectProperty("plugin_cityActor_cityCustodyAngelo"), m.owner.participant("ANGELO"))
+
     def testCancelledHearingRetainsCursorWithoutRepeatingArrest(self):
         m = self.model
         m.runDialogue(m.installCustody(), ["0", ""])

@@ -648,6 +648,8 @@ def load(self, context):
         return document.get("quests", []) if isinstance(document, dict) else document
 
     def quest(obj, key):
+        if key == "nadineEuric":
+            restoreNadineQuest(obj)
         entry = firstMatch((row for row in definitions(obj) if row["id"] == key), None)
         if key == "eltanIronThrone" and entry:
             # Old saves embedded a report requiring two unrelated Merchant League letters.
@@ -661,6 +663,44 @@ def load(self, context):
                     if report:
                         return {**entry, "outcomes": [{**reports[0], "conditions": report["conditions"]}]}
         return entry
+
+    def restoreNadineQuest(obj):
+        game_map = world(obj)
+        if game_map.getBoolProperty("plugin_cityNadineQuestRestored"):
+            return
+        registry = clock(obj)
+        if not registry:
+            return
+        document = read(registry, "questDefinitions", [])
+        rows = document.get("quests", []) if isinstance(document, dict) else document
+        for index, row in enumerate(rows):
+            if row["id"] != "nadineEuric":
+                continue
+            if "classicDialogue" not in row:
+                configured = obj.getGame().createObject("cityClock")
+                source = read(configured, "questDefinitions", {})
+                updated = firstMatch((entry for entry in source["quests"] if entry["id"] == "nadineEuric"), None)
+                if not updated or "classicDialogue" not in updated:
+                    raise ValueError("The configured city lacks Nadine's patched quest")
+                rows[index] = updated
+                write(registry, "questDefinitions", document)
+            current = stage(obj, "nadineEuric")
+            if current in ("active", "completed"):
+                game_map.setNumericProperty("plugin_cityNadineJournal", 15780)
+            if current == "completed":
+                name = "cityAr0715Actor1"
+                active = game_map.getObjectByName(name)
+                mother = active or optionalObjectProperty(registry, "plugin_cityParked_" + name)
+                if mother:
+                    mother.setBoolProperty("plugin_cityDeparted", True)
+                if active:
+                    registry.setObjectProperty("plugin_cityParked_" + name, active)
+                    parked = read(registry, "plugin_cityParkedActors", [])
+                    if name not in parked:
+                        write(registry, "plugin_cityParkedActors", parked + [name])
+                    game_map.removeObject(active)
+            game_map.setBoolProperty("plugin_cityNadineQuestRestored", True)
+            return
 
     def stage(obj, key):
         return world(obj).getStringProperty("plugin_cityQuest_" + key) or "notStarted"
@@ -703,6 +743,30 @@ def load(self, context):
 
     def hasItems(owner, requirement):
         return sum(quantity(item) for item in findItems(owner, requirement)) >= requirement.get("count", 1)
+
+    def itemShares(obj, requirement):
+        player = hero(obj)
+        if not requirement.get("fromParty"):
+            return [(player, requirement)] if hasItems(player, requirement) else []
+        codes = requirement.get("anyOf", [requirement.get("item", "")])
+        remaining = requirement.get("count", 1)
+        shares = []
+        for owner in [player, *companions(obj)]:
+            if not owner or not owner.isAlive():
+                continue
+            bag = owner.getItems()
+            available = sum(
+                quantity(item)
+                for item in possessions(owner)
+                if sourceCode(item) in codes and (item in bag or not item.hasTag("cursed"))
+            )
+            if available:
+                count = min(remaining, available)
+                shares.append((owner, {**requirement, "count": count}))
+                remaining -= count
+                if not remaining:
+                    return shares
+        return []
 
     def releaseReward(owner, requirement):
         if hasItems(owner, requirement):
@@ -794,6 +858,9 @@ def load(self, context):
             write(game_map, "plugin_cityVisitedAreas", visited)
         game_map.setStringProperty("activeSimulationRegion", area)
 
+    def cityFlag(obj, name):
+        return world(obj).getBoolProperty("plugin_cityFlag_" + name)
+
     def applyCondition(obj, condition):
         game_map, player = world(obj), hero(obj)
         if condition.get("not") and applyCondition(obj, condition["not"]):
@@ -815,7 +882,7 @@ def load(self, context):
             return False
         if any(game_map.getBoolProperty("plugin_cityFlag_" + name) for name in condition.get("absentFlags", [])):
             return False
-        if any(not hasItems(player, row) for row in condition.get("items", [])):
+        if any(not itemShares(obj, row) for row in condition.get("items", [])):
             return False
         score, reputation = social(obj), game_map.getNumericProperty("plugin_cityReputation") or 10
         if score < condition.get("minSocial", -1000) or score > condition.get("maxSocial", 1000):
@@ -1110,11 +1177,19 @@ def load(self, context):
     def applyEffects(obj, effects, owner):
         player = hero(obj)
         cost = -min(0, effects.get("gold", 0))
-        if player.getGold() < cost or any(not hasItems(player, row) for row in effects.get("takeItems", [])):
+        if player.getGold() < cost:
             return False
+        transfers = []
         for row in effects.get("takeItems", []):
+            shares = itemShares(obj, row)
+            if not shares:
+                return False
+            transfers.extend(shares)
+        for donor, row in transfers:
+            if row.get("fromParty"):
+                releaseReward(donor, row)
             recipient = owner if isinstance(owner, CCreature) and not row.get("consume") else None
-            if not takeItems(player, row, recipient):
+            if not takeItems(donor, row, recipient):
                 return False
         player.addGold(effects.get("gold", 0))
         player.addExp(effects.get("xp", 0))
@@ -1251,9 +1326,16 @@ def load(self, context):
                 ),
                 name,
             )
-            return self.custodyCall(binding, binding["map"], "getObjectByName", native_id) or self.custodyCall(
-                binding, self, "getObjectProperty", "plugin_cityActor_" + native_id
+            active = self.custodyCall(binding, binding["map"], "getObjectByName", native_id)
+            if active:
+                return active
+            retained = optionalObjectProperty(
+                self,
+                "plugin_cityActor_" + native_id,
+                lambda owner, key: self.custodyCall(binding, owner, "getObjectProperty", key),
             )
+            self.requireCustodyBinding(binding)
+            return retained
 
         def globalValue(self, name, scope, binding=None):
             binding = binding if binding is not None else self.captureCustodyBinding()
@@ -2415,6 +2497,10 @@ def load(self, context):
             source_row = clock(self).poisonQuestPresentation(self.getStringProperty("questKey"))
             if source_row is not None:
                 return source_row["objective"]
+            if self.getStringProperty("questKey") == "nadineEuric" and stage(self, "nadineEuric") == "active":
+                if cityFlag(self, "euricAmuletGiven"):
+                    return "Euric has his mother's amulet. Return to Nadine in the central district."
+                return "Find Euric at the southeastern inn and give him Nadine's good-luck amulet."
             row = quest(self, self.getStringProperty("questKey")) or {}
             return row.get("title", self.getStringProperty("description")) + ": " + stage(self, row.get("id", ""))
 
@@ -2673,6 +2759,8 @@ def load(self, context):
             row = quest(self, key)
             if not row or not self.canInteract() or stage(self, key) != "notStarted":
                 return False
+            if key == "nadineEuric" and self.actor().getBoolProperty("plugin_cityNadineRefusedHelp"):
+                return False
             if self.actor().getBoolProperty("plugin_cityPetrified"):
                 return False
             if not any(matches(self.actor(), selector) for selector in row["givers"]):
@@ -2699,6 +2787,8 @@ def load(self, context):
                 )
                 world(self).setNumericProperty("plugin_cityFentenJournal", 15752 if favorable else 15751)
             setStage(self, key, "active")
+            if key == "nadineEuric":
+                world(self).setNumericProperty("plugin_cityNadineJournal", 15780)
             hero(self).addQuest(questId(key))
             clock(self).spawnActors()
             clock(self).applySchedules()
@@ -3085,6 +3175,10 @@ def load(self, context):
             write(world(self), "plugin_cityTalked", talked)
             count = actor.getNumericProperty("plugin_cityTalkCount") + 1
             actor.setNumericProperty("plugin_cityTalkCount", count)
+            if matches(actor, {"creature": "NADINE", "area": "AR0715"}):
+                return (yield from self.nadineConversation(actor))
+            if matches(actor, {"creature": "EURIC", "area": "AR1306"}):
+                return (yield from self.euricConversation())
             if actor.getStringProperty("sourceDialogue") == "FENTEN":
                 return (yield from self.fentenConversation(actor))
             yield uiRequest(
@@ -3095,6 +3189,43 @@ def load(self, context):
                 or "Keep your purse close in Baldur's Gate. The inns offer a bed and city news; "
                 "the Flaming Fist keeps watch, and the Iron Throne's business troubles the streets.",
             )
+
+        def nadineConversation(self, actor):
+            current = stage(self, "nadineEuric")
+            if current == "notStarted":
+                if actor.getBoolProperty("plugin_cityNadineRefusedHelp"):
+                    message = "Nadine has nothing more to ask of you."
+                elif social(self) < 7:
+                    actor.setBoolProperty("plugin_cityNadineRefusedHelp", True)
+                    message = "I need someone I can trust to help my family. I'll look elsewhere."
+                elif self.acceptNadineEuric():
+                    message = "My youngest son, Euric, has run away again. Please find him and give him this amulet."
+                else:
+                    return False
+            elif current == "active" and not cityFlag(self, "euricAmuletGiven"):
+                message = "Have you found Euric? He still needs his amulet."
+            elif self.canQuestNadineEuricFavorable() or self.canQuestNadineEuricComplete():
+                outcome = "favorable" if social(self) >= 12 else "complete"
+                if not (yield from self.performQuestOutcomeFlow("nadineEuric", outcome)):
+                    return False
+                message = "Thank you for finding him. He'll come home in his own time. Take this necklace."
+            elif current == "completed":
+                message = "I hope the necklace I gave you has served you well."
+            else:
+                message = "Nadine has nothing more to ask of you."
+            yield uiRequest("showReader", flowGame(self.getGame()), "Nadine", message)
+
+        def euricConversation(self):
+            if self.canQuestNadineEuricDeliver():
+                yield uiRequest("showReader", flowGame(self.getGame()), "Euric", "What's that amulet? Is it for me?")
+                if not (yield from self.performQuestOutcomeFlow("nadineEuric", "deliver")):
+                    return False
+                message = "My mother sent you, didn't she? All right, I'll wear it."
+            elif cityFlag(self, "euricAmuletGiven"):
+                message = "Tell my mother I'm doing well when you see her."
+            else:
+                message = "I haven't done anything. Leave me alone."
+            yield uiRequest("showReader", flowGame(self.getGame()), "Euric", message)
 
         def fentenShellLot(self):
             party = [hero(self)] + [actor for actor in companions(self) if actor and actor.isAlive()]
@@ -8935,6 +9066,7 @@ def load(self, context):
             if not self.ensureCitySourceKillXp():
                 return
             self.restoreContainerArtwork()
+            restoreNadineQuest(self)
             if self.getBoolProperty("plugin_cityPoisonSourceEnabled"):
                 self.poisonInitializeSource()
             if False:
@@ -9562,6 +9694,7 @@ def load(self, context):
 
         def applySchedules(self):
             game_map = self.getMap()
+            restoreNadineQuest(self)
             self.relocateActors()
             hour = scheduleSlot(game_map.getNumericProperty("plugin_cityTicks"))
             phase = game_map.getNumericProperty("plugin_cityPhase") or 5

@@ -66,12 +66,29 @@ def withoutAppearance(document, config, geometry, dialogs):
     if (chest["sourceLockDifficulty"], chest["forbidPicking"], chest["forbidForcing"]) != (100, True, True):
         raise ValueError("Unreviewed palace basement lock")
     chest.update(sourceLockDifficulty=90, forbidPicking=False, forbidForcing=False)
-    restoreEarlierEltanReport(config["cityClock"]["properties"])
+    restoreEarlierQuestDefinitions(document, config["cityClock"]["properties"])
     return {"map": document, "config": config, "geometry": geometry, "dialogs": dialogs}
 
 
-def restoreEarlierEltanReport(clock):
+def restoreEarlierQuestDefinitions(document, clock):
     definitions = json.loads(clock["questDefinitions"].removeprefix("city-json:"))
+    # Verify the full replacement from the reviewed Nadine branch before comparing the older city snapshot.
+    nadine = next(row for row in definitions["quests"] if row["id"] == "nadineEuric")
+    if digest(nadine) != "6394251304a51c4df5a8b4f0637da96b11fde370ed9d654e1b3a7193f9e72e07":
+        raise ValueError("Unreviewed Nadine quest or dialogue")
+    for key, initial in (("plugin_cityNadineQuestRestored", True), ("plugin_cityFlag_euricAmuletGiven", False)):
+        if document["properties"].pop(key) is not initial or document["propertytypes"].pop(key) != "bool":
+            raise ValueError("Unreviewed Nadine map state")
+    favorable, ordinary, delivery = nadine["outcomes"]
+    for reward in (favorable, ordinary):
+        del reward["conditions"]["not"], reward["effects"]["departActors"]
+    del ordinary["conditions"]["minSocial"]
+    del delivery["conditions"]["items"][0]["fromParty"], delivery["effects"]["takeItems"][0]["fromParty"]
+    nadine["sources"].pop()
+    nadine["sourceStatus"] = "classic-guide-supported; original-data parity pending"
+    nadine["acceptanceGaps"] = []
+    del nadine["classicDialogue"]
+
     quest = next(row for row in definitions["quests"] if row["id"] == "eltanIronThrone")
     report = quest["outcomes"][0]
     floors = ("AR0616", "AR0612", "AR0613", "AR0614", "AR0615")
