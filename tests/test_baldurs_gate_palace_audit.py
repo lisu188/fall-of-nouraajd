@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from scripts import audit_baldurs_gate_original_palace as original_audit
 from scripts import audit_baldurs_gate_palace as audit
 
 FIXTURE = Path(__file__).parent / "fixtures" / "baldurs_gate_palace_scene_audit.json"
@@ -123,14 +124,29 @@ class PalaceAuditParserTest(unittest.TestCase):
                 else:
                     payload = data["payloads"][base, extension]
                 (path / name.lower()).write_bytes(payload)
-            report = audit.auditOriginalPalace(None, path)
+            report = original_audit.auditOriginalPalace(None, path)
             self.assertEqual(4, len(report["original"]["resources"]))
             for edition, values in (("original", (42, 44)), ("enhancedEdition", (31, 33))):
                 liia = report[edition]["dukes"]["LIIA"]
                 self.assertEqual(values, (liia["currentHp"], liia["maxHp"]))
             (path / "liia.cre").unlink()
             with self.assertRaisesRegex(audit.source.AuditError, "Missing original palace resources: LIIA.CRE"):
-                audit.auditOriginalPalace(None, path)
+                original_audit.auditOriginalPalace(None, path)
+
+    def testOriginalComparisonCommandWritesTheBoundedReportOnlyToANewFile(self):
+        report = {"original": {"resources": {"LIIA.CRE": {}}}, "originalParityEstablished": False}
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "comparison.json"
+            args = ["--game-root", "install", "--original-override", "patch", "--output", str(output)]
+            with patch.object(original_audit, "auditOriginalPalace", return_value=report) as compare, patch(
+                "builtins.print"
+            ) as summary:
+                original_audit.main(args)
+                compare.assert_called_once_with(Path("install"), Path("patch"))
+                self.assertEqual(1, json.loads(summary.call_args.args[0])["resources"])
+                self.assertEqual(audit.encodeReport(report).encode("utf-8"), output.read_bytes())
+                with self.assertRaises(FileExistsError):
+                    original_audit.main(args)
 
     def testStandaloneAuditPinsChangedDecoderBytesWithTheSameKeyAndHistoricalResources(self):
         with self.standaloneAuditSources() as source:

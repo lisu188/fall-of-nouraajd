@@ -59,7 +59,7 @@ On a palace turn in an older save, living Liia receives the corrected base stami
 
 Original `SAREVO.DLG` state 10 transition 11 sets `SarevokBehavior` to 4, closes four doors, starts the global `SarevokRun` timer at 10, shouts and turns hostile. Original `SAREVOK.BCS` block 4 requires an expired timer, behavior 4, a visible target and Winski's absence. It creates Winski at (693, 578), reopens the doors and starts `EndCut01`. Its separate block 1 tests HP below 150 and starts `narrat2`. Original cutscene contents, timer conversion into native turns and exhaustive scene parity remain open. The factual comparison reports both resource hashes and the staged EE opcode tables used for decoding.
 
-Run `python scripts/audit_baldurs_gate_palace.py --game-root <ee-installation> --original-override <patch-Override-directory> --output <new-report.json>` to regenerate the four-resource comparison saved in `tests/fixtures/baldurs_gate_palace_original.json`.
+Run `python scripts/audit_baldurs_gate_original_palace.py --game-root <ee-installation> --original-override <patch-Override-directory> --output <new-report.json>` to regenerate the four-resource comparison saved in `tests/fixtures/baldurs_gate_palace_original.json`.
 
 The international BG1 1.1.4315 patch contains 45 resources in the audited city closure, including 18 dialogues,
 four areas, twelve creatures, nine items and two compiled scripts. The installer fingerprint matches the
