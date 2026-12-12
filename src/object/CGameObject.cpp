@@ -243,7 +243,7 @@ std::shared_ptr<CMap> CGameObject::getMap() {
     return currentGame ? currentGame->getMap() : nullptr;
 }
 
-std::shared_ptr<CGame> CGameObject::getGame() { return game.lock(); }
+std::shared_ptr<CGame> CGameObject::getGame() { return lockGame(); }
 
 void CGameObject::setGame(std::shared_ptr<CGame> map) { this->game = map; }
 
@@ -384,21 +384,26 @@ std::shared_ptr<CAnimation> CGameObject::getGraphicsObject() {
 }
 
 void CGameObject::connect(std::string signal, std::shared_ptr<CGameObject> object, std::string slot) {
-    connections.emplace_back(signal, object, slot);
+    connections.push_back({std::move(signal), object, std::move(slot)});
 }
 
 void CGameObject::disconnect(const std::string &signal, const std::shared_ptr<CGameObject> &object,
                              const std::string &slot) {
-    auto it = connections.begin();
-    while (it != connections.end()) {
-        auto &[connectedSignal, connectedObject, connectedSlot] = *it;
-        auto target = connectedObject.lock();
-        if (!target || (connectedSignal == signal && target == object && connectedSlot == slot)) {
-            it = connections.erase(it);
-            continue;
+    for (auto &connection : connections) {
+        if (connection.signal == signal && connection.slot == slot && connection.target.lock() == object) {
+            connection.target.reset();
         }
-        ++it;
     }
+    if (dispatchingSignals) {
+        prunePending = true;
+    } else {
+        pruneConnections();
+    }
+}
+
+void CGameObject::pruneConnections() noexcept {
+    connections.remove_if([](const Connection &connection) { return connection.target.expired(); });
+    prunePending = false;
 }
 
 void CGameObject::notifyPropertyChanged(const std::string &name) {

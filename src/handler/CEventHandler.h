@@ -21,6 +21,9 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "core/CUtil.h"
 #include "object/CObject.h"
 
+#include <unordered_map>
+#include <vector>
+
 class CMap;
 
 class CTrigger;
@@ -92,5 +95,8 @@ class CEventHandler : public CGameObject {
     std::set<std::shared_ptr<CTrigger>> getTriggers();
 
   private:
+    [[nodiscard]] std::vector<std::shared_ptr<CTrigger>> matchingTriggers(const std::string &name,
+                                                                          const std::string &kind) const;
+
     TriggerMap triggers;
 };

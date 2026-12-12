@@ -127,6 +127,16 @@ void dispatchObjectEvent(const std::shared_ptr<CMapObject> &object, const std::s
 }
 } // namespace
 
+std::vector<std::shared_ptr<CTrigger>> CEventHandler::matchingTriggers(const std::string &name,
+                                                                       const std::string &kind) const {
+    const auto [first, last] = triggers.equal_range({name, kind});
+    std::vector<std::shared_ptr<CTrigger>> snapshot;
+    for (auto it = first; it != last; ++it) {
+        snapshot.push_back(it->second);
+    }
+    return snapshot;
+}
+
 bool CEventHandler::combatEvent(std::shared_ptr<CMapObject> object, const std::string &kind,
                                 const std::function<std::shared_ptr<CGameEvent>()> &makeEvent,
                                 const std::function<bool()> &current) const {
@@ -135,12 +145,7 @@ bool CEventHandler::combatEvent(std::shared_ptr<CMapObject> object, const std::s
          kind != CGameEvent::CType::onCombatPacket)) {
         return false;
     }
-    const auto range = triggers.equal_range(std::make_pair(object->getName(), kind));
-    std::vector<std::shared_ptr<CTrigger>> snapshot;
-    for (auto it = range.first; it != range.second; ++it) {
-        snapshot.push_back(it->second);
-    }
-    for (const auto &trigger : snapshot) {
+    for (const auto &trigger : matchingTriggers(object->getName(), kind)) {
         if (!current()) {
             return false;
         }
@@ -161,9 +166,9 @@ void CEventHandler::gameEvent(std::shared_ptr<CMapObject> object, std::shared_pt
     }
     auto entry_fields = captureObjectEntry(object, event);
     dispatchObjectEvent(object, event);
-    auto range = triggers.equal_range(std::make_pair(object->getName(), event->getType()));
-    std::for_each(range.first, range.second,
-                  [object, event](TriggerMap::value_type x) { x.second->trigger(object, event); });
+    for (const auto &trigger : matchingTriggers(object->getName(), event->getType())) {
+        trigger->trigger(object, event);
+    }
     if (!entry_fields.is_null()) {
         CPlaytestTrace::record("object_entered", std::move(entry_fields));
     }
@@ -215,11 +220,7 @@ vstd::task<void> CEventHandler::gameEventAsync(std::shared_ptr<CMapObject> objec
         }
         checkActive();
         // Object hooks can register triggers; take the observer snapshot after they finish.
-        auto range = self->triggers.equal_range(std::make_pair(object->getName(), event->getType()));
-        std::vector<std::shared_ptr<CTrigger>> snapshot;
-        for (auto it = range.first; it != range.second; ++it) {
-            snapshot.push_back(it->second);
-        }
+        const auto snapshot = self->matchingTriggers(object->getName(), event->getType());
         for (const auto &trigger : snapshot) {
             checkActive();
             if (!trigger) {
@@ -305,6 +306,6 @@ std::shared_ptr<CGameObject> CGameEventCaused::getCause() const { return cause; 
 CGameEventCaused::CGameEventCaused(std::string type, std::shared_ptr<CGameObject> cause)
     : CGameEvent(std::move(type)), cause(std::move(cause)) {}
 
-CGameEvent::CGameEvent() {}
+CGameEvent::CGameEvent() = default;
 
-CGameEventCaused::CGameEventCaused() {}
+CGameEventCaused::CGameEventCaused() = default;

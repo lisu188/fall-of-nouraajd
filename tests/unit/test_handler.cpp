@@ -1090,7 +1090,43 @@ void test_fight_handler_reports_explicit_outcomes_and_final_status() {
                 "self-defeat should remove the defeated attacker from the map");
 }
 
+void runSynchronousTriggerRegistrationRegression() {
+    auto object = std::make_shared<TurnHookRegistrationProbe>();
+    object->setName("unitSyncHook");
+    const auto event = std::make_shared<CGameEvent>(CGameEvent::CType::onTurn);
+    int earlyCalls = 0;
+    int lateCalls = 0;
+    int unrelatedCalls = 0;
+    CEventHandler handler;
+    auto late = std::make_shared<CCustomTrigger>(object->getName(), event->getType(), [&](auto, auto) { ++lateCalls; });
+    late->setName("unitLateTrigger");
+    auto registerDuringDispatch = [&](auto, auto) {
+        if (++earlyCalls != 1) {
+            return;
+        }
+        // Grow the table during a callback to invalidate iterators into the live equal_range.
+        for (int i = 0; i < 128; ++i) {
+            handler.registerTrigger(std::make_shared<CCustomTrigger>("unitOther" + std::to_string(i), event->getType(),
+                                                                     [&](auto, auto) { ++unrelatedCalls; }));
+        }
+        handler.registerTrigger(late);
+    };
+    auto first = std::make_shared<CCustomTrigger>(object->getName(), event->getType(), registerDuringDispatch);
+    first->setName("unitFirstTrigger");
+    auto hook = std::make_shared<CCustomTrigger>(object->getName(), event->getType(), registerDuringDispatch);
+    hook->setName("unitHookTrigger");
+    handler.registerTrigger(first);
+    object->hook = [&] { handler.registerTrigger(hook); };
+    handler.gameEvent(object, event);
+    expect_true(earlyCalls == 2 && lateCalls == 0 && unrelatedCalls == 0,
+                "synchronous dispatch must include hook registrations and isolate trigger registrations");
+    handler.gameEvent(object, event);
+    expect_true(earlyCalls == 4 && lateCalls == 1 && unrelatedCalls == 0,
+                "a trigger added during dispatch must run once on the next matching event");
+}
+
 void testAsyncEventsAwaitOrderedTriggerSnapshotsAfterObjectHooks() {
+    runSynchronousTriggerRegistrationRegression();
     auto loop = vstd::event_loop<>::instance();
     auto game = makeWindowlessFightGame();
     auto handler = game->getMap()->getEventHandler();

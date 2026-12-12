@@ -289,7 +289,12 @@ class CMap : public CGameObject {
     void navigationCellChanged(Coords coords);
     bool hasRegisteredTile(const CTile *tile) const;
 
+    // Borrowed storage. Hold getNavigationMutex() for the entire read if edits can overlap.
     const std::vector<CNavigationEdge> &getNavigationEdges() const;
+    [[nodiscard]] std::vector<CNavigationEdge> navigationEdgesSnapshot() const;
+    [[nodiscard]] bool hasEnabledNavigationEdges() const;
+    [[nodiscard]] bool hasNavigationEdge(Coords source, Coords target,
+                                         const std::optional<std::string> &sourceObjectName) const;
 
     std::vector<Coords> getNavigationNeighbors(Coords coords, bool includeSelf = false) const;
 

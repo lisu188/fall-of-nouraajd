@@ -84,15 +84,11 @@ void map_register_navigation_edge(const std::shared_ptr<CMap> &map, Coords sourc
 
 bool map_has_navigation_edge(const std::shared_ptr<CMap> &map, Coords source, Coords target,
                              py::object sourceObjectName = py::none()) {
-    source = map->normalizeCoords(source);
-    target = map->normalizeCoords(target);
     std::optional<std::string> expectedSourceObjectName;
     if (!sourceObjectName.is_none()) {
         expectedSourceObjectName = sourceObjectName.cast<std::string>();
     }
-    return std::ranges::any_of(map->getNavigationEdges(), [&](const CNavigationEdge &edge) {
-        return edge.source == source && edge.target == target && edge.sourceObjectName == expectedSourceObjectName;
-    });
+    return map->hasNavigationEdge(source, target, expectedSourceObjectName);
 }
 
 py::list graphics_children(CGameGraphicsObject &self) {
