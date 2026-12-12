@@ -26,6 +26,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "core/CGame.h"
 #include "core/CMap.h"
 #include "core/CNavigation.h"
+#include "core/CNavigationFlow.h"
 #include "core/CStats.h"
 #include "core/CSlotConfig.h"
 #include "core/CTypes.h"
@@ -308,6 +309,8 @@ void test_many_target_controllers_share_one_goal_without_mutating_navigation() {
 
     performance_guard::clearTargetFlowCache();
     expect_true(performance_guard::targetFlowCacheSize() == 0, "shared-goal flow cache should start empty");
+    const auto service = fixture.map->getNavigationService();
+    const auto before = service->flowStatistics();
     performance_guard::resetMapCoordinateLookupProbe();
     std::vector<vstd::task_handle<Coords>> pending;
     for (const auto &actor : actors) {
@@ -318,6 +321,7 @@ void test_many_target_controllers_share_one_goal_without_mutating_navigation() {
         steps.push_back(game_async::wait(task, game_async::WaitMode::PostedWork));
     }
     const auto cold_probes = performance_guard::mapCoordinateLookupProbeCount();
+    const auto cold = service->flowStatistics();
     performance_guard::disableMapCoordinateLookupProbe();
     for (std::size_t i = 0; i < actors.size(); ++i) {
         const auto &actor = actors[i];
@@ -348,7 +352,11 @@ void test_many_target_controllers_share_one_goal_without_mutating_navigation() {
         game_async::wait(task, game_async::WaitMode::PostedWork);
     }
     const auto warm_probes = performance_guard::mapCoordinateLookupProbeCount();
+    const auto warm = service->flowStatistics();
     performance_guard::disableMapCoordinateLookupProbe();
+    expect_true(cold.fieldsCreated == before.fieldsCreated + 1 && warm.fieldsCreated == cold.fieldsCreated &&
+                    warm.expandedNodes == cold.expandedNodes,
+                "scalar pursuit must build one field and perform no extra expansions on warm requests");
     expect_true(performance_guard::targetFlowCacheSize() == 1,
                 "repeated shared-goal reads should keep reusing the cached target flow field");
     // Unique actor cells are inspected at most once per adjacent flood cell, plus
@@ -358,7 +366,9 @@ void test_many_target_controllers_share_one_goal_without_mutating_navigation() {
     expect_true(warm_probes <= SHARED_TARGET_ACTORS * 2,
                 "concurrent warm requests must reuse the settled flood without expanding it again");
     std::cout << "Shared target flow coordinate probes: cold=" << cold_probes << "/" << SHARED_TARGET_ACTORS * 8
-              << " warm=" << warm_probes << "/" << SHARED_TARGET_ACTORS * 2 << "\n";
+              << " warm=" << warm_probes << "/" << SHARED_TARGET_ACTORS * 2
+              << " fields=" << warm.fieldsCreated - before.fieldsCreated
+              << "/1 warmExpansions=" << warm.expandedNodes - cold.expandedNodes << "/0\n";
 }
 
 void test_relevant_object_move_invalidates_target_navigation() {

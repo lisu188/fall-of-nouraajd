@@ -49,10 +49,13 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include <map>
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iterator>
 #include <memory>
+#include <mutex>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -670,6 +673,56 @@ void test_controller_connector_costs_agree_and_invalidate_flow() {
                 "reverse pursuit must not narrow a large destination-plus-connector price");
 }
 
+void testPursuitRechecksOriginAfterBlockedTileLookup() {
+    auto game = std::make_shared<CGame>();
+    auto map = open_tile_map(game, 4, 1);
+    auto target = std::make_shared<CMapObject>();
+    target->setGame(game);
+    target->setName("relocationGoal");
+    target->setCoords(Coords(3, 0, 0));
+    map->addObject(target);
+    auto chaser = creature_at(0, 0, 0);
+    chaser->setGame(game);
+    chaser->setName("relocationChaser");
+    chaser->setLevel(1);
+    chaser->setHp(1);
+    chaser->setCanStep(true);
+    auto controller = std::make_shared<CTargetController>();
+    controller->setTarget(target->getName());
+    chaser->setController(controller);
+    map->addObject(chaser);
+
+    auto entered = std::make_shared<std::promise<void>>();
+    auto started = entered->get_future();
+    std::promise<void> resume;
+    map->removeTile(3, 0, 0);
+    game->getObjectHandler()->registerType("blockedPursuitFloor", [entered, resumed = resume.get_future().share()] {
+        entered->set_value();
+        {
+            pybind11::gil_scoped_release release;
+            resumed.wait();
+        }
+        return tile(false);
+    });
+    map->setDefaultTiles({{0, "blockedPursuitFloor"}});
+    auto pending = game->getContext()->spawnTask(controller->controlAsync(chaser));
+    bool reached = false;
+    {
+        pybind11::gil_scoped_release release;
+        reached = started.wait_for(std::chrono::seconds(5)) == std::future_status::ready;
+    }
+    const Coords relocated(1, 0, 0);
+    if (reached) {
+        std::unique_lock lock(map->getNavigationMutex(), std::try_to_lock);
+        if (lock.owns_lock())
+            chaser->relocateWithoutMoveHooks(relocated);
+    }
+    resume.set_value();
+    const auto result = resolve_coords(pending);
+    expect_true(reached && chaser->getCoords() == relocated && result == relocated,
+                "a blocked pursuit lookup must allow relocation and return the new origin");
+}
+
 void test_target_controller_concurrent_requests_extend_and_reuse_shared_flow() {
     auto game = std::make_shared<CGame>();
     auto map = open_tile_map(game, 257, 1);
@@ -840,6 +893,13 @@ void testNativePursuitBatchesMapTurnsWithoutReplacingCustomControllers() {
     game_async::run(CTargetController::controlNativeBatchAsync(retained), game_async::WaitMode::PostedWork);
     expect_true(retained->completed && retained->isCurrent(),
                 "the shutdown fixture must first complete a current native pursuit batch");
+    const auto goal = target->getCoords();
+    const auto epoch = map->getRoutingEpoch();
+    target->relocateWithoutMoveHooks(Coords(2, 0, 0));
+    expect_true(map->getRoutingEpoch() == epoch && !retained->isCurrent(),
+                "a passable target moving without a routing change must invalidate a pending pursuit result");
+    target->relocateWithoutMoveHooks(goal);
+    expect_true(retained->isCurrent(), "restoring the target must restore the retained batch before shutdown");
     game->getContext()->shutdown();
     expect_true(!retained->isCurrent(), "a retained batch must fail closed after its navigation session shuts down");
     game_async::run(CTargetController::controlNativeBatchAsync(retained), game_async::WaitMode::PostedWork);
@@ -2487,6 +2547,7 @@ int main() {
     test_player_controller_stops_and_clears_path_when_obstacle_appears();
     test_npc_random_controller_prefers_longer_lower_cost_route();
     test_target_controller_flow_field_prefers_longer_lower_cost_route();
+    testPursuitRechecksOriginAfterBlockedTileLookup();
     test_target_controller_concurrent_requests_extend_and_reuse_shared_flow();
     testNativePursuitBatchesMapTurnsWithoutReplacingCustomControllers();
     test_controller_connector_costs_agree_and_invalidate_flow();
