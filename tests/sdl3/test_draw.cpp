@@ -55,6 +55,26 @@ void testSurfacePacking() {
             "RGB converted to opaque RGBA");
 }
 
+void testBlendedDrawing(SDL_Renderer *renderer) {
+    bool drew = false;
+    fn::sdl::drawBlended(nullptr, [&] { drew = true; });
+    require(!drew, "a failed blend-mode query must skip the draw");
+
+    require(SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_ADD), "set original blend mode");
+    struct Interrupted {};
+    SDL_BlendMode mode = SDL_BLENDMODE_NONE;
+    try {
+        fn::sdl::drawBlended(renderer, [&] {
+            require(SDL_GetRenderDrawBlendMode(renderer, &mode) && mode == SDL_BLENDMODE_BLEND, "blend during draw");
+            throw Interrupted{};
+        });
+    } catch (const Interrupted &) {
+        drew = true;
+    }
+    require(drew && SDL_GetRenderDrawBlendMode(renderer, &mode) && mode == SDL_BLENDMODE_ADD,
+            "an interrupted draw must restore the original blend mode");
+}
+
 void testDrawAndReadback() {
     auto surface = fn::sdl::createRgbaSurface(32, 24);
     require(surface != nullptr, "create drawing target");
@@ -104,6 +124,7 @@ void testDrawAndReadback() {
     require(SDL_SetRenderViewport(r, &region), "set readback viewport");
     auto viewport = fn::sdl::readRendererRgba(r);
     require(viewport.width == 3 && viewport.height == 2 && viewport.bytes.size() == 24, "actual viewport readback");
+    testBlendedDrawing(r);
 }
 
 void testInvalidDimensions() {
