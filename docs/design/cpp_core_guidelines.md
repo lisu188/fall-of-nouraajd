@@ -65,11 +65,20 @@ It still reports additional occurrences. No suppression is needed for these case
 | `tests/unit/test_core.cpp:2907` | `bugprone-use-after-move` | A const rvalue must select the copying overload. Inspecting the source verifies that contract. |
 | `tests/unit/test_core.cpp:2928` | `bugprone-use-after-move` | The test checks the moved-from shared pointer for validity before reusing its pointee and verifying envelope independence. |
 | `tests/unit/test_core.cpp:2972` | `bugprone-use-after-move` | A rejected snapshot must retain the original pointer and contents. The assertion checks this failure guarantee. |
+| `tests/unit/test_navigation_search.cpp:210` | `cppcoreguidelines-pro-type-member-init` | The Dijkstra oracle fills all distances with the maximum value immediately, then sets the start cost to zero. |
+| `tests/unit/test_navigation_snapshot.cpp:538` | `cppcoreguidelines-pro-type-member-init` | The terrain loop assigns each passability flag before using it. Later queries run after the loop finishes. |
+| `tests/unit/test_navigation_snapshot.cpp:567` | `cppcoreguidelines-pro-type-member-init` | Each matrix row starts with a full infinity fill and a zero diagonal before edge insertion. All rows are ready before relaxation. |
+| `scripts/pursuit_profile/profile.cpp:50` | `cppcoreguidelines-pro-type-member-init` | The profiler value-initializes the data with `make_unique<Data>()` and copies the map revision before populating the snapshot. |
+| `tests/json/JsonParseRegression.cpp:25` | `cppcoreguidelines-owning-memory` | The replacement allocation function must avoid recursive allocation while it exercises a nested parse. It transfers the raw block to the C++ caller. |
+| `tests/json/JsonParseRegression.cpp:40â€“43` | `cppcoreguidelines-owning-memory` | The scalar, array, sized scalar and sized array delete functions each free the block returned by the replacement allocator. Their signatures follow the global allocation API. |
+| `tests/json/JsonParseBenchmark.cpp:29` | `cppcoreguidelines-owning-memory` | The standalone benchmark counts allocations inside the replacement allocator. It hands each measured block to the caller. |
+| `tests/json/JsonParseBenchmark.cpp:39â€“42` | `cppcoreguidelines-owning-memory` | All four delete variants pair with the benchmark's allocation function. A second allocation here would perturb the measured counts. |
 | `android/tests/toolchain.cpp:83` | `bugprone-use-after-move` | The toolchain test verifies that the source callback is empty and the destination is callable after transfer. |
 
 ## File dispositions
 
-300 files reviewed. 82 changed from the starting revision.
+300 files reviewed. 83 changed from the starting revision. The 297 files in the planning inventory
+include the first two headers from #1760. Three more headers support Android and native test fixtures.
 
 ### `src/core/bindings/` (8)
 
@@ -235,15 +244,15 @@ Retained (6)
 
 RAII fixtures, explicit thread joins and behavior guards.
 
-Changed (15)
+Changed (16)
 
 - `ScopedEnvironmentVariable.h`
 - `ScopedRng.h`, `test_controller.cpp`, `test_core.cpp`, `test_generated_names.cpp`
 - `test_gui.cpp`, `test_handler.cpp`, `test_map.cpp`, `test_object.cpp`
 - `test_render_context_performance.cpp`, `test_resource.cpp`, `test_serialization_performance.cpp`, `test_ui_foundations.cpp`
-- `test_engine_hotspot_performance.cpp`, `test_ui_frontend.cpp`
+- `test_engine_hotspot_performance.cpp`, `test_ui_frontend.cpp`, `test_vstd.cpp`
 
-Retained (35)
+Retained (34)
 
 - `core_concept_contracts.h`, `native_combat_attempt_regression.h`, `native_combat_boundary_regression.h`, `native_combat_effect_runner_regression.h`
 - `native_combat_facts_regression.h`, `native_crash_diagnostics.h`, `native_test_profile.h`, `native_test_profile_fixture.cpp`
@@ -253,4 +262,4 @@ Retained (35)
 - `test_monster_balance.cpp`, `test_navigation_flow.cpp`, `test_navigation_preview.cpp`, `test_navigation_search.cpp`
 - `test_navigation_snapshot.cpp`, `test_pathfinder_performance.cpp`, `test_performance.cpp`, `test_random_dungeon.cpp`
 - `test_random_map_optimizations.cpp`, `test_sdl_helpers.h`, `test_simulation_regions.cpp`, `test_tile_recipes.cpp`
-- `test_ui_dialogue.cpp`, `test_ui_management.cpp`, `test_ui_navigation.cpp`, `test_vstd.cpp`
+- `test_ui_dialogue.cpp`, `test_ui_management.cpp`, `test_ui_navigation.cpp`
