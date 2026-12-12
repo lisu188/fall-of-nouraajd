@@ -629,7 +629,7 @@ void test_json_parse_expected_success_and_failure() {
     expect_true(!CJsonUtil::isMap(null_json), "null json should not be accepted as maps");
 
     const auto slice = std::string_view(R"(prefix{"value":3}suffix)").substr(6, 11);
-    auto parsed = CJsonUtil::parse_expected(slice, "unit-json");
+    auto parsed = CJsonUtil::parseExpectedView(slice, "unit-json");
     expect_true(parsed.has_value() && parsed->at("value").get<int>() == 3,
                 "parse_expected should return parsed json on success");
 

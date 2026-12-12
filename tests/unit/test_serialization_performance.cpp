@@ -107,6 +107,13 @@ struct TrackedJsonMap {
 };
 
 void testJsonTextInputsAreBorrowed() {
+    using Parse = CJsonUtil::JsonParseResult (*)(std::string, const std::string &, std::source_location);
+    using Preview = std::string (*)(std::string, std::size_t);
+    using Load = std::shared_ptr<json> (*)(std::string, const std::string &);
+    static_assert(std::is_same_v<decltype(&CJsonUtil::parse_expected), Parse>);
+    static_assert(std::is_same_v<decltype(&CJsonUtil::preview_json), Preview>);
+    static_assert(std::is_same_v<decltype(&CJsonUtil::from_string<>), Load>);
+
     struct TrackedText {
         const std::string &text;
         int copies = 0;
@@ -118,9 +125,9 @@ void testJsonTextInputsAreBorrowed() {
     };
     const std::string document = std::string(8190, ' ') + "{}";
     TrackedText input{document};
-    expect_true(CJsonUtil::parse_expected(input).has_value(), "JSON parsing must accept borrowed input");
-    expect_true(CJsonUtil::from_string(input) != nullptr, "the shared JSON wrapper must accept borrowed input");
-    expect_true(CJsonUtil::preview_json(input, 3) == "   ...", "diagnostics must use the requested prefix");
+    expect_true(CJsonUtil::parseExpectedView(input).has_value(), "JSON parsing must accept borrowed input");
+    expect_true(CJsonUtil::fromStringView(input) != nullptr, "the shared JSON wrapper must accept borrowed input");
+    expect_true(CJsonUtil::previewJsonView(input, 3) == "   ...", "diagnostics must use the requested prefix");
     std::cout << "[performance] JSON input bytes=" << document.size() << " copies=" << input.copies
               << " copyBudget=0\n";
     expect_true(input.copies == 0, "JSON text helpers must accept the view without copying the input");

@@ -689,6 +689,10 @@ std::shared_ptr<CTrigger> make_unit_trigger(const std::string &name, const std::
 }
 
 void test_event_handler_trigger_registration_uses_named_comparison_helpers() {
+    static_assert(std::is_same_v<decltype(CGameEvent::CType::onEnter), std::string>);
+    expect_true(CGameEvent::CType::inventoryChanged == "inventoryChanged" &&
+                    CGameEvent::CType::equippedChanged == "equippedChanged",
+                "both inventory-related public event names must retain their signal spelling");
     CEventHandler handler;
     auto first = make_unit_trigger("unitDuplicateTrigger", "unitDuplicateTriggerType");
     auto duplicate = make_unit_trigger("unitDuplicateTrigger", "unitDuplicateTriggerType");

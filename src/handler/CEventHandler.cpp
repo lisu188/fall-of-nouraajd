@@ -24,17 +24,19 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include <utility>
 
-const std::string CGameEvent::CType::onEnter = "onEnter";
-const std::string CGameEvent::CType::onCombatAttempt = "onCombatAttempt";
-const std::string CGameEvent::CType::onCombatRoll = "onCombatRoll";
-const std::string CGameEvent::CType::onCombatPacket = "onCombatPacket";
-const std::string CGameEvent::CType::onTurn = "onTurn";
-const std::string CGameEvent::CType::onCreate = "onCreate";
-const std::string CGameEvent::CType::onDestroy = "onDestroy";
-const std::string CGameEvent::CType::onLeave = "onLeave";
-const std::string CGameEvent::CType::onUse = "onUse";
-const std::string CGameEvent::CType::onEquip = "onEquip";
-const std::string CGameEvent::CType::onUnequip = "onUnequip";
+std::string CGameEvent::CType::onEnter = "onEnter";
+std::string CGameEvent::CType::onCombatAttempt = "onCombatAttempt";
+std::string CGameEvent::CType::onCombatRoll = "onCombatRoll";
+std::string CGameEvent::CType::onCombatPacket = "onCombatPacket";
+std::string CGameEvent::CType::onTurn = "onTurn";
+std::string CGameEvent::CType::onCreate = "onCreate";
+std::string CGameEvent::CType::onDestroy = "onDestroy";
+std::string CGameEvent::CType::onLeave = "onLeave";
+std::string CGameEvent::CType::onUse = "onUse";
+std::string CGameEvent::CType::onEquip = "onEquip";
+std::string CGameEvent::CType::onUnequip = "onUnequip";
+std::string CGameEvent::CType::inventoryChanged = "inventoryChanged";
+std::string CGameEvent::CType::equippedChanged = "equippedChanged";
 
 namespace {
 vstd::task<bool> invokeObjectFlowAsync(std::shared_ptr<CGameObject> object, std::string method,

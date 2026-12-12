@@ -335,7 +335,7 @@ std::shared_ptr<const json> CConfigurationProvider::getConfiguration(const std::
 void CConfigurationProvider::loadConfig(const std::string &path) {
     if (isConfigResourcePath(path)) {
         auto config = CConfigResourceLoader().load(path);
-        configurations.emplace(path, CJsonUtil::from_string(resourcesProvider->load(config->getFilePath()), path));
+        configurations.emplace(path, CJsonUtil::fromStringView(resourcesProvider->load(config->getFilePath()), path));
         return;
     }
 
@@ -388,7 +388,7 @@ std::shared_ptr<json> CResourcesProvider::loadJson(std::string path) {
         logLoadFailure(text.error());
         return nullptr;
     }
-    auto parsed = CJsonUtil::parse_expected(*text, source);
+    auto parsed = CJsonUtil::parseExpectedView(*text, source);
     if (!parsed) {
         CJsonUtil::log_parse_error(parsed.error());
         return nullptr;

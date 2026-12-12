@@ -32,19 +32,19 @@ class CGameEvent : public CGameObject {
   public:
     class CType {
       public:
-        static const std::string onEnter;
-        static const std::string onCombatAttempt;
-        static const std::string onCombatRoll;
-        static const std::string onCombatPacket;
-        static const std::string onTurn;
-        static const std::string onCreate;
-        static const std::string onDestroy;
-        static const std::string onLeave;
-        static const std::string onUse;
-        static const std::string onEquip;
-        static const std::string onUnequip;
-        static const std::string inventoryChanged;
-        static const std::string equippedChanged;
+        static std::string onEnter;
+        static std::string onCombatAttempt;
+        static std::string onCombatRoll;
+        static std::string onCombatPacket;
+        static std::string onTurn;
+        static std::string onCreate;
+        static std::string onDestroy;
+        static std::string onLeave;
+        static std::string onUse;
+        static std::string onEquip;
+        static std::string onUnequip;
+        static std::string inventoryChanged;
+        static std::string equippedChanged;
     };
 
     CGameEvent();

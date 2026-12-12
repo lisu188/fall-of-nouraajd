@@ -40,7 +40,7 @@ inline std::shared_ptr<const json> alias(const std::shared_ptr<const json> &owne
     return std::shared_ptr<const json>(owner, &value);
 }
 
-inline std::string preview_json(std::string_view text, std::size_t limit = 120) {
+inline std::string previewJsonView(std::string_view text, std::size_t limit = 120) {
     if (text.empty()) {
         return "<empty>";
     }
@@ -55,6 +55,8 @@ inline std::string preview_json(std::string_view text, std::size_t limit = 120) 
     }
     return preview;
 }
+
+inline std::string preview_json(std::string text, std::size_t limit = 120) { return previewJsonView(text, limit); }
 
 inline void log_parse_error(const JsonParseError &error) {
     vstd::logger::warning("Failed to parse json from", error.source.empty() ? "<unknown>" : error.source, ":",
@@ -113,23 +115,32 @@ template <fn::JsonMapPointer T> bool isMap(T object) {
     return true;
 }
 
-inline JsonParseResult parse_expected(std::string_view text, const std::string &source = std::string(),
-                                      std::source_location location = std::source_location::current()) {
+inline JsonParseResult parseExpectedView(std::string_view text, const std::string &source = std::string(),
+                                         std::source_location location = std::source_location::current()) {
     try {
         return json::parse(text);
     } catch (const std::exception &exception) {
-        return std::unexpected(JsonParseError{source, exception.what(), preview_json(text), location});
+        return std::unexpected(JsonParseError{source, exception.what(), previewJsonView(text), location});
     }
 }
 
-template <typename T = void>
-std::shared_ptr<json> from_string(std::string_view text, const std::string &source = std::string()) {
-    auto result = parse_expected(text, source);
+inline JsonParseResult parse_expected(std::string text, const std::string &source = std::string(),
+                                      std::source_location location = std::source_location::current()) {
+    return parseExpectedView(text, source, location);
+}
+
+inline std::shared_ptr<json> fromStringView(std::string_view text, const std::string &source = std::string()) {
+    auto result = parseExpectedView(text, source);
     if (!result) {
         log_parse_error(result.error());
         return nullptr;
     }
     return std::make_shared<json>(std::move(*result));
+}
+
+template <typename T = void>
+std::shared_ptr<json> from_string(std::string text, const std::string &source = std::string()) {
+    return fromStringView(text, source);
 }
 
 template <fn::JsonDumpPointer T> std::string to_string(T value, int indent = -1) { return value->dump(indent); }
