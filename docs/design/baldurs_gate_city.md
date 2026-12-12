@@ -38,6 +38,25 @@ Unlinked branches remain in the inventory without a claim of natural reachabilit
 are refused before mutation. These holds and the original-versus-EE differences remain acceptance requirements;
 staging these graphs does not close their ledger obligations.
 
+## Voleta Stiletto in the Thieves' Maze
+
+The wounded thief at the guild entrance recognizes Sarevok from the Iron Throne. A threat, a question about her
+injuries and reassurance lead to different accounts. She can explain the guild's false escape route, describe
+the mage Sarevok dragged past her, or refuse to guide the party. All six paths reach her account of the Undercity.
+The conversation can be repeated after returning to the maze. [Thieves' Maze walkthrough](https://www.forgottenwars.com/bg1/ar0146.htm).
+
+The international 1.1.4315 patch provides all nine states and fourteen transitions in VOLETA.DLG. Its English
+talk table identifies the speaker lines, replies and journal text. The sole original journal action is entry 11735
+on transition 12, after the farewell. It awards no experience, items or gold. The Enhanced Edition inserts journal
+27505 at six earlier replies. The native journal follows the original timing and can finish an active entry from
+an earlier city save. The city quest fixture records the source identifiers, edition differences and reworded
+dialogue. The palace and chapter prerequisites apply at the guild's maze entrance.
+
+The original AR0146 area record places Voleta at (488, 2662) with an all-hours schedule and no local dialogue or script override.
+Her placed dialogue can be reopened after the first meeting. The installed EE actor script additionally initiates
+the first conversation on seeing the party after a short wait. The original actor script and its exact timing
+remain unverified. The dialogue route exercises player-initiated conversation.
+
 ## Fenten and the ankheg trade
 
 Fenten’s house in AR0619 uses the six states in the international BG1 1.1.4315 patch dialogue.

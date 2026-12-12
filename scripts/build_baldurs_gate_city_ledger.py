@@ -671,6 +671,56 @@ def buildLedger(
         )
 
     for index, row in enumerate(quests.get("quests", [])):
+        if row["id"] == "voletaMaze" and "classicDialogue" in row:
+            classic = row["classicDialogue"]
+            dialog_id = "cityAr0146Actor8Dialog"
+            wired_states = {
+                item["properties"]["stateId"]: item["properties"]
+                for item in config.get(dialog_id, {}).get("properties", {}).get("states", [])
+            }
+            for state, original in enumerate(classic["states"]):
+                state_id = "ENTRY" if state == 0 else f"STATE{state}"
+                options = wired_states.get(state_id, {}).get("options", [])
+                for slot, edge in enumerate(original["choices"]):
+                    dest = edge["next"]
+                    option = options[slot]["properties"] if slot < len(options) else {}
+                    action, condition = None, None
+                    if state == 0:
+                        action, condition = "acceptVoletaMaze", "canAcceptVoletaMaze"
+                    elif edge.get("journal"):
+                        action, condition = "questVoletaMazeHear", "canQuestVoletaMazeHear"
+                    callbacks = [name for name in (action, condition) if name]
+                    mapped = (
+                        wired_states.get(state_id, {}).get("text") == original["text"]
+                        and option.get("number") == slot
+                        and option.get("text") == edge["text"]
+                        and option.get("nextStateId") == ("EXIT" if dest is None else f"STATE{dest}")
+                        and option.get("action") == action
+                        and option.get("condition") == condition
+                        and set(callbacks) <= methods.get("BaldursGateDialog", set())
+                    )
+                    entry = add(
+                        f"VOLETA.DLG:classicTransition{edge['transition']}",
+                        "dialogueEdge",
+                        [
+                            evidence(
+                                f"/quests/{index}/classicDialogue/states/{state}/choices/{slot}",
+                                classic["sha256"],
+                                classic["resource"],
+                                quest=True,
+                            )
+                        ],
+                        area="AR0146",
+                        facts={"state": state, "line": original["line"], "slot": slot, "reply": edge["reply"]},
+                        phase={"source": "No chapter check in the dialogue; the maze entrance controls access."},
+                        prerequisites={"entryTrigger": classic["entryTrigger"], "actor": "AR0146#actor8"},
+                        choices=[{"nextState": dest}],
+                        effects={"journal": edge["journal"]} if edge.get("journal") else {},
+                        targets=[dialog_id] if mapped else [],
+                        callbacks=callbacks if mapped else [],
+                    )
+                    entry["editionDifferences"] = [classic["editionDifference"]]
+                    entry["testStatus"]["nativeCases"] = ["baldurs-gate-voleta-maze-warning_Warrior"]
         if row["id"] == "fentenShells" and "classicDialogue" in row:
             classic = row["classicDialogue"]
             sale = "baldurs-gate-fenten-shells"
@@ -744,9 +794,14 @@ def buildLedger(
                 gaps.append("Actor exists but no configured dialog exposes both this action and condition.")
             if not {action, condition} <= callbacks:
                 gaps.append("Concrete action/condition callback methods are missing.")
-            gaps.append(
-                "Guide-supported selected choice; original DLG branch completeness and native outcome evidence pending."
-            )
+            if row["id"] == "voletaMaze" and "classicDialogue" in row:
+                gaps.append(
+                    "Original dialogue verified. The native route and journal receipt remain separate evidence."
+                )
+            else:
+                gaps.append(
+                    "Guide-supported selected choice; original DLG branch completeness and native outcome evidence pending."
+                )
             add(
                 f"quest:{row['id']}:{choice_id}",
                 "questChoice",

@@ -2168,6 +2168,7 @@ class BaldursGateCityRoutesTest(unittest.TestCase):
                 "baldurs-gate-history-helped",
                 "baldurs-gate-history-killed",
                 "baldurs-gate-seven-suns-five-deaths",
+                "baldurs-gate-voleta-maze-warning",
             }
             | {case.id for case in routes.sevenSunsWarningCases()}
             | {case.id for case in routes.sevenSunsMerchantCases()}
@@ -2212,6 +2213,57 @@ class BaldursGateCityRoutesTest(unittest.TestCase):
             self.assertIs(
                 case.id in generated_ids or case.run.keywords["key"] in routes.sevenSunsUiQuestIds(), case.isolated_gui
             )
+
+    def testVoletaWaitsForHerPanelAndContactTurnDuringMazeSimulation(self):
+        for opening in (True, False):
+            with self.subTest(opening=opening):
+                driver = mock.Mock(test=self)
+                polls = 0
+
+                def call(owner, method):
+                    nonlocal polls
+                    if owner == "turn" and method == "poll":
+                        polls += 1
+                        return not opening and polls == 85
+                    self.assertEqual(("loop", "run"), (owner, method))
+
+                driver.call.side_effect = call
+                driver.nativePanel.side_effect = lambda *args, **kwargs: "voleta panel" if polls == 85 else None
+                panel = routes.waitForVoletaTurn(driver, "turn", "loop", opening=opening)
+                self.assertEqual("voleta panel" if opening else None, panel)
+                self.assertEqual(85, polls)
+
+    def testVoletaWaitRejectsACompletedTurnWithoutContact(self):
+        driver = mock.Mock(test=self)
+        driver.call.return_value = True
+        with self.assertRaisesRegex(AssertionError, "Contact finished before Voleta spoke"):
+            routes.waitForVoletaTurn(driver, "turn", "loop", opening=True)
+        driver.nativePanel.assert_not_called()
+
+    def testVoletaWaitExpiresIfTheMazeTurnStopsMakingProgress(self):
+        for opening, message in ((True, "did not open"), (False, "did not finish")):
+            with self.subTest(opening=opening):
+                driver = mock.Mock(test=self)
+                driver.call.return_value = False
+                driver.nativePanel.return_value = None
+                with mock.patch.object(routes, "monotonic", side_effect=[100, 100, 130]):
+                    with self.assertRaisesRegex(AssertionError, message):
+                        routes.waitForVoletaTurn(driver, "turn", "loop", opening=opening)
+                driver.call.assert_has_calls([mock.call("turn", "poll"), mock.call("loop", "run")])
+
+    def testVoletaNativeRouteMatchesEveryIndexedClassicChoice(self):
+        quest = next(row for row in routes.documents()["quests"] if row["id"] == "voletaMaze")
+        expected = tuple(
+            tuple("EXIT" if option["next"] is None else option["next"] for option in state["choices"])
+            for state in quest["classicDialogue"]["states"]
+        )
+        self.assertEqual(expected, routes.VOLETA_GRAPH)
+        self.assertEqual(14, len(set(routes.VOLETA_EDGES)))
+        plans = {case.id: case for case in routes.CASES}
+        case = plans["baldurs-gate-voleta-maze-warning"]
+        self.assertEqual(routes.VOLETA_BRANCHES, case.branches)
+        self.assertTrue(case.isolated_gui)
+        self.assertTrue(plans["baldurs-gate-quest-voletaMaze-hear"].isolated_gui)
 
     def testCityHasNaturalRoutePlansForAllFiveExistingHeroClasses(self):
         self.assertEqual(set(PLAYER_CLASSES), {hero for case in routes.CASES for hero in case.classes})

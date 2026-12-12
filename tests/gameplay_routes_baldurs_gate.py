@@ -3,9 +3,11 @@
 """City route plans. Only actual MCP movement/choice/combat receipts constitute gameplay evidence."""
 
 from collections import Counter, defaultdict, deque
+from contextlib import contextmanager
 from functools import lru_cache, partial
 import json
 from pathlib import Path
+from time import monotonic
 
 from scripts.build_baldurs_gate_city import decodeCityData
 from tests.gameplay_branch_types import RouteCase
@@ -1692,6 +1694,10 @@ def eltanBodyHoldings(d, harbor_name):
 
 
 def questRoute(d, key, outcome_key, *, item_first=False):
+    if key == "voletaMaze":
+        voletaApproach(d)
+        voletaConversations(d, quest_only=True)
+        return
     start(d)
     if key == "fentenShells":
         d.navigateTo("cityStart")
@@ -4836,3 +4842,187 @@ for _owner, _method in (
 ):
     _identity = "res/maps/baldursGate/script.py:" + _owner + "." + _method
     SOURCE_BRANCHES[_identity] = tuple(dict.fromkeys((*SOURCE_BRANCHES.get(_identity, ()), *SEVEN_SUNS_DEATH_BRANCHES)))
+
+VOLETA_ACTOR = "cityAr0146Actor8"
+VOLETA_JOURNAL = "cityVoletaMazeQuest"
+VOLETA_DOORSTEP = (109, 74, 2)
+VOLETA_PREFIX = "baldursGate.voleta."
+VOLETA_GRAPH = ((1, 3, 2), (4, 5), (6, 5), (6, 5), (8,), (8,), (8,), ("EXIT",), (7,))
+VOLETA_EDGES = tuple(
+    VOLETA_PREFIX + f"edge.{source}.{choice}.{destination}"
+    for source, choices in enumerate(VOLETA_GRAPH)
+    for choice, destination in enumerate(choices)
+)
+VOLETA_BRANCHES = VOLETA_EDGES + tuple(
+    VOLETA_PREFIX + suffix for suffix in ("mazeEntry", "cancel", "archive", "repeat", "noRewards", "reload")
+)
+
+
+def voletaApproach(d):
+    start(d)
+    d.test.assertEqual(0, d.number("plugin_cityVoletaJournal"))
+    planner = QuestRoute(d)
+    planner.settle("ducalPalace", "complete")
+    d.test.assertEqual(7, d.number("plugin_cityPhase"))
+    d.test.assertTrue(d.flag("plugin_cityFlag_palaceCleared"))
+    approachCitySpeakerUi(d, VOLETA_ACTOR, VOLETA_DOORSTEP)
+    actor = d.object(VOLETA_ACTOR)
+    d.test.assertEqual("AR0146", currentArea(d))
+    d.test.assertEqual("AR0146#actor8", d.call(actor, "getStringProperty", "sourceActor"))
+    d.test.assertEqual("VOLETA", d.call(actor, "getStringProperty", "sourceCreature"))
+    d.test.assertEqual((110, 74, 2), d.coords(actor))
+    return d.coords(actor)
+
+
+def voletaRoute(d):
+    coords = voletaApproach(d)
+    d.check(VOLETA_PREFIX + "mazeEntry", True, actor=VOLETA_ACTOR, coordinates=coords)
+    voletaConversations(d)
+
+
+def waitForVoletaTurn(d, turn, loop, *, opening):
+    deadline = monotonic() + 30
+    while monotonic() < deadline:
+        finished = d.call(turn, "poll")
+        if opening:
+            d.test.assertFalse(finished, "Contact finished before Voleta spoke")
+            panel = d.nativePanel("CGameDialogPanel", required=False)
+            if panel:
+                return panel
+        elif finished:
+            return
+        d.call(loop, "run")
+    if opening:
+        d.test.fail("Stepping onto Voleta did not open her conversation")
+    d.test.fail("The contact turn did not finish after Voleta's panel closed")
+
+
+def voletaConversations(d, *, quest_only=False):
+    from tests.gameplay_branch_driver import readNewNativeTrace
+
+    dialog_id = VOLETA_ACTOR + "Dialog"
+    before = resources(d)
+    active = sorted(d.questNames())
+    completed = sorted(d.questNames(completed=True))
+    d.test.assertNotIn(VOLETA_JOURNAL, active + completed)
+    d.test.assertFalse(d.flag("plugin_cityFlag_voletaWarned"))
+
+    def archive():
+        d.test.assertEqual(11735, d.number("plugin_cityVoletaJournal"))
+        d.test.assertTrue(d.flag("plugin_cityFlag_voletaWarned"))
+        d.test.assertEqual("completed", state(d, "voletaMaze"))
+        d.test.assertEqual(active, sorted(d.questNames()))
+        d.test.assertEqual(sorted(completed + [VOLETA_JOURNAL]), sorted(d.questNames(completed=True)))
+        entries = [q for q in d.call(d.player, "getCompletedQuests") if d.call(q, "getTypeId") == VOLETA_JOURNAL]
+        d.test.assertEqual(1, len(entries))
+        text = " ".join(
+            [d.call(entries[0], "getStringProperty", "description")]
+            + [d.call(entries[0], field) for field in ("getObjective", "getReward", "getHint")]
+        ).casefold()
+        for word in ("undercity", "jellies"):
+            d.test.assertIn(word, text)
+        return text
+
+    @contextmanager
+    def contact():
+        d.navigateCoords(VOLETA_DOORSTEP)
+        gui = d.enableIsolatedGui()
+        d.test.assertIsNone(d.nativePanel("CGameDialogPanel", required=False))
+        target = d.object(VOLETA_ACTOR)
+        controller = d.call(d.player, "getController")
+        d.call(controller, "setTarget", d.player, d.call(target, "getCoords"))
+        loop = d.engine("event_loop.instance")
+        turn = d.call(gui, "startMapTurn")
+        try:
+            panel = waitForVoletaTurn(d, turn, loop, opening=True)
+            dialog = d.call(panel, "getObjectProperty", "dialog")
+            d.test.assertEqual(dialog_id, d.call(dialog, "getTypeId"))
+            d.test.assertEqual(d.coords(target), d.coords())
+            yield gui, panel
+            d.test.assertIsNone(d.call(panel, "getParent"))
+            waitForVoletaTurn(d, turn, loop, opening=False)
+            d.turns += 1
+            d.pump()
+            d.test.assertEqual(d.coords(d.object(VOLETA_ACTOR)), d.coords())
+        finally:
+            d.harness._mcp_tool(d.session, "engine_release_handles", {"handles": [turn["__handle__"]]})
+
+    def follow(first, second, *, cancel=False):
+        visited = []
+        with contact() as (gui, panel):
+            source = 0
+            for choice in (first, second, 0, 0, 0):
+                if source == 7 and cancel:
+                    d.call(panel, "keyboardEvent", gui, 768, 27)
+                    d.pump()
+                    d.test.assertIsNone(d.call(panel, "getParent"))
+                    break
+                destination = VOLETA_GRAPH[source][choice]
+                start_id = "ENTRY" if source == 0 else f"STATE{source}"
+                end_id = "EXIT" if destination == "EXIT" else f"STATE{destination}"
+                d.assertNativeCombatOutcomes()
+                after = d._combat_trace_seq
+                d.call(panel, "keyboardEvent", gui, 768, ord(str(choice + 1)))
+                d.pump()
+                records = [
+                    (row["stateId"], row["optionNumber"], row["nextStateId"])
+                    for row in readNewNativeTrace(d.trace_path, {}, after)
+                    if row.get("event") == "dialog_option_selected" and row.get("dialog", {}).get("typeId") == dialog_id
+                ]
+                d.test.assertEqual([(start_id, choice, end_id)], records)
+                key = VOLETA_PREFIX + f"edge.{source}.{choice}.{destination}"
+                if not quest_only and key not in d.branches:
+                    d.check(key, True, selected=records[0])
+                visited.append(records[0])
+                source = destination
+        return visited
+
+    if quest_only:
+        follow(0, 0)
+        entry = archive()
+        d.saveAndReload("voleta-hear")
+        d.check(
+            "baldursGate.quest.voletaMaze.hear", archive() == entry and before == resources(d), originalJournal=11735
+        )
+        return
+
+    follow(0, 0, cancel=True)
+    d.test.assertEqual(0, d.number("plugin_cityVoletaJournal"))
+    d.test.assertFalse(d.flag("plugin_cityFlag_voletaWarned"))
+    d.test.assertEqual(completed, sorted(d.questNames(completed=True)))
+    d.test.assertEqual(before, resources(d))
+    d.saveAndReload("voleta-cancel-before-archive")
+    d.check(
+        VOLETA_PREFIX + "cancel",
+        not d.flag("plugin_cityFlag_voletaWarned") and d.number("plugin_cityVoletaJournal") == 0,
+    )
+
+    paths = []
+    for first in range(3):
+        for second in range(2):
+            paths.append(follow(first, second))
+            entry = archive()
+            d.test.assertEqual(before, resources(d))
+            if len(paths) == 1:
+                d.check(VOLETA_PREFIX + "archive", True, originalJournal=11735, nativeText=entry)
+                d.saveAndReload("voleta-first-archive")
+                d.test.assertEqual(entry, archive())
+    d.check(VOLETA_PREFIX + "repeat", len(paths) == 6, paths=paths)
+    d.check(VOLETA_PREFIX + "noRewards", before == resources(d), gold=before[0], experience=before[1])
+    d.saveAndReload("voleta-all-branches")
+    d.check(VOLETA_PREFIX + "reload", entry == archive() and before == resources(d), originalJournal=11735)
+
+
+CASES += (
+    RouteCase(
+        "baldurs-gate-voleta-maze-warning",
+        MAP,
+        (MAP,),
+        VOLETA_BRANCHES,
+        voletaRoute,
+        classes=("Warrior",),
+        sources=SOURCES,
+        duration_seconds=1200,
+        isolated_gui=True,
+    ),
+)
