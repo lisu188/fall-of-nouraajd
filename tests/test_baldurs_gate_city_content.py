@@ -1031,6 +1031,8 @@ class BaldursGateCityContentTest(unittest.TestCase):
         standing = model.game_map.getNumericProperty("plugin_cityStanding")
         self.assertIn("Angel", model.player.getQuests()[0].getHint())
         self.assertTrue(dialog.questPetrineRingCatKilled())
+        self.assertTrue(model.game_map.getBoolProperty("plugin_cityOutcome_petrineRing_catKilled"))
+        self.assertFalse(model.game_map.getBoolProperty("plugin_cityOutcome_petrineRing_complete"))
         entry = model.player.getCompletedQuests()[0]
         self.assertIn("died", entry.getObjective())
         self.assertIn("standing", entry.getReward())
@@ -2575,6 +2577,8 @@ class BaldursGateCityContentTest(unittest.TestCase):
                 self.assertIn(ring, model.player.items)
                 before = model.player.getNumericProperty("exp")
                 self.assertTrue(dialog.questPetrineRingComplete())
+                self.assertTrue(model.game_map.getBoolProperty("plugin_cityOutcome_petrineRing_complete"))
+                self.assertFalse(model.game_map.getBoolProperty("plugin_cityOutcome_petrineRing_catKilled"))
                 self.assertNotIn(ring, model.player.items)
                 self.assertEqual([entry], model.player.getCompletedQuests())
                 self.assertIn("returned", entry.getObjective())
@@ -2582,6 +2586,19 @@ class BaldursGateCityContentTest(unittest.TestCase):
                 self.assertNotIn("upstairs", entry.getHint())
                 self.assertEqual(before + 500, model.player.getNumericProperty("exp"))
                 self.assertFalse(dialog.questPetrineRingComplete())
+
+    def testPetrineJournalReadsTheExistingSaveKeysWithoutOwningTheRing(self):
+        for result, text, payment in (("complete", "returned", "500 XP"), ("catKilled", "died", "standing")):
+            with self.subTest(result=result):
+                model = CityModel()
+                model.player.addQuest("cityPetrineRingQuest")
+                entry = model.player.getQuests()[0]
+                model.game_map.setStringProperty("plugin_cityQuest_petrineRing", "completed")
+                model.game_map.setBoolProperty("plugin_cityOutcome_petrineRing_" + result, True)
+                before = dict(model.game_map.properties)
+                self.assertIn(text, entry.getObjective())
+                self.assertIn(payment, entry.getReward())
+                self.assertEqual(before, model.game_map.properties)
 
     def testPetrineJournalDoesNotInferAnOutcomeFromACatDeathOrAnOldCompletion(self):
         model = CityModel()

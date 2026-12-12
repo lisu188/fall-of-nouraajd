@@ -735,6 +735,9 @@ def load(self, context):
     def setStage(obj, key, value):
         world(obj).setStringProperty("plugin_cityQuest_" + key, value)
 
+    def questOutcomeProperty(key, outcome_key):
+        return "plugin_cityOutcome_" + key + "_" + outcome_key
+
     def matches(actor, selector):
         return bool(
             actor
@@ -2632,9 +2635,9 @@ def load(self, context):
 
     def petrineJournal(obj):
         game_map = world(obj)
-        if game_map.getBoolProperty("plugin_cityOutcome_petrineRing_complete"):
+        if game_map.getBoolProperty(questOutcomeProperty("petrineRing", "complete")):
             return "I returned the ring to Petrine.", "Petrine has her ring back.", "500 XP."
-        if game_map.getBoolProperty("plugin_cityOutcome_petrineRing_catKilled"):
+        if game_map.getBoolProperty(questOutcomeProperty("petrineRing", "catKilled")):
             return "I told Petrine that Angel died.", "Petrine knows what happened to Angel.", "Lost 1 standing."
         if stage(obj, "petrineRing") == "completed":
             return "Petrine's request is closed.", "No further action is needed.", "The outcome was not recorded."
@@ -3031,7 +3034,7 @@ def load(self, context):
             if key == "fentenShells" and outcome_key == "complete":
                 return not self.actor().getBoolProperty("plugin_cityFentenTrading") and bool(self.fentenShellLot())
             return applyCondition(self, outcome.get("conditions", {})) and not world(self).getBoolProperty(
-                "plugin_cityOutcome_" + key + "_" + outcome_key
+                questOutcomeProperty(key, outcome_key)
             )
 
         @resumableHook
@@ -3058,7 +3061,7 @@ def load(self, context):
             elif not applyEffects(self, effects, self.actor()):
                 return False
             if not row.get("repeatable"):
-                world(self).setBoolProperty("plugin_cityOutcome_" + key + "_" + outcome_key, True)
+                world(self).setBoolProperty(questOutcomeProperty(key, outcome_key), True)
                 if outcome.get("terminal", True):
                     setStage(self, key, "completed")
             if key == "voletaMaze":
