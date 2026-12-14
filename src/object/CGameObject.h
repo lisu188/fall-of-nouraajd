@@ -89,7 +89,7 @@ class CGameObject : public vstd::stringable, public std::enable_shared_from_this
 
     CGameObject();
 
-    virtual ~CGameObject();
+    ~CGameObject() override;
 
     std::shared_ptr<CMap> getMap();
 
@@ -99,8 +99,7 @@ class CGameObject : public vstd::stringable, public std::enable_shared_from_this
     virtual void setGame(std::shared_ptr<CGame> game);
 
     template <fn::GameObjectDerived T = CGameObject> std::shared_ptr<T> ptr() {
-        //_cast purposedly
-        return vstd::cast<T>(const_cast<CGameObject *>(this)->shared_from_this());
+        return vstd::cast<T>(shared_from_this());
     }
 
     template <typename T> void setProperty(std::string name, T property) {
@@ -186,7 +185,7 @@ class CGameObject : public vstd::stringable, public std::enable_shared_from_this
 
     void setName(std::string name);
 
-    virtual std::string to_string() override;
+    std::string to_string() override;
 
     CTags getTags();
 
@@ -306,6 +305,8 @@ class CVisitable {
     }
 
     virtual void onLeave(std::shared_ptr<CGameEvent>) = 0;
+
+    virtual ~CVisitable() = default;
 };
 
 class CMoveable {
@@ -325,6 +326,8 @@ class CMoveable {
         afterMove();
         co_return;
     }
+
+    virtual ~CMoveable() = default;
 };
 
 class CWearable {
@@ -332,16 +335,22 @@ class CWearable {
     virtual void onEquip(std::shared_ptr<CGameEvent>) = 0;
 
     virtual void onUnequip(std::shared_ptr<CGameEvent>) = 0;
+
+    virtual ~CWearable() = default;
 };
 
 class CUsable {
   public:
     virtual void onUse(std::shared_ptr<CGameEvent>) = 0;
+
+    virtual ~CUsable() = default;
 };
 
 class CTurnable {
   public:
     virtual void onTurn(std::shared_ptr<CGameEvent>) = 0;
+
+    virtual ~CTurnable() = default;
 };
 
 class CCreatable {
@@ -349,4 +358,6 @@ class CCreatable {
     virtual void onCreate(std::shared_ptr<CGameEvent>) = 0;
 
     virtual void onDestroy(std::shared_ptr<CGameEvent>) = 0;
+
+    virtual ~CCreatable() = default;
 };
