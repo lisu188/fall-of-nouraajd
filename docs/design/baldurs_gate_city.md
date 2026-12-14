@@ -38,6 +38,15 @@ Unlinked branches remain in the inventory without a claim of natural reachabilit
 are refused before mutation. These holds and the original-versus-EE differences remain acceptance requirements;
 staging these graphs does not close their ledger obligations.
 
+## Maltz's weapon shop
+
+Speaking to Maltz on the ground floor of AR0803 opens the weapon inventory after his greeting, including on repeat visits.
+The international 1.1.4315 original patch contains a single unconditional state in MALTZ.DLG. Its only transition opens
+STO1112 for the speaker. The installed EE dialogue points to TAV0810. The city preserves both references in its ledger
+and uses STO1112 for Maltz. Purchases draw from the same finite stock as the AR1112 storekeeper. The available store
+inventory and price conversions use EE records. The original STO1112 stock and prices still require verification.
+[Classic eastern district walkthrough](https://www.forgottenwars.com/bg1/ar0800.htm)
+
 ## Fenten and the ankheg trade
 
 Fenten’s house in AR0619 uses the six states in the international BG1 1.1.4315 patch dialogue.
