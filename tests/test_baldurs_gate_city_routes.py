@@ -17,6 +17,44 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class BaldursGateCityRoutesTest(unittest.TestCase):
+    def testCustodyPrerequisiteReadersAndQuestRewardsUseTheirActualKeyboardChoices(self):
+        driver = mock.Mock(test=self)
+        driver.case.isolated_gui = True
+        planner = routes.QuestRoute(driver)
+        planner.reply("cityAr0603Actor1Dialog", "talk", reader=True)
+        planner.reply("cityAr0607ScriptActorScarDialog", "questScarSevenSunsComplete", quest="scarSevenSuns")
+        planner.reply("cityStartDialog", "cityInterlude", reader=True)
+        planner.reply("cityStartDialog", "returnFromInterlude")
+        self.assertEqual(
+            [
+                mock.call("cityAr0603Actor1Dialog", "talk", dialogue_choices=[]),
+                mock.call("cityAr0607ScriptActorScarDialog", "questScarSevenSunsComplete", immediate=True),
+                mock.call("cityStartDialog", "cityInterlude", dialogue_choices=[]),
+                mock.call("cityStartDialog", "returnFromInterlude", immediate=True),
+            ],
+            driver.chooseUi.call_args_list,
+        )
+        driver.case.isolated_gui = False
+        planner.reply("cityAr0603Actor1Dialog", "talk", reader=True)
+        driver.choose.assert_called_once_with("cityAr0603Actor1Dialog", "talk")
+
+    def testSevenSunsExitAvoidsAnUnrequestedMerchantButAllowsIntentionalContact(self):
+        origin, incidental, exit_cell = (68, 72, 3), (70, 72, 3), (74, 72, 3)
+        driver = mock.Mock(test=self, turns=0)
+        driver.case.isolated_gui = True
+        driver.object.return_value = "portal"
+        position = [origin]
+        driver.coords.side_effect = lambda handle=None: exit_cell if handle else position[0]
+        driver.navigateCoords.side_effect = lambda point, **kw: position.__setitem__(0, point)
+        driver.call.return_value = False
+        with mock.patch.object(routes, "currentArea", return_value="AR0601"):
+            routes.approachCityObject(driver, "cityAr0601Portal1")
+        path = [call.args[0] for call in driver.navigateCoords.call_args_list]
+        self.assertNotIn(incidental, path)
+        self.assertEqual(exit_cell, path[-1])
+        self.assertIn(incidental, routes.cityTransitCells(driver, incidental)[0])
+        self.assertNotIn(incidental, routes.cityTransitCells(driver, exit_cell)[0])
+
     def testGuiRouteOpensLockedPortalFromAdjacentFloorBeforeCommittingMovement(self):
         driver = mock.Mock(test=self, turns=0)
         origin, door = (0, 0, 0), (1, 0, 0)
