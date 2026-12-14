@@ -10,7 +10,7 @@
     {
       "source": "src/core/bindings/CModuleWorld.cpp",
       "registration": "bindGraphicsAndWorld",
-      "registrationTokenSha256": "1c7712af72eb5d2b09b878a822bda6c0b84b4cf70a9592b1234d4616da81886e"
+      "registrationTokenSha256": "85110b2959f24ca63206fd69f957c9802078fe0d85ec3959be066975e6ca4897"
     },
     {
       "source": "src/core/bindings/CModuleGameplay.cpp",

@@ -22,6 +22,8 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "core/CMap.h"
 #include "core/CPlaytestTrace.h"
 
+#include <utility>
+
 std::string CGameEvent::CType::onEnter = "onEnter";
 std::string CGameEvent::CType::onCombatAttempt = "onCombatAttempt";
 std::string CGameEvent::CType::onCombatRoll = "onCombatRoll";
@@ -33,6 +35,8 @@ std::string CGameEvent::CType::onLeave = "onLeave";
 std::string CGameEvent::CType::onUse = "onUse";
 std::string CGameEvent::CType::onEquip = "onEquip";
 std::string CGameEvent::CType::onUnequip = "onUnequip";
+std::string CGameEvent::CType::inventoryChanged = "inventoryChanged";
+std::string CGameEvent::CType::equippedChanged = "equippedChanged";
 
 namespace {
 vstd::task<bool> invokeObjectFlowAsync(std::shared_ptr<CGameObject> object, std::string method,
@@ -292,14 +296,14 @@ std::set<std::shared_ptr<CTrigger>> CEventHandler::getTriggers() {
     return triggers;
 }
 
-CGameEvent::CGameEvent(std::string type) : type(type) {}
+CGameEvent::CGameEvent(std::string type) : type(std::move(type)) {}
 
 std::string CGameEvent::getType() const { return type; }
 
 std::shared_ptr<CGameObject> CGameEventCaused::getCause() const { return cause; }
 
 CGameEventCaused::CGameEventCaused(std::string type, std::shared_ptr<CGameObject> cause)
-    : CGameEvent(type), cause(cause) {}
+    : CGameEvent(std::move(type)), cause(std::move(cause)) {}
 
 CGameEvent::CGameEvent() {}
 
