@@ -93,7 +93,7 @@ class CCreature : public CMapObject, public CMoveable, public CVisitable {
   public:
     CCreature();
 
-    virtual ~CCreature();
+    ~CCreature() override;
 
     void setGame(std::shared_ptr<CGame> game) override;
 
@@ -107,11 +107,11 @@ class CCreature : public CMapObject, public CMoveable, public CVisitable {
 
     std::set<std::shared_ptr<CEffect>> getEffects() const;
 
-    virtual void onEnter(std::shared_ptr<CGameEvent>) override;
+    void onEnter(std::shared_ptr<CGameEvent>) override;
 
-    virtual void onLeave(std::shared_ptr<CGameEvent>) override;
+    void onLeave(std::shared_ptr<CGameEvent>) override;
 
-    virtual void onDestroy(std::shared_ptr<CGameEvent>);
+    void onDestroy(std::shared_ptr<CGameEvent>) override;
 
     void setEffects(const std::set<std::shared_ptr<CEffect>> &value);
 
@@ -270,13 +270,13 @@ class CCreature : public CMapObject, public CMoveable, public CVisitable {
 
     void setSw(int value);
 
-    virtual void beforeMove();
+    void beforeMove() override;
 
     vstd::task<void> beforeMoveAsync() override;
 
     void cancelMove() override;
 
-    virtual void afterMove();
+    void afterMove() override;
 
     vstd::task<void> afterMoveAsync() override;
 
@@ -290,7 +290,7 @@ class CCreature : public CMapObject, public CMoveable, public CVisitable {
 
     void setController(std::shared_ptr<CController> controller);
 
-    virtual std::string to_string() override;
+    std::string to_string() override;
 
     std::shared_ptr<CFightController> getFightController();
 

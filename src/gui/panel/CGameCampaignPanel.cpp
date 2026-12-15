@@ -80,6 +80,26 @@ void CGameCampaignPanel::renderTitle(std::shared_ptr<CGui> gui, std::shared_ptr<
     // The common panel shell owns the title; keep the configured callback compatible.
 }
 
+void CGameCampaignPanel::fitContent(const std::shared_ptr<CGui> &gui) {
+    const auto layout = getLayout();
+    layout->clearRuntimeW();
+    layout->clearRuntimeH();
+    const double scale = gui->getTextScale();
+    const int available = gui->getWidth() * 94 / 100;
+    if (available < static_cast<int>(1280 * scale) || actionLabel.empty() || body.size() > 1024 ||
+        std::count(body.begin(), body.end(), '\n') > 20)
+        return;
+    const int width = std::min(available, static_cast<int>((artwork.empty() ? 920 : 1320) * scale));
+    layout->setRuntimeW(width);
+    const double display = std::max(1.0, gui->getHeight() / 1080.0);
+    const int column = width - 2 * static_cast<int>(24 * display);
+    const int textWidth = artwork.empty() ? column : column - column / 3 - static_cast<int>(16 * display);
+    const int prose = gui->getTextManager()->measureText(body, textWidth, "dialogue").second;
+    const int content = std::max(prose, static_cast<int>((artwork.empty() ? 106 : 310) * scale));
+    const int height = getShellHeaderHeight(gui) + content + static_cast<int>(166 * scale);
+    layout->setRuntimeH(std::min(gui->getHeight() * 94 / 100, height));
+}
+
 void CGameCampaignPanel::renderObject(std::shared_ptr<CGui> gui, std::shared_ptr<SDL_Rect> rect, int frameTime) {
     CGamePanel::renderObject(gui, rect, frameTime);
     if (!gui || !rect || rect->w <= 0 || rect->h <= 0)
@@ -88,20 +108,31 @@ void CGameCampaignPanel::renderObject(std::shared_ptr<CGui> gui, std::shared_ptr
     const int padding = static_cast<int>(24 * displayScale);
     const int gap = static_cast<int>(16 * displayScale);
     const int width = std::max(1, rect->w - padding * 2);
-    const int buttonWidth = rect->w < 1200 * gui->getTextScale() ? width : std::max(240, rect->w * 31 / 100);
+    const bool narrow = gui->getWidth() * 94 / 100 < 1200 * gui->getTextScale();
+    const int buttonWidth = narrow ? width : std::min(width, std::max(240, rect->w * 31 / 100));
     const int buttonHeight = std::max(
         static_cast<int>(48 * displayScale),
         gui->getTextManager()->measureText(actionLabel, std::max(1, buttonWidth - gap * 2), "body").second + gap);
     const int footerTop = rect->h - padding - buttonHeight;
     const int bodyTop = getShellHeaderHeight(gui) + gap;
+    const int columnWidth = std::min(width, static_cast<int>((artwork.empty() ? 1040 : 1510) * gui->getTextScale()));
+    const int margin = (rect->w - columnWidth) / 2;
+    if (buttonWidth < width) {
+        const int length = (width - buttonWidth) / 2 - gap;
+        const int baseline = rect->y + footerTop + buttonHeight / 2;
+        if (length > gap * 4) {
+            UiTheme::rule(gui, {rect->x + padding, baseline, length, 1});
+            UiTheme::rule(gui, {rect->x + rect->w - padding - length, baseline, length, 1});
+        }
+    }
     for (const auto &child : getChildren()) {
         auto layout = child->getLayout();
         if (!layout)
             continue;
         if (child->getStringProperty("render") == "renderBody")
-            layout->setRuntimeRect(padding, bodyTop, width, std::max(1, footerTop - gap - bodyTop));
+            layout->setRuntimeRect(margin, bodyTop, columnWidth, std::max(1, footerTop - gap - bodyTop));
         if (child->getStringProperty("click") == "clickAction")
-            layout->setRuntimeRect(rect->w - padding - buttonWidth, footerTop, buttonWidth, buttonHeight);
+            layout->setRuntimeRect((rect->w - buttonWidth) / 2, footerTop, buttonWidth, buttonHeight);
     }
 }
 
@@ -143,10 +174,11 @@ void CGameCampaignPanel::renderBody(std::shared_ptr<CGui> gui, std::shared_ptr<S
     }
     bodyOffset = std::clamp(bodyOffset, 0, std::max(0, bodyHeight - viewportHeight));
     UiArtwork::draw(gui, image, art.image, *viewport, compact ? bodyOffset : 0);
+    const int top = !compact && image ? std::max(0, (viewportHeight - bodyHeight) / 2) : 0;
     for (const auto &paragraph : paragraphs)
         if (paragraph.y + paragraph.height > bodyOffset && paragraph.y < bodyOffset + viewportHeight)
             gui->getTextManager()->drawTextStyled(paragraph.text, textRect, "dialogue", UiTheme::Text, false,
-                                                  paragraph.y - bodyOffset);
+                                                  top + paragraph.y - bodyOffset);
     if (bodyHeight > viewportHeight) {
         gui->getTextManager()->drawTextStyled("Scroll to read more  |  Page Up / Page Down",
                                               CUtil::rect(rect->x, rect->y + viewportHeight, rect->w, hintHeight),
