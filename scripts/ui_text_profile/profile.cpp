@@ -92,7 +92,10 @@ int main(int argc, char **argv) {
         std::cerr << "Usage: ui_profile <game res directory> <isolated writable directory>\n";
         return 2;
     }
-    ui_profile::configureDisplay(std::filesystem::path(argv[2]) / "ui-profile-preferences.json");
+    if (!ui_profile::configureDisplay(std::filesystem::path(argv[2]) / "ui-profile-preferences.json")) {
+        std::cerr << "Cannot isolate the profile display and preferences.\n";
+        return 4;
+    }
     pybind11::scoped_interpreter interpreter;
     CRuntimeBridge::set_logger_sink(vstd::logger::sink::disabled, "");
     if (!CResourcesProvider::configurePlatformRoots(argv[1], argv[2]))

@@ -13,14 +13,18 @@ SPDX-License-Identifier: GPL-3.0-or-later
 #include <filesystem>
 #include <iostream>
 #include <memory>
+#include <string>
 #include <string_view>
 
 namespace ui_profile {
-inline void configureDisplay(const std::filesystem::path &preferences) {
-    SDL_setenv_unsafe("SDL_VIDEO_DRIVER", "dummy", 1);
-    SDL_setenv_unsafe("SDL_AUDIO_DRIVER", "dummy", 1);
-    SDL_setenv_unsafe("SDL_RENDER_DRIVER", "software", 1);
-    SDL_setenv_unsafe("GAME_UI_PREFERENCES_PATH", preferences.string().c_str(), 1);
+template <typename SetVariable = decltype(&SDL_setenv_unsafe)>
+[[nodiscard]] bool configureDisplay(const std::filesystem::path &preferences,
+                                    SetVariable setVariable = SDL_setenv_unsafe) {
+    const auto path = preferences.u8string();
+    const std::string utf8(path.begin(), path.end());
+    return setVariable("SDL_VIDEO_DRIVER", "dummy", 1) == 0 && setVariable("SDL_AUDIO_DRIVER", "dummy", 1) == 0 &&
+           setVariable("SDL_RENDER_DRIVER", "software", 1) == 0 &&
+           setVariable("GAME_UI_PREFERENCES_PATH", utf8.c_str(), 1) == 0;
 }
 
 inline bool isIsolatedDisplay(SDL_Renderer *renderer) {

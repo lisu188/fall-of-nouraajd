@@ -16,6 +16,7 @@ You should have received a copy of the GNU General Public License
 along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include "core/CScopeExit.h"
 #include "core/CUtil.h"
 #include "core/CTypes.h"
 #include "object/CGameObject.h"
@@ -162,15 +163,15 @@ void test_vstd_queue_collection_and_function_helpers() {
 
 void test_vstd_allocation_random_and_value_helpers() {
     auto allocated = vstd::allocate<int>(2);
+    const CScopeExit freeStorage([allocated]() noexcept { vstd::deallocate(allocated, 2); });
     allocated[0] = 3;
     allocated[1] = 4;
     expect_true(allocated[0] + allocated[1] == 7, "allocate should return writable storage");
-    vstd::deallocate(allocated, 2);
 
     std::vector<int> array_source{5, 6};
     auto array = vstd::as_array(array_source);
+    const CScopeExit freeArray([array, size = array_source.size()]() noexcept { vstd::deallocate(array, size); });
     expect_true(array[0] == 5 && array[1] == 6, "as_array should copy vector values into allocated storage");
-    vstd::deallocate(array, array_source.size());
 
     int observed = 0;
     auto pointer = std::make_shared<int>(13);
@@ -226,16 +227,14 @@ void test_vstd_string_helpers() {
     expect_true(vstd::ends_with("report.txt", ".txt"), "ends_with should detect matching suffixes");
     expect_true(!vstd::ends_with("txt", "report.txt"), "ends_with should reject longer suffixes");
 
-    auto wide = vstd::to_wchar("abc");
+    const std::unique_ptr<wchar_t[]> wide{vstd::to_wchar("abc")};
     expect_true(wide[0] == L'a' && wide[2] == L'c', "to_wchar should convert narrow text");
-    delete[] wide;
 
     const char *args[] = {"one", "two"};
-    auto wide_args = vstd::to_wchar(2, args);
-    expect_true(wide_args[0][0] == L'o' && wide_args[1][0] == L't', "to_wchar should convert argument arrays");
-    delete[] wide_args[0];
-    delete[] wide_args[1];
-    delete[] wide_args;
+    const std::unique_ptr<wchar_t *[]> wideArgs{vstd::to_wchar(2, args)};
+    const std::unique_ptr<wchar_t[]> first{wideArgs[0]};
+    const std::unique_ptr<wchar_t[]> second{wideArgs[1]};
+    expect_true(first[0] == L'o' && second[0] == L't', "to_wchar should convert argument arrays");
 
     std::string lines = "first";
     vstd::add_line(lines, "second");
@@ -380,9 +379,11 @@ void testUtilityBugfixIntegration() {
 
     const std::vector<std::string> strings{std::string(256, 'a'), std::string(256, 'b')};
     auto *array = vstd::as_array(strings);
+    const CScopeExit freeArray([array, size = strings.size()]() noexcept {
+        std::destroy_n(array, size);
+        vstd::deallocate(array, size);
+    });
     expect_true(array[0] == strings[0] && array[1] == strings[1], "array copies should construct nontrivial values");
-    std::destroy_n(array, strings.size());
-    vstd::deallocate(array, strings.size());
 
     auto first_character = [](std::string &text) -> const char & { return text.front(); };
     static_assert(std::is_same_v<decltype(vstd::functional::call(first_character, strings[0])), char>);

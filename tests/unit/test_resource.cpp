@@ -219,6 +219,15 @@ void test_resource_provider_save_uses_provider_root_when_cwd_changes() {
     const auto tempRoot = std::filesystem::temp_directory_path() / ("resource-provider-cwd-" + std::to_string(nonce));
     std::filesystem::create_directories(tempRoot / "save");
     const auto cwdSavePath = tempRoot / logicalSavePath;
+    const auto originalPath = std::filesystem::current_path();
+    struct Interrupted {};
+    try {
+        const ScopedCurrentPath cwd(tempRoot);
+        throw Interrupted{};
+    } catch (const Interrupted &) {
+        expect_true(std::filesystem::current_path() == originalPath,
+                    "an interrupted fixture must restore its caller's working directory");
+    }
 
     {
         ScopedCurrentPath cwd(tempRoot);
