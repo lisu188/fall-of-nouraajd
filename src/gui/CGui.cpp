@@ -667,7 +667,7 @@ void CGui::notifyAt(const std::shared_ptr<CMapObject> &target, const std::string
 std::string CGui::getActionFeedback() const {
     auto target = feedbackTarget.lock();
     auto map = feedbackMap.lock();
-    auto game = const_cast<CGui *>(this)->getGame();
+    const auto game = lockGame();
     return target && map && game && game->getMap() == map && target->getMap() == map &&
                    map->getObjectByName(target->getName()) == target && game_clock::elapsedMilliseconds(notificationTime) < 8000
                ? actionFeedback
