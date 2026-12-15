@@ -122,6 +122,7 @@ class GameplayCastleTownRestTest(unittest.TestCase):
 
         driver = SimpleNamespace(
             test=self,
+            class_id="Warrior",
             player={"__handle__": "player"},
             coords=lambda handle=None: handle["coords"] if handle else state["coords"],
             object=objectByName,
@@ -138,6 +139,51 @@ class GameplayCastleTownRestTest(unittest.TestCase):
         )
         driver.fight = lambda name: GameplayBranchDriver.fight(driver, name)
         return driver, state, (objects, walkable, TransitRoutes(), reserved, {"defenderIds": required})
+
+    def testShortFightsRequirePackingStartingGearUntilTheLastCombatInjury(self):
+        for hero, packed_slots in (("Assasin", {"0"}), ("Inquisitor", {"0", "3"})):
+            for fail_combat in (False, True):
+                with self.subTest(hero=hero, fail=fail_combat):
+                    driver, state, args = self.fixture(fail_combat=fail_combat)
+                    driver.class_id = hero
+                    initial = {slot: {"__handle__": slot} for slot in ("0", "3")}
+                    equipped, bag = dict(initial), {}
+                    original_call = driver.call
+
+                    def call(handle, method, *params):
+                        if method == "getEquipped":
+                            return dict(equipped)
+                        if method == "equipItem":
+                            slot, item = params
+                            if item is None:
+                                self.assertFalse(state["branches"])
+                                bag[slot] = equipped.pop(slot)
+                            else:
+                                self.assertIs(item, bag.pop(slot))
+                                equipped[slot] = item
+                            return
+                        return original_call(handle, method, *params)
+
+                    driver.call = call
+                    fight = driver.fight
+
+                    def encounter(name):
+                        self.assertEqual(packed_slots, set(bag))
+                        self.assertEqual(100, state["hp"])
+                        fight(name)
+
+                    driver.fight = encounter
+                    if fail_combat:
+                        with self.assertRaisesRegex(AssertionError, "Unresolved native player combat"):
+                            castleTownRest(driver, *args)
+                        self.assertFalse(state["branches"])
+                    else:
+                        castleTownRest(driver, *args)
+                        self.assertEqual("castle.town.insufficientGold", state["branches"][-1])
+                        self.assertEqual(3, driver.combats)
+                    self.assertTrue(driver.recoveryEnabled)
+                    self.assertEqual(initial, equipped)
+                    self.assertFalse(bag)
 
     def testPaidRestPreservesCombatInjuryAndStopsBeforeRedundantEmptyCellEntry(self):
         driver, state, args = self.fixture()

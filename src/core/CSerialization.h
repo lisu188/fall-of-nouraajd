@@ -646,21 +646,14 @@ class CSerialization {
             return std::unexpected(std::move(error));
         }
         CSerializationOperation scope(context);
-        auto call = serializationResult([&]() {
+        auto converted = serializationResult([&]() -> T {
             const auto &payload = context.prepare(game, document);
-            auto result = codec->deserialize(game, payload, context);
-            if (result && scope.isRoot()) {
+            auto value = serializationValueOrThrow(codec->deserialize(game, payload, context));
+            if (scope.isRoot()) {
                 context.finish(game);
             }
-            return result;
+            return vstd::any_cast<T>(std::move(value));
         });
-        auto result =
-            call ? std::move(*call) : CSerializationResult<std::any>(std::unexpected(std::move(call.error())));
-        if (!result) {
-            completeError(result.error(), context, typeid(T).name());
-            return std::unexpected(std::move(result.error()));
-        }
-        auto converted = serializationResult([&]() -> T { return vstd::any_cast<T>(std::move(*result)); });
         if (!converted) {
             completeError(converted.error(), context, typeid(T).name());
         }
@@ -733,7 +726,7 @@ class CSerialization {
             return false;
         }
 
-        auto parsed = CJsonUtil::from_string(value);
+        auto parsed = CJsonUtil::fromStringView(value);
         if (parsed && parsed->is_number() && vstd::str(parsed->get<double>()) != value) {
             return value;
         }

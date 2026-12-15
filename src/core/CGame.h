@@ -63,7 +63,7 @@ class CGame : public CGameObject {
   public:
     CGame();
 
-    ~CGame();
+    ~CGame() override;
 
     void changeMap(std::string file);
 

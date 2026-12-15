@@ -58,17 +58,10 @@ inline RgbaPixels packRgbaSurface(SDL_Surface *surface) {
     if (surface->pitch <= 0 || static_cast<std::size_t>(surface->pitch) < rowBytes)
         throw std::runtime_error("Invalid RGBA surface pitch");
 
-    struct PixelLock {
-        SDL_Surface *surface;
-        bool locked = false;
-        ~PixelLock() {
-            if (locked)
-                SDL_UnlockSurface(surface);
-        }
-    } lock{surface};
+    SurfaceLock lock;
     if (SDL_MUSTLOCK(surface)) {
-        lock.locked = succeeded(SDL_LockSurface(surface));
-        if (!lock.locked)
+        lock = lockSurface(*surface);
+        if (!lock)
             throw std::runtime_error(std::string("SDL surface lock failed: ") + SDL_GetError());
     }
     if (!surface->pixels)

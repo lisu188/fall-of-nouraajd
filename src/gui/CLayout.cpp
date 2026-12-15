@@ -261,9 +261,10 @@ std::shared_ptr<SDL_Rect> CProxyGraphicsLayout::getRect(std::shared_ptr<CGameGra
     auto proxy = vstd::cast<CProxyGraphicsObject>(object);
     if (object) {
         auto list = vstd::cast<CListView>(object->getParent());
-        if (list && list->getRows() && proxy) {
-            const int height = list->getCellSize(list->getGui());
-            return CUtil::rect(pRect->x, pRect->y + proxy->getY() * height, pRect->w, height);
+        if (list && proxy && (list->getRows() || list->getItemGrid())) {
+            const int cell = list->getCellSize(list->getGui());
+            const int width = list->getRows() ? pRect->w : cell;
+            return CUtil::rect(pRect->x + proxy->getX() * width, pRect->y + proxy->getY() * cell, width, cell);
         }
     }
     const int safeTileSize = std::clamp(tileSize, 1, 512);
