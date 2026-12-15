@@ -15,23 +15,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 #include <iostream>
 #include <pybind11/embed.h>
 
-int main(int argc, char **argv) {
-    const bool unattached = argc == 4 && std::string(argv[3]) == "--unattached-fixture";
-    if (argc != 3 && !unattached) {
-        std::cerr << "Usage: ui_choice_profile <game res directory> <isolated writable directory> "
-                     "[--unattached-fixture]\n";
-        return 2;
-    }
-    ui_profile::configureDisplay(std::filesystem::path(argv[2]) / "choice-profile-preferences.json");
-    pybind11::scoped_interpreter interpreter;
-    CRuntimeBridge::set_logger_sink(vstd::logger::sink::disabled, "");
-    if (!CResourcesProvider::configurePlatformRoots(argv[1], argv[2]))
-        return 3;
-    auto gui = std::make_shared<CGui>();
-    if (!ui_profile::isIsolatedDisplay(gui->getRenderer())) {
-        std::cerr << "Refusing a non-isolated or non-software renderer.\n";
-        return 4;
-    }
+static int profileChoices(const std::shared_ptr<CGui> &gui, bool unattached) {
     gui->applyUiPreferences("{}");
     auto browser = std::make_shared<CGameCampaignBrowserPanel>();
     std::vector<CGameCampaignBrowserPanel::ChoiceOption> choices;
@@ -51,6 +35,20 @@ int main(int argc, char **argv) {
         std::cout << "frame=" << frame << " textureLoads=" << gui->getTextManager()->getTextureLoadCount() - before
                   << " cached=" << gui->getTextManager()->getCachedTextureCount() << '\n';
     }
-    gui->shutdown();
     return 0;
+}
+
+int main(int argc, char **argv) {
+    const bool unattached = argc == 4 && std::string(argv[3]) == "--unattached-fixture";
+    if (argc != 3 && !unattached) {
+        std::cerr << "Usage: ui_choice_profile <game res directory> <isolated writable directory> "
+                     "[--unattached-fixture]\n";
+        return 2;
+    }
+    ui_profile::configureDisplay(std::filesystem::path(argv[2]) / "choice-profile-preferences.json");
+    pybind11::scoped_interpreter interpreter;
+    CRuntimeBridge::set_logger_sink(vstd::logger::sink::disabled, "");
+    if (!CResourcesProvider::configurePlatformRoots(argv[1], argv[2]))
+        return 3;
+    return ui_profile::runWithDisplay([unattached](const auto &gui) { return profileChoices(gui, unattached); });
 }

@@ -29,21 +29,7 @@ double median(std::vector<double> values) {
     return values.at(values.size() / 2);
 }
 
-int main(int argc, char **argv) {
-    if (argc != 3) {
-        std::cerr << "Usage: ui_profile <game res directory> <isolated writable directory>\n";
-        return 2;
-    }
-    ui_profile::configureDisplay(std::filesystem::path(argv[2]) / "ui-profile-preferences.json");
-    pybind11::scoped_interpreter interpreter;
-    CRuntimeBridge::set_logger_sink(vstd::logger::sink::disabled, "");
-    if (!CResourcesProvider::configurePlatformRoots(argv[1], argv[2]))
-        return 3;
-    auto gui = std::make_shared<CGui>();
-    if (!ui_profile::isIsolatedDisplay(gui->getRenderer())) {
-        std::cerr << "Refusing a non-isolated or non-software renderer.\n";
-        return 4;
-    }
+static int profileText(const std::shared_ptr<CGui> &gui) {
     std::vector<std::string> strings;
     for (int i = 0; i < 200; ++i) {
         strings.push_back(
@@ -98,6 +84,18 @@ int main(int argc, char **argv) {
     }
     std::cout << "median coldMs=" << median(coldSamples) << " warmMs=" << median(warmSamples)
               << " redrawMs=" << median(redrawSamples) << " dimensionsChecksum=" << dimensionsChecksum << '\n';
-    gui->shutdown();
     return 0;
+}
+
+int main(int argc, char **argv) {
+    if (argc != 3) {
+        std::cerr << "Usage: ui_profile <game res directory> <isolated writable directory>\n";
+        return 2;
+    }
+    ui_profile::configureDisplay(std::filesystem::path(argv[2]) / "ui-profile-preferences.json");
+    pybind11::scoped_interpreter interpreter;
+    CRuntimeBridge::set_logger_sink(vstd::logger::sink::disabled, "");
+    if (!CResourcesProvider::configurePlatformRoots(argv[1], argv[2]))
+        return 3;
+    return ui_profile::runWithDisplay(profileText);
 }

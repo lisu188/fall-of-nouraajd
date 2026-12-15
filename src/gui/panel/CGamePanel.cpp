@@ -66,11 +66,7 @@ void CGamePanel::renderShell(std::shared_ptr<CGui> gui, std::shared_ptr<SDL_Rect
         rect = getSelfRect();
     }
     auto renderer = gui->getRenderer();
-    SDL_BlendMode previous;
-    SDL_GetRenderDrawBlendMode(renderer, &previous);
-    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-    UiTheme::fill(renderer, SDL_Rect{0, 0, gui->getWidth(), gui->getHeight()}, {0, 0, 0, 120});
-    SDL_SetRenderDrawBlendMode(renderer, previous);
+    UiTheme::wash(renderer, {0, 0, gui->getWidth(), gui->getHeight()}, {0, 0, 0, 120});
     const double displayScale = std::max(1.0, gui->getHeight() / 1080.0);
     const int side = static_cast<int>(16 * displayScale);
     const int end = static_cast<int>(11 * displayScale);

@@ -360,8 +360,7 @@ class CListView : public CProxyTargetGraphicsObject {
                     std::list<std::shared_ptr<CGameGraphicsObject>> &return_val) const;
 
     void addItem(const std::shared_ptr<CGui> &gui, std::list<std::shared_ptr<CGameGraphicsObject>> &return_val,
-                 const std::unordered_multimap<int, std::shared_ptr<CGameObject>> &indexedCollection,
-                 int itemIndex) const;
+                 const std::unordered_multimap<int, std::shared_ptr<CGameObject>> &indexedCollection, int itemIndex);
 
     void addSelectionBox(const std::shared_ptr<CGui> &gui,
                          std::list<std::shared_ptr<CGameGraphicsObject>> &return_val) const;

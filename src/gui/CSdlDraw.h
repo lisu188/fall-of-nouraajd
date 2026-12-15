@@ -17,6 +17,8 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 #pragma once
 
+#include "core/CScopeExit.h"
+
 #include <SDL3/SDL.h>
 
 #include <type_traits>
@@ -37,6 +39,15 @@ inline SDL_FRect toFloatRect(const SDL_Rect &rect) {
 inline bool fillRect(SDL_Renderer *renderer, const SDL_Rect *rect) {
     const auto converted = rect ? toFloatRect(*rect) : SDL_FRect{};
     return SDL_RenderFillRect(renderer, rect ? &converted : nullptr);
+}
+
+template <typename Draw> void drawBlended(SDL_Renderer *renderer, const Draw &draw) {
+    SDL_BlendMode previous = SDL_BLENDMODE_NONE;
+    if (!SDL_GetRenderDrawBlendMode(renderer, &previous))
+        return;
+    const CScopeExit restore{[renderer, previous]() noexcept { SDL_SetRenderDrawBlendMode(renderer, previous); }};
+    if (SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND))
+        draw();
 }
 
 inline bool drawRect(SDL_Renderer *renderer, const SDL_Rect *rect) {

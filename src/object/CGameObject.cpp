@@ -243,7 +243,7 @@ std::shared_ptr<CMap> CGameObject::getMap() {
     return currentGame ? currentGame->getMap() : nullptr;
 }
 
-std::shared_ptr<CGame> CGameObject::getGame() { return game.lock(); }
+std::shared_ptr<CGame> CGameObject::getGame() { return lockGame(); }
 
 void CGameObject::setGame(std::shared_ptr<CGame> map) { this->game = map; }
 

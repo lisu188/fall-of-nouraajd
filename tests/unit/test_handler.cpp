@@ -62,6 +62,8 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "object/CQuest.h"
 #include "object/CTrigger.h"
 #include "object/CTile.h"
+#include "ScopedRng.h"
+#include "ScopedEnvironmentVariable.h"
 #include "test_harness.h"
 #include "native_test_profile.h"
 #if defined(_WIN32)
@@ -330,34 +332,6 @@ class ReplacingOnStartFightController : public NoProgressFightController {
             me->setFightController(replacement);
         }
     }
-};
-
-void set_environment_variable(const std::string &name, const std::optional<std::string> &value) {
-#ifdef _WIN32
-    _putenv_s(name.c_str(), value ? value->c_str() : "");
-#else
-    if (value) {
-        setenv(name.c_str(), value->c_str(), 1);
-    } else {
-        unsetenv(name.c_str());
-    }
-#endif
-}
-
-class ScopedEnvironmentVariable {
-  public:
-    ScopedEnvironmentVariable(std::string name, std::optional<std::string> value) : name(std::move(name)) {
-        if (const char *existing = std::getenv(this->name.c_str())) {
-            previous = std::string(existing);
-        }
-        set_environment_variable(this->name, value);
-    }
-
-    ~ScopedEnvironmentVariable() { set_environment_variable(name, previous); }
-
-  private:
-    std::string name;
-    std::optional<std::string> previous;
 };
 
 class LethalEffect : public CEffect {
@@ -1704,7 +1678,7 @@ class EquipmentTailItem : public CItem {
 };
 
 void testScopedEquipmentTailStopsAfterCallbackInvalidation() {
-    const auto previousRng = vstd::rng();
+    ScopedRng restoreRng;
     for (const bool unequip : {false, true}) {
         for (const int publication : {0, 1, 2, 3}) {
             auto game = makeWindowlessFightGame();
@@ -1808,7 +1782,6 @@ void testScopedEquipmentTailStopsAfterCallbackInvalidation() {
             context->shutdown();
         }
     }
-    vstd::rng() = previousRng;
 }
 void testOwnedDefeatStopsAfterCallbackPublicationBeforeFurtherRewards() {
     for (const bool atGathering : {false, true}) {
@@ -2020,7 +1993,7 @@ void testOwnedDefeatRemovalCannotCertifyAnAwayBackPublication() {
 }
 
 void testOwnedDefeatGuardsLazyRngFactoryEnumeration() {
-    const auto previousRng = vstd::rng();
+    ScopedRng restoreRng;
     for (const int phase : {0, 1, 2, 3}) {
         for (const int publication : {0, 1, 2, 3}) {
             auto game = makeWindowlessFightGame();
@@ -2126,11 +2099,10 @@ void testOwnedDefeatGuardsLazyRngFactoryEnumeration() {
             context->shutdown();
         }
     }
-    vstd::rng() = previousRng;
 }
 
 void testOwnedDefeatStopsBeforeSecondRandomLootFactory() {
-    const auto previousRng = vstd::rng();
+    ScopedRng restoreRng;
     for (const int publication : {0, 1, 2, 3}) {
         auto game = makeWindowlessFightGame();
         auto context = game->getContext();
@@ -2207,7 +2179,6 @@ void testOwnedDefeatStopsBeforeSecondRandomLootFactory() {
         }
         context->shutdown();
     }
-    vstd::rng() = previousRng;
 }
 
 class DefeatMetaBarrierItem : public CItem {
@@ -2246,7 +2217,7 @@ class DefeatCodecBoundaryProbe : public CSerializerBase {
 };
 
 void testOwnedDefeatCodecBoundaryPreservesOriginalFailureAndStopsContinuation() {
-    const auto previousRng = vstd::rng();
+    ScopedRng restoreRng;
     for (const int publication : {0, 1, 2, 3}) {
         auto game = makeWindowlessFightGame();
         auto context = game->getContext();
@@ -2338,11 +2309,10 @@ void testOwnedDefeatCodecBoundaryPreservesOriginalFailureAndStopsContinuation() 
         CTypes::registerCodec(typeid(std::shared_ptr<CStats>), original);
         context->shutdown();
     }
-    vstd::rng() = previousRng;
 }
 
 void testOwnedDefeatNestedFactoryStopsBeforeNextPropertyAndConstructor() {
-    const auto previousRng = vstd::rng();
+    ScopedRng restoreRng;
     for (const int publication : {0, 1, 2, 3}) {
         auto game = makeWindowlessFightGame();
         auto context = game->getContext();
@@ -2450,11 +2420,10 @@ void testOwnedDefeatNestedFactoryStopsBeforeNextPropertyAndConstructor() {
                     "the private synchronous construction scope must expire after the owned task unwinds");
         context->shutdown();
     }
-    vstd::rng() = previousRng;
 }
 
 void testOwnedDefeatFirstMetadataCallbackStopsBeforeSecondMetadataAndSetter() {
-    const auto previousRng = vstd::rng();
+    ScopedRng restoreRng;
     for (const int publication : {0, 1, 2, 3}) {
         auto game = makeWindowlessFightGame();
         auto context = game->getContext();
@@ -2546,7 +2515,6 @@ void testOwnedDefeatFirstMetadataCallbackStopsBeforeSecondMetadataAndSetter() {
         }
         context->shutdown();
     }
-    vstd::rng() = previousRng;
 }
 
 class DefeatGraphActorCallback : public CCreature {
@@ -2563,7 +2531,7 @@ class DefeatGraphActorCallback : public CCreature {
 };
 
 void testOwnedDefeatGraphActorBindingPreservesPrimaryBeforeRootAndProperties() {
-    const auto previousRng = vstd::rng();
+    ScopedRng restoreRng;
     for (const int publication : {0, 1, 2, 3}) {
         auto game = makeWindowlessFightGame();
         auto context = game->getContext();
@@ -2668,7 +2636,6 @@ void testOwnedDefeatGraphActorBindingPreservesPrimaryBeforeRootAndProperties() {
         }
         context->shutdown();
     }
-    vstd::rng() = previousRng;
 }
 
 bool rejectedDefeat(const vstd::task_handle<void> &call) {
@@ -5851,7 +5818,7 @@ void test_rng_handler_scales_fresh_creatures_before_map_insertion() {
                 "the scaling regression must exercise an uninitialized creature template");
 
     CRngHandler rng(game);
-    const auto previousRng = vstd::rng();
+    ScopedRng restoreRng;
     vstd::rng().seed(7);
     const auto encounterRng = vstd::rng();
     std::multiset<int> expectedLevels;
@@ -5876,7 +5843,6 @@ void test_rng_handler_scales_fresh_creatures_before_map_insertion() {
         expect_true(creature->getLevel() == level,
                     "adding an initialized encounter to the map must preserve its scaled level");
     }
-    vstd::rng() = previousRng;
     expect_true(actualLevels == expectedLevels, "encounter levels must match the allocated component powers");
     expect_true(actualExperience == expectedExperience, "encounter scaling must retain the allocated experience");
 }

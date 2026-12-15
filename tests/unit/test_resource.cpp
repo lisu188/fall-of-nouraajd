@@ -45,16 +45,29 @@ namespace {
 
 class ScopedCurrentPath {
   public:
-    explicit ScopedCurrentPath(std::filesystem::path replacement)
-        : originalPath(std::filesystem::current_path()), replacementPath(std::move(replacement)) {
-        std::filesystem::current_path(replacementPath);
+    explicit ScopedCurrentPath(const std::filesystem::path &replacement)
+        : originalPath(std::filesystem::current_path()) {
+        std::filesystem::current_path(replacement);
     }
 
-    ~ScopedCurrentPath() { std::filesystem::current_path(originalPath); }
+    ScopedCurrentPath(const ScopedCurrentPath &) = delete;
+    ScopedCurrentPath &operator=(const ScopedCurrentPath &) = delete;
+
+    ~ScopedCurrentPath() {
+        if (!restored) {
+            std::error_code ignored;
+            std::filesystem::current_path(originalPath, ignored);
+        }
+    }
+
+    void restore() {
+        std::filesystem::current_path(originalPath);
+        restored = true;
+    }
 
   private:
     std::filesystem::path originalPath;
-    std::filesystem::path replacementPath;
+    bool restored = false;
 };
 
 std::string json_string_value(const std::shared_ptr<const json> &node, const std::string &key) {
@@ -211,6 +224,7 @@ void test_resource_provider_save_uses_provider_root_when_cwd_changes() {
         ScopedCurrentPath cwd(tempRoot);
         expect_true(provider->save(logicalSavePath, "{\"providerRoot\":true}"),
                     "provider save should succeed from unrelated cwd");
+        cwd.restore();
     }
 
     expect_true(std::filesystem::exists(providerSavePath), "save should be written under provider resource root");

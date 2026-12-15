@@ -52,6 +52,8 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "object/CItem.h"
 #include "object/CTrigger.h"
 #include "handler/CEventHandler.h"
+#include "ScopedRng.h"
+#include "ScopedEnvironmentVariable.h"
 #include "test_harness.h"
 #include <vhex.h>
 #include "native_crash_diagnostics.h"
@@ -2784,16 +2786,15 @@ void test_playtest_trace_concurrent_file_records_follow_sequence_order() {
     TraceTestDirectory directory;
     const auto path = directory.path / "concurrent.jsonl";
     CPlaytestTrace::configure(true, path.string(), 64, true);
-    std::vector<std::thread> writers;
-    for (int worker = 0; worker < 4; ++worker) {
-        writers.emplace_back([worker]() {
-            for (int index = 0; index < 83; ++index) {
-                CPlaytestTrace::record("concurrent_event", {{"worker", worker}, {"index", index}});
-            }
-        });
-    }
-    for (auto &writer : writers) {
-        writer.join();
+    {
+        std::vector<std::jthread> writers;
+        for (int worker = 0; worker < 4; ++worker) {
+            writers.emplace_back([worker]() {
+                for (int index = 0; index < 83; ++index) {
+                    CPlaytestTrace::record("concurrent_event", {{"worker", worker}, {"index", index}});
+                }
+            });
+        }
     }
     auto diskRecords = readTraceTestFile(directory.path / "concurrent.jsonl.1");
     const auto active = readTraceTestFile(path);
@@ -3173,6 +3174,22 @@ void test_save_format_bounds_crafted_documents() {
                 "structural validation should accept many repeated quest references within bounds");
 }
 
+void testScopedEnvironmentRestoresAfterFailure() {
+    constexpr auto name = "GAME_TEST_ENVIRONMENT_RESTORE";
+    const ScopedEnvironmentVariable outer(name, "original");
+    struct Interrupted {};
+    try {
+        const ScopedEnvironmentVariable inner(name, std::nullopt);
+        expect_true(std::getenv(name) == nullptr, "a nested fixture can temporarily remove a variable");
+        inner.set("temporary");
+        throw Interrupted{};
+    } catch (const Interrupted &) {
+        const char *restored = std::getenv(name);
+        expect_true(restored && std::string(restored) == "original",
+                    "unwinding a nested fixture must restore its caller's value");
+    }
+}
+
 void testSerializationScopeRestoration() {
     CSerializationReadContext lenient(false, "lenient-operation");
     CSerialization::StrictScope strict("strict-operation");
@@ -3198,41 +3215,20 @@ void testSerializationScopeRestoration() {
                 ++isolated;
         }
     };
-    std::thread strict_thread(probe, true);
-    std::thread lenient_thread(probe, false);
+    std::jthread strict_thread(probe, true);
+    std::jthread lenient_thread(probe, false);
     strict_thread.join();
     lenient_thread.join();
     expect_true(isolated == 64, "concurrent operation contexts must never share strict policy or graph state");
 
-    class DiagnosticEnvironment {
-      public:
-        DiagnosticEnvironment() {
-            if (const char *value = std::getenv("GAME_SAVE_STAGE_DIAGNOSTICS"))
-                previous = value;
-        }
-        ~DiagnosticEnvironment() { set(previous ? previous->c_str() : nullptr); }
-        static void set(const char *value) {
-#ifdef _WIN32
-            _putenv_s("GAME_SAVE_STAGE_DIAGNOSTICS", value ? value : "");
-#else
-            if (value)
-                setenv("GAME_SAVE_STAGE_DIAGNOSTICS", value, 1);
-            else
-                unsetenv("GAME_SAVE_STAGE_DIAGNOSTICS");
-#endif
-        }
-
-      private:
-        std::optional<std::string> previous;
-    } environment;
+    ScopedEnvironmentVariable environment("GAME_SAVE_STAGE_DIAGNOSTICS", "0");
     const std::map<std::string, std::shared_ptr<CGameObject>> fixed{{"a", nullptr}, {"b", nullptr}};
-    DiagnosticEnvironment::set("0");
     CSerializationProgress disabled_admission("write");
     CSerializationWriteContext disabled("disabled-progress");
     auto unchanged = CSerialization::serializeExpected(fixed, disabled);
     expect_true(unchanged && disabled.progressCounters().visits == 0 && disabled.progressCounters().records == 0,
                 "disabled diagnostics must remain silent with zero diagnostic counter work");
-    DiagnosticEnvironment::set("1");
+    environment.set("1");
     for (int index = 0; index < 128; ++index) {
         CSerializationWriteContext unadmitted("unadmitted-tile-shaped-operation");
         auto value = CSerialization::serializeExpected(fixed, unadmitted);
@@ -3266,7 +3262,7 @@ void testSerializationScopeRestoration() {
     CSerializationWriteContext cached("cached-progress");
     {
         CSerializationOperation scope(cached);
-        DiagnosticEnvironment::set("0");
+        environment.set("0");
         CSerialization::setProperty(progress_document, "number", std::any(7), cached);
         cached.finish(*progress_document);
     }
@@ -3275,7 +3271,7 @@ void testSerializationScopeRestoration() {
     expect_true(progress_document->at("number").get<int>() == 7 && cached_admission.counters().properties == 1 &&
                     cached_admission.counters().visits == 1 && cached_admission.counters().records == 3,
                 "the existing flag must be read once per session rather than once per visit");
-    DiagnosticEnvironment::set("1");
+    environment.set("1");
     CSerializationProgress array_admission("write");
     CSerializationWriteContext array_writer("array-progress");
     const std::set<std::shared_ptr<CGameObject>> array_values{nullptr};
@@ -5083,16 +5079,8 @@ void test_generate_name_collision_retry() {
         "generateName throws instead of returning a name when every candidate collides");
 }
 
-class NameFixtureRngRestore {
-  public:
-    ~NameFixtureRngRestore() { vstd::rng() = previous; }
-
-  private:
-    std::mt19937_64 previous = vstd::rng();
-};
-
 void testGeneratedNameFixturesIgnoreAddressesAndRestoreNestedState() {
-    NameFixtureRngRestore restoreRng;
+    ScopedRng restoreRng;
     auto first = std::make_shared<CGameObject>();
     auto second = std::make_shared<CGameObject>();
     expect_true(first.get() != second.get(), "the fixture compares two distinct live allocations");
@@ -5145,7 +5133,7 @@ void testGeneratedNameFixturesIgnoreAddressesAndRestoreNestedState() {
 }
 
 void testGeneratedNameFixturesPreserveRngAndCollisionBounds() {
-    NameFixtureRngRestore restoreRng;
+    ScopedRng restoreRng;
     auto object = std::make_shared<CGameObject>();
     CSerialization::NameFixtureScopeForTests fixture(100);
     vstd::rng().seed(100);
@@ -5194,7 +5182,7 @@ void testGeneratedNameFixturesPreserveRngAndCollisionBounds() {
 void testGeneratedNameFixtureSeedHookRejectsLateAndRepeatedActivation() {
     // These are the final serial core cases: std::rand has no snapshot API, and no
     // subsequent case depends on its seed. The native generator is restored in full.
-    NameFixtureRngRestore restoreRng;
+    ScopedRng restoreRng;
     const auto rejected = [](std::uint32_t seed) {
         const auto before = vstd::rng();
         bool threw = false;
@@ -5429,6 +5417,7 @@ int main() {
     runDiagnosedCase("test_script_rejects_executable_expressions", test_script_rejects_executable_expressions);
     runDiagnosedCase("test_save_format_codec_validation", test_save_format_codec_validation);
     runDiagnosedCase("test_save_format_bounds_crafted_documents", test_save_format_bounds_crafted_documents);
+    runDiagnosedCase("testScopedEnvironmentRestoresAfterFailure", testScopedEnvironmentRestoresAfterFailure);
     runDiagnosedCase("testSerializationScopeRestoration", testSerializationScopeRestoration);
     runDiagnosedCase("testSerializerBaseDestruction", testSerializerBaseDestruction);
     runDiagnosedCase("testTypedJsonCodecsOwnResultsAndPreserveErrors", testTypedJsonCodecsOwnResultsAndPreserveErrors);

@@ -125,7 +125,7 @@ bool CGameInventoryPanel::inventoryRightClickCallback(std::shared_ptr<CGui> gui,
 }
 
 bool CGameInventoryPanel::inventorySelect(std::shared_ptr<CGui> gui, int index, std::shared_ptr<CGameObject> object) {
-    return object && selectedInventory.lock() && CGameObject::sameInstance(selectedInventory.lock(), object);
+    return object && CGameObject::sameInstance(selectedInventory.lock(), object);
 }
 
 bool CGameInventoryPanel::inventoryDragStart(std::shared_ptr<CGui> gui, int index,
@@ -250,10 +250,10 @@ void CGameInventoryPanel::equippedDrop(std::shared_ptr<CGui> gui, int index, std
 }
 
 bool CGameInventoryPanel::equippedSelect(std::shared_ptr<CGui> gui, int index, std::shared_ptr<CGameObject> object) {
-    return ((selectedInventory.lock() &&
-             gui->getGame()->getSlotConfiguration()->canFit(vstd::str(index), selectedInventory.lock())) ||
-            (selectedEquipped.lock() && CGameObject::sameInstance(selectedEquipped.lock(), object)) ||
-            selectedSlot == vstd::str(index));
+    const auto slot = vstd::str(index);
+    const auto item = selectedInventory.lock();
+    return (item && gui->getGame()->getSlotConfiguration()->canFit(slot, item)) ||
+           (object && CGameObject::sameInstance(selectedEquipped.lock(), object)) || selectedSlot == slot;
 }
 
 CGameInventoryPanel::CGameInventoryPanel() {}
