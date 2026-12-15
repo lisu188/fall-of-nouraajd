@@ -182,6 +182,7 @@ FAST_TEST_PREFIXES = (
     "BaldursGatePoisonSourceTest.",
     "BaldursGateCityRegionTest.",
     "BaldursGateCityGeometryTest.",
+    "BaldursGatePassageTest.",
     "MultilevelRuinsContentTest.",
     "CandlekeepContentTest.",
     "CandlekeepModelTest.",
@@ -28595,6 +28596,7 @@ if SOURCE_UI_TESTS_AVAILABLE:
     from tests.test_baldurs_gate_poison_source import BaldursGatePoisonSourceTest as _BaldursGatePoisonSourceTest
     from tests.test_baldurs_gate_city_regions import BaldursGateCityRegionTest as _BaldursGateCityRegionTest
     from tests.test_baldurs_gate_city_geometry import BaldursGateCityGeometryTest as _BaldursGateCityGeometryTest
+    from tests.test_baldurs_gate_city_passages import BaldursGatePassageTest as _BaldursGatePassageTest
     from tests.test_candlekeep_content import CandlekeepContentTest as _CandlekeepContentTest
     from tests.test_candlekeep_content import CandlekeepModelTest as _CandlekeepModelTest
     from tests.test_candlekeep_source import BinaryParserTests as _CandlekeepSourceParserTest
@@ -28789,6 +28791,9 @@ if SOURCE_UI_TESTS_AVAILABLE:
         pass
 
     class BaldursGateCityGeometryTest(_BaldursGateCityGeometryTest):
+        pass
+
+    class BaldursGatePassageTest(_BaldursGatePassageTest):
         pass
 
     class CandlekeepContentTest(_CandlekeepContentTest):
@@ -29180,6 +29185,7 @@ if SOURCE_UI_TESTS_AVAILABLE:
     del _BaldursGatePoisonSourceTest
     del _BaldursGateCityRegionTest
     del _BaldursGateCityGeometryTest
+    del _BaldursGatePassageTest
     del _CandlekeepContentTest, _CandlekeepModelTest, _CandlekeepSourceParserTest, _CandlekeepSourceAuditTest
     del (
         _PalaceAuditParserTest,

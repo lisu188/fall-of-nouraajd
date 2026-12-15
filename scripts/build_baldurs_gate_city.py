@@ -38,6 +38,8 @@ CONTAINER_ANIMATIONS = {
     11: INTERACTION_ART + "woodenBarrel",
     12: INTERACTION_ART + "shippingCrate",
 }
+PASSAGE_FLOORS = ROOT / "docs/art/baldurs_gate_city_passage_floors.json"
+PASSAGE_ART_INDEX = "data/passageArtwork.json"
 try:
     from scripts.build_baldurs_gate_city_dialogs import prepareStores, questDialogRows, storeDialogRows
     from scripts.build_baldurs_gate_city_relocations import buildRelocations
@@ -284,6 +286,48 @@ CITY_TILE_ASSETS = (
     "rockWall",
 )
 CITY_TILE_APPEARANCES = {"cityStreetTile": "streetCobble", "cityWallTile": "stoneWall"}
+CITY_SEWERS = {"AR0224", "AR0225", "AR0226"}
+CITY_PASSAGE_PREFIX = "maps/baldursGate/images/passages/"
+
+
+def cityAscendingPassages():
+    sources = json.loads(PASSAGE_FLOORS.read_text(encoding="utf-8"))["sources"]
+    return {(lower, upper) for buildings in sources.values() for pairs in buildings.values() for lower, upper in pairs}
+
+
+def cityPassageAnimation(origin, destination, areas, ascents):
+    source_kind = areas[origin]["classification"]
+    destination_kind = areas.get(destination, {}).get("classification")
+    if source_kind == "exterior":
+        if destination in CITY_SEWERS:
+            return CITY_PASSAGE_PREFIX + "sewerGrate"
+        if destination_kind in {None, "exterior"}:
+            return "images/misc/signpost"
+    if (origin in CITY_SEWERS and destination_kind == "exterior") or (origin, destination) in ascents:
+        return "images/buildings/stairs_up"
+    if (destination, origin) in ascents:
+        return "images/buildings/stairs_down"
+    return CITY_PASSAGE_PREFIX + "stoneThreshold"
+
+
+def legacyPassageArtwork(config, areas):
+    replacements = {}
+    for row in config.values():
+        props = row["properties"]
+        if row.get("class") != "BaldursGatePortal" or not props.get("sourceRegion"):
+            continue
+        animation = props["animation"]
+        if animation.startswith("maps/baldursGate/images/buildings/"):
+            continue
+        area, slot = props["sourceRegion"].split("#region")
+        previous = (
+            "images/buildings/stairs_down"
+            if areas[area]["classification"] == "underground"
+            else "images/buildings/town_hall"
+        )
+        if animation != previous:
+            replacements.setdefault(previous, {}).setdefault(animation, {}).setdefault(area, []).append(int(slot))
+    return replacements
 
 
 def applyCityEnvironmentAppearances(source, config):
@@ -319,6 +363,7 @@ def applyCityEnvironmentAppearances(source, config):
             ("buildings", CITY_BUILDING_ASSETS),
             ("tiles", CITY_TILE_ASSETS),
             ("interactions", ("openDoor",)),
+            ("passages", ("stoneThreshold", "sewerGrate")),
         )
         for appearance in appearances
     ]
@@ -1228,6 +1273,7 @@ def compileCity(source, quests=None):
     relocations = buildRelocations(source, usablePosition=lambda area, point: usablePosition(area, point, reserve=True))
     relocation_by_actor = {row["canonicalActorId"]: row for row in relocations}
     links, represented_doors, geometry_doors = [], set(), []
+    ascents = cityAscendingPassages()
     for area_id, area in sorted(areas.items()):
         for index, region in enumerate(area["regions"], 1):
             destination = region.get("destination")
@@ -1238,11 +1284,7 @@ def compileCity(source, quests=None):
             name = identity(area_id + " Portal " + str(index))
             props = {
                 "label": "Passage to " + areas[destination]["label"] if destination in areas else "City boundary",
-                "animation": (
-                    "images/buildings/stairs_down"
-                    if area["classification"] == "underground"
-                    else "images/buildings/town_hall"
-                ),
+                "animation": cityPassageAnimation(area_id, destination, areas, ascents),
                 "canStep": True,
                 "sourceArea": area_id,
                 "sourceRegion": region.get("sourceId", ""),
@@ -1898,7 +1940,8 @@ def compileCity(source, quests=None):
             for animation in CONTAINER_ANIMATIONS.values()
             if animation.startswith(INTERACTION_ART)
         ]
-        + [{"path": CONTAINER_ART_INDEX, "kind": "file"}],
+        + [{"path": CONTAINER_ART_INDEX, "kind": "file"}]
+        + [{"kind": "file", "path": PASSAGE_ART_INDEX}],
         key=lambda row: row["path"],
     )
     applyCityFloorMaterials(source, document, config, geometry)
@@ -2019,6 +2062,7 @@ def main(argv=None):
             container_art.setdefault(props["animation"], {}).setdefault(area_id, []).append(int(index))
     output = {
         DESTINATION / CONTAINER_ART_INDEX: container_art,
+        DESTINATION / PASSAGE_ART_INDEX: legacyPassageArtwork(config, source["areas"]),
         DESTINATION / "map.json": document,
         DESTINATION / "config.json": config,
         DESTINATION / "dialog.json": compileDialogs(config, json.loads(QUESTS.read_text(encoding="utf-8"))),

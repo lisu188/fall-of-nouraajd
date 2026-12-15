@@ -19,6 +19,7 @@ from scripts import build_baldurs_gate_city as builder
 from tests.city_item_art_review import normalizeItemAnimations
 from tests.test_baldurs_gate_city_container_art import normalizeContainerAnimations
 from tests.test_baldurs_gate_city_environment import normalizeDoorAnimations, normalizeEnvironmentAnimations
+from tests.test_baldurs_gate_city_passages import normalizePassageAnimations
 from tests.city_material_review import normalizeFloorMaterials
 from tests.test_ui_dialogue import beforeEltanReports, beforeVoletaMazeChoices
 
@@ -249,6 +250,7 @@ def withoutAppearance(document, config, geometry, dialogs, *, standalone=None):
         assert lines[state]["text"] == current
         lines[state]["text"] = previous
     normalizeFloorMaterials(document, config, geometry)
+    normalizePassageAnimations(config)
     normalizeEnvironmentAnimations(config)
     normalizeDoorAnimations(config)
     normalizeContainerAnimations(config)
@@ -710,7 +712,7 @@ class BaldursGateCityAppearanceTest(unittest.TestCase):
         assets = self.document.get("assets")
         self.assertIsInstance(assets, list)
         self.assertEqual(41, sum(row["path"].startswith("images/npc/") for row in assets))
-        self.assertEqual(84, len(assets))
+        self.assertEqual(87, len(assets))
         cmake_source = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
         match = re.search(r"(?ms)^function\(stage_map_declared_assets map_name\).*?^endfunction\(\)", cmake_source)
         self.assertIsNotNone(match)
@@ -732,7 +734,7 @@ class BaldursGateCityAppearanceTest(unittest.TestCase):
                 target.parent.mkdir(parents=True, exist_ok=True)
                 data = (
                     (MAP_ROOT / row["path"]).read_bytes()
-                    if row["path"].startswith(("images/items/", "images/interactions/", "data/"))
+                    if row["path"].startswith(("images/items/", "images/interactions/", "images/passages/", "data/"))
                     else payload
                 )
                 target.write_bytes(data)

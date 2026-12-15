@@ -9556,6 +9556,7 @@ def load(self, context):
                 if isinstance(door, BaldursGateDoor):
                     door.updateDoorAppearance()
             self.restoreContainerArtwork()
+            self.restorePassageArtwork()
             if world(self).getStringProperty("plugin_cityCustodyJournal"):
                 owner = custody(self)
                 if isinstance(owner, BaldursGateCustody):
@@ -9621,6 +9622,25 @@ def load(self, context):
                         ):
                             obj.setStringProperty("animation", animation)
             game_map.setBoolProperty("plugin_cityContainerArtworkInstalled", True)
+
+        def restorePassageArtwork(self):
+            game_map = world(self)
+            if game_map.getBoolProperty("plugin_cityPassageArtworkInstalled"):
+                return
+            provider = self.getGame().getResourcesProvider()
+            updates = json.loads(provider.load("maps/baldursGate/data/passageArtwork.json"))
+            for previous, animations in updates.items():
+                for animation, areas in animations.items():
+                    for area, slots in areas.items():
+                        for slot in slots:
+                            portal = game_map.getObjectByName(f"cityAr{area[2:]}Portal{slot}")
+                            if (
+                                isinstance(portal, BaldursGatePortal)
+                                and portal.getStringProperty("sourceRegion") == f"{area}#region{slot}"
+                                and portal.getStringProperty("animation") == previous
+                            ):
+                                portal.setStringProperty("animation", animation)
+            game_map.setBoolProperty("plugin_cityPassageArtworkInstalled", True)
 
         def poisonRecordDeath(self, actor):
             """Native onDestroy producer must match a prospective actual-instance witness despite registry erasure."""

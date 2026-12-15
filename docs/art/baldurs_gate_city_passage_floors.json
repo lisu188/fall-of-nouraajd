@@ -1,0 +1,97 @@
+{
+  "scope": "Native stair markers for directly connected original-city floors. Each pair is ordered from the lower area to the higher one.",
+  "sources": {
+    "https://gibberlings3.github.io/iesdp/appendices/area_lists/bg1aref.htm": {
+      "Blade and Stars": [["AR0105", "AR0106"], ["AR0106", "AR0107"]],
+      "Blushing Mermaid": [["AR0114", "AR0115"]],
+      "Ducal Palace": [["AR0108", "AR0109"], ["AR0109", "AR0110"], ["AR0111", "AR0108"]],
+      "Flaming Fist HQ": [["AR0606", "AR0607"], ["AR0607", "AR0608"]],
+      "Generic tavern": [["AR1109", "AR1110"]],
+      "Helm & Cloak": [["AR0116", "AR0118"]],
+      "Merchant League": [["AR0127", "AR0128"], ["AR0128", "AR0129"]],
+      "Sorcerous Sundries": [["AR0703", "AR0704"]],
+      "Splurging Sturgeon": [["AR0103", "AR0104"]],
+      "Three Old Kegs tavern": [["AR0119", "AR0120"]]
+    },
+    "https://www.forgottenwars.com/bg1/ar0100.htm": {
+      "entar silvershield's estate": [["AR0101", "AR0102"]],
+      "helm and cloak": [["AR0116", "AR0117"]],
+      "house 1": [["AR0159", "AR0160"]],
+      "house 2": [["AR0163", "AR0164"]],
+      "house 4": [["AR0169", "AR0170"]],
+      "locked house 3": [["AR0155", "AR0156"]],
+      "pheirkas' house": [["AR0167", "AR0168"]],
+      "quinn's locked house": [["AR0157", "AR0158"]],
+      "tavern": [["AR0165", "AR0166"]]
+    },
+    "https://www.forgottenwars.com/bg1/ar0200.htm": {
+      "bheren's house": [["AR0004", "AR0005"]],
+      "house 2": [["AR0012", "AR0013"]],
+      "house 3": [["AR0014", "AR0015"]],
+      "house 4": [["AR0016", "AR0017"]],
+      "jardak's house": [["AR0010", "AR0011"]],
+      "locked house 1": [["AR0008", "AR0009"]],
+      "locked house 5": [["AR0018", "AR0019"]],
+      "locked house 6": [["AR0020", "AR0021"]],
+      "ramazith's tower": [["AR0137", "AR0139"], ["AR0139", "AR0140"], ["AR0140", "AR0141"], ["AR0141", "AR0142"], ["AR0142", "AR0138"]],
+      "rinnie's house": [["AR0006", "AR0007"]],
+      "three old kegs": [["AR0120", "AR0121"]]
+    },
+    "https://www.forgottenwars.com/bg1/ar0300.htm": {
+      "counting house": [["AR0307", "AR0308"]],
+      "house 1": [["AR0305", "AR0306"]],
+      "locked house 2": [["AR0302", "AR0303"]]
+    },
+    "https://www.forgottenwars.com/bg1/ar0600.htm": {
+      "fenten's locked house": [["AR0619", "AR0620"]],
+      "tremain's house": [["AR0617", "AR0618"]]
+    },
+    "https://www.forgottenwars.com/bg1/ar0700.htm": {
+      "house 6": [["AR0717", "AR0718"]],
+      "locked house 1": [["AR0711", "AR0712"]],
+      "locked house 2": [["AR0709", "AR0710"]],
+      "locked house 3": [["AR0707", "AR0708"]],
+      "locked house 4": [["AR0722", "AR0723"]],
+      "locked house 5": [["AR0713", "AR0714"]],
+      "nadine's locked house": [["AR0715", "AR0716"]],
+      "oberon's estate": [["AR0143", "AR0144"], ["AR0144", "AR0145"]]
+    },
+    "https://www.forgottenwars.com/bg1/ar0800.htm": {
+      "arkion's house": [["AR0805", "AR0806"]],
+      "elfsong tavern": [["AR0705", "AR0706"]],
+      "inn": [["AR0807", "AR0808"]],
+      "keexie tavern": [["AR0154", "AR0171"]],
+      "locked house 1": [["AR0811", "AR0812"]],
+      "locked house 6": [["AR0801", "AR0802"]],
+      "maltz' weapon shop": [["AR0803", "AR0804"]]
+    },
+    "https://www.forgottenwars.com/bg1/ar1100.htm": {
+      "house 2": [["AR1107", "AR1108"]],
+      "locked house 1": [["AR1105", "AR1106"]],
+      "locked house 3": [["AR1103", "AR1104"]],
+      "seven suns": [["AR0601", "AR0602"], ["AR0603", "AR0601"]],
+      "wiven's house": [["AR1101", "AR1102"]],
+      "ye olde inn": [["AR1113", "AR1114"]]
+    },
+    "https://www.forgottenwars.com/bg1/ar1200.htm": {
+      "cordyr's house": [["AR1213", "AR1214"]],
+      "ghorak's house": [["AR1211", "AR1212"]],
+      "iron throne": [["AR0611", "AR0616"], ["AR0612", "AR0613"], ["AR0613", "AR0614"], ["AR0614", "AR0615"], ["AR0615", "AR0621"], ["AR0616", "AR0612"]],
+      "larriaz' locked house": [["AR1209", "AR1210"]],
+      "locked house 1": [["AR1205", "AR1206"]],
+      "locked house 2": [["AR1203", "AR1204"]],
+      "low lantern": [["AR0134", "AR0133"], ["AR0135", "AR0134"], ["AR0136", "AR0135"]],
+      "ogre mages' house": [["AR1201", "AR1202"]]
+    },
+    "https://www.forgottenwars.com/bg1/ar1300.htm": {
+      "gantolandan's house": [["AR1312", "AR1313"]],
+      "house 1": [["AR1314", "AR1315"]],
+      "inn": [["AR1306", "AR1307"]],
+      "locked house 2": [["AR1310", "AR1311"]],
+      "locked house 3": [["AR1304", "AR1305"]],
+      "locked house 4": [["AR1308", "AR1309"]],
+      "nemphre's house": [["AR0813", "AR0814"]],
+      "taxek's burgled house": [["AR1316", "AR1317"]]
+    }
+  }
+}

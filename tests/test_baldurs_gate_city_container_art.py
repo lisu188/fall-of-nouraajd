@@ -136,7 +136,7 @@ class BaldursGateContainerArtworkTest(unittest.TestCase):
 
         model = CityModel()
         provider = Mock()
-        provider.load.return_value = (MAP / "data/containerArtwork.json").read_text(encoding="utf-8")
+        provider.load.side_effect = lambda path: (ROOT / "res" / path).read_text(encoding="utf-8")
         model.getResourcesProvider = lambda: provider
         model.game_map.setStringProperty("mapName", "other")
         list(model.clock.resumeAfterVerifiedLoadFlow())
@@ -144,7 +144,10 @@ class BaldursGateContainerArtworkTest(unittest.TestCase):
         model.game_map.setStringProperty("mapName", "baldursGate")
         list(model.clock.resumeAfterVerifiedLoadFlow())
         list(model.clock.resumeAfterVerifiedLoadFlow())
-        provider.load.assert_called_once_with("maps/baldursGate/data/containerArtwork.json")
+        self.assertCountEqual(
+                [("maps/baldursGate/data/containerArtwork.json",), ("maps/baldursGate/data/passageArtwork.json",)],
+                [call.args for call in provider.load.call_args_list],
+            )
 
     def testNewPngsAreVisibleAndDistinctExceptForSourceNonvisible(self):
         try:

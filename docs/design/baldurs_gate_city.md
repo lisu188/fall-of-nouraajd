@@ -6,6 +6,12 @@ The implementation is delivered in stages: source inventory and opt-in runtime s
 
 ## Evidence and source policy
 
+The city uses a stone threshold for ordinary entrances and a grate for street access to the three sewers.
+Stair markers follow the documented direction between connected floors, including the Low Lantern's descending decks.
+The [source floor pairs](../art/baldurs_gate_city_passage_floors.json) and
+[original sprite provenance](../art/baldurs_gate_city_passages.json) document those decisions.
+Loading an older city save updates matching legacy portal sprites once while retaining each passage's saved lock and destination.
+
 - [Classic city plan](https://www.forgottenwars.com/bg1/city_plan.htm), [area index](https://www.forgottenwars.com/bg1/megamap.htm), [quest checklist](https://www.forgottenwars.com/bg1/checklist.htm) and [GameBanshee city walkthrough](https://www.gamebanshee.com/baldursgate/walkthrough/baldursgateeastern.php) provide geographic and behavioral corroboration. Dudleyville explicitly includes Tales and community fixes; individual claims require an edition decision.
 - `tests/fixtures/baldurs_gate_city_source.json` contains factual metadata and fingerprints from the installed EE base archives. It excludes overrides from payload selection. KEY-indexed archives may still contain installed modifications. The fixture is supporting evidence, not authenticated original BG1 data.
 - The explicit 212-area manifest in the auditor prevents resource-prefix traversal from silently including expansion areas. Every linked area outside it remains a recorded boundary. Missing references, uninterpreted effects and original-versus-EE differences remain outstanding acceptance requirements.
