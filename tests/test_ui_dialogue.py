@@ -323,6 +323,39 @@ def beforeEltanReports(duke_dialog, rescue_dialog):
     return duke, rescue
 
 
+def beforeMaltzShop(dialog):
+    from tests.test_baldurs_gate_city_appearances import previousMaltzDialog
+
+    canonical = json.dumps(dialog, sort_keys=True, separators=(",", ":")).encode()
+    if hashlib.sha256(canonical).hexdigest() != "054a668bb3b527c493025d4115d45aba3392de04998bd07fee8bd56d6f6ac1f1":
+        raise ValueError("Maltz's reviewed STO1112 dialogue changed")
+    return copy.deepcopy(previousMaltzDialog())
+def beforeVoletaMazeChoices(dialog):
+    """Project the reviewed nine-state maze conversation onto its original one-state menu."""
+    canonical = json.dumps(dialog, sort_keys=True, separators=(",", ":")).encode()
+    if hashlib.sha256(canonical).hexdigest() != "8807c89734cf6d407ea633a9ca0ea91c4d2b046f2c147f36a19eb2d8f3b08bb1":
+        raise ValueError("Voleta's maze dialogue or actor binding changed")
+
+    result = copy.deepcopy(dialog)
+    props = result["properties"]
+    entry = props["states"][0]
+    props["states"] = [entry]
+    entry["properties"]["text"] = props["speaker"]
+    options = entry["properties"]["options"]
+    for number, (text, action, condition) in enumerate(
+        (
+            ("Speak.", "talk", None),
+            ("Accept: The wounded thief", "acceptVoletaMaze", "canAcceptVoletaMaze"),
+            ("Hear Voleta explain the dangerous maze.", "questVoletaMazeHear", "canQuestVoletaMazeHear"),
+        )
+    ):
+        choice = {"number": number, "text": text, "action": action, "nextStateId": "ENTRY"}
+        if condition:
+            choice["condition"] = condition
+        options[number] = {"class": "CDialogOption", "properties": choice}
+    return result
+
+
 def poisonSourceContentFacts(config, source, document, dialogue, followup):
     """Validate the finite source-owned poison additions before deriving structural audit counts."""
 
@@ -437,14 +470,47 @@ def poisonSourceContentFacts(config, source, document, dialogue, followup):
         if isinstance(row, dict)
         and isinstance(row.get("properties", {}).get("states"), list)
         and name not in new_dialogues
-        and name != "cityAr0111Actor4Dialog"
     }
+    # The original AR0111 placement has its own dialogue, separate from the poison quest's frozen set.
+    from tests.test_baldurs_gate_city_appearances import verifiedMaltzDefinitions
+
+    verifiedMaltzDefinitions(config)
+    legacy["cityAr0803Actor1Dialog"] = beforeMaltzShop(legacy["cityAr0803Actor1Dialog"])
+    captive = legacy.pop("cityAr0111Actor4Dialog", None)
+    require(
+        hashlib.sha256(json.dumps(captive, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        == "122d4f0c51afb13343bb1acd52b54d67ffae696bb42d7e478c1cca1376a9efbf",
+        "The palace captive's dialogue, speaker, or conditions changed",
+    )
     tamoko = "cityAr0800ScriptActorTamokoDialog"
     require(tamoko in legacy, "Tamoko's dialogue owner is missing")
     legacy[tamoko] = beforeTamokoMeetingChoices(legacy[tamoko])
     duke, rescue = "cityAr0608ScriptActorDeltanDialog", "cityAr0608ScriptActorDeltan2Dialog"
     require(duke in legacy and rescue in legacy, "An Eltan dialogue owner is missing")
     legacy[duke], legacy[rescue] = beforeEltanReports(legacy[duke], legacy[rescue])
+    voleta = "cityAr0146Actor8Dialog"
+    require(voleta in legacy, "Voleta's dialogue owner is missing")
+    legacy[voleta] = beforeVoletaMazeChoices(legacy[voleta])
+    scar = "cityAr0607ScriptActorScarDialog"
+    require(scar in legacy, "Scar's dialogue owner is missing")
+    legacy[scar] = copy.deepcopy(legacy[scar])
+    options = legacy[scar]["properties"]["states"][0]["properties"]["options"]
+    require(
+        len(options) == 14
+        and options[-1]
+        == {
+            "class": "CDialogOption",
+            "properties": {
+                "text": "Accept Scar's introduction to Duke Eltan.",
+                "action": "acceptScarAudience",
+                "condition": "canAcceptScarAudience",
+                "nextStateId": "EXIT",
+                "number": 13,
+            },
+        },
+        "Scar's audience option changed",
+    )
+    options.pop()
     legacy_sha = hashlib.sha256(json.dumps(legacy, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     require(
         len(legacy) == 1323 and legacy_sha == "621bc6f055fe8c143a6ebe3480fdc6093ec8734d737ae3c4e248dff5b09c430a",
@@ -1333,6 +1399,19 @@ class DialogueContentTest(unittest.TestCase):
             with self.subTest(index=index, field=field), self.assertRaises(ValueError):
                 beforeTamokoMeetingChoices(changed)
 
+    def testMaltzProjectionRequiresTheReviewedShopAndPreservesTheHistoricalDialogue(self):
+        dialog = readJson("res/maps/baldursGate/config.json")["cityAr0803Actor1Dialog"]
+        original = beforeMaltzShop(dialog)
+        canonical = json.dumps(original, sort_keys=True, separators=(",", ":")).encode()
+        self.assertEqual(
+            "0ce21d986992afdc6fa8cc2ae309b48a03588a8732d58fb9bdf55ed48f9dbc6a", hashlib.sha256(canonical).hexdigest()
+        )
+        self.assertEqual("STO1112", dialog["properties"]["sourceStore"])
+        changed = copy.deepcopy(dialog)
+        changed["properties"]["states"][0]["properties"]["options"][0]["properties"]["nextStateId"] = "ENTRY"
+        with self.assertRaisesRegex(ValueError, "STO1112"):
+            beforeMaltzShop(changed)
+
     def testEltanReportProjectionRetainsBothOriginalDialogues(self):
         config = readJson("res/maps/baldursGate/config.json")
         pair = (config["cityAr0608ScriptActorDeltanDialog"], config["cityAr0608ScriptActorDeltan2Dialog"])
@@ -1356,6 +1435,36 @@ class DialogueContentTest(unittest.TestCase):
         changed[1]["properties"]["questIds"] = "cityEltanIronThroneQuest,cityRescueEltanQuest"
         with self.assertRaises(ValueError):
             beforeEltanReports(*changed)
+    def testVoletaProjectionPreservesTheOriginalMenuAndRejectsChangedMazeChoices(self):
+        dialog = readJson("res/maps/baldursGate/config.json")["cityAr0146Actor8Dialog"]
+        original = beforeVoletaMazeChoices(dialog)
+        canonical = json.dumps(original, sort_keys=True, separators=(",", ":")).encode()
+        self.assertEqual(
+            "e096073afd332c82b53536deeca608a4a3309de57ad5f170150dd897985223c0", hashlib.sha256(canonical).hexdigest()
+        )
+        self.assertEqual(9, len(dialog["properties"]["states"]))
+        for state, index, field, value in (
+            (0, 0, "number", False),
+            (0, 1, "condition", "always"),
+            (0, 3, "action", "talk"),
+            (2, 0, "nextStateId", "STATE5"),
+            (7, 0, "action", "acceptVoletaMaze"),
+            (8, 0, "text", "Leave."),
+        ):
+            changed = copy.deepcopy(dialog)
+            changed["properties"]["states"][state]["properties"]["options"][index]["properties"][field] = value
+            with self.subTest(state=state, index=index, field=field), self.assertRaises(ValueError):
+                beforeVoletaMazeChoices(changed)
+
+    def testCityDialogueAuditRejectsMissingOrReassignedVoleta(self):
+        config, *facts = self.poisonSourceFixture()
+        dialog = config.pop("cityAr0146Actor8Dialog")
+        with self.assertRaisesRegex(ValueError, "Voleta's dialogue owner is missing"):
+            poisonSourceContentFacts(config, *facts)
+        config["cityAr0146Actor8Dialog"] = dialog
+        dialog["properties"]["actorId"] = "cityAr0146Actor7"
+        with self.assertRaisesRegex(ValueError, "Voleta's maze dialogue or actor binding changed"):
+            poisonSourceContentFacts(config, *facts)
 
     def testPoisonSourceFactoryCountsComeFromExactOwnedBlueprints(self):
         args = self.poisonSourceFixture()
@@ -1413,6 +1522,7 @@ class DialogueContentTest(unittest.TestCase):
             "inventedContext",
             "legacyCondition",
             "sourceCondition",
+            "scarAudienceCondition",
         ):
             with self.subTest(mutation=mutation):
                 changed = copy.deepcopy(config)
@@ -1425,6 +1535,9 @@ class DialogueContentTest(unittest.TestCase):
                     alias["speaker"] = "Marek"
                 elif mutation == "wrongContext":
                     alias["questIds"] = "cityMarekPoisonQuest"
+                elif mutation == "scarAudienceCondition":
+                    scar = changed["cityAr0607ScriptActorScarDialog"]["properties"]["states"][0]
+                    scar["properties"]["options"][-1]["properties"]["condition"] = "always"
                 elif mutation == "inventedContext":
                     changed["cityPoisonMarek1Dialog"]["properties"]["questIds"] = "cityMarekPoisonQuest"
                 else:

@@ -168,7 +168,9 @@ pybind11::module_ initialized_proxy_module(const char *name) {
     auto moduleName = pybind11::str(name);
     auto module = PyImport_GetModule(moduleName.ptr());
     if (module == nullptr) {
-        PyErr_Format(PyExc_ImportError, "Allowed Python resource plugin module is not initialized: %s", name);
+        if (!PyErr_Occurred()) {
+            PyErr_Format(PyExc_ImportError, "Allowed Python resource plugin module is not initialized: %s", name);
+        }
         throw pybind11::error_already_set();
     }
     return pybind11::reinterpret_steal<pybind11::module_>(module);
@@ -220,6 +222,18 @@ template <typename T = pybind11::object> T takePythonReference(PyObject *referen
     return pybind11::reinterpret_steal<T>(reference);
 }
 
+pybind11::object optionalPythonAttribute(pybind11::handle owner, const char *name) {
+    // Python 3.12's PyObject_HasAttrString suppresses exceptions from descriptors.
+    try {
+        return pybind11::getattr(owner, name);
+    } catch (const pybind11::error_already_set &error) {
+        if (!error.matches(PyExc_AttributeError)) {
+            throw;
+        }
+        return {};
+    }
+}
+
 PyObject *build_safe_json_proxy_module() {
     pybind11::module_ proxy = takePythonReference<pybind11::module_>(PyModule_New("json"));
     proxy.attr("__name__") = "json";
@@ -227,11 +241,9 @@ PyObject *build_safe_json_proxy_module() {
     proxy.attr("__builtins__") = build_restricted_plugin_builtins();
     auto jsonModule = initialized_proxy_module("json");
     constexpr auto exceptionCache = "_nouraajd_resource_decode_error";
-    const bool cachedError = pybind11::hasattr(jsonModule, exceptionCache);
-    auto decodeError = cachedError
-                           ? jsonModule.attr(exceptionCache).cast<pybind11::object>()
-                           : takePythonReference(PyErr_NewException("json.JSONDecodeError", PyExc_ValueError, nullptr));
-    if (!cachedError) {
+    auto decodeError = optionalPythonAttribute(jsonModule, exceptionCache);
+    if (!decodeError) {
+        decodeError = takePythonReference(PyErr_NewException("json.JSONDecodeError", PyExc_ValueError, nullptr));
         decodeError.attr("__init__") = pybind11::cpp_function(
             [](pybind11::object self, pybind11::str msg, pybind11::str doc, pybind11::ssize_t pos) {
                 const auto line = doc.attr("count")("\n", 0, pos).cast<pybind11::ssize_t>() + 1;
@@ -475,11 +487,8 @@ bool should_clone_game_type(pybind11::handle value) {
     if (!PyType_Check(value.ptr())) {
         return false;
     }
-    if (!PyObject_HasAttrString(value.ptr(), "__module__")) {
-        return false;
-    }
-    return pybind11::str(pybind11::reinterpret_borrow<pybind11::object>(value).attr("__module__"))
-               .cast<std::string>() == "game";
+    const auto module = optionalPythonAttribute(value, "__module__");
+    return module && pybind11::str(module).cast<std::string>() == "game";
 }
 
 bool is_unsafe_proxy_value(const std::string &moduleName, const pybind11::handle &value) {
@@ -497,14 +506,7 @@ PyObject *build_safe_proxy_module(const std::string &name) {
         return build_safe_json_proxy_module();
     }
 
-    pybind11::object moduleName = pybind11::str(name);
-    PyObject *modulePtr = PyImport_GetModule(moduleName.ptr());
-    if (modulePtr == nullptr) {
-        PyErr_Format(PyExc_ImportError, "Allowed Python resource plugin module is not initialized: %s", name.c_str());
-        return nullptr;
-    }
-
-    pybind11::module_ realModule = pybind11::reinterpret_steal<pybind11::module_>(modulePtr);
+    auto realModule = initialized_proxy_module(name.c_str());
     pybind11::module_ proxy = takePythonReference<pybind11::module_>(PyModule_New(name.c_str()));
     pybind11::dict realDict = realModule.attr("__dict__");
 

@@ -356,8 +356,13 @@ class GameplayBranchDriver:
         self.call(panel, "keyboardEvent", gui, 768, 13)
         self.pump()
         witness = {"dialog": dialog_id, "action": action, "option": option["number"], "state": "ENTRY"}
+        closes_on_reply = immediate and option.get("nextStateId") == "EXIT"
         if immediate:
-            self.test.assertEqual(panel, self.nativePanel("CGameDialogPanel"))
+            if closes_on_reply:
+                self.test.assertIsNone(self.call(panel, "getParent"), "The selected EXIT reply must close its source")
+                self.test.assertIsNone(self.nativePanel("CGameDialogPanel", required=False))
+            else:
+                self.test.assertEqual(panel, self.nativePanel("CGameDialogPanel"))
             for nested_type in ("CGameCampaignPanel", "CGameCampaignBrowserPanel"):
                 self.test.assertIsNone(self.nativePanel(nested_type, required=False), "Unexpected nested interaction")
             witness["kind"] = "nativeImmediateReply"
@@ -402,8 +407,9 @@ class GameplayBranchDriver:
         ]
         self.test.assertEqual(1, len(selected), "The authored native dialog callback needs one exact input receipt")
         witness["nativeOptionSeq"] = selected[0]["seq"]
-        self.call(panel, "keyboardEvent", gui, 768, 27)
-        self.pump()
+        if not closes_on_reply:
+            self.call(panel, "keyboardEvent", gui, 768, 27)
+            self.pump()
         self.test.assertIsNone(self.call(panel, "getParent"), "Native interaction left its source modal open")
         for type_name in ("CGameDialogPanel", "CGameCampaignPanel", "CGameCampaignBrowserPanel"):
             self.test.assertIsNone(
@@ -1459,13 +1465,13 @@ class GameplayBranchDriver:
             self.test.assertEqual(
                 canonicalNativeState(initial.get(key), key), canonicalNativeState(before.get(key), key), key
             )
-        self.game_map = self.player = None
-        self.game = self.engine("CGameLoader.loadGame")
-        self.engine("CGameLoader.loadSavedGame", self.game, slot)
-        # Repeated scans share actor identities until the checkpoint replaces the whole game.
+        # Release the retired roster before the replacement game needs a handle, even at capacity.
         if self._map_scan_handles:
             self.harness._mcp_tool(self.session, "engine_release_handles", {"handles": sorted(self._map_scan_handles)})
             self._map_scan_handles.clear()
+        self.game_map = self.player = None
+        self.game = self.engine("CGameLoader.loadGame")
+        self.engine("CGameLoader.loadSavedGame", self.game, slot)
         self.refresh()
         self.test.assertEqual(map_id, self.map_name)
         self.test.assertEqual(turn, self.call(self.game_map, "getTurn"))

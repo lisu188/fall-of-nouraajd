@@ -56,6 +56,8 @@ constexpr SDL_Color MINIMAP_UNKNOWN{62, 63, 58, 255};
 constexpr SDL_Color MINIMAP_GRASS{45, 111, 55, 255};
 constexpr SDL_Color MINIMAP_GROUND{86, 72, 48, 255};
 constexpr SDL_Color MINIMAP_ROAD{118, 103, 72, 255};
+constexpr SDL_Color MINIMAP_CITY_STREET{163, 138, 97, 255};
+constexpr SDL_Color MINIMAP_CITY_WALL{51, 56, 62, 255};
 constexpr SDL_Color MINIMAP_WATER{29, 86, 148, 255};
 constexpr SDL_Color MINIMAP_MOUNTAIN{83, 86, 91, 255};
 constexpr SDL_Color MINIMAP_LAVA{190, 62, 38, 255};
@@ -102,6 +104,12 @@ SDL_Color tile_color(const std::string &tileType) {
     }
     if (tileType == "RoadTile" || tileType == "road") {
         return MINIMAP_ROAD;
+    }
+    if (tileType == "cityStreetTile" || tileType == "cityStreet") {
+        return MINIMAP_CITY_STREET;
+    }
+    if (tileType == "cityWallTile" || tileType == "cityWall") {
+        return MINIMAP_CITY_WALL;
     }
     if (tileType == "WaterTile" || tileType == "water") {
         return MINIMAP_WATER;
@@ -511,9 +519,9 @@ void CMinimapGraphicsObject::renderObject(std::shared_ptr<CGui> gui, std::shared
     }
     draw_viewport(renderer, gui, scale, playerCoords);
     if (expanded || hud) {
-        const auto &frame = *scale.rect;
-        UiTheme::stroke(renderer, {frame.x - 1, frame.y - 1, frame.w + 2, frame.h + 2}, UiTheme::Ink);
-        UiTheme::stroke(renderer, {frame.x - 3, frame.y - 3, frame.w + 6, frame.h + 6},
+        const auto &mapRect = *scale.rect;
+        UiTheme::stroke(renderer, {mapRect.x - 1, mapRect.y - 1, mapRect.w + 2, mapRect.h + 2}, UiTheme::Ink);
+        UiTheme::stroke(renderer, {mapRect.x - 3, mapRect.y - 3, mapRect.w + 6, mapRect.h + 6},
                         gui->isHighContrast() ? UiTheme::Ivory : UiTheme::Border);
     } else {
         UiTheme::stroke(renderer, *rect, UiTheme::Accent);

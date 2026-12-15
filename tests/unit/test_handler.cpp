@@ -4231,7 +4231,8 @@ void test_fight_handler_reports_cancelled_quit_event() {
         SDL_Event quit_event{};
         quit_event.type = SDL_EVENT_QUIT;
         auto pushQuit = [quit_event]() mutable {
-            expect_true(SDL_PushEvent(&quit_event), "SDL_EVENT_QUIT event should be queued for cancellation coverage");
+            expect_true(SDL_PushEvent(&quit_event), "SDL should accept the combat cancellation event");
+            expect_true(SDL_HasEvent(SDL_EVENT_QUIT), "the queued quit must be observable before combat resumes");
         };
         if (afterSuspension) {
             loop->invoke(pushQuit);
@@ -4294,7 +4295,8 @@ void test_fight_handler_ends_original_started_controllers() {
 
     SDL_Event quit_event{};
     quit_event.type = SDL_EVENT_QUIT;
-    expect_true(SDL_PushEvent(&quit_event), "SDL_EVENT_QUIT event should be queued for replacement cleanup coverage");
+    expect_true(SDL_PushEvent(&quit_event), "SDL should accept the replacement controller cleanup event");
+    expect_true(SDL_HasEvent(SDL_EVENT_QUIT), "replacement cleanup must exercise an actual queued quit");
 
     const auto cancelled = CFightHandler::fightManyResult(cancel_attacker, {cancel_defender});
     SDL_FlushEvent(SDL_EVENT_QUIT);
@@ -7661,7 +7663,7 @@ class ScopedLoadDiagnosticCapture {
             return;
         }
 #ifdef _WIN32
-        file = {_wfopen(this->path.c_str(), L"w+b"), &std::fclose};
+        file.reset(_wfopen(this->path.c_str(), L"w+b"));
         if (file) {
             saved = _dup(_fileno(stderr));
             if (saved >= 0 && _dup2(_fileno(file.get()), _fileno(stderr)) < 0) {
@@ -7670,7 +7672,7 @@ class ScopedLoadDiagnosticCapture {
             }
         }
 #else
-        file = {std::fopen(this->path.c_str(), "w+b"), &std::fclose};
+        file.reset(std::fopen(this->path.c_str(), "w+b"));
         if (file) {
             saved = dup(fileno(stderr));
             if (saved >= 0 && dup2(fileno(file.get()), fileno(stderr)) < 0) {

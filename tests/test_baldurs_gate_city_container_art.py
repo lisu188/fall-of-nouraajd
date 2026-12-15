@@ -131,6 +131,24 @@ class BaldursGateContainerArtworkTest(unittest.TestCase):
         self.assertEqual(before, [obj.properties for obj in objects])
         provider.load.assert_called_once_with("maps/baldursGate/data/containerArtwork.json")
 
+    def testContainerArtworkRunsOnceOnlyAfterVerifiedCityLoad(self):
+        from tests.test_baldurs_gate_city_content import CityModel
+
+        model = CityModel()
+        provider = Mock()
+        provider.load.side_effect = lambda path: (ROOT / "res" / path).read_text(encoding="utf-8")
+        model.getResourcesProvider = lambda: provider
+        model.game_map.setStringProperty("mapName", "other")
+        list(model.clock.resumeAfterVerifiedLoadFlow())
+        provider.load.assert_not_called()
+        model.game_map.setStringProperty("mapName", "baldursGate")
+        list(model.clock.resumeAfterVerifiedLoadFlow())
+        list(model.clock.resumeAfterVerifiedLoadFlow())
+        self.assertCountEqual(
+                [("maps/baldursGate/data/containerArtwork.json",), ("maps/baldursGate/data/passageArtwork.json",)],
+                [call.args for call in provider.load.call_args_list],
+            )
+
     def testNewPngsAreVisibleAndDistinctExceptForSourceNonvisible(self):
         try:
             from PIL import Image

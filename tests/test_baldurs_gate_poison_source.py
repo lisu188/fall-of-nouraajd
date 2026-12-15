@@ -782,7 +782,16 @@ class BaldursGatePoisonSourceTest(unittest.TestCase):
         self.assertEqual(talks, actor.getNumericProperty("plugin_cityPoisonTalkCount"))
 
     def testMapOwnershipUsesActualBoundMapObjectApiInsteadOfUnboundBaseMethod(self):
-        native_base = NativeGameObject
+        native_base = type(
+            "BoundGameObjectApi",
+            (),
+            {
+                name: staticmethod(value)
+                for name, value in NativeGameObject.__dict__.items()
+                if callable(value) and not name.startswith("__")
+            },
+        )
+        self.assertTrue(hasattr(native_base, "getStringProperty"))
         self.assertFalse(hasattr(native_base, "getMap"))
         importer = self.fixture.namespace["__builtins__"]["__import__"]
         for cell in importer.__closure__:

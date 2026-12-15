@@ -6,6 +6,12 @@ The implementation is delivered in stages: source inventory and opt-in runtime s
 
 ## Evidence and source policy
 
+The city uses a stone threshold for ordinary entrances and a grate for street access to the three sewers.
+Stair markers follow the documented direction between connected floors, including the Low Lantern's descending decks.
+The [source floor pairs](../art/baldurs_gate_city_passage_floors.json) and
+[original sprite provenance](../art/baldurs_gate_city_passages.json) document those decisions.
+Loading an older city save updates matching legacy portal sprites once while retaining each passage's saved lock and destination.
+
 - [Classic city plan](https://www.forgottenwars.com/bg1/city_plan.htm), [area index](https://www.forgottenwars.com/bg1/megamap.htm), [quest checklist](https://www.forgottenwars.com/bg1/checklist.htm) and [GameBanshee city walkthrough](https://www.gamebanshee.com/baldursgate/walkthrough/baldursgateeastern.php) provide geographic and behavioral corroboration. Dudleyville explicitly includes Tales and community fixes; individual claims require an edition decision.
 - `tests/fixtures/baldurs_gate_city_source.json` contains factual metadata and fingerprints from the installed EE base archives. It excludes overrides from payload selection. KEY-indexed archives may still contain installed modifications. The fixture is supporting evidence, not authenticated original BG1 data.
 - The explicit 212-area manifest in the auditor prevents resource-prefix traversal from silently including expansion areas. Every linked area outside it remains a recorded boundary. Missing references, uninterpreted effects and original-versus-EE differences remain outstanding acceptance requirements.
@@ -18,6 +24,14 @@ python scripts/build_baldurs_gate_source_fixture.py --game-root "C:\Program File
 ```
 
 The general auditor retains its existing Candlekeep invocation. Use `--scope city --area AR0800` with `scripts/audit_candlekeep_source.py` to audit the bounded city dependency closure. Audit output belongs outside the original installation and outside resource configuration directories.
+
+Add `--tilesets` to the city audit to record the ordered, nonempty WED overlay slots for each area and a SHA-256
+fingerprint for each distinct base-archive tileset. Each fixed-size BIFF entry records its archive offset, stored byte
+count, tile count and tile size. The auditor streams those bytes directly. A classic palette tile contains 5,120 bytes.
+An Enhanced Edition tile can instead contain a 12-byte reference to an external texture page. In that case the
+fingerprint identifies the references, and confirming the painted artwork also requires the referenced PVRZ pages.
+Missing tilesets appear in the unresolved list. See the [BIFF entry layout](https://gibberlings3.github.io/iesdp/file_formats/ie_formats/bif_v1.htm)
+and [TIS tile formats](https://gibberlings3.github.io/iesdp/file_formats/ie_formats/tis_v1.htm).
 
 ## Nadine and Euric
 
@@ -75,6 +89,34 @@ Unlinked branches remain in the inventory without a claim of natural reachabilit
 are refused before mutation. These holds and the original-versus-EE differences remain acceptance requirements;
 staging these graphs does not close their ledger obligations.
 
+## Maltz's weapon shop
+
+Speaking to Maltz on the ground floor of AR0803 opens the weapon inventory after his greeting, including on repeat visits.
+The international 1.1.4315 original patch contains a single unconditional state in MALTZ.DLG. Its only transition opens
+STO1112 for the speaker. The installed EE dialogue points to TAV0810. The city preserves both references in its ledger
+and uses STO1112 for Maltz. Purchases draw from the same finite stock as the AR1112 storekeeper. The available store
+inventory and price conversions use EE records. The original STO1112 stock and prices still require verification.
+[Classic eastern district walkthrough](https://www.forgottenwars.com/bg1/ar0800.htm)
+
+## Voleta Stiletto in the Thieves' Maze
+
+The wounded thief at the guild entrance recognizes Sarevok from the Iron Throne. A threat, a question about her
+injuries and reassurance lead to different accounts. She can explain the guild's false escape route, describe
+the mage Sarevok dragged past her, or refuse to guide the party. All six paths reach her account of the Undercity.
+The conversation can be repeated after returning to the maze. [Thieves' Maze walkthrough](https://www.forgottenwars.com/bg1/ar0146.htm).
+
+The international 1.1.4315 patch provides all nine states and fourteen transitions in VOLETA.DLG. Its English
+talk table identifies the speaker lines, replies and journal text. The sole original journal action is entry 11735
+on transition 12, after the farewell. It awards no experience, items or gold. The Enhanced Edition inserts journal
+27505 at six earlier replies. The native journal follows the original timing and can finish an active entry from
+an earlier city save. The city quest fixture records the source identifiers, edition differences and reworded
+dialogue. The palace and chapter prerequisites apply at the guild's maze entrance.
+
+The original AR0146 area record places Voleta at (488, 2662) with an all-hours schedule and no local dialogue or script override.
+Her placed dialogue can be reopened after the first meeting. The installed EE actor script additionally initiates
+the first conversation on seeing the party after a short wait. The original actor script and its exact timing
+remain unverified. The dialogue route exercises player-initiated conversation.
+
 ## Fenten and the ankheg trade
 
 Fenten’s house in AR0619 uses the six states in the international BG1 1.1.4315 patch dialogue.
@@ -88,7 +130,49 @@ An optional earlier-history choice supplies two identified shells at the gate. E
 possession. This choice records imported inventory without awarding a quest or claiming an outside hunt.
 The native acceptance route is `baldurs-gate-fenten-shells` for the Inquisitor.
 
+### Ducal Palace stairs
+
+The patched original `AR0109.ARE` has two stairs back to the ground floor, regions 2 and 4.
+The basement in `AR0111.ARE` has one, region 1. All three are travel regions with flags zero,
+empty key and script references, and no associated door. The separate basement door has no
+travel trigger. These stairs work on both city visits, including when a saved hero has neither
+the courtyard switches nor the invitation. The patch and EE comparison records their area
+fingerprints and confirms the decoded region and door collections agree across these editions.
+
+The scenario applies its courtyard and invitation checks at the northern street entrance,
+`AR0200#region13`. The two-switch behavior and gate reset timing still require verification
+against the original exterior records. GameBanshee describes the second switch as closing
+the outside gate. The original patched basement has no outbound travel region to the sewers,
+although Dudleyville lists this connection. The disputed sewer route is outside this stair fix.
+[Northern district walkthrough](https://www.gamebanshee.com/baldursgate/walkthroughbgee/baldursgatenorthern.php)
+and [Central Sewers walkthrough](https://www.forgottenwars.com/bg1/ar0225.htm).
+
+### Sorcerous Sundries on the East Ward map
+
+The East Ward's sixth travel region, `Door0703`, leads into Sorcerous Sundries. The classic
+walkthrough identifies the same ground floor as `AR0703` and places the shop at marker 4.
+The installed `AR0800.WED` records a curved upper wall broken into several occlusion
+polygons. The `AR0800SR` search map has an isolated group of 66 blocked native cells beside
+the entrance, between local columns 7–16 and rows 23–30. Other East Ward buildings share
+blocked ground. The scenario assigns this individual landmark by its audited entrance.
+[Classic East Ward map](https://www.forgottenwars.com/bg1/maps/x_0800.jpg) and
+[East Ward walkthrough](https://www.forgottenwars.com/bg1/ar0800.htm).
+
+The original rotunda artwork is adapted to that 10-by-8-cell rectangle. Its 74 nonempty
+image pieces sit on the existing city tile materials. First entry and verified save loading
+apply only the tiles' animation property. The entrance, foreground actors, fog, pathfinding
+and saved tile properties retain their existing handling. The area fingerprints and asset
+provenance are recorded in `docs/art/baldurs_gate_sundries_landmark.json`.
+
 ### Original patch evidence
+
+The international 1.1.4315 patch provides four palace records for a direct edition comparison. In the original CRE files, Belt has 102 current and maximum HP and Liia has 53. EE base retains Belt at 102 and places Liia at 46. The city projects original maximum HP into stamina by rounding HP divided by seven upward, giving Belt 15 and Liia 8.
+
+On a palace turn in an older save, living Liia receives the corrected base stamina once and retains the amount of damage already taken. Existing deaths remain recorded.
+
+Original `SAREVO.DLG` state 10 transition 11 sets `SarevokBehavior` to 4, closes four doors, starts the global `SarevokRun` timer at 10, shouts and turns hostile. Original `SAREVOK.BCS` block 4 requires an expired timer, behavior 4, a visible target and Winski's absence. It creates Winski at (693, 578), reopens the doors and starts `EndCut01`. Its separate block 1 tests HP below 150 and starts `narrat2`. Original cutscene contents, timer conversion into native turns and exhaustive scene parity remain open. The factual comparison reports both resource hashes and the staged EE opcode tables used for decoding.
+
+Run `python scripts/audit_baldurs_gate_original_palace.py --game-root <ee-installation> --original-override <patch-Override-directory> --output <new-report.json>` to regenerate the four-resource comparison saved in `tests/fixtures/baldurs_gate_palace_original.json`.
 
 The international BG1 1.1.4315 patch contains 45 resources in the audited city closure, including 18 dialogues,
 four areas, twelve creatures, nine items and two compiled scripts. The installer fingerprint matches the
@@ -164,6 +248,20 @@ First-visit and later-return states share one serialized map. Deaths, actual pos
 Acceptance requires the complete declared source/interaction manifest, focused regressions, real MCP routes using natural movement and dialogue choices, all five hero classes collectively, save/reload checks, isolated visual inspection, selected Linux/Windows builds, applicable coverage of at least 90 percent, and review resolution. Record these evidence classes separately. Check local capacity against the 90 percent disk guard before native builds or captures. Prefer CI for heavy compilation and automated checks; these cannot substitute for missing original-source reconciliation or owner acceptance.
 
 ## Generated district content
+
+The city atlas and portal descriptions use a location and floor for each of the 196 interiors.
+Named houses use the documented resident or encounter. Ordinary houses use the ward and the
+house number on that ward's classic walkthrough. For example, AR0004 and AR0005 are Bheren's
+two floors, and AR1101 and AR1102 are Wiven's. A house number is a wayfinding label. Doors keep
+their own lock state. [North](https://www.forgottenwars.com/bg1/ar0200.htm) ·
+[Southwest](https://www.forgottenwars.com/bg1/ar1100.htm) · [Classic city plan and district guides](https://www.forgottenwars.com/bg1/city_plan.htm)
+
+The floor assignments were cross-checked against the original city area codes. Bheren's name
+uses the BHEREN actor and district walkthrough spelling. [Area-code index](https://gibberlings3.github.io/iesdp/appendices/area_lists/bg1aref.htm)
+
+On the first verified load of an older city save, the clock replaces an exact area-code title and
+its corresponding default portal description. It preserves custom titles, saved area bounds,
+redirected entrances and lock states. New games start with the authored labels installed.
 
 `python scripts/build_baldurs_gate_city.py` compiles the factual fixture into the standalone `baldursGate` resources. `--check` verifies deterministic output without rewriting it. The nine exterior wards occupy the ground level; the other 203 source areas occupy disconnected regions on four additional levels. Each source travel trigger or world-map link retains its identity, direction and target entrance. Collision adjustments and safe arrival positions are recorded in `tests/fixtures/baldurs_gate_city_geometry.json`.
 
@@ -253,6 +351,20 @@ cloning and saves. The runtime accepts protected and legacy plain JSON text and 
 The encoding changes only structured text, leaving native references and typed properties intact. An older save
 whose metadata was already coerced into native object collections cannot be reconstructed or safely reseeded by
 this repair. Focused source/model checks and deferred native loading/save probes remain separate evidence classes.
+
+## Palace combatants
+
+The six AR0108 disguises have individual identities. The city replaces NOBLPA with GDOPP7 and NOBLPA1 through
+NOBLPA5 with GDOPP71 through GDOPP75 at the six actors' current positions. All six use the city's doppelganger art.
+The surviving duke's evidence choice requires each named replacement's death record and corpse. An older active save
+may already contain the first hostile impostor's corpse. That verified death carries forward once without granting
+experience or loot again. The other five must still be defeated.
+
+The installed replacement records specify 58 HP, 4,000 kill XP, three fixed equipment entries and a random-treasure
+table reference. Current native stamina maps 58 source HP to 63 maximum HP. The unresolved random-treasure table has
+no collectible placeholder. Original transformation spell bytes, ceremony timing, protected-duke combat and the
+Sarevok/Winski sequence remain open. The classic guide corroborates the transformation and the need to protect
+the dukes. [Dudleyville, Chapter 7](https://www.forgottenwars.com/bg1/ar0200b.htm)
 
 ## Bounded palace source audits
 
@@ -506,8 +618,10 @@ body/stock/reward conversion and the original Scar outcome conditions remain ope
 
 ### Ducal Palace basement
 
-The official original 1.1.4315 patch places a fourth actor, SLAVE4, beside the forge at
-(996, 278) in AR0111. The first chest has lock difficulty 100. The supporting Enhanced
+The official original 1.1.4315 patch places a fourth actor, SLAVE4, at (996, 278) in AR0111.
+His original English line 4420 mentions the heat of a forge and asks for rescue. The matching
+coordinates in the installed Enhanced Edition background show an enclosed stone room.
+The original room furnishings remain unverified. The first chest has lock difficulty 100. The supporting Enhanced
 Edition area omits this captive and sets the lock to 90. The city uses the patched
 placement and lock, including on first basement access from older saves. A fresh chest
 rejects both picking and bashing even when the hero qualifies for ordinary checks.
@@ -523,9 +637,9 @@ Its output contains no executable bytes or dialogue text.
 The Cloakwood workers' starting-history choice controls the captive's presence. In the
 supporting scripts, paying the mine leader sets FREESLAV and the captive's separate
 script removes him. Recording this as outside history grants no city quest credit and
-costs no starting gold. While the captive remains, either reply at the forge allows
+costs no starting gold. While the captive remains, either ordinary reply allows
 another conversation. Even telling him he can leave grants no item or reward and leaves
-him at the forge. A live charm effect selects his separate charmed reply. The source
+him in the basement. A live charm effect selects his separate charmed reply. The source
 ledger tracks the unattached warning state, the supporting creature and dialogue records,
 and the outstanding alarm, flight and hostile AI branches individually.
 
@@ -558,3 +672,11 @@ The original patch includes the English text table (SHA-256
 It omits DELTAN.DLG and these five area scripts. Their original executable
 conditions, alternative access to Eltan through Scar, and later dialogue
 branches still require an unmodified classic installation.
+
+## Casting Charm Person in the city
+
+Sorcerous Sundries has two identified copies of SCRL69. Each casting spends one owned scroll after the target is confirmed. Cancelling leaves the scroll in the bag. The city's Sorcerer represents the original arcane scroll user. The caster selects a living humanoid within six native city cells and an unobstructed line across walkable terrain. The sight radius and terrain test are native conversions. The game checks creature identity and position again when the selection closes.
+
+The original 1.1.4315 English TLK entry 12165 specifies sight range, 17 rounds and a +3 bonus to the target's save versus spells. The city treats one map tick as one round. The target resists on a d20 roll plus three equal to or greater than its recorded saving throw. Creature magic resistance and recorded charm protections take precedence. CRE V1 fields 0x58, 0x5D and 0x271 supply saving throw, resistance and general creature type. Giant humanoids and ogres are outside the target category. Petrified creatures are unavailable until restored. The target profiles use original overridden CRE files when available and fingerprinted EE archive records for the remainder. [Classic scroll locations](https://mikesrpgcenter.com/bgate/magescrolls.html) · [Changed spell durations](https://forums.beamdog.com/discussion/19388/restore-charm-spell-durations) · [IESDP CRE format](https://gibberlings3.github.io/iesdp/file_formats/ie_formats/cre_v1.htm).
+
+A successful cast creates the map-local cityCharmEffect. Casting again replaces its deadline. The city clock expires it during travel, waiting and rest, including time spent outside the target's district. Removing the native effect dispels the charm, and a hostile Attack by the player breaks it. A target that changes area loses its charm. Talk conditions that require a charmed speaker read the active native effect. Learning a spell from this scroll, directing a charmed creature in battle, casting Dire Charm, class-specific specialist rules, the original scroll and spell binaries, and exact original runtime parity remain further work.

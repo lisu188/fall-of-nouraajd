@@ -108,6 +108,54 @@ class PythonPluginSandboxTest(unittest.TestCase):
 
 
 class PythonPluginSandboxRuntimeTest(unittest.TestCase):
+    def testJsonProxyLookupPropagatesNonAttributeErrorsAndCanRetry(self):
+        from tests.test_python_callback_lifecycle import PythonCallbackLifecycleTest
+
+        child = PythonCallbackLifecycleTest(methodName="runTest")
+        output = child.runChild(r"""
+            from pathlib import Path
+            import tempfile
+            import json
+
+            owner = game.CGameLoader.loadGame()
+            try:
+                resources = owner.getResourcesProvider()
+                root = Path(resources.getPath("config/items.json")).parent.parent
+                with tempfile.TemporaryDirectory(prefix="plugin-proxy-lookup-", dir=root / "maps") as directory:
+                    plugin = Path(directory) / "script.py"
+                    plugin.write_text(
+                        "def load(unused, owner):\n"
+                        "    try:\n"
+                        "        import json\n"
+                        "    except Exception as error:\n"
+                        "        owner.setStringProperty('jsonProxyResult', str(error))\n"
+                        "    else:\n"
+                        "        owner.setStringProperty('jsonProxyResult', json.loads('\"ready\"'))\n",
+                        encoding="utf-8",
+                    )
+                    relative = plugin.relative_to(root).as_posix()
+                    key = "_nouraajd_resource_decode_error"
+                    vars(json).pop(key, None)
+                    def failLookup(name):
+                        if name == key:
+                            raise RuntimeError("JSON proxy lookup failed")
+                        raise AttributeError(name)
+                    json.__getattr__ = failLookup
+                    try:
+                        assert game.CPluginLoader.loadPlugin(owner, relative)
+                        result = owner.getStringProperty("jsonProxyResult")
+                        assert result == "JSON proxy lookup failed", result
+                        assert key not in vars(json)
+                    finally:
+                        del json.__getattr__
+                    assert game.CPluginLoader.loadPlugin(owner, relative)
+                    assert owner.getStringProperty("jsonProxyResult") == "ready"
+                    print("JSON proxy errors preserved and retry succeeded", flush=True)
+            finally:
+                owner.getContext().shutdown()
+            """)
+        self.assertIn("JSON proxy errors preserved and retry succeeded", output)
+
     def testRestrictedPostedCampaignFlowsPreserveTheImportBoundary(self):
         from tests.test_python_callback_lifecycle import PythonCallbackLifecycleTest
 

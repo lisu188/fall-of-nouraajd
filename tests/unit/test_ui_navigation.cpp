@@ -492,6 +492,19 @@ void testExpandedMapKeepsTheLandmarkButtonReadable() {
         draw();
         expect_true(builds > 0 && view->getTerrainTextureBuildCount() == builds,
                     "a framed map must reuse its terrain across unchanged redraws");
+
+        const auto text = h.gui->getTextManager();
+        auto expectLegend = [&](const std::string &suffix) {
+            const auto loads = text->getTextureLoadCount();
+            const auto size = text->measureText("+ You   · Creatures   □ Objects   |   " + suffix, area->w);
+            expect_true(size.first > 0 && size.second > 0 && text->getTextureLoadCount() == loads,
+                        "the expanded map must measure the current room or elevation before placing the button");
+        };
+        expectLegend("Elevation 0");
+        h.map->setViewAreas({{"North gallery", {0, 0, 0, 12, 8}}});
+        draw();
+        expectLegend("North gallery");
+        h.map->setViewAreas({});
     }
     expect_true(h.gui->applyUiPreferences(originalPreferences), "the map fixture must restore preferences");
 }
