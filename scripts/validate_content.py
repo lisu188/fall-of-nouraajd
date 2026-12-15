@@ -890,6 +890,8 @@ class ScriptInfo:
     property_writes: list[ScriptPropertyAccess] = field(default_factory=list)
     trigger_targets: list[ScriptCall] = field(default_factory=list)
     named_objects: set[str] = field(default_factory=set)
+    spawns_city_actors: bool = False
+    reads_city_outcomes: bool = False
     spawned_creatures: list[SpawnedCreature] = field(default_factory=list)
     class_checks: list[ScriptClassCheck] = field(default_factory=list)
     # None = the script declares no CAMPAIGN_OUTCOMES constant at all.
@@ -979,6 +981,67 @@ class ScriptAnalyzer(ast.NodeVisitor):
 
     def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> Any:
         self.visit_FunctionDef(node)
+
+    def visit_For(self, node: ast.For) -> None:
+        if self._context == "BaldursGateClock.spawnActors" and self._spawnsCityActors(node):
+            self.info.spawns_city_actors = True
+        self.generic_visit(node)
+
+    def _spawnsCityActors(self, loop: ast.For) -> bool:
+        """Recognize the clock's create, name and add sequence for one registry row."""
+        source = loop.iter
+        if (
+            not isinstance(source, ast.Call)
+            or call_name(source.func) != "read"
+            or not isinstance(loop.target, ast.Name)
+        ):
+            return False
+        if (
+            len(source.args) < 2
+            or not isinstance(source.args[0], ast.Name)
+            or source.args[0].id != "self"
+            or string_literal(source.args[1]) != "actorDefinitions"
+        ):
+            return False
+
+        def rowId(value: ast.AST) -> bool:
+            return (
+                isinstance(value, ast.Subscript)
+                and isinstance(value.value, ast.Name)
+                and value.value.id == loop.target.id
+                and string_literal(value.slice) == "id"
+            )
+
+        created = set()
+        named = set()
+        for statement in loop.body:
+            if isinstance(statement, ast.Assign):
+                call = statement.value
+                targets = {target.id for target in statement.targets if isinstance(target, ast.Name)}
+                created -= targets
+                named -= targets
+                if (
+                    isinstance(call, ast.Call)
+                    and call_name(call.func) == "createObject"
+                    and call.args
+                    and rowId(call.args[0])
+                ):
+                    created.update(targets)
+            if not isinstance(statement, ast.Expr) or not isinstance(statement.value, ast.Call):
+                continue
+            call = statement.value
+            if not isinstance(call.func, ast.Attribute):
+                continue
+            receiver = call.func.value
+            if call.func.attr == "setStringProperty" and isinstance(receiver, ast.Name) and receiver.id in created:
+                if len(call.args) == 2 and string_literal(call.args[0]) == "name":
+                    named.discard(receiver.id)
+                    if rowId(call.args[1]):
+                        named.add(receiver.id)
+            if call.func.attr == "addObject" and call.args and isinstance(call.args[0], ast.Name):
+                if call.args[0].id in named and self._receiver_kind(receiver) == "map":
+                    return True
+        return False
 
     def visit_If(self, node: ast.If) -> Any:
         self.visit(node.test)
@@ -1404,6 +1467,17 @@ class ScriptAnalyzer(ast.NodeVisitor):
         self, access: str, method: str, owner: str, property_expr: ast.AST, node: ast.Call
     ) -> None:
         target = self.info.property_reads if access == "read" else self.info.property_writes
+        if (
+            method == "getBoolProperty"
+            and owner == "map"
+            and self._context == "BaldursGateDialog.canQuestOutcome"
+            and isinstance(property_expr, ast.Call)
+            and isinstance(property_expr.func, ast.Name)
+            and property_expr.func.id == "questOutcomeProperty"
+            and len(property_expr.args) == 2
+            and [arg.id for arg in property_expr.args if isinstance(arg, ast.Name)] == ["key", "outcome_key"]
+        ):
+            self.info.reads_city_outcomes = True
         for property_name in self._literal_string_values(property_expr):
             target.append(
                 ScriptPropertyAccess(
@@ -3761,6 +3835,49 @@ class ContentValidator:
                 f'dialog {method_kind} "{method}" is not defined on {dialog_class} in {self._rel(script_path)}',
             )
 
+    def _cityClockRows(self, context: MapContext, key: str) -> list[dict[str, Any]]:
+        clock = context.config_entries.get("cityClock")
+        if context.name != "baldursGate" or "cityClock" not in context.placed_names or not clock:
+            return []
+        if not isinstance(clock.data, dict) or clock.data.get("class") != "BaldursGateClock":
+            return []
+        raw = self._entry_properties(clock.data).get(key)
+        if not isinstance(raw, str):
+            return []
+        try:
+            rows = json.loads(raw.removeprefix("city-json:"))
+        except (ValueError, RecursionError):
+            return []
+        if key == "questDefinitions":
+            rows = rows.get("quests") if isinstance(rows, dict) else None
+        return [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+
+    def _cityActorNames(self, context: MapContext) -> set[str]:
+        names = set()
+        for row in self._cityClockRows(context, "actorDefinitions"):
+            actor_id = row.get("id")
+            if not isinstance(actor_id, str) or not actor_id:
+                continue
+            entry = context.config_entries.get(actor_id)
+            if not entry or not isinstance(entry.data, dict) or entry.data.get("class") != "CCreature":
+                continue
+            props = self._entry_properties(entry.data)
+            if all(
+                isinstance(row.get(field), str) and row[field] and row[field] == props.get(field)
+                for field in ("sourceCreature", "sourceArea")
+            ):
+                names.add(actor_id)
+        return names
+
+    def _cityOutcomeProperties(self, context: MapContext) -> set[str]:
+        return {
+            f"plugin_cityOutcome_{quest['id']}_{outcome['id']}"
+            for quest in self._cityClockRows(context, "questDefinitions")
+            if isinstance(quest.get("id"), str) and quest["id"] and isinstance(quest.get("outcomes"), list)
+            for outcome in quest["outcomes"]
+            if isinstance(outcome, dict) and isinstance(outcome.get("id"), str) and outcome["id"]
+        }
+
     def _validate_script_refs(
         self,
         context: MapContext,
@@ -3772,6 +3889,8 @@ class ContentValidator:
             return
         map_names = {map_context.name for map_context in self.map_contexts}
         object_names = context.placed_names | context.script_info.named_objects | {"player"}
+        if context.script_info.spawns_city_actors:
+            object_names.update(self._cityActorNames(context))
         for call in context.script_info.calls:
             if call.name in SCRIPT_REF_CALLS:
                 if self._reject_archetype_spawn_target(
@@ -4029,6 +4148,7 @@ class ContentValidator:
                 info.path, location, f'bool property "{property_name}" is used on multiple owners: {owner_list}'
             )
 
+        city_reads = self._cityOutcomeProperties(context) if info.reads_city_outcomes else set()
         for (owner, property_name), accesses in sorted(accesses_by_key.items()):
             if owner == "map" and property_name in valid_legacy_flags:
                 continue
@@ -4044,7 +4164,7 @@ class ContentValidator:
                     f'{owner} bool property "{property_name}" is read without a write/default, legacy sync, '
                     "or allowlist",
                 )
-            elif writes and not reads:
+            elif writes and not reads and not (owner == "map" and property_name in city_reads):
                 self._issue(
                     info.path,
                     writes[0].location,
