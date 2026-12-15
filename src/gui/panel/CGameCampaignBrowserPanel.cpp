@@ -24,6 +24,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "gui/CUiArtwork.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <sstream>
 #include <stdexcept>
 
@@ -451,11 +452,32 @@ int CGameCampaignBrowserPanel::hitTarget(int x, int y) const {
 }
 
 void CGameCampaignBrowserPanel::scrollDetail(int delta) {
-    detailOffset = std::clamp(detailOffset + delta, 0, std::max(0, detailHeight - detailRect().h));
+    if (delta == 0)
+        return;
+    const int limit = std::max(0, detailHeight - detailRect().h);
+    int next = std::clamp(detailOffset + delta, 0, limit);
+    if (characterChoices && std::abs(delta) < detailHeight) {
+        // A page must not jump over a wrapped row that did not fit on the previous page.
+        const int height = textBounds.h;
+        for (const auto &row : detailParagraphs) {
+            if (row.height > height)
+                continue;
+            const int bottom = row.y + row.height;
+            if (row.y < next && next < bottom)
+                next = delta > 0 && row.y <= detailOffset ? std::min(limit, bottom) : row.y;
+            if (delta > 0 && bottom > detailOffset + height) {
+                next = std::min(next, row.y);
+                break;
+            }
+            if (delta < 0 && row.y < detailOffset && bottom > next + height)
+                next = bottom - height;
+        }
+    }
+    detailOffset = next;
 }
 
 void CGameCampaignBrowserPanel::fitContent(const std::shared_ptr<CGui> &gui) {
-    if (!managedChoices || frontispiece || characterChoices || options.size() > 8)
+    if (!managedChoices || frontispiece || options.size() > 8)
         return;
     const auto layout = getLayout();
     layout->clearRuntimeW();
@@ -469,14 +491,18 @@ void CGameCampaignBrowserPanel::fitContent(const std::shared_ptr<CGui> &gui) {
                 return row.detail.size() > 1024 || std::count(row.detail.begin(), row.detail.end(), '\n') > 20;
             }))
         return;
-    const bool illustrated =
-        std::any_of(options.begin(), options.end(), [](const auto &row) { return !row.image.empty(); });
+    const bool illustrated = characterChoices || std::any_of(options.begin(), options.end(),
+                                                             [](const auto &row) { return !row.image.empty(); });
     const int width = std::min(available, static_cast<int>((textInputMode ? 900 : illustrated ? 1520 : 1200) * scale));
     layout->setRuntimeW(width);
     const auto text = gui->getTextManager();
     const int line = text->measureText("Ag", width).second;
     int content = 0;
-    if (textInputMode) {
+    if (characterChoices) {
+        // Reserve one sheet for the heading, six stats, both starter lists and a wrapped confirmation prompt.
+        // Longer kits scroll without moving the plates when the selected class or race changes.
+        content = 17 * line;
+    } else if (textInputMode) {
         const int prompt = text->measureText(inputPrompt, width * 23 / 25).second;
         content = line + 64 + prompt;
     } else {
@@ -508,9 +534,8 @@ void CGameCampaignBrowserPanel::renderObject(std::shared_ptr<CGui> gui, std::sha
     panelHeight = rect->h;
     compactLayout = !textInputMode && panelWidth < static_cast<int>(1200 * gui->getTextScale());
     const bool wideMenu = frontispiece && !compactLayout;
-    const std::string navigationHint = textInputMode
-                                           ? "Tab / Shift+Tab: focus  |  Enter: activate  |  Esc: back"
-                                           : "Tab / Shift+Tab: focus  |  Enter / Space: activate  |  Esc: back";
+    std::string navigationHint = textInputMode ? "Tab / Shift+Tab: focus  |  Enter: activate  |  Esc: back"
+                                               : "Tab / Shift+Tab: focus  |  Enter / Space: activate  |  Esc: back";
     const int bodyLine = gui->getTextManager()->measureText("Ag", panelWidth, "body").second;
     hintHeight = gui->getTextManager()->measureText(navigationHint, std::max(1, hintRect().w), "small").second + 4;
     const int actionTextHeight = gui->getTextManager()->measureText(actionLabel, actionRect().w - 24, "plate").second;
@@ -660,6 +685,8 @@ void CGameCampaignBrowserPanel::renderObject(std::shared_ptr<CGui> gui, std::sha
         if (focusRegion == FocusRegion::Details)
             UiTheme::stroke(gui->getRenderer(), *detail, focusInk);
         if (detailHeight > detail->h) {
+            if (characterChoices && focusRegion == FocusRegion::Details)
+                navigationHint = "PgUp/PgDn: scroll | Tab: focus | Enter: begin | Esc: back";
             SDL_Rect track{detail->x + detail->w - 4, detail->y, 4, detail->h};
             UiTheme::fill(gui->getRenderer(), track, UiTheme::Border);
             const int thumbHeight = std::max(16, detail->h * detail->h / detailHeight);
@@ -696,10 +723,19 @@ void CGameCampaignBrowserPanel::setSelectedId(std::string value) { selectedId = 
 
 std::string CGameCampaignBrowserPanel::getDetailText() { return detailText; }
 
+bool CGameCampaignBrowserPanel::showsParagraph(const DetailParagraph &paragraph) const {
+    const int top = paragraph.y - detailOffset;
+    const int bottom = top + paragraph.height;
+    // A description taller than the viewport must still be readable by scrolling within it.
+    if (characterChoices && paragraph.height <= textBounds.h)
+        return top >= 0 && bottom <= textBounds.h;
+    return bottom > 0 && top < textBounds.h;
+}
+
 std::string CGameCampaignBrowserPanel::getVisibleDetailText() const {
     std::string visible;
     for (const auto &paragraph : detailParagraphs)
-        if (paragraph.y + paragraph.height > detailOffset && paragraph.y < detailOffset + detailRect().h)
+        if (showsParagraph(paragraph))
             visible += paragraph.text + "\n";
     return visible;
 }
@@ -714,20 +750,29 @@ void CGameCampaignBrowserPanel::renderDetail(std::shared_ptr<CGui> gui, std::sha
     if (!gui || !rect || rect->w <= 0 || rect->h <= 0)
         return;
     auto image = UiArtwork::texture(gui, detailImage);
-    const auto artwork = UiArtwork::layout(gui, image, *rect, compactLayout);
+    const int pad = characterChoices ? std::min({UiTheme::scaled(gui, 12), rect->w / 12, rect->h / 8}) : 0;
+    const bool tight = characterChoices && rect->h < 8 * measuredLabelLine;
+    const int verticalPad = tight ? std::min(pad, 4) : pad;
+    const int sectionGap = characterChoices && !tight ? measuredLabelLine / 2 : 0;
+    const SDL_Rect inner{rect->x + pad, rect->y + verticalPad, rect->w - 2 * pad, rect->h - 2 * verticalPad};
+    // On the preview tab the entire parchment is available, even when the choice lists need separate tabs.
+    const bool stacked = compactLayout && (!characterChoices || inner.w < 480 * gui->getTextScale());
+    const auto artwork = UiArtwork::layout(gui, image, inner, stacked);
     artworkBounds = artwork.image;
     textBounds = artwork.text;
     auto textRect = std::make_shared<SDL_Rect>(textBounds);
     if (detailMeasuredWidth != textRect->w || detailMeasuredTextScale != gui->getTextScale() ||
-        detailMeasuredInset != artwork.inset) {
+        detailMeasuredInset != artwork.inset || detailMeasuredGap != sectionGap) {
         detailParagraphs.clear();
-        detailHeight = artwork.inset;
+        int y = artwork.inset;
         const int lineHeight = gui->getTextManager()->measureText("Ag", textRect->w, "body").second;
         std::istringstream lines(detailText);
         std::string line;
         while (std::getline(lines, line)) {
-            if (compactLayout && line.empty())
+            if ((compactLayout || characterChoices) && line.empty()) {
+                y += sectionGap;
                 continue;
+            }
             std::size_t offset = 0;
             do {
                 auto end = std::min(offset + 1024, line.size());
@@ -739,21 +784,25 @@ void CGameCampaignBrowserPanel::renderDetail(std::shared_ptr<CGui> gui, std::sha
                 const auto role = heading ? "heading" : "body";
                 const int height =
                     std::max(lineHeight, gui->getTextManager()->measureText(part, textRect->w, role).second);
-                detailParagraphs.push_back({part, detailHeight, height, heading});
-                detailHeight += height;
+                detailParagraphs.push_back({part, y, height, heading});
+                y += height;
                 offset = end;
             } while (offset < line.size());
         }
         detailMeasuredWidth = textRect->w;
         detailMeasuredTextScale = gui->getTextScale();
         detailMeasuredInset = artwork.inset;
+        detailMeasuredGap = sectionGap;
     }
+    detailHeight =
+        detailParagraphs.empty() ? artwork.inset : detailParagraphs.back().y + detailParagraphs.back().height;
+    detailHeight += 2 * verticalPad;
     detailOffset = std::clamp(detailOffset, 0, std::max(0, detailHeight - rect->h));
-    if (!compactLayout && artworkBounds.w > 0)
-        artworkBounds.y = rect->y;
-    UiArtwork::draw(gui, image, artworkBounds, *rect, compactLayout ? detailOffset : 0);
+    if (!stacked && artworkBounds.w > 0)
+        artworkBounds.y = inner.y;
+    UiArtwork::draw(gui, image, artworkBounds, inner, stacked ? detailOffset : 0);
     for (const auto &paragraph : detailParagraphs)
-        if (paragraph.y + paragraph.height > detailOffset && paragraph.y < detailOffset + rect->h)
+        if (showsParagraph(paragraph))
             gui->getTextManager()->drawTextStyled(paragraph.text, textRect, paragraph.heading ? "heading" : "body",
                                                   paragraph.heading ? UiTheme::Accent : UiTheme::Text, false,
                                                   paragraph.y - detailOffset);

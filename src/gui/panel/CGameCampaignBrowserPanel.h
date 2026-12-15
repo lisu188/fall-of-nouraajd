@@ -134,7 +134,9 @@ class CGameCampaignBrowserPanel : public CGamePanel {
         int height;
         bool heading;
     };
+    bool showsParagraph(const DetailParagraph &paragraph) const;
     std::vector<DetailParagraph> detailParagraphs;
+    int detailMeasuredGap = -1;
     int detailMeasuredWidth = 0;
     double detailMeasuredTextScale = 0;
     int detailMeasuredInset = -1;

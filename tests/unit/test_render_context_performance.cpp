@@ -629,6 +629,39 @@ void test_choice_layout_does_not_rasterize_hidden_rows_on_redraw() {
     std::cout << "[choice layout] rows=700 redraws=4 redraw texture loads=" << redrawLoads << " budget=0\n";
 }
 
+void testCharacterPreviewReusesPortraitAndText() {
+    auto gui = make_headless_gui();
+    auto browser = std::make_shared<CGameCampaignBrowserPanel>();
+    auto layout = std::make_shared<CLayout>();
+    const auto bounds = CUtil::rect(0, 0, 752, 564);
+    layout->setRuntimeRect(bounds);
+    browser->setLayout(layout);
+    browser->configureCharacterChoices(
+        {{"warrior",
+          "Warrior",
+          "",
+          true,
+          {{"human", "Strength 14\nAgility 6\nStamina 11\nIntelligence 4\nHealth 77\nMana 98"}},
+          "images/players/warrior.png"}},
+        {{"human", "Human", "Balanced", true}});
+    browser->renderObject(gui, bounds, 0);
+    browser->keyboardEvent(gui, SDL_EVENT_KEY_DOWN, SDLK_TAB);
+    browser->keyboardEvent(gui, SDL_EVENT_KEY_DOWN, SDLK_TAB);
+    browser->renderObject(gui, bounds, 0);
+    const auto text = gui->getTextManager();
+    const auto art = gui->getTextureCache();
+    const auto textLoads = text->getTextureLoadCount();
+    const auto artLoads = art->getTextureLoadCountForTesting();
+    expect_true(browser->getArtworkBounds().w > 0 && !browser->getVisibleDetailText().empty(),
+                "the character preview guard exercises both portrait and text");
+    for (int frame = 0; frame < 25; ++frame)
+        browser->renderObject(gui, bounds, 0);
+    const auto newText = text->getTextureLoadCount() - textLoads;
+    const auto newArt = art->getTextureLoadCountForTesting() - artLoads;
+    expect_true(newText == 0 && newArt == 0, "redrawing a character preview must reuse warm text and artwork");
+    std::cout << "[character preview] redraws=25 text loads=" << newText << " art loads=" << newArt << " budget=0\n";
+}
+
 void test_detail_layout_draws_only_visible_cached_paragraphs() {
     auto gui = make_headless_gui();
     auto textManager = gui->getTextManager();
@@ -1269,6 +1302,7 @@ void run_render_context_performance_tests() {
     test_render_context_stable_scene_frame_copies_do_not_grow();
     test_styled_text_reuses_bounded_cache();
     test_choice_layout_does_not_rasterize_hidden_rows_on_redraw();
+    testCharacterPreviewReusesPortraitAndText();
     test_detail_layout_draws_only_visible_cached_paragraphs();
     test_reward_receipt_draws_only_visible_cached_rows();
     testCharacterAbilityDetailsReuseTexturesAndRefreshAvailability();

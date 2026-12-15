@@ -68,6 +68,12 @@ a combined character preview; chapter briefings/outcomes; named saves and overwr
 loading and failure feedback. Character previews initialize a detached character using the same level-one resource
 initialization as the started player. Save failure leaves the active session available.
 
+On wide displays, the character chooser uses a centered sheet with a fixed place for the confirmation plate.
+On the character preview tab, the portrait sits beside the attributes whenever both fit at the chosen text scale.
+On narrower sheets it scrolls above them. The preview keeps complete rows inside the focus border. When more
+details are available, the focused preview shows the scroll keys in the footer. Page Up and Page Down bring
+wrapped entries into view. Home and End reach the first and last entries. Browsing leaves the character unconfirmed.
+
 Campaign and scenario previews accept optional `artwork` paths to existing bundled PNGs under `images/`.
 The native browser and chapter reader preserve artwork proportions and move it above text at compact sizes;
 missing artwork returns its space to the text. `showCampaignArtworkScreen` adds this presentation while the
@@ -97,6 +103,10 @@ uses Xvfb; supported Windows runs use SDL dummy/offscreen video and software ren
 specific display check rather than opening a window on the user's desktop. Screenshot generation checks nonempty,
 loadable PNGs and dimensions, and includes every registered panel, every authored map, a random map, frontend states
 and enlarged-scale variants. The capture generator refreshes the README image aliases from the same run.
+
+On Windows, the resize tests check that SDL reports the requested dummy or offscreen driver before looking up
+the game window. They require a single window in that process and use its actual dimensions for the resize event.
+This tests the map, the inventory and the character chooser without giving a desktop window focus.
 
 The shared text colors meet the 4.5:1 body-text target on the background, panel and selected surfaces.
 `tests/test_ui_accessibility.py` compares relative luminance in both foreground polarities. It also checks
@@ -131,8 +141,8 @@ they complement the natural Nouraajd GUI quest walkthrough rather than establish
 Existing crafting, save, inventory, trade and Nouraajd walkthrough tests retain their gameplay assertions while
 using the new explicit interface actions.
 
-The initial Windows offscreen GUI sweep covered 47 cases: 44 passed across the initial run and focused regression reruns;
-three window-focus resize checks require isolated Linux/Xvfb and are not claimed as Windows passes. The sweep
+The initial Windows offscreen GUI sweep covered 47 cases. Across that run and focused reruns, 44 passed and the
+old harness skipped three resize cases because it required desktop focus. The sweep
 found and fixed Home/End scrolling in the journal's visible History pane and truncation of reward receipts beyond
 4096 bytes. Native and rendered regressions cover both. Named-save tests enter a name through SDL text input,
 explicitly confirm replacement, reload the result, and verify the recovery copy without touching existing saves.
@@ -175,8 +185,8 @@ on the delivery PR, separately from these focused local checks.
 The same follow-up fixes shutdown of pending Python callbacks before interpreter finalization. Five fresh-process
 regressions pass; three reproduced shutdown failures before the fix, and the completed-work check releases all 200
 captured objects. Three Windows dummy/software GUI regressions now use the current sidebar geometry and separate
-input pumps. Real window-focus/resize checks still require Linux/Xvfb; these local results do not establish full CI
-or coverage completion.
+input pumps. The original run left window focus and resize checks to Linux under Xvfb. Full CI and coverage
+results are recorded separately.
 
 Combat history, dialogue history and defeat receipts have explicit string properties, preserving their existing JSON
 text through serialization. The native save regression checks each field separately, all three together and absent
