@@ -2594,6 +2594,37 @@ def load(self, context):
         def actor(self):
             return world(self).getObjectByName(self.getStringProperty("actorId"))
 
+        def ducalCaptiveState(self):
+            if (
+                self.getStringProperty("actorId") != "cityAr0111Actor4"
+                or currentArea(self) != "AR0111"
+                or not self.canInteract()
+            ):
+                return ""
+            actor = self.actor()
+            if (
+                actor.getStringProperty("sourceActor") != "AR0111#actor4"
+                or actor.getStringProperty("sourceCreature") != "SLAVE4"
+            ):
+                return ""
+            if read(world(self), "plugin_cityHistory", {}).get("cloakwoodWorkers") == "freed":
+                return ""
+            from game import CEffect
+
+            charmed = any(
+                isinstance(effect, CEffect)
+                and effect.hasTag("cityPoisonCharmed")
+                and effect.getNumericProperty("timeLeft") > 0
+                for effect in actor.getEffects()
+            )
+            return "CHARMED" if charmed else "FORGE"
+
+        def canSpeakDucalCaptive(self):
+            return self.ducalCaptiveState() == "FORGE"
+
+        def canSpeakCharmedDucalCaptive(self):
+            return self.ducalCaptiveState() == "CHARMED"
+
         def canInteract(self, resume_custody=False):
             actor, player = self.actor(), hero(self)
             if (
