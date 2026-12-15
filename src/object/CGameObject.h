@@ -249,6 +249,8 @@ class CGameObject : public vstd::stringable, public std::enable_shared_from_this
     }
 
   protected:
+    [[nodiscard]] std::shared_ptr<CGame> lockGame() const noexcept { return game.lock(); }
+
     void recordDirectPropertyChanged(const std::string &name);
 
   private:
