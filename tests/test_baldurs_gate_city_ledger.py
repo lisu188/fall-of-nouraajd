@@ -655,6 +655,7 @@ class BaldursGateCityLedgerUnitTest(unittest.TestCase):
             *inputs,
             captive=readJson(ROOT / ledger_builder.CAPTIVE_PATH),
             warning=readJson(ROOT / WARNING_PATH),
+            original_palace=readJson(ROOT / ledger_builder.PALACE_ORIGINAL_PATH),
             dopmer=readJson(ROOT / DOPMER_PATH),
             stock=readJson(ROOT / STOCK_PATH),
             routes=(ROOT / "tests/gameplay_routes_baldurs_gate.py").read_text(encoding="utf-8"),
@@ -1648,6 +1649,7 @@ class BaldursGateCityLedgerFixtureTest(unittest.TestCase):
             if cls.dopmer is not None
             else None
         )
+        cls.original_palace = readJson(ROOT / ledger_builder.PALACE_ORIGINAL_PATH)
         cls.tamoko = readJson(ROOT / TAMOKO_PATH)
         cls.tamoko_routes = (ROOT / TAMOKO_ROUTES_PATH).read_text(encoding="utf-8")
         cls.expected = buildLedger(
@@ -1661,6 +1663,7 @@ class BaldursGateCityLedgerFixtureTest(unittest.TestCase):
             stock=cls.stock,
             poison=cls.poison,
             followup=cls.followup,
+            original_palace=cls.original_palace,
             tamoko=cls.tamoko,
             tamoko_routes=cls.tamoko_routes,
             captive=cls.captive,
@@ -1700,6 +1703,28 @@ class BaldursGateCityLedgerFixtureTest(unittest.TestCase):
         case = next(case for case in CASES if case.id == case_id)
         self.assertIn(hero, case.classes)
         self.assertIn("baldursGate.quest.sarevokFinale.complete", case.branches)
+    def testOriginalPalaceRecordsLinkFourExistingObligationsToPatchPayloads(self):
+        fixture_path = ledger_builder.PALACE_ORIGINAL_PATH
+        self.assertEqual(ledger_builder.fingerprint(self.original_palace), self.ledger["inputs"][fixture_path])
+        links = {
+            entry["id"]: (proof["resource"], proof["sha256"])
+            for entry in self.ledger["entries"]
+            for proof in entry["evidence"]
+            if proof["fixture"] == fixture_path
+        }
+        source = self.original_palace["original"]["resources"]
+        self.assertEqual(
+            {
+                key: (name, source[name]["sha256"])
+                for key, name in (
+                    ("BELT:creature", "BELT.CRE"),
+                    ("LIIA:creature", "LIIA.CRE"),
+                    ("SAREVO.DLG:behavior", "SAREVO.DLG"),
+                    ("SAREVOK.BCS:behavior", "SAREVOK.BCS"),
+                )
+            },
+            links,
+        )
 
     def testEveryReachableClassicFentenStateNamesAnIsolatedCharacterRoute(self):
         from tests.gameplay_routes_baldurs_gate import CASES
@@ -1734,6 +1759,7 @@ class BaldursGateCityLedgerFixtureTest(unittest.TestCase):
             FOLLOWUP_PATH: self.followup,
             TAMOKO_PATH: self.tamoko,
             ledger_builder.CAPTIVE_PATH: self.captive,
+            ledger_builder.PALACE_ORIGINAL_PATH: self.original_palace,
             **({WARNING_PATH: self.warning} if self.warning is not None else {}),
             **({DOPMER_PATH: self.dopmer} if self.dopmer is not None else {}),
             **({STOCK_PATH: self.stock} if self.stock is not None else {}),

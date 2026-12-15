@@ -937,6 +937,8 @@ def compileCity(source, quests=None):
     container_types = json.loads(CONTAINER_TYPES.read_text(encoding="utf-8"))["areas"]
     if source["areas"].keys() != container_types.keys():
         raise ValueError("City areas differ from the audited container records")
+    palace_original = json.loads((ROOT / "tests/fixtures/baldurs_gate_palace_original.json").read_text(encoding="utf-8"))
+    original_dukes = palace_original["original"]["dukes"]
     custody_source = json.loads(CUSTODY_SOURCE.read_text(encoding="utf-8"))
     prepareCustodyActors(source, custody_source)
     departure_rule = source.get("scriptSourceRules", {}).get("LEAVECH7.BCS", {})
@@ -1237,6 +1239,8 @@ def compileCity(source, quests=None):
                 else identity(actor.get("sourceId", area_id + " Actor " + str(index)))
             )
             cre = source["creatures"].get(actor.get("creatureMetadata", actor["creature"]), {})
+            if area_id == "AR0108" and actor["creature"] in original_dukes:
+                cre = dict(cre, max_hit_points=original_dukes[actor["creature"]]["maxHp"])
             props = nativeActorProperties(actor, area_id, cre)
             props.update(sevenSunsMerchantProperties(name, actor["creature"], cre))
             if "LEAVECH7" in cre.get("scripts", []):

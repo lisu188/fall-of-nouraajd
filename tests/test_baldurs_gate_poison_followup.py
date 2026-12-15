@@ -167,6 +167,7 @@ class BaldursGatePoisonFollowupTest(unittest.TestCase):
                 ledger_builder.SCRIPT_PATH,
                 ledger_builder.OUTPUT_PATH,
                 ledger_builder.CAPTIVE_PATH,
+                ledger_builder.PALACE_ORIGINAL_PATH,
                 POISON_PATH,
                 FOLLOWUP_PATH,
                 ledger_builder.TAMOKO_PATH,
@@ -186,6 +187,7 @@ class BaldursGatePoisonFollowupTest(unittest.TestCase):
                 self.assertEqual(self.document, producer.call_args.kwargs["followup"])
                 for keyword, relative in (
                     ("tamoko", ledger_builder.TAMOKO_PATH),
+                    ("original_palace", ledger_builder.PALACE_ORIGINAL_PATH),
                     ("warning", ledger_builder.WARNING_PATH),
                     ("captive", ledger_builder.CAPTIVE_PATH),
                     ("dopmer", ledger_builder.DOPMER_PATH),

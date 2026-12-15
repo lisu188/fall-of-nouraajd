@@ -198,6 +198,10 @@ def withoutAppearance(document, config, geometry, dialogs):
     normalizeDoorAnimations(config)
     normalizeContainerAnimations(config)
     normalizeItemAnimations(config)
+    liia = config["cityAr0108ScriptActorLiia"]["properties"]["baseStats"]["properties"]
+    if type(liia["stamina"]) is not int or liia["stamina"] != 8:
+        raise ValueError("Patched-original Liia has 53 HP and must have 8 stamina")
+    liia["stamina"] = 7  # Both frozen gameplay comparisons predate the original palace vitality record.
     for row in sourceActors(config).values():
         row["properties"].pop("animation", None)
     return {"map": document, "config": config, "geometry": geometry, "dialogs": dialogs}
@@ -435,6 +439,14 @@ class BaldursGateCityAppearanceTest(unittest.TestCase):
                 props[field] = props[field].replace(before, after)
                 with self.assertRaises(ValueError):
                     projectReviewedCityChanges(config)
+    def testFrozenGameplayRejectsUnreviewedLiiaStats(self):
+        stats = self.config["cityAr0108ScriptActorLiia"]["properties"]["baseStats"]["properties"]
+        with patch.dict(stats, stamina=7), self.assertRaisesRegex(ValueError, "Liia"):
+            withoutAppearance(self.document, self.config, self.geometry, self.dialogs)
+        with patch.dict(stats, strength=stats["strength"] + 1):
+            baseline = withoutAppearance(self.document, self.config, self.geometry, self.dialogs)
+            self.assertNotEqual(GAMEPLAY_SHA256, digest(baseline))
+            self.assertEqual(8, stats["stamina"])
 
     def testOnlySourceActorAppearanceAndDeclaredAssetsDifferFromFrozenGameplay(self):
         actors = sourceActors(self.config)
