@@ -6130,6 +6130,13 @@ class GameTest(unittest.TestCase):
             def __call__(self):
                 calls.append("cancelled callback ran")
 
+        # A previous session can remain alive in a Python reference cycle with pending work.
+        retired = [game.CGameLoader.loadGame()]
+        retired[0].post(lambda: calls.append("retired callback ran"))
+        retired.append(retired)
+        del retired
+        # Finalizing that session pumps the shared loop. Drain it before posting the callback under test.
+        gc.collect()
         callback = Callback()
         lifetime = weakref.ref(callback)
         owner.post(callback)
