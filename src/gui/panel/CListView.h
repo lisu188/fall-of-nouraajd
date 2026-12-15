@@ -50,6 +50,7 @@ class CListView : public CProxyTargetGraphicsObject {
            V_PROPERTY(CListView, bool, grouping, getGrouping, setGrouping), V_METHOD(CListView, initialize),
            V_PROPERTY(CListView, bool, searchable, getSearchable, setSearchable),
            V_PROPERTY(CListView, bool, rows, getRows, setRows),
+           V_PROPERTY(CListView, bool, itemGrid, getItemGrid, setItemGrid),
            V_METHOD(CListView, pagePrevious, void, std::shared_ptr<CGui>),
            V_METHOD(CListView, pageNext, void, std::shared_ptr<CGui>), V_METHOD(CListView, refreshFromRefreshEvent),
            V_METHOD(CListView, refreshFromPropertyChanged, void, std::string),
@@ -152,6 +153,8 @@ class CListView : public CProxyTargetGraphicsObject {
     int focusedIndex = -1;
     bool searchable = false;
     bool rows = false;
+    bool itemGrid = false;
+    int gridLimit = 0;
     std::shared_ptr<fn::sdl::TextInputLease> textInputLease;
     bool searching = false;
     std::string filterText;
@@ -206,6 +209,8 @@ class CListView : public CProxyTargetGraphicsObject {
     }
     bool getRows() const { return rows; }
     void setRows(bool value) { rows = value; }
+    bool getItemGrid() const { return itemGrid; }
+    void setItemGrid(bool value) { itemGrid = value; }
     bool isSearching() const { return searching; }
     void pagePrevious(std::shared_ptr<CGui> gui);
     void pageNext(std::shared_ptr<CGui> gui);
@@ -286,7 +291,9 @@ class CListView : public CProxyTargetGraphicsObject {
     void setYPrefferedSize(int yPrefferedSize);
 
   private:
-    void updateRowPaging(const std::shared_ptr<CGui> &gui, int itemCount);
+    SDL_Rect drawItemTray(const std::shared_ptr<CGui> &gui, SDL_Rect bounds, int itemCount);
+    bool usesExternalPager() const { return rows || itemGrid; }
+    void updatePaging(const std::shared_ptr<CGui> &gui, int itemCount);
     CListView::collection_pointer invokeCollection(std::shared_ptr<CGui> gui);
 
     void invokeCallback(std::shared_ptr<CGui> gui, int i, std::shared_ptr<CGameObject> object);

@@ -65,6 +65,18 @@ std::string CGameLootPanel::getRewardsText() const {
     return text;
 }
 
+void CGameLootPanel::fitContent(const std::shared_ptr<CGui> &gui) {
+    const int padding = UiTheme::scaled(gui, 24);
+    const int width = std::min(gui->getWidth() * 94 / 100, UiTheme::scaled(gui, 820));
+    getLayout()->setRuntimeW(width);
+    detailLayout.update(gui, getRewardsText(), std::max(1, width - 2 * padding));
+    const int button =
+        std::max(UiTheme::scaled(gui, 40),
+                 gui->getTextManager()->measureText("Continue", 0, "plate").second + UiTheme::scaled(gui, 16));
+    const int height = getShellHeaderHeight(gui) + detailLayout.getContentHeight() + button + padding * 3;
+    getLayout()->setRuntimeH(std::min(gui->getHeight() * 94 / 100, height));
+}
+
 void CGameLootPanel::renderObject(std::shared_ptr<CGui> gui, std::shared_ptr<SDL_Rect> rect, int frameTime) {
     CGamePanel::renderObject(gui, rect, frameTime);
     if (!gui || !rect) {

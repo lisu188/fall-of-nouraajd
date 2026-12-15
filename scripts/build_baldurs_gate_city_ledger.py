@@ -511,6 +511,44 @@ def buildLedger(
         is_dialogue = resource.endswith(".DLG")
         resource_id = resource.rsplit(".", 1)[0]
         targets = indexed[("sourceDialogue" if is_dialogue else "sourceScript", resource_id)]
+        classic_shop = quests.get("classicStoreDialogs", {}).get(resource)
+        if classic_shop:
+            store = classic_shop["store"]
+            matching = []
+            for name in targets:
+                dialog = config.get(name + "Dialog", {}).get("properties", {})
+                states = {row["properties"]["stateId"]: row["properties"] for row in dialog.get("states", [])}
+                stock_actions = set(dialogActions(states.get("stock0", {})))
+                callbacks = methods.get("BaldursGateDialog", set())
+                if (
+                    actor_configs.get(name, {}).get("sourceStore") == dialog.get("sourceStore") == store
+                    and dialog.get("talkText") == classic_shop["greeting"]
+                    and stock_actions
+                    and {"talk", "buyStock"} | stock_actions <= callbacks
+                    and any(
+                        row["properties"].get("action") == "talk" and row["properties"].get("nextStateId") == "stock0"
+                        for row in states.get("ENTRY", {}).get("options", [])
+                    )
+                ):
+                    matching.append(name)
+            entry = add(
+                resource + ":behavior",
+                "dialogueResource",
+                [
+                    evidence("/references/" + resource, metadata["sha256"], resource),
+                    evidence("/classicStoreDialogs/" + resource, classic_shop["sha256"], resource, quest=True),
+                ],
+                facts={"original": classic_shop, "enhancedEditionStoreReferences": metadata["storeReferences"]},
+                prerequisites={"entryCondition": classic_shop["entryCondition"]},
+                effects={"action": classic_shop["action"], "store": store, "customer": classic_shop["customer"]},
+                ownership={"stockKey": store, "sharedOnRevisit": True},
+                targets=matching,
+                callbacks=["talk", "buyStock"] if matching else [],
+                gaps=["Original store prices, stock and cross-merchant equivalence require the original STO resource."],
+                urls=[classic_shop["sourceUrl"]],
+            )
+            entry["testStatus"]["nativeCases"] = ["baldurs-gate-maltz-shop_Warrior"] if matching else []
+            continue
         # Merely copying a DLG/BCS resref onto an actor is provenance, not implementation.
         add(
             resource + ":behavior",
