@@ -169,9 +169,39 @@ def projectInteriorNames(config, geometry, dialogs):
     clock["areaAtlas"] = "city-json:" + json.dumps(atlas, separators=(",", ":"))
 
 
+def projectPalaceChanges(config):
+    clock = config["cityClock"]["properties"]
+    document = json.loads(clock["questDefinitions"].removeprefix("city-json:"))
+    quests = {row["id"]: row for row in document["quests"]}
+    palace = quests["ducalPalace"]
+    if digest(palace) != "24f12608af92e9ef547204d2ec47bc41d54d130e78803de1d48f85d030caafc6":
+        raise ValueError("The reviewed palace quest changed")
+    replacements = {name: row for name, row in config.items() if name.startswith("cityPalaceGdopp7")}
+    if digest(replacements) != "e2ef286b88db84ad68715f43011879e783b76f7ae97d4e1d8bbe4b41bbd73901":
+        raise ValueError("The six reviewed palace replacements changed")
+    for name in replacements:
+        del config[name]
+    # The serialized quest payload preserves field order, including the removed acceptance effect.
+    (outcome,) = palace["outcomes"]
+    conditions = outcome["conditions"]
+    outcome["conditions"] = {
+        "kills": [{"creature": "NOBLPA", "area": "AR0108", "minimum": 6}],
+        "all": conditions["all"],
+    }
+    palace["acceptEffects"] = {"hostile": [{"creature": "NOBLPA", "area": "AR0108"}]}
+    for key in ("outcomes", "sources", "sourceStatus", "acceptanceGaps"):
+        palace[key] = palace.pop(key)
+    palace["acceptanceGaps"] = [
+        "Native protection encounter uses actual six hostile actors; source transformation scripting, "
+        "Sarevok damage threshold and Winski extraction need original-data confirmation."
+    ]
+    clock["questDefinitions"] = "city-json:" + json.dumps(document, separators=(",", ":"))
+
+
 def withoutAppearance(document, config, geometry, dialogs):
     document, config = deepcopy(document), deepcopy(config)
     projectReviewedCityChanges(config)
+    projectPalaceChanges(config)
     projectMaltzShop(config)
     geometry, dialogs = deepcopy(geometry), deepcopy(dialogs)
     projectInteriorNames(config, geometry, dialogs)
@@ -450,9 +480,9 @@ class BaldursGateCityAppearanceTest(unittest.TestCase):
 
     def testOnlySourceActorAppearanceAndDeclaredAssetsDifferFromFrozenGameplay(self):
         actors = sourceActors(self.config)
-        self.assertEqual(1328, len(actors.keys() - {"citySevenSunsRevealedDoppss"}))
+        self.assertEqual(1334, len(actors.keys() - {"citySevenSunsRevealedDoppss"}))
         self.assertEqual(PREFIX + "commonerMan", actors["cityAr0111Actor4"]["properties"]["animation"])
-        self.assertEqual(1327, len(actors.keys() - {"citySevenSunsRevealedDoppss", "cityAr0111Actor4"}))
+        self.assertEqual(1333, len(actors.keys() - {"citySevenSunsRevealedDoppss", "cityAr0111Actor4"}))
         self.assertEqual("SLAVE4", actors["cityAr0111Actor4"]["properties"]["sourceCreature"])
         self.assertEqual(PREFIX + "doppelganger", actors["citySevenSunsRevealedDoppss"]["properties"]["animation"])
         self.assertEqual(
@@ -498,7 +528,8 @@ class BaldursGateCityAppearanceTest(unittest.TestCase):
         self.assertEqual(425, len(codes))
         self.assertEqual(len(codes), len(set(codes)))
         self.assertEqual(
-            {row["properties"]["sourceCreature"] for row in sourceActors(self.config).values()}, set(codes) | {"SLAVE4"}
+            {row["properties"]["sourceCreature"] for row in sourceActors(self.config).values()},
+            set(codes) | set(builder.PALACE_ASSASSINS) | {"SLAVE4"},
         )
         source = deepcopy(self.source)
         source["creatures"] = dict(reversed(list(source["creatures"].items())))

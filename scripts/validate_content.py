@@ -162,6 +162,8 @@ REVIEWED_DYNAMIC_PROPERTY_TYPES = {
         "phaseMin": "int",
         "phaseMax": "int",
         "sourceSpawnFact": "std::string",
+        "sourceDisguise": "std::string",
+        "pendingTreasure": "std::string",
         "sourceStore": "std::string",
         "custodyRole": "std::string",
         "patrolArea": "std::string",

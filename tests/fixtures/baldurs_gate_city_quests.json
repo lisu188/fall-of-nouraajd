@@ -2685,26 +2685,11 @@
           }
         ]
       },
-      "acceptEffects": {
-        "hostile": [
-          {
-            "creature": "NOBLPA",
-            "area": "AR0108"
-          }
-        ]
-      },
       "outcomes": [
         {
           "id": "complete",
           "text": "Present the conspiracy evidence to a surviving duke.",
           "conditions": {
-            "kills": [
-              {
-                "creature": "NOBLPA",
-                "area": "AR0108",
-                "minimum": 6
-              }
-            ],
             "all": [
               {
                 "any": [
@@ -2747,7 +2732,8 @@
                   }
                 ]
               }
-            ]
+            ],
+            "palaceAssassinsDefeated": true
           },
           "effects": {
             "flags": {
@@ -2764,7 +2750,7 @@
       ],
       "sourceStatus": "classic-guide-supported; original-data parity pending",
       "acceptanceGaps": [
-        "Native protection encounter uses actual six hostile actors; source transformation scripting, Sarevok damage threshold and Winski extraction need original-data confirmation."
+        "Six source-identified greater doppelgangers replace their disguises. The full ceremony, protected-duke combat, random treasure, Sarevok and Winski extraction still require implementation and original-game verification."
       ]
     },
     {

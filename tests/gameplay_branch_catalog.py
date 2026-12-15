@@ -51,7 +51,7 @@ AUTHORED_MAPS = (
 EVENT_CALLBACKS = frozenset(
     {"trigger", "onEnter", "onTurn", "onCreate", "onDestroy", "onOpen", "onUse", "onComplete", "isCompleted"}
 )
-REVIEWED_GAMEPLAY_DIGEST = "cac1bbf410683d1e30183a75c2a2e1f8e7dd441b2c1a2ad75c9b9bbb7530bbeb"
+REVIEWED_GAMEPLAY_DIGEST = "f230da1182e169b5361c5d979045f5e9c5d5e07209ec43f1358872d856028aff"
 
 
 @dataclass(frozen=True)
