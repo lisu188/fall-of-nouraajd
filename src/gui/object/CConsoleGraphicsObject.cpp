@@ -37,8 +37,7 @@ void CConsoleGraphicsObject::renderObject(std::shared_ptr<CGui> gui, std::shared
     if (!inProgress)
         return;
     auto drawer = CUtil::rect(0, gui->getHeight() * 2 / 3, gui->getWidth(), gui->getHeight() / 3);
-    UiTheme::fill(gui->getRenderer(), *drawer, UiTheme::Background);
-    UiTheme::stroke(gui->getRenderer(), *drawer, UiTheme::Accent);
+    UiTheme::paper(gui, *drawer);
     std::string history = "Developer console · F12 / Esc: close\n";
     auto begin = consoleHistory.size() > 5 ? consoleHistory.size() - 5 : 0;
     for (std::size_t i = begin; i < consoleHistory.size(); ++i)

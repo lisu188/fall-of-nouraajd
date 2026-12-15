@@ -227,6 +227,12 @@ class GameplayBranchCatalogTest(unittest.TestCase):
                 self.assertTrue(mapping[identity + ".onEnter"])
                 self.assertEqual(mapping[identity + ".onEnter"], mapping[identity + ".onTurn"])
 
+    def testBranchReceiptResourcesAreCopiedByteForByte(self):
+        rules = set((catalog.ROOT / "CMakeLists.txt").read_text(encoding="utf-8").splitlines())
+        resources = {name for case in catalog.getCases() for name in case.sources if name.startswith("res/")}
+        required = {f"configure_file({name} {name.removeprefix('res/')} COPYONLY)" for name in resources}
+        self.assertFalse(required - rules, sorted(required - rules))
+
     def testEveryAuthoredMapAndApplicableClassHasNamedRoutes(self):
         cases = catalog.getCases()
         self.assertEqual(len(cases), len({case.id for case in cases}))
@@ -1000,15 +1006,19 @@ class TownDialog:
             ],
         )
         contacts = [node for node in members if node.func.attr == "contact"]
-        self.assertEqual(2, len(contacts))
+        self.assertEqual(["planner.contact(patrol)"], [ast.unparse(node) for node in contacts])
         self.assertLess(contacts[0].lineno, choices[0].lineno)
-        self.assertLess(contacts[1].lineno, choices[1].lineno)
+        neb_approach = [node for node in names if node.func.id == "approachCitySpeakerUi"]
+        self.assertEqual(
+            ["approachCitySpeakerUi(d, neb, NEB_JAIL_APPROACH)"], [ast.unparse(node) for node in neb_approach]
+        )
+        self.assertLess(neb_approach[0].lineno, choices[1].lineno)
         saves = [node for node in members if node.func.attr == "saveAndReload"]
         self.assertEqual(
             ["city-custody-jailed", "city-custody-escaped"], [ast.literal_eval(node.args[0]) for node in saves]
         )
         self.assertLess(choices[0].lineno, saves[0].lineno)
-        self.assertLess(saves[0].lineno, choices[1].lineno)
+        self.assertLess(saves[0].lineno, neb_approach[0].lineno)
         self.assertLess(choices[-1].lineno, saves[-1].lineno)
         forbidden = {
             "setBoolProperty",

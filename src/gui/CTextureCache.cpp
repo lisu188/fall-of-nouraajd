@@ -28,17 +28,14 @@ SDL_Texture *CTextureCache::getTexture(std::string path) {
         tileTextures.clear();
         return nullptr;
     }
-    if (vstd::ends_with(path, ".png")) {
-        auto anim = _textures.find(path);
-        if (anim == _textures.end()) {
-            auto texture = loadTexture(path);
-            auto [inserted, _] =
-                _textures.emplace(path, fn::sdl::GuiTexturePtr(texture.release(), fn::sdl::GuiTextureDeleter{_gui}));
-            return inserted->second.get();
-        }
-        return anim->second.get();
+    if (!vstd::ends_with(path, ".png")) {
+        path += ".png";
     }
-    return getTexture(path + ".png");
+    if (const auto found = _textures.find(path); found != _textures.end()) {
+        return found->second.get();
+    }
+    auto texture = loadTexture(path);
+    return _textures.emplace(std::move(path), std::move(texture)).first->second.get();
 }
 
 SDL_Texture *CTextureCache::getTileTexture(std::string path, const SDL_Rect &target) {
@@ -81,18 +78,15 @@ SDL_Texture *CTextureCache::getTileTexture(std::string path, const SDL_Rect &tar
         if (!texture) {
             return getTexture(std::move(path));
         }
-        auto [original, inserted] = _textures.try_emplace(path, nullptr, fn::sdl::GuiTextureDeleter{_gui});
-        if (inserted) {
-            original->second.reset(texture.release());
-        }
-        return original->second.get();
+        return _textures.try_emplace(std::move(path), std::move(texture)).first->second.get();
     }
-    entry.texture = fn::sdl::GuiTexturePtr(texture.release(), fn::sdl::GuiTextureDeleter{_gui});
+    entry.texture = std::move(texture);
     ++tileTextureBuildCount;
     return entry.texture.get();
 }
 
-fn::sdl::TexturePtr CTextureCache::loadTexture(std::string path, int targetWidth, int targetHeight, bool *scaleSafe) {
+fn::sdl::GuiTexturePtr CTextureCache::loadTexture(const std::string &path, int targetWidth, int targetHeight,
+                                                  bool *scaleSafe) {
     auto gui = _gui.lock();
     // Resolve through the owning game's per-session resources provider; fall back to the process
     // singleton only when the cache is detached from a live GUI/game (compatibility path).
@@ -109,9 +103,12 @@ fn::sdl::TexturePtr CTextureCache::loadTexture(std::string path, int targetWidth
         vstd::logger::error("CTextureCache::loadTexture: cannot load", path, "resolved:", resolvedPath);
         return nullptr;
     }
-    return gui ? CTextureUtil::calculateAlpha(gui->getRenderer(), std::move(surface), targetWidth, targetHeight,
-                                              scaleSafe)
-               : nullptr;
+    if (!gui) {
+        return nullptr;
+    }
+    auto texture =
+        CTextureUtil::calculateAlpha(gui->getRenderer(), std::move(surface), targetWidth, targetHeight, scaleSafe);
+    return fn::sdl::adoptGuiTexture(std::move(texture), _gui);
 }
 
 CTextureCache::CTextureCache(std::shared_ptr<CGui> _gui) : _gui(_gui) {}

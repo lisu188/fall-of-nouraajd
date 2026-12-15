@@ -51,7 +51,7 @@ class CCreatureClassTrack : public CGameObject {
   public:
     CCreatureClassTrack();
 
-    virtual ~CCreatureClassTrack();
+    ~CCreatureClassTrack() override;
 
     std::shared_ptr<CCreatureClass> getCreatureClass();
 

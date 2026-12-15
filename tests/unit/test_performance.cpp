@@ -23,7 +23,9 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "test_harness.h"
 
 #include <pybind11/embed.h>
+#include <SDL3/SDL_stdinc.h>
 
+#include <filesystem>
 #include <memory>
 #include <set>
 #include <string>
@@ -142,18 +144,28 @@ void run_recent_trace_performance_guard() {
 
 int main() {
     pybind11::scoped_interpreter guard{};
+    // The character layout guard persists its scale. Never let it modify the next process's preferences.
+    const auto directory = pybind11::module_::import("tempfile").attr("TemporaryDirectory")();
+    const auto preferences = directory.attr("name").cast<std::string>() + "/interface.json";
+    if (SDL_setenv_unsafe("GAME_UI_PREFERENCES_PATH", preferences.c_str(), 1) != 0) {
+        expect_true(false, "performance guards require an isolated preferences file");
+        return finish_tests();
+    }
     CRuntimeBridge::set_logger_sink(vstd::logger::sink::disabled, "");
 
     run_pathfinder_performance_tests();
     run_engine_hotspot_performance_tests();
     run_serialization_performance_tests();
     run_render_context_performance_tests();
+    expect_true(std::filesystem::is_regular_file(preferences),
+                "the character layout guard must write its scale only to the isolated preferences file");
     run_random_map_optimization_performance_tests();
     run_tile_recipe_performance_tests();
     run_generated_name_performance_tests();
     run_simulation_region_tests();
     run_quest_journal_performance_guard();
     run_recent_trace_performance_guard();
+    directory.attr("cleanup")();
 
     return finish_tests();
 }

@@ -47,8 +47,8 @@ class SurfacePixels {
             return;
         bytes = format->bytes_per_pixel;
         if (SDL_MUSTLOCK(surface)) {
-            locked = fn::sdl::succeeded(SDL_LockSurface(surface));
-            if (!locked)
+            lock = fn::sdl::lockSurface(*surface);
+            if (!lock)
                 return;
         }
         ready = surface->pixels != nullptr && surface->pitch > 0 &&
@@ -57,10 +57,6 @@ class SurfacePixels {
 
     SurfacePixels(const SurfacePixels &) = delete;
     SurfacePixels &operator=(const SurfacePixels &) = delete;
-    ~SurfacePixels() {
-        if (locked)
-            SDL_UnlockSurface(surface);
-    }
 
     explicit operator bool() const { return ready; }
     int width() const { return surface->w; }
@@ -148,7 +144,7 @@ class SurfacePixels {
     const SDL_PixelFormatDetails *format = nullptr;
     const SDL_Palette *palette = nullptr;
     int bytes = 0;
-    bool locked = false;
+    fn::sdl::SurfaceLock lock;
     bool ready = false;
 };
 
