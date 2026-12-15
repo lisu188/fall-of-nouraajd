@@ -27,8 +27,13 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "object/CTile.h"
 
 #include <any>
+#include <array>
+#include <exception>
 #include <map>
+#include <set>
+#include <string>
 #include <typeindex>
+#include <typeinfo>
 #include <utility>
 
 void CGameObject::dispatchDeferred(vstd::move_only_function<void()> callback) {
@@ -57,108 +62,52 @@ namespace {
 thread_local bool numericIncrementProbeEnabled = false;
 thread_local std::size_t numericIncrementProbeCounter = 0;
 
-using ObjectPair = std::pair<const CGameObject *, const CGameObject *>;
+struct ComparableType {
+    const std::type_info &type;
+    bool (*equal)(const std::any &, const std::any &);
+};
 
-bool isEquivalentValueType(std::type_index type) {
-    return type == std::type_index(typeid(bool)) || type == std::type_index(typeid(int)) ||
-           type == std::type_index(typeid(std::string)) || type == std::type_index(typeid(CTags)) ||
-           type == std::type_index(typeid(std::set<int>)) || type == std::type_index(typeid(std::set<std::string>)) ||
-           type == std::type_index(typeid(std::map<int, int>)) ||
-           type == std::type_index(typeid(std::map<int, std::string>)) ||
-           type == std::type_index(typeid(std::map<std::string, int>)) ||
-           type == std::type_index(typeid(std::map<std::string, std::string>));
+template <typename T> bool equalProperty(const std::any &left, const std::any &right) {
+    const auto *a = std::any_cast<T>(&left);
+    const auto *b = std::any_cast<T>(&right);
+    return a && b && *a == *b;
 }
 
-template <typename T> bool sameAnyValue(const std::any &a, const std::any &b) {
-    return std::any_cast<T>(a) == std::any_cast<T>(b);
-}
+template <typename T> constexpr ComparableType comparableValue{typeid(T), equalProperty<T>};
 
-bool sameEquivalentValue(const std::any &a, const std::any &b, std::type_index type) {
-    try {
-        if (type == std::type_index(typeid(bool))) {
-            return sameAnyValue<bool>(a, b);
-        }
-        if (type == std::type_index(typeid(int))) {
-            return sameAnyValue<int>(a, b);
-        }
-        if (type == std::type_index(typeid(std::string))) {
-            return sameAnyValue<std::string>(a, b);
-        }
-        if (type == std::type_index(typeid(CTags))) {
-            return sameAnyValue<CTags>(a, b);
-        }
-        if (type == std::type_index(typeid(std::set<int>))) {
-            return sameAnyValue<std::set<int>>(a, b);
-        }
-        if (type == std::type_index(typeid(std::set<std::string>))) {
-            return sameAnyValue<std::set<std::string>>(a, b);
-        }
-        if (type == std::type_index(typeid(std::map<int, int>))) {
-            return sameAnyValue<std::map<int, int>>(a, b);
-        }
-        if (type == std::type_index(typeid(std::map<int, std::string>))) {
-            return sameAnyValue<std::map<int, std::string>>(a, b);
-        }
-        if (type == std::type_index(typeid(std::map<std::string, int>))) {
-            return sameAnyValue<std::map<std::string, int>>(a, b);
-        }
-        if (type == std::type_index(typeid(std::map<std::string, std::string>))) {
-            return sameAnyValue<std::map<std::string, std::string>>(a, b);
-        }
-    } catch (const std::bad_any_cast &) {
-        return false;
+const ComparableType *comparableType(std::type_index type) {
+    // Use one table for both the supported types and the operations permitted on them.
+    static constexpr std::array supported{
+        comparableValue<bool>,
+        comparableValue<int>,
+        comparableValue<std::string>,
+        comparableValue<CTags>,
+        comparableValue<std::set<int>>,
+        comparableValue<std::set<std::string>>,
+        comparableValue<std::map<int, int>>,
+        comparableValue<std::map<int, std::string>>,
+        comparableValue<std::map<std::string, int>>,
+        comparableValue<std::map<std::string, std::string>>,
+    };
+    for (const auto &candidate : supported) {
+        if (type == candidate.type)
+            return &candidate;
     }
-    return false;
+    return nullptr;
 }
 
-bool collectEquivalentValueProperties(const std::shared_ptr<CGameObject> &object,
-                                      std::map<std::string, std::type_index> &properties) {
+using ComparableProperties = std::map<std::string, const ComparableType *>;
+
+bool collectEquivalentValueProperties(const std::shared_ptr<CGameObject> &object, ComparableProperties &properties) {
     bool supported = true;
     object->meta()->for_all_properties(object, [&](auto property) {
-        const auto type = property->value_type();
-        if (!isEquivalentValueType(type)) {
+        if (const auto *kind = comparableType(property->value_type())) {
+            properties.emplace(property->name(), kind);
+        } else {
             supported = false;
-            return;
         }
-        properties.emplace(property->name(), type);
     });
     return supported;
-}
-
-bool equivalentValueInternal(const std::shared_ptr<CGameObject> &a, const std::shared_ptr<CGameObject> &b,
-                             std::set<ObjectPair> &visited) {
-    if (CGameObject::sameInstance(a, b)) {
-        return true;
-    }
-    if (!a || !b) {
-        return false;
-    }
-    if (!visited.insert({a.get(), b.get()}).second) {
-        return true;
-    }
-    if (a->meta()->name() != b->meta()->name()) {
-        return false;
-    }
-
-    std::map<std::string, std::type_index> aProperties;
-    std::map<std::string, std::type_index> bProperties;
-    if (!collectEquivalentValueProperties(a, aProperties) || !collectEquivalentValueProperties(b, bProperties) ||
-        aProperties != bProperties) {
-        return false;
-    }
-
-    for (const auto &[name, type] : aProperties) {
-        bool sameValue = false;
-        try {
-            sameValue = sameEquivalentValue(a->getProperty<std::any>(name), b->getProperty<std::any>(name), type);
-        } catch (const std::exception &) {
-            return false;
-        }
-        if (!sameValue) {
-            return false;
-        }
-    }
-    return true;
 }
 
 } // namespace
@@ -225,8 +174,27 @@ bool CGameObject::sameConfiguredType(const std::shared_ptr<CGameObject> &a, cons
 }
 
 bool CGameObject::equivalentValue(const std::shared_ptr<CGameObject> &a, const std::shared_ptr<CGameObject> &b) {
-    std::set<ObjectPair> visited;
-    return equivalentValueInternal(a, b, visited);
+    if (sameInstance(a, b))
+        return true;
+    if (!a || !b || a->meta()->name() != b->meta()->name())
+        return false;
+
+    ComparableProperties aProperties;
+    ComparableProperties bProperties;
+    if (!collectEquivalentValueProperties(a, aProperties) || !collectEquivalentValueProperties(b, bProperties) ||
+        aProperties != bProperties) {
+        return false;
+    }
+
+    try {
+        for (const auto &[name, kind] : aProperties) {
+            if (!kind->equal(a->getProperty<std::any>(name), b->getProperty<std::any>(name)))
+                return false;
+        }
+    } catch (const std::exception &) {
+        return false;
+    }
+    return true;
 }
 
 CGameObject::PropertyNotificationBatch::PropertyNotificationBatch(CGameObject &object) : object(object) {

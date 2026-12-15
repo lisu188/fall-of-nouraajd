@@ -571,6 +571,23 @@ void test_game_object_equivalent_value_covers_supported_property_types() {
     expect_true(!CGameObject::equivalentValue(left, right),
                 "equivalentValue should detect supported primitive property changes");
 
+    const auto number = std::make_shared<CGameObject>();
+    const auto text = std::make_shared<CGameObject>();
+    number->setProperty("value", 7);
+    text->setProperty("value", std::string("7"));
+    expect_true(!CGameObject::equivalentValue(number, text) && !CGameObject::equivalentValue(text, number),
+                "matching property names must not override different reflected types");
+
+    StringStringProbeMap values;
+    for (int i = 0; i < 32; ++i)
+        values.emplace(std::string(32, 'k') + std::to_string(i), std::string(48, 'v'));
+    left->setProperty("stringToString", values);
+    right->setProperty("stringToString", values);
+    expect_true(CGameObject::equivalentValue(left, right), "equal map properties must compare by content");
+    values.rbegin()->second = "different";
+    right->setProperty("stringToString", values);
+    expect_true(!CGameObject::equivalentValue(left, right), "map comparison must include the last entry");
+
     auto unsupported_left = std::make_shared<CGameObject>();
     auto unsupported_right = std::make_shared<CGameObject>();
     unsupported_left->setProperty("values", IntVectorProbe({1, 2, 3}));
