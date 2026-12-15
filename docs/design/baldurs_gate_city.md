@@ -19,6 +19,45 @@ python scripts/build_baldurs_gate_source_fixture.py --game-root "C:\Program File
 
 The general auditor retains its existing Candlekeep invocation. Use `--scope city --area AR0800` with `scripts/audit_candlekeep_source.py` to audit the bounded city dependency closure. Audit output belongs outside the original installation and outside resource configuration directories.
 
+Add `--tilesets` to the city audit to record the ordered, nonempty WED overlay slots for each area and a SHA-256
+fingerprint for each distinct base-archive tileset. Each fixed-size BIFF entry records its archive offset, stored byte
+count, tile count and tile size. The auditor streams those bytes directly. A classic palette tile contains 5,120 bytes.
+An Enhanced Edition tile can instead contain a 12-byte reference to an external texture page. In that case the
+fingerprint identifies the references, and confirming the painted artwork also requires the referenced PVRZ pages.
+Missing tilesets appear in the unresolved list. See the [BIFF entry layout](https://gibberlings3.github.io/iesdp/file_formats/ie_formats/bif_v1.htm)
+and [TIS tile formats](https://gibberlings3.github.io/iesdp/file_formats/ie_formats/tis_v1.htm).
+
+## Custody journal correspondence
+
+The English BG1 1.1.4315 patch TLK has 22,186 strings (SHA-256
+`5dcbcbab5df9f808b42d0d1ffa88e63ce264f0aeb3f8682f4da2e7d661635678`).
+The audited installed BGEE English TLK has 34,581 strings (SHA-256
+`a530306b14439e680f3c2d9f4b368b418b529fef9a015ac76d19a0b229be1d96`).
+The EE entries all share a quest heading. The table compares their bodies against every original English string.
+
+| EE reference | Original reference | Content and evidence |
+|---|---|---|
+| 26841 | 6537 | Eltan no longer commands the Fist and Angelo claims command. Only spacing differs. |
+| 26842 | 6538 | Angelo sentences the company to hang. The body is identical. |
+| 26843 | 11755 | The charmed guard distrusts Angelo but must obey him. The journal anticipates further attacks and the cost of killing guards. EE adds Angelo's surname and revises the wording of future attacks. |
+| 26844 | 11754 | The company surrenders while doubting the outcome. Fighting the Fist would count against it. Only commas differ. |
+| 26845 | 11753 | The party refuses arrest and intends to evade the guards. The original identifies Angelo Dosan by surname where EE says “person.” |
+| 26846 | 7088 | Neb reports Eltan's illness and Scar's death. EE adds that Angelo imprisoned the party. The classic source identifies Neb as the informant. |
+| 26847 | 6539 | The party believes Shar-Teel is Angelo's daughter and credits her with its release. Only spacing differs. |
+| 27317, 32175 | Open | Neb helps the party escape or the party follows him out. The original dialogue supports the events. Neither EE journal body has a five-word consecutive match in the original TLK. The native map preserves both existing IDs pending original journal evidence. |
+
+Original state text 15207 and the EE guard response have the same 48 words. A historical conversion independently
+associates FFHUNT states 1, 2 and 5 with 11755, 11754 and 11753, and NEB state 3 with 7088. Its FFHUNT
+state 1 uses one unconditional journal exit. The EE archive also has a later exit conditional on prior capture.
+The international patch package lacks FFHUNT.DLG. Whether the unmodded original included that second exit is
+open. [Historic FFHUNT conversion](https://github.com/Spellhold-Studios/BGT-WeiDU/blob/2432cac96b692f85ea1c84aeb8d3c3398b53b1ff/bgt/base/d_bg1/ffhunt.d)
+and [journal concordance](https://github.com/Spellhold-Studios/BGT-WeiDU/blob/2432cac96b692f85ea1c84aeb8d3c3398b53b1ff/bgt/help/devdoc/journal.txt#L1905-L1907).
+
+The native custody journal records the seven identified original references and shows authored summaries in
+the quest details. Loading an older city save converts known references in place, keeping their first
+occurrence and acquisition order. Previously erased entries cannot be reconstructed. The save retains both
+unresolved escape references and entries that belong to other city quests.
+
 ## Disabled poison source foundation
 
 The city builder stages seven retained poison dialogue graphs, including TENYA2: 84 states, 135 transitions and
@@ -37,6 +76,15 @@ conversion, warning/fatal scheduler, outside-history producers, progressed-save 
 Unlinked branches remain in the inventory without a claim of natural reachability. Unsupported SHOUT continuations
 are refused before mutation. These holds and the original-versus-EE differences remain acceptance requirements;
 staging these graphs does not close their ledger obligations.
+
+## Maltz's weapon shop
+
+Speaking to Maltz on the ground floor of AR0803 opens the weapon inventory after his greeting, including on repeat visits.
+The international 1.1.4315 original patch contains a single unconditional state in MALTZ.DLG. Its only transition opens
+STO1112 for the speaker. The installed EE dialogue points to TAV0810. The city preserves both references in its ledger
+and uses STO1112 for Maltz. Purchases draw from the same finite stock as the AR1112 storekeeper. The available store
+inventory and price conversions use EE records. The original STO1112 stock and prices still require verification.
+[Classic eastern district walkthrough](https://www.forgottenwars.com/bg1/ar0800.htm)
 
 ## Fenten and the ankheg trade
 
@@ -127,6 +175,20 @@ First-visit and later-return states share one serialized map. Deaths, actual pos
 Acceptance requires the complete declared source/interaction manifest, focused regressions, real MCP routes using natural movement and dialogue choices, all five hero classes collectively, save/reload checks, isolated visual inspection, selected Linux/Windows builds, applicable coverage of at least 90 percent, and review resolution. Record these evidence classes separately. Check local capacity against the 90 percent disk guard before native builds or captures. Prefer CI for heavy compilation and automated checks; these cannot substitute for missing original-source reconciliation or owner acceptance.
 
 ## Generated district content
+
+The city atlas and portal descriptions use a location and floor for each of the 196 interiors.
+Named houses use the documented resident or encounter. Ordinary houses use the ward and the
+house number on that ward's classic walkthrough. For example, AR0004 and AR0005 are Bheren's
+two floors, and AR1101 and AR1102 are Wiven's. A house number is a wayfinding label. Doors keep
+their own lock state. [North](https://www.forgottenwars.com/bg1/ar0200.htm) ·
+[Southwest](https://www.forgottenwars.com/bg1/ar1100.htm) · [Classic city plan and district guides](https://www.forgottenwars.com/bg1/city_plan.htm)
+
+The floor assignments were cross-checked against the original city area codes. Bheren's name
+uses the BHEREN actor and district walkthrough spelling. [Area-code index](https://gibberlings3.github.io/iesdp/appendices/area_lists/bg1aref.htm)
+
+On the first verified load of an older city save, the clock replaces an exact area-code title and
+its corresponding default portal description. It preserves custom titles, saved area bounds,
+redirected entrances and lock states. New games start with the authored labels installed.
 
 `python scripts/build_baldurs_gate_city.py` compiles the factual fixture into the standalone `baldursGate` resources. `--check` verifies deterministic output without rewriting it. The nine exterior wards occupy the ground level; the other 203 source areas occupy disconnected regions on four additional levels. Each source travel trigger or world-map link retains its identity, direction and target entrance. Collision adjustments and safe arrival positions are recorded in `tests/fixtures/baldurs_gate_city_geometry.json`.
 

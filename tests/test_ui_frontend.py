@@ -200,7 +200,10 @@ class FrontendChoiceTest(unittest.TestCase):
 
         def createObject(type_id):
             result = Mock()
-            result.getStringProperty.side_effect = lambda key: type_id if key == "label" else ""
+            result.getStringProperty.side_effect = lambda key: {
+                "label": type_id,
+                "animation": "images/players/warrior",
+            }.get(key, "")
             result.getBoolProperty.return_value = type_id == "humanRace"
             result.getActions.return_value = []
             action = types.SimpleNamespace(getStringProperty=lambda key: "Strike")
@@ -219,6 +222,8 @@ class FrontendChoiceTest(unittest.TestCase):
         game.createObject = createObject
         classes, races = ui.characterChoices(game)
         self.assertEqual(["humanRace"], [row["id"] for row in races])
+        self.assertEqual("images/players/warrior.png", classes[0]["image"])
+        self.assertTrue((REPO_ROOT / "res" / classes[0]["image"]).is_file())
         self.assertIn("Health 20", classes[0]["previews"]["humanRace"])
         self.assertIn("Strength 7", classes[0]["previews"]["humanRace"])
         self.assertIn("Starting abilities\nStrike", classes[0]["previews"]["humanRace"])
