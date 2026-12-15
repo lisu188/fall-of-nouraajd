@@ -519,9 +519,9 @@ void CMinimapGraphicsObject::renderObject(std::shared_ptr<CGui> gui, std::shared
     }
     draw_viewport(renderer, gui, scale, playerCoords);
     if (expanded || hud) {
-        const auto &frame = *scale.rect;
-        UiTheme::stroke(renderer, {frame.x - 1, frame.y - 1, frame.w + 2, frame.h + 2}, UiTheme::Ink);
-        UiTheme::stroke(renderer, {frame.x - 3, frame.y - 3, frame.w + 6, frame.h + 6},
+        const auto &mapRect = *scale.rect;
+        UiTheme::stroke(renderer, {mapRect.x - 1, mapRect.y - 1, mapRect.w + 2, mapRect.h + 2}, UiTheme::Ink);
+        UiTheme::stroke(renderer, {mapRect.x - 3, mapRect.y - 3, mapRect.w + 6, mapRect.h + 6},
                         gui->isHighContrast() ? UiTheme::Ivory : UiTheme::Border);
     } else {
         UiTheme::stroke(renderer, *rect, UiTheme::Accent);

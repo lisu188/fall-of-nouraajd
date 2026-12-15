@@ -103,6 +103,22 @@ def pathBetween(start_area, destination, connections, allowed):
     raise AssertionError(f"No currently permitted source route from {start_area} to {destination}")
 
 
+def blocksCityTransit(definition):
+    kind = definition.get("class")
+    if kind != "CCreature":
+        return kind in {"BaldursGateContainer", "BaldursGateDoor", "BaldursGateRegion"}
+    properties = definition["properties"]
+    # Every cardinal approach to the temple crosses a passable bat. The presented turn
+    # dismisses its incidental panel with Escape while still walking through the cell.
+    return not (
+        properties.get("sourceArea") == "AR0123"
+        and properties.get("sourceCreature") == "BAT_DOOR"
+        and properties.get("sourceDialogue") == "NONE"
+        and properties.get("npc") is True
+        and properties.get("canStep") is True
+    )
+
+
 @lru_cache(maxsize=2)
 def cityMovementCells(avoid_interactions=False):
     document = json.loads((ROOT / "res/maps/baldursGate/map.json").read_text(encoding="utf-8"))
@@ -128,8 +144,7 @@ def cityMovementCells(avoid_interactions=False):
                 interactions.update(
                     (int(row["x"] // document["tilewidth"]), int(row["y"] // document["tileheight"]), level)
                     for row in layer["objects"]
-                    if definitions[row["name"]].get("class")
-                    in {"CCreature", "BaldursGateContainer", "BaldursGateDoor", "BaldursGateRegion"}
+                    if blocksCityTransit(definitions[row["name"]])
                 )
             portals.update(
                 (int(row["x"] // document["tilewidth"]), int(row["y"] // document["tileheight"]), level)
@@ -720,11 +735,30 @@ TEMPLE_BOSS = "cityAr0125ScriptActorSarevo"
 TEMPLE_QUEST = "citySarevokFinaleQuest"
 
 
+def cityJournalText(d, quest_id, *, completed):
+    collection = "getCompletedQuests" if completed else "getQuests"
+    entries = [entry for entry in d.call(d.player, collection) if d.call(entry, "getTypeId") == quest_id]
+    d.test.assertEqual(1, len(entries), (quest_id, collection))
+    return tuple(d.call(entries[0], method) for method in ("getObjective", "getHint", "getReward"))
+
+
+def assertTempleApproachJournal(d):
+    objective, hint, reward = cityJournalText(d, TEMPLE_QUEST, completed=False)
+    d.test.assertIn("Defeat Sarevok", objective)
+    d.test.assertIn("north", hint)
+    d.test.assertNotIn("maze", (objective + hint).lower())
+    d.test.assertIn("battle", reward)
+
+
 def assertTempleVictory(d):
     d.test.assertEqual("completed", state(d, "sarevokFinale"))
     d.test.assertTrue(d.flag("plugin_cityFlag_cityCompleted"))
     d.test.assertNotIn(TEMPLE_QUEST, d.questNames())
     d.test.assertEqual(1, d.questNames(completed=True).count(TEMPLE_QUEST))
+    objective, hint, reward = cityJournalText(d, TEMPLE_QUEST, completed=True)
+    d.test.assertIn("defeated", objective)
+    d.test.assertIn("safe", hint)
+    d.test.assertIn("battle", reward)
     d.test.assertIsNone(d.object(TEMPLE_BOSS, required=False))
     death = read(d, d.game_map, "plugin_cityDeaths", {})[TEMPLE_BOSS]
     d.test.assertEqual(("AR0125", "SAREVO"), (death["area"], death["creature"]))
@@ -739,7 +773,9 @@ def finishTempleBattle(d):
 
     d.test.assertTrue(d.flag("plugin_cityFlag_palaceCleared"))
     travel(d, "AR0125")
+    assertTempleApproachJournal(d)
     d.saveAndReload("city-temple-before-battle")
+    assertTempleApproachJournal(d)
     d.test.assertEqual("AR0125", currentArea(d))
     d.test.assertFalse(d.flag("plugin_cityFlag_cityCompleted"))
     boss = d.object(TEMPLE_BOSS)
@@ -1929,7 +1965,21 @@ def questRoute(d, key, outcome_key, *, item_first=False):
     prefix = "baldursGate.quest." + key + "." + outcome_key
     before = resources(d)
     delivery_after = eltanBodyHoldings(d, name) if key == "rescueEltan" and outcome_key == "complete" else None
+    if key == "petrineRing":
+        journal = cityJournalText(d, "cityPetrineRingQuest", completed=True)
+        objective, hint, reward = journal
+        if outcome_key == "complete":
+            d.test.assertIn("returned", objective)
+            d.test.assertIn("500 XP", reward)
+        else:
+            d.test.assertEqual("catKilled", outcome_key)
+            d.test.assertIn("died", objective)
+            d.test.assertIn("standing", reward)
+        d.test.assertNotIn("upstairs", hint)
     d.saveAndReload("city-quest-" + key + "-" + outcome_key)
+    if key == "petrineRing":
+        d.test.assertEqual(journal, cityJournalText(d, "cityPetrineRingQuest", completed=True))
+        d.test.assertEqual(before, resources(d))
     if key == "sarevokFinale":
         assertTempleVictory(d)
         d.test.assertEqual(before, resources(d))
