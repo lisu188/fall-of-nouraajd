@@ -879,6 +879,8 @@ def load(self, context):
             visited.append(area)
             write(game_map, "plugin_cityVisitedAreas", visited)
         game_map.setStringProperty("activeSimulationRegion", area)
+        if area == "AR0800":
+            clock(obj).installEastWardLandmark()
         if area == "AR0111":
             clock(obj).settleDucalCaptive()
 
@@ -8578,6 +8580,25 @@ def load(self, context):
         def onCreate(self, event):
             self.installViewAreas()
 
+        def installEastWardLandmark(self):
+            game_map = world(self)
+            if game_map.getBoolProperty("plugin_citySundriesArtworkInstalled"):
+                return
+            entrance = game_map.getObjectByName("cityAr0800Portal6")
+            bounds = read(self, "areaAtlas", {}).get("AR0800", {}).get("bounds")
+            if not entrance or not bounds or entrance.getStringProperty("sourceRegion") != "AR0800#region6":
+                return
+            provider = self.getGame().getResourcesProvider()
+            (landmark,) = json.loads(provider.load("maps/baldursGate/data/landmarkArtwork.json"))
+            left, top = landmark["origin"]
+            x, y, level = bounds[:3]
+            for row, mask in enumerate(landmark["rows"]):
+                for column, covered in enumerate(mask):
+                    if covered == "1":
+                        tile = game_map.getTile(x + left + column, y + top + row, level)
+                        tile.setStringProperty("animation", landmark["folder"] + "/r" + str(row) + "c" + str(column))
+            game_map.setBoolProperty("plugin_citySundriesArtworkInstalled", True)
+
         class PoisonBindingChanged(RuntimeError):
             pass
 
@@ -9543,6 +9564,8 @@ def load(self, context):
 
         @resumableHook
         def resumeAfterVerifiedLoad(self):
+            if world(self).getStringProperty("activeSimulationRegion") == "AR0800":
+                self.installEastWardLandmark()
             if not self.ensureCitySourceKillXp():
                 return
             self.restoreInteriorLabels()
