@@ -72,7 +72,8 @@ On wide displays, the character chooser uses a centered sheet with a fixed place
 On the character preview tab, the portrait sits beside the attributes whenever both fit at the chosen text scale.
 On narrower sheets it scrolls above them. The preview keeps complete rows inside the focus border. When more
 details are available, the focused preview shows the scroll keys in the footer. Page Up and Page Down bring
-wrapped entries into view. Home and End reach the first and last entries. Browsing leaves the character unconfirmed.
+wrapped entries into view. Home and End reach the first and last entries. At 1280×720 and 200% text and UI
+scale, a single-line character name leaves room for three full attributes. Browsing leaves the character unconfirmed.
 
 Campaign and scenario previews accept optional `artwork` paths to existing bundled PNGs under `images/`.
 The native browser and chapter reader preserve artwork proportions and move it above text at compact sizes;

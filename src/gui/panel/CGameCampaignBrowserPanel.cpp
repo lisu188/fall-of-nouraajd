@@ -752,7 +752,7 @@ void CGameCampaignBrowserPanel::renderDetail(std::shared_ptr<CGui> gui, std::sha
     auto image = UiArtwork::texture(gui, detailImage);
     const int pad = characterChoices ? std::min({UiTheme::scaled(gui, 12), rect->w / 12, rect->h / 8}) : 0;
     const bool tight = characterChoices && rect->h < 8 * measuredLabelLine;
-    const int verticalPad = tight ? std::min(pad, 4) : pad;
+    const int verticalPad = tight ? std::min(pad, 2) : pad;
     const int sectionGap = characterChoices && !tight ? measuredLabelLine / 2 : 0;
     const SDL_Rect inner{rect->x + pad, rect->y + verticalPad, rect->w - 2 * pad, rect->h - 2 * verticalPad};
     // On the preview tab the entire parchment is available, even when the choice lists need separate tabs.

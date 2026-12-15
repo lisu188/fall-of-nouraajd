@@ -636,6 +636,9 @@ void testEnlargedCharacterPreviewRetainsReadableViewport() {
     const auto lineHeight = gui->getTextManager()->measureText("Ag", viewport.w, "body").second;
     expect_true(viewport.h >= 200 && viewport.h >= lineHeight * 4,
                 "720p at 200 percent keeps at least four full character-preview lines above the actions");
+    const auto visible = browser->getVisibleDetailText();
+    expect_true(visible.starts_with("Warrior / Human\nStrength 14\nAgility 6\nStamina 11\n"),
+                "the enlarged first page actually draws the heading and three complete attributes");
     browser->keyboardEvent(gui, SDL_EVENT_KEY_DOWN, SDLK_PAGEDOWN);
     expect_true(browser->getDetailScrollOffset() > 0 && !browser->hasChoice(),
                 "keyboard readers can reach overflow details without starting the adventure");
