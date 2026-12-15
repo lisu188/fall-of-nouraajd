@@ -7,15 +7,23 @@ SPDX-License-Identifier: GPL-3.0-or-later
 #include "core/CGlobal.h"
 #include "gui/CSdlNativeResources.h"
 #include <filesystem>
+#include <memory>
 #include <set>
+#include <string>
+#include <string_view>
 
 namespace UiPreferences {
 using SdlDirectory = std::unique_ptr<char, fn::sdl::ResourceDeleter<char, SDL_free>>;
 
+inline std::filesystem::path fromSdlPath(std::string_view path) {
+    // SDL reports UTF-8 even when the native narrow filesystem encoding differs.
+    return std::filesystem::path(std::u8string(path.begin(), path.end()));
+}
+
 inline std::filesystem::path pathInDirectory(SdlDirectory directory) {
     if (!directory)
         return {};
-    return std::filesystem::path(directory.get()) / "interface.json";
+    return fromSdlPath(directory.get()) / "interface.json";
 }
 
 inline json defaults() {
