@@ -2048,7 +2048,13 @@ class CityNativeLoadingSourceTest(unittest.TestCase):
         quest = next(node for node in load.body if isinstance(node, ast.ClassDef) and node.name == "BaldursGateQuest")
         hint = next(node for node in quest.body if isinstance(node, ast.FunctionDef) and node.name == "getHint")
         state = {}
-        namespace = {"clock": lambda _quest: SimpleNamespace(poisonQuestPresentation=lambda _key: state.get("source"))}
+        lookups = []
+
+        def presentation(key):
+            lookups.append(key)
+            return state.get("source")
+
+        namespace = {"clock": lambda _quest: SimpleNamespace(poisonQuestPresentation=presentation)}
         exec(compile(ast.Module(body=[hint], type_ignores=[]), "<actual-city-quest-hint>", "exec"), namespace)
 
         class ReflectedQuest:
@@ -2068,12 +2074,31 @@ class CityNativeLoadingSourceTest(unittest.TestCase):
             ({"hint": ""}, "Authored contact.", "Authored contact."),
         ):
             with self.subTest(source_row=source_row, custom=custom):
+                lookups.clear()
                 state["source"] = source_row
                 candidate = ReflectedQuest({"questKey": "quinnDagger", "hintText": custom})
                 self.assertEqual(expected, namespace["getHint"](candidate))
                 self.assertEqual(
                     ["questKey"] + ([] if source_row and source_row.get("hint") else ["hintText"]), candidate.reads
                 )
+                self.assertEqual(["quinnDagger"], lookups)
+
+        def completed(flag):
+            self.assertEqual("plugin_cityFlag_cityCompleted", flag)
+            return state["completed"]
+
+        namespace["world"] = lambda _quest: SimpleNamespace(getBoolProperty=completed)
+        for finished, expected in (
+            (False, "The Thieves' Guild has a passage into the maze."),
+            (True, "The city is safe from Sarevok."),
+        ):
+            with self.subTest(finished=finished):
+                lookups.clear()
+                state["completed"] = finished
+                candidate = ReflectedQuest({"questKey": "sarevokFinale", "hintText": "Stale hint."})
+                self.assertEqual(expected, namespace["getHint"](candidate))
+                self.assertEqual(["questKey"], candidate.reads)
+                self.assertEqual([], lookups)
 
     def testChildCanReturnDiagnosticStderrWithoutChangingItsDefaultResultOrDeadline(self):
         import subprocess
