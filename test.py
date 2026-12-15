@@ -6136,15 +6136,20 @@ class GameTest(unittest.TestCase):
         calls = []
 
         class Callback:
+
             def __call__(self):
                 calls.append("cancelled callback ran")
 
-        # A previous session can remain alive in a Python reference cycle with pending work.
-        retired = [game.CGameLoader.loadGame()]
-        retired[0].post(lambda: calls.append("retired callback ran"))
-        retired.append(retired)
-        del retired
-        # Finalizing that session pumps the shared loop. Drain it before posting the callback under test.
+        def abandonSession():
+            previous = game.CGameLoader.loadGame()
+            pending = Callback()
+            previous.post(pending)
+            cycle = [previous]
+            cycle.append(cycle)
+            return weakref.ref(pending)
+
+        abandoned = abandonSession()
+        # Finalizing an older game can pump shared work. Collect it before observing this session's queue.
         gc.collect()
         callback = Callback()
         lifetime = weakref.ref(callback)
@@ -6152,6 +6157,7 @@ class GameTest(unittest.TestCase):
         del callback
         gc.collect()
         self.assertIsNotNone(lifetime(), "queued work must own its Python callback")
+        self.assertIsNone(abandoned(), "the previous session must release its cancelled callback")
         owner.getContext().shutdown()
         for _ in range(8):
             loop.run()

@@ -182,6 +182,20 @@ Acceptance requires the complete declared source/interaction manifest, focused r
 
 ## Generated district content
 
+The city atlas and portal descriptions use a location and floor for each of the 196 interiors.
+Named houses use the documented resident or encounter. Ordinary houses use the ward and the
+house number on that ward's classic walkthrough. For example, AR0004 and AR0005 are Bheren's
+two floors, and AR1101 and AR1102 are Wiven's. A house number is a wayfinding label. Doors keep
+their own lock state. [North](https://www.forgottenwars.com/bg1/ar0200.htm) ·
+[Southwest](https://www.forgottenwars.com/bg1/ar1100.htm) · [Classic city plan and district guides](https://www.forgottenwars.com/bg1/city_plan.htm)
+
+The floor assignments were cross-checked against the original city area codes. Bheren's name
+uses the BHEREN actor and district walkthrough spelling. [Area-code index](https://gibberlings3.github.io/iesdp/appendices/area_lists/bg1aref.htm)
+
+On the first verified load of an older city save, the clock replaces an exact area-code title and
+its corresponding default portal description. It preserves custom titles, saved area bounds,
+redirected entrances and lock states. New games start with the authored labels installed.
+
 `python scripts/build_baldurs_gate_city.py` compiles the factual fixture into the standalone `baldursGate` resources. `--check` verifies deterministic output without rewriting it. The nine exterior wards occupy the ground level; the other 203 source areas occupy disconnected regions on four additional levels. Each source travel trigger or world-map link retains its identity, direction and target entrance. Collision adjustments and safe arrival positions are recorded in `tests/fixtures/baldurs_gate_city_geometry.json`.
 
 The current adaptation contains 56 authored quest/interaction definitions and three labelled outside-city excursions. Ordinary actors, containers, shops and minor interiors are included in the atlas, but their presence does not imply that every original conversation or script has been implemented. Static source corpses remain noncombat containers. Chapter-seven departure scripts park surviving first-visit actors without awarding death rewards. Aldeth, Tamoko and Narlen share one persistent actor and one inventory across their source scenes.
@@ -523,8 +537,10 @@ body/stock/reward conversion and the original Scar outcome conditions remain ope
 
 ### Ducal Palace basement
 
-The official original 1.1.4315 patch places a fourth actor, SLAVE4, beside the forge at
-(996, 278) in AR0111. The first chest has lock difficulty 100. The supporting Enhanced
+The official original 1.1.4315 patch places a fourth actor, SLAVE4, at (996, 278) in AR0111.
+His original English line 4420 mentions the heat of a forge and asks for rescue. The matching
+coordinates in the installed Enhanced Edition background show an enclosed stone room.
+The original room furnishings remain unverified. The first chest has lock difficulty 100. The supporting Enhanced
 Edition area omits this captive and sets the lock to 90. The city uses the patched
 placement and lock, including on first basement access from older saves. A fresh chest
 rejects both picking and bashing even when the hero qualifies for ordinary checks.
@@ -540,9 +556,9 @@ Its output contains no executable bytes or dialogue text.
 The Cloakwood workers' starting-history choice controls the captive's presence. In the
 supporting scripts, paying the mine leader sets FREESLAV and the captive's separate
 script removes him. Recording this as outside history grants no city quest credit and
-costs no starting gold. While the captive remains, either reply at the forge allows
+costs no starting gold. While the captive remains, either ordinary reply allows
 another conversation. Even telling him he can leave grants no item or reward and leaves
-him at the forge. A live charm effect selects his separate charmed reply. The source
+him in the basement. A live charm effect selects his separate charmed reply. The source
 ledger tracks the unattached warning state, the supporting creature and dialogue records,
 and the outstanding alarm, flight and hostile AI branches individually.
 

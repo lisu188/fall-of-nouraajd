@@ -343,11 +343,10 @@ void testNamedSaveInputEditingAndCancellation() {
     browser->clickSelect(nullptr);
     expect_true(!browser->hasChoice(), "empty names cannot confirm");
     browser->appendInput("Discard me");
-    {
-        const CScopeExit restoreModifiers([previous = SDL_GetModState()] noexcept { SDL_SetModState(previous); });
-        SDL_SetModState(SDL_KMOD_CTRL);
-        browser->keyboardEvent(nullptr, SDL_EVENT_KEY_DOWN, SDLK_A);
-    }
+    const auto modifiers = SDL_GetModState();
+    SDL_SetModState(SDL_KMOD_CTRL);
+    browser->keyboardEvent(nullptr, SDL_EVENT_KEY_DOWN, SDLK_A);
+    SDL_SetModState(modifiers);
     browser->appendInput("Replacement");
     expect_true(browser->getInputText() == "Replacement" && !browser->hasChoice(),
                 "Ctrl+A reselects an edited save name without submitting it");

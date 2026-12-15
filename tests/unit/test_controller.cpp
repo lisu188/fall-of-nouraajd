@@ -59,6 +59,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include <mutex>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 extern "C" PyObject *PyInit__game();
@@ -627,6 +628,37 @@ void test_target_controller_flow_field_prefers_longer_lower_cost_route() {
     }
 
     expect_true(chaser->getCoords() == target->getCoords(), "target weighted detour should reach the target");
+}
+
+void testNavigationReadersObserveCompletedEdgeEdits() {
+    auto game = std::make_shared<CGame>();
+    auto map = open_tile_map(game, 4, 1);
+    const CNavigationEdge bridge{Coords(0, 0, 0), Coords(3, 0, 0), false, false, 1, "ropeBridge"};
+    std::promise<void> reading;
+    auto started = reading.get_future();
+    std::uint64_t observedRevision = 0;
+    std::vector<CNavigationEdge> observed;
+    std::jthread reader;
+    {
+        std::lock_guard editing(map->getNavigationMutex());
+        reader = std::jthread([&] {
+            reading.set_value();
+            observedRevision = map->getNavigationRevision();
+            observed = map->navigationEdgesSnapshot();
+        });
+        started.wait();
+        map->addNavigationEdge(bridge);
+    }
+    reader.join();
+    expect_true(observedRevision == map->getNavigationRevision(),
+                "the navigation revision must not be read in the middle of a locked edit");
+    expect_true(observed.size() == 1 && observed.front() == bridge &&
+                    map->hasNavigationEdge(bridge.source, bridge.target, bridge.sourceObjectName) &&
+                    !map->hasEnabledNavigationEdges(),
+                "a reader must see the completed edit and distinguish registered from enabled edges");
+    const auto neighbors = map->getNavigationNeighbors(bridge.source);
+    expect_true(std::ranges::find(neighbors, bridge.target) == neighbors.end(),
+                "a disabled bridge must not create a neighbor");
 }
 
 void test_controller_connector_costs_agree_and_invalidate_flow() {
@@ -2563,6 +2595,7 @@ int main() {
     test_target_controller_concurrent_requests_extend_and_reuse_shared_flow();
     progress("batched map turns");
     testNativePursuitBatchesMapTurnsWithoutReplacingCustomControllers();
+    testNavigationReadersObserveCompletedEdgeEdits();
     progress("connector invalidation");
     test_controller_connector_costs_agree_and_invalidate_flow();
     test_player_controller_prefers_cheap_navigation_edge_over_expensive_band();

@@ -19,6 +19,7 @@ import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
@@ -95,6 +96,114 @@ class ContentValidatorTest(unittest.TestCase):
             issues,
             "res/maps/broken/map.json",
             'duplicate JSON object key "width"',
+        )
+
+    def testNullDocumentsCannotSilentlySkipResourceValidation(self):
+        root = self.make_fixture()
+        paths = (
+            "res/campaigns/empty/campaign.json",
+            "res/config/extra.json",
+            "res/maps/broken/extra.json",
+            "res/maps/empty/map.json",
+            "res/plugins/manifest.json",
+            "scripts/type_registration_exclusions.json",
+        )
+        for name in paths:
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("null\n", encoding="utf-8")
+
+        self.assertEqual(
+            [f"{name}: $: expected top-level JSON object" for name in paths],
+            [str(issue) for issue in validate_repo(root)],
+        )
+
+    def testInvalidUtf8DoesNotHideOtherResourceErrors(self):
+        root = self.make_fixture()
+        (root / "res/config/badEncoding.json").write_bytes(b'{"label":"\xff"}')
+        (root / "res/config/badSyntax.json").write_text('{\n"items": ]}', encoding="utf-8")
+
+        issues = validate_repo(root)
+
+        self.assertEqual(["res/config/badEncoding.json", "res/config/badSyntax.json"], [i.path for i in issues])
+        self.assertIn("invalid UTF-8", issues[0].message)
+        self.assertEqual("line 2 column 10", issues[1].location)
+
+    def testUnreadableJsonReportsTheAffectedFile(self):
+        root = self.make_fixture()
+        (root / "res/config/unreadable.json").mkdir()
+
+        self.assertIssueContains(validate_repo(root), "res/config/unreadable.json", "cannot read JSON file")
+
+    def testExcessiveJsonNestingReportsTheAffectedFile(self):
+        root = self.make_fixture()
+        depth = 1024
+        text = '{"values":' + "[" * depth + "0" + "]" * depth + "}"
+        (root / "res/config/deep.json").write_text(text, encoding="utf-8")
+
+        self.assertIssueContains(validate_repo(root), "res/config/deep.json", "JSON nesting")
+
+    def testDeepObjectDiagnosticsLeaveRoomForFieldAndPathFormatting(self):
+        root = self.make_fixture()
+        path = root / "res/config/deep.json"
+        depth = min(1024, sys.getrecursionlimit() - 20)
+        text = '{"nested":' + '{"class":"CItem","properties":' * depth + "0" + "}" * (depth + 1)
+        path.write_text(text, encoding="utf-8")
+
+        self.assertIssueContains(validate_repo(root), "res/config/deep.json", "JSON nesting")
+
+    def testWideArraysAndQuotedBracketsAreNotDeepNesting(self):
+        root = self.make_fixture()
+        write_json(root / "res/config/wide.json", {"rows": [[i] for i in range(1024)], "label": "[{" * 1024})
+
+        self.assertEqual([], validate_repo(root))
+
+    def testOrdinaryTileIdsUseTheBuiltInIntegerParser(self):
+        root = self.make_fixture()
+        with patch("scripts.validate_content.parseJsonInteger", wraps=int) as check_integer:
+            self.assertEqual([], validate_repo(root))
+            check_integer.assert_not_called()
+
+    def testRejectsNumbersOutsideTheNativeJsonRange(self):
+        root = self.make_fixture()
+        path = root / "res/config/numbers.json"
+        cases = (
+            ("NaN", "non-finite JSON number"),
+            ("Infinity", "non-finite JSON number"),
+            ("-Infinity", "non-finite JSON number"),
+            ("1e309", "non-finite JSON number"),
+            ("-1e309", "non-finite JSON number"),
+            ("18446744073709551616", "JSON integer out of range"),
+            ("-9223372036854775809", "JSON integer out of range"),
+            ("9" * 5000, "JSON integer out of range"),
+        )
+        for token, message in cases:
+            with self.subTest(token=token[:24]):
+                path.write_text('{"numbers": [0, ' + token + "]}", encoding="utf-8")
+                self.assertIssueContains(validate_repo(root), "res/config/numbers.json", message)
+
+    def testRejectsUnpairedUnicodeSurrogatesInJsonKeysAndValues(self):
+        root = self.make_fixture()
+        path = root / "res/config/unicode.json"
+        for text in (r'{"\udc00": 1}', r'{"label": ["\uD800"]}', r'{"label": "\ud800\u0041"}'):
+            with self.subTest(text=text):
+                path.write_text(text, encoding="utf-8")
+                self.assertIssueContains(validate_repo(root), "res/config/unicode.json", "unpaired Unicode surrogate")
+
+    def testValidJsonBoundariesAndLiteralEscapesArePreserved(self):
+        root = self.make_fixture()
+        path = root / "res/config/values.json"
+        path.write_text(
+            r'{"values": [null, "NaN", "Infinity", "\\uD800", "\ud83d\ude00", '
+            r"-9223372036854775808, 18446744073709551615, 1e308, 1e-9999]}",
+            encoding="utf-8",
+        )
+
+        validator = ContentValidator(root)
+        self.assertEqual([], validator.validate())
+        self.assertEqual(
+            [None, "NaN", "Infinity", r"\uD800", "\U0001f600", -(2**63), 2**64 - 1, 1e308, 0.0],
+            validator.global_files[path.resolve()]["values"],
         )
 
     def _declare_map_assets(self, root, assets):

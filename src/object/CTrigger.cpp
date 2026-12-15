@@ -22,7 +22,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "core/CGame.h"
 #include "core/CGameContext.h"
 
-CTrigger::CTrigger() {}
+CTrigger::CTrigger() = default;
 
 void CTrigger::trigger(std::shared_ptr<CGameObject> object, std::shared_ptr<CGameEvent> event) {
     pybind11::gil_scoped_acquire gil;
@@ -44,11 +44,11 @@ vstd::task<void> CTrigger::triggerAsync(std::shared_ptr<CGameObject> object, std
 
 std::string CTrigger::getObject() { return object; }
 
-void CTrigger::setObject(std::string object) { CTrigger::object = object; }
+void CTrigger::setObject(std::string object) { CTrigger::object = std::move(object); }
 
 std::string CTrigger::getEvent() { return event; }
 
-void CTrigger::setEvent(std::string event) { CTrigger::event = event; }
+void CTrigger::setEvent(std::string event) { CTrigger::event = std::move(event); }
 
 void CCustomTrigger::trigger(std::shared_ptr<CGameObject> object, std::shared_ptr<CGameEvent> event) {
     if (_triggerAsync) {

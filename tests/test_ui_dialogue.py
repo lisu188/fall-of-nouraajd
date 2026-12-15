@@ -5,7 +5,6 @@
 
 import ast
 import copy
-from functools import cache
 import importlib.util
 import hashlib
 import json
@@ -324,23 +323,13 @@ def beforeEltanReports(duke_dialog, rescue_dialog):
     return duke, rescue
 
 
-@cache
-def originalMaltzDialogue():
-    # Rebuild the historical TAV0810 dialogue once for the frozen pre-shop comparisons.
-    from scripts import build_baldurs_gate_city as builder
-
-    quests = readJson("tests/fixtures/baldurs_gate_city_quests.json")
-    del quests["classicStoreDialogs"]
-    source = readJson("tests/fixtures/baldurs_gate_city_source.json")
-    _, config, _ = builder.compileCity(source, quests)
-    return config["cityAr0803Actor1Dialog"]
-
-
 def beforeMaltzShop(dialog):
+    from tests.test_baldurs_gate_city_appearances import previousMaltzDialog
+
     canonical = json.dumps(dialog, sort_keys=True, separators=(",", ":")).encode()
     if hashlib.sha256(canonical).hexdigest() != "054a668bb3b527c493025d4115d45aba3392de04998bd07fee8bd56d6f6ac1f1":
         raise ValueError("Maltz's reviewed STO1112 dialogue changed")
-    return copy.deepcopy(originalMaltzDialogue())
+    return copy.deepcopy(previousMaltzDialog())
 
 
 def poisonSourceContentFacts(config, source, document, dialogue, followup):
@@ -457,17 +446,24 @@ def poisonSourceContentFacts(config, source, document, dialogue, followup):
         if isinstance(row, dict)
         and isinstance(row.get("properties", {}).get("states"), list)
         and name not in new_dialogues
-        and name != "cityAr0111Actor4Dialog"
     }
+    # The original AR0111 placement has its own dialogue, separate from the poison quest's frozen set.
+    from tests.test_baldurs_gate_city_appearances import verifiedMaltzDefinitions
+
+    verifiedMaltzDefinitions(config)
+    legacy["cityAr0803Actor1Dialog"] = beforeMaltzShop(legacy["cityAr0803Actor1Dialog"])
+    captive = legacy.pop("cityAr0111Actor4Dialog", None)
+    require(
+        hashlib.sha256(json.dumps(captive, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        == "122d4f0c51afb13343bb1acd52b54d67ffae696bb42d7e478c1cca1376a9efbf",
+        "The palace captive's dialogue, speaker, or conditions changed",
+    )
     tamoko = "cityAr0800ScriptActorTamokoDialog"
     require(tamoko in legacy, "Tamoko's dialogue owner is missing")
     legacy[tamoko] = beforeTamokoMeetingChoices(legacy[tamoko])
     duke, rescue = "cityAr0608ScriptActorDeltanDialog", "cityAr0608ScriptActorDeltan2Dialog"
     require(duke in legacy and rescue in legacy, "An Eltan dialogue owner is missing")
     legacy[duke], legacy[rescue] = beforeEltanReports(legacy[duke], legacy[rescue])
-    maltz = "cityAr0803Actor1Dialog"
-    require(maltz in legacy, "Maltz's dialogue owner is missing")
-    legacy[maltz] = beforeMaltzShop(legacy[maltz])
     legacy_sha = hashlib.sha256(json.dumps(legacy, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     require(
         len(legacy) == 1323 and legacy_sha == "621bc6f055fe8c143a6ebe3480fdc6093ec8734d737ae3c4e248dff5b09c430a",
