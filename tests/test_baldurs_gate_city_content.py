@@ -1666,9 +1666,7 @@ class BaldursGateCityContentTest(unittest.TestCase):
         model, dialog = self.palaceModel()
         self.assertTrue(dialog.acceptDucalPalace())
         model.game_map.setBoolProperty("plugin_cityFlag_assassinsExposed", True)
-        with patch.object(
-            model.clock, "getObjectProperty", side_effect=AssertionError("absent native object property")
-        ):
+        with patch.object(model.clock, "getObjectProperty", side_effect=AssertionError("absent native object property")):
             self.assertFalse(dialog.canQuestDucalPalaceComplete())
         audit = json.loads((ROOT / "tests/fixtures/baldurs_gate_palace_scene_audit.json").read_text(encoding="utf-8"))
         replacements = []

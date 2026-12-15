@@ -121,8 +121,8 @@ def buildLedger(
     tamoko=None,
     tamoko_routes="",
     captive=None,
-    palace=None,
     original_palace=None,
+    palace=None,
 ):
     """All obligations originate in source rows, never in the set of implemented objects."""
     entries = []
@@ -527,6 +527,44 @@ def buildLedger(
         is_dialogue = resource.endswith(".DLG")
         resource_id = resource.rsplit(".", 1)[0]
         targets = indexed[("sourceDialogue" if is_dialogue else "sourceScript", resource_id)]
+        classic_shop = quests.get("classicStoreDialogs", {}).get(resource)
+        if classic_shop:
+            store = classic_shop["store"]
+            matching = []
+            for name in targets:
+                dialog = config.get(name + "Dialog", {}).get("properties", {})
+                states = {row["properties"]["stateId"]: row["properties"] for row in dialog.get("states", [])}
+                stock_actions = set(dialogActions(states.get("stock0", {})))
+                callbacks = methods.get("BaldursGateDialog", set())
+                if (
+                    actor_configs.get(name, {}).get("sourceStore") == dialog.get("sourceStore") == store
+                    and dialog.get("talkText") == classic_shop["greeting"]
+                    and stock_actions
+                    and {"talk", "buyStock"} | stock_actions <= callbacks
+                    and any(
+                        row["properties"].get("action") == "talk" and row["properties"].get("nextStateId") == "stock0"
+                        for row in states.get("ENTRY", {}).get("options", [])
+                    )
+                ):
+                    matching.append(name)
+            entry = add(
+                resource + ":behavior",
+                "dialogueResource",
+                [
+                    evidence("/references/" + resource, metadata["sha256"], resource),
+                    evidence("/classicStoreDialogs/" + resource, classic_shop["sha256"], resource, quest=True),
+                ],
+                facts={"original": classic_shop, "enhancedEditionStoreReferences": metadata["storeReferences"]},
+                prerequisites={"entryCondition": classic_shop["entryCondition"]},
+                effects={"action": classic_shop["action"], "store": store, "customer": classic_shop["customer"]},
+                ownership={"stockKey": store, "sharedOnRevisit": True},
+                targets=matching,
+                callbacks=["talk", "buyStock"] if matching else [],
+                gaps=["Original store prices, stock and cross-merchant equivalence require the original STO resource."],
+                urls=[classic_shop["sourceUrl"]],
+            )
+            entry["testStatus"]["nativeCases"] = ["baldurs-gate-maltz-shop_Warrior"] if matching else []
+            continue
         facts = {key: metadata[key] for key in ("states", "transitions", "storeReferences") if key in metadata}
         if resource in custody_journals:
             facts["custodyJournal"] = {
@@ -1162,10 +1200,10 @@ def validateLedger(ledger, expected=None, require_mapped=False, require_acceptan
                 problems.append("Invalid source pointer: " + key)
             if proof.get("fixture") == CAPTIVE_PATH and CAPTIVE_PATH not in ledger.get("inputs", {}):
                 problems.append("Missing palace captive input fingerprint: " + key)
-            if proof.get("fixture") == PALACE_PATH and PALACE_PATH not in ledger.get("inputs", {}):
-                problems.append("Missing palace input fingerprint: " + key)
             if proof.get("fixture") == PALACE_ORIGINAL_PATH and PALACE_ORIGINAL_PATH not in ledger.get("inputs", {}):
                 problems.append("Missing original palace input fingerprint: " + key)
+            if proof.get("fixture") == PALACE_PATH and PALACE_PATH not in ledger.get("inputs", {}):
+                problems.append("Missing palace input fingerprint: " + key)
             if proof.get("fixture") == WARNING_PATH and WARNING_PATH not in ledger.get("inputs", {}):
                 problems.append("Missing warning input fingerprint: " + key)
             if proof.get("fixture") == DOPMER_PATH and DOPMER_PATH not in ledger.get("inputs", {}):

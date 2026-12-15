@@ -16,6 +16,7 @@ You should have received a copy of the GNU General Public License
 along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 #include "core/CAsync.h"
+#include "core/CScopeExit.h"
 #include "CCreature.h"
 #include "core/CNativeCombatFacts.h"
 #include <algorithm>
@@ -61,21 +62,6 @@ void initializeComposedStats(CStats &stats, const StatsModifier &value) {
     stats.setDamage(value.damage);
 }
 
-template <typename Callback> class ScopeExit {
-  public:
-    explicit ScopeExit(Callback callback) : callback(std::move(callback)) {}
-    ~ScopeExit() {
-        if (active) {
-            callback();
-        }
-    }
-
-    void release() { active = false; }
-
-  private:
-    Callback callback;
-    bool active = true;
-};
 } // namespace
 
 bool visitablePredicate(std::shared_ptr<CMapObject> object) { return vstd::cast<CVisitable>(object).operator bool(); };
@@ -935,7 +921,7 @@ void CCreature::setGold(int value) {
 void CCreature::beforeMove() {
     auto map = getMap();
     pendingMoveOrigin = map ? map->normalizeCoords(getCoords()) : getCoords();
-    ScopeExit clearOnFailure([this]() { pendingMoveOrigin.reset(); });
+    CScopeExit clearOnFailure([this]() { pendingMoveOrigin.reset(); });
     auto self = this->ptr<CCreature>();
 
     auto func = [self](std::shared_ptr<CMapObject> object) {
@@ -955,7 +941,7 @@ vstd::task<void> CCreature::beforeMoveAsync() {
         }
         auto map = self->getMap();
         self->pendingMoveOrigin = map ? map->normalizeCoords(self->getCoords()) : self->getCoords();
-        ScopeExit clearOnFailure([self]() { self->pendingMoveOrigin.reset(); });
+        CScopeExit clearOnFailure([self]() { self->pendingMoveOrigin.reset(); });
         if (map) {
             const auto snapshot = map->getObjectsAtCoords(self->getCoords());
             for (const auto &object : snapshot) {
@@ -986,7 +972,7 @@ vstd::task<void> CCreature::afterMoveAsync() {
         if (!loop->isMainThread()) {
             co_await vstd::post(loop);
         }
-        ScopeExit clearPendingMoveOrigin([self]() { self->pendingMoveOrigin.reset(); });
+        CScopeExit clearPendingMoveOrigin([self]() { self->pendingMoveOrigin.reset(); });
         auto map = self->getMap();
         if (!map) {
             co_return;
@@ -1195,7 +1181,7 @@ vstd::task<void> CCreature::useItemAsync(std::shared_ptr<CItem> item) {
         if (!self->pendingItemUses.insert(item.get()).second) {
             co_return;
         }
-        ScopeExit clearPendingUse([self, item] { self->pendingItemUses.erase(item.get()); });
+        CScopeExit clearPendingUse([self, item] { self->pendingItemUses.erase(item.get()); });
         const bool restoresHp = item->hasTag(CTag::Heal);
         const bool restoresMana = item->hasTag(CTag::Mana);
         const bool canRestoreHp = restoresHp && self->getHp() < self->getHpMax();

@@ -20,9 +20,9 @@ class AndroidPortScaffoldTest(unittest.TestCase):
         self.assertIn('std::getenv("TMPDIR")', source)
         self.assertIn('::setenv("TMPDIR", tempRoot.string().c_str(), 0)', source)
         self.assertIn("PyConfig_SetBytesString(&config, &config.home, pythonRoot.string().c_str())", source)
-        self.assertIn("PyList_Insert(sysPath, 0, runtimePath)", source)
+        self.assertIn("PyList_Insert(sysPath, 0, runtimePath.ptr())", source)
         self.assertIn('PyImport_ImportModule("game")', source)
-        self.assertIn('PyObject_CallMethod(gameModule, "new", nullptr)', source)
+        self.assertIn('PyObject_CallMethod(gameModule.ptr(), "new", nullptr)', source)
         self.assertIn('filesRoot / "runtime"', source)
         self.assertIn('filesRoot / "user"', source)
         self.assertIn('filesRoot / "python"', source)
@@ -95,7 +95,13 @@ class AndroidPortScaffoldTest(unittest.TestCase):
                 f'set(GAME_ANDROID_PYTHON_INCLUDE_DIR "{python_include.as_posix()}" CACHE PATH "Fixture headers")\n'
                 f'set(GAME_ANDROID_PYTHON_LIBRARY "{python_library.as_posix()}" CACHE FILEPATH "Fixture library")\n'
                 + discovery
-                + '\nfile(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/python-$<CONFIG>.txt" '
+                + "\nget_target_property(imports game_android_python IMPORTED_CONFIGURATIONS)\n"
+                'if (NOT "RELEASE" IN_LIST imports)\n'
+                'message(FATAL_ERROR "The Python runtime must declare its Release import")\nendif ()\n'
+                "get_target_property(release_path game_android_python IMPORTED_LOCATION_RELEASE)\n"
+                "if (NOT release_path STREQUAL GAME_ANDROID_PYTHON_LIBRARY)\n"
+                'message(FATAL_ERROR "Release does not use the selected Python library")\nendif ()\n'
+                'file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/python-$<CONFIG>.txt" '
                 'CONTENT "$<TARGET_FILE:game_android_python>")\n'
                 + "".join(
                     f'if (NOT TARGET {target})\nmessage(FATAL_ERROR "Missing target package: {target}")\nendif ()\n'
@@ -319,7 +325,7 @@ class AndroidPortScaffoldTest(unittest.TestCase):
                 + generated_directories
                 + 'val repositoryRoot = file("repository")\n'
                 'val pythonPrefix = file("official")\n'
-                'val pythonLibrary = selectPythonLibrary(pythonPrefix)\n'
+                "val pythonLibrary = selectPythonLibrary(pythonPrefix)\n"
                 'val dependencyPrefix = file("dependencies")\n'
                 'val pythonStdlibDir = file("official/lib/python3.14")\n'
                 + staging_tasks

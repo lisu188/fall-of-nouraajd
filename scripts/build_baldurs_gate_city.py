@@ -449,6 +449,24 @@ def applyCityAppearances(source, config):
 
 LANDMARKS = {
     "AR0002": "Temple of Helm",
+    "AR0004": "Bheren's house: ground floor",
+    "AR0005": "Bheren's house: upper floor",
+    "AR0006": "Rinnie's house: ground floor",
+    "AR0007": "Rinnie's house: upper floor",
+    "AR0008": "North ward house 1: ground floor",
+    "AR0009": "North ward house 1: upper floor",
+    "AR0010": "Jardak's house: ground floor",
+    "AR0011": "Jardak's house: upper floor",
+    "AR0012": "North ward house 2: ground floor",
+    "AR0013": "North ward house 2: upper floor",
+    "AR0014": "North ward house 3: ground floor",
+    "AR0015": "North ward house 3: upper floor",
+    "AR0016": "North ward house 4: ground floor",
+    "AR0017": "North ward house 4: upper floor",
+    "AR0018": "North ward house 5: ground floor",
+    "AR0019": "North ward house 5: upper floor",
+    "AR0020": "North ward house 6: ground floor",
+    "AR0021": "North ward house 6: upper floor",
     "AR0101": "Silvershield estate: ground floor",
     "AR0102": "Silvershield estate: upper floor",
     "AR0103": "Splurging Sturgeon: ground floor",
@@ -495,13 +513,28 @@ LANDMARKS = {
     "AR0152": "Guild front house: east center",
     "AR0153": "Thieves' Guild",
     "AR0154": "Keexie's tavern: ground floor",
+    "AR0155": "Northwest ward house 3: ground floor",
+    "AR0156": "Northwest ward house 3: upper floor",
     "AR0157": "Quinn's house: ground floor",
     "AR0158": "Quinn's house: upper floor",
+    "AR0159": "Northwest ward house 1: ground floor",
+    "AR0160": "Northwest ward house 1: upper floor",
     "AR0161": "Degrodel's house",
     "AR0162": "Laerta and Louise's house",
+    "AR0163": "Northwest ward house 2: ground floor",
+    "AR0164": "Northwest ward house 2: upper floor",
+    "AR0165": "Northwest ward tavern: ground floor",
+    "AR0166": "Northwest ward tavern: upper floor",
     "AR0167": "Pheirkas's house: ground floor",
     "AR0168": "Pheirkas's house: upper floor",
+    "AR0169": "Northwest ward house 4: ground floor",
+    "AR0170": "Northwest ward house 4: upper floor",
     "AR0171": "Keexie's tavern: upper floor",
+    "AR0302": "Northeast ward house 2: ground floor",
+    "AR0303": "Northeast ward house 2: upper floor",
+    "AR0304": "Northeast ward store",
+    "AR0305": "Northeast ward house 1: ground floor",
+    "AR0306": "Northeast ward house 1: upper floor",
     "AR0307": "Counting House: ground floor",
     "AR0308": "Counting House: upper floor",
     "AR0601": "Seven Suns: ground floor",
@@ -527,23 +560,50 @@ LANDMARKS = {
     "AR0704": "Sorcerous Sundries: upper floor",
     "AR0705": "Elfsong Tavern: ground floor",
     "AR0706": "Elfsong Tavern: upper floor",
+    "AR0707": "Central ward house 3: ground floor",
+    "AR0708": "Central ward house 3: upper floor",
+    "AR0709": "Central ward house 2: ground floor",
+    "AR0710": "Central ward house 2: upper floor",
+    "AR0711": "Central ward house 1: ground floor",
+    "AR0712": "Central ward house 1: upper floor",
+    "AR0713": "Central ward house 5: ground floor",
+    "AR0714": "Central ward house 5: upper floor",
     "AR0715": "Nadine's house: ground floor",
     "AR0716": "Nadine's house: upper floor",
+    "AR0717": "Central ward house 6: ground floor",
+    "AR0718": "Central ward house 6: upper floor",
     "AR0719": "Felonius Gist's house",
     "AR0720": "Drakon Tavern",
     "AR0721": "Chicken warehouse",
+    "AR0722": "Central ward house 4: ground floor",
+    "AR0723": "Central ward house 4: upper floor",
     "AR0724": "Market tent: dice",
     "AR0725": "Market tent: games",
     "AR0726": "Diviner's tent",
+    "AR0801": "East ward house 6: ground floor",
+    "AR0802": "East ward house 6: upper floor",
     "AR0803": "Maltz's shop: ground floor",
     "AR0804": "Maltz's shop: upper floor",
     "AR0805": "Arkion's house: ground floor",
     "AR0806": "Arkion's house: upper floor",
+    "AR0807": "East ward inn: ground floor",
+    "AR0808": "East ward inn: upper floor",
     "AR0809": "Silence's shop",
     "AR0810": "Lucky Aello's shop",
+    "AR0811": "East ward house 1: ground floor",
+    "AR0812": "East ward house 1: upper floor",
     "AR0813": "Nemphre's house: ground floor",
     "AR0814": "Nemphre's house: upper floor",
+    "AR1101": "Wiven's house: ground floor",
+    "AR1102": "Wiven's house: upper floor",
+    "AR1103": "Southwest ward house 3: ground floor",
+    "AR1104": "Southwest ward house 3: upper floor",
+    "AR1105": "Southwest ward house 1: ground floor",
+    "AR1106": "Southwest ward house 1: upper floor",
+    "AR1107": "Southwest ward house 2: ground floor",
+    "AR1108": "Southwest ward house 2: upper floor",
     "AR1109": "Phandalyn's tavern: ground floor",
+    "AR1110": "Phandalyn's tavern: upper floor",
     "AR1111": "Sunin's house",
     "AR1112": "Weapons shop: southwest",
     "AR1113": "Ye Olde Inn: ground floor",
@@ -551,18 +611,38 @@ LANDMARKS = {
     "AR1115": "Potion shop: west",
     "AR1116": "Weapons shop: south",
     "AR1117": "Potion shop: south",
+    "AR1201": "Ogre mages' house: ground floor",
+    "AR1202": "Ogre mages' house: upper floor",
+    "AR1203": "Docks ward house 2: ground floor",
+    "AR1204": "Docks ward house 2: upper floor",
+    "AR1205": "Docks ward house 1: ground floor",
+    "AR1206": "Docks ward house 1: upper floor",
     "AR1207": "Basilisk warehouse",
     "AR1208": "Noralee's warehouse",
     "AR1209": "Larriaz's house",
+    "AR1210": "Larriaz's house: upper floor",
     "AR1211": "Ghorak's house: ground floor",
     "AR1212": "Ghorak's house: upper floor",
     "AR1213": "Cordyr's house: ground floor",
     "AR1214": "Cordyr's house: upper floor",
     "AR1215": "Jopalin's tavern",
+    "AR1301": "Southeast ward warehouse",
     "AR1302": "Well-Adjusted Al's shop",
     "AR1303": "Nadarin's warehouse",
+    "AR1304": "Southeast ward house 3: ground floor",
+    "AR1305": "Southeast ward house 3: upper floor",
+    "AR1306": "Southeast ward inn: ground floor",
+    "AR1307": "Southeast ward inn: upper floor",
+    "AR1308": "Southeast ward house 4: ground floor",
+    "AR1309": "Southeast ward house 4: upper floor",
+    "AR1310": "Southeast ward house 2: ground floor",
+    "AR1311": "Southeast ward house 2: upper floor",
     "AR1312": "Gantolandan's house: ground floor",
     "AR1313": "Gantolandan's house: upper floor",
+    "AR1314": "Southeast ward house 1: ground floor",
+    "AR1315": "Southeast ward house 1: upper floor",
+    "AR1316": "Burgled house: ground floor",
+    "AR1317": "Burgled house: upper floor",
     "AR1320": "Southeastern shop",
 }
 DESTINATION = ROOT / "res/maps/baldursGate"
@@ -863,7 +943,7 @@ def addDucalCaptive(source, facts, config, place, usablePosition):
         states=[
             state(
                 "ENTRY",
-                "A captive works at the forge.",
+                "The captive looks up.",
                 option(0, "Speak.", "FORGE", condition="canSpeakDucalCaptive"),
                 option(1, "Speak.", "CHARMED", condition="canSpeakCharmedDucalCaptive"),
                 option(2, "Inspect possessions.", "ENTRY", action="showInventory"),
@@ -873,7 +953,7 @@ def addDucalCaptive(source, facts, config, place, usablePosition):
             ),
             state(
                 "FORGE",
-                "The heat is unbearable. Did you come to get us out?",
+                "The heat from the forge is unbearable. Have you come to free us?",
                 option(0, "No. Stay at your post.", "WORK"),
                 option(1, "You're free. You can leave.", "FREE"),
             ),
@@ -882,8 +962,6 @@ def addDucalCaptive(source, facts, config, place, usablePosition):
             state("CHARMED", "I am only a captive. They tell me nothing.", option(0, "Leave.")),
         ],
     )
-
-
 def voletaDialogStates(classic, utilities):
     states = []
     for index, row in enumerate(classic["states"]):
@@ -922,9 +1000,7 @@ def compileCity(source, quests=None):
     container_types = json.loads(CONTAINER_TYPES.read_text(encoding="utf-8"))["areas"]
     if source["areas"].keys() != container_types.keys():
         raise ValueError("City areas differ from the audited container records")
-    palace_original = json.loads(
-        (ROOT / "tests/fixtures/baldurs_gate_palace_original.json").read_text(encoding="utf-8")
-    )
+    palace_original = json.loads((ROOT / "tests/fixtures/baldurs_gate_palace_original.json").read_text(encoding="utf-8"))
     original_dukes = palace_original["original"]["dukes"]
     custody_source = json.loads(CUSTODY_SOURCE.read_text(encoding="utf-8"))
     prepareCustodyActors(source, custody_source)
@@ -1301,9 +1377,12 @@ def compileCity(source, quests=None):
                 definition("CDialogOption", number=3, text="Attack.", action="attack", nextStateId="EXIT"),
                 definition("CDialogOption", number=4, text="Leave.", nextStateId="EXIT"),
             ]
-            store_refs = (
-                source.get("references", {}).get(props["sourceDialogue"] + ".DLG", {}).get("storeReferences", [])
-            )
+            dialog_resource = props["sourceDialogue"] + ".DLG"
+            classic_shop = quests.get("classicStoreDialogs", {}).get(dialog_resource)
+            store_refs = source.get("references", {}).get(dialog_resource, {}).get("storeReferences", [])
+            if classic_shop:
+                store_refs = [classic_shop["store"]]
+                options[0]["properties"]["nextStateId"] = "stock0"
             if len(store_refs) == 1:
                 props["sourceStore"] = store_refs[0]
             elif store_refs:
@@ -1482,6 +1561,8 @@ def compileCity(source, quests=None):
                 config[name + "Dialog"]["properties"]["states"] = voletaDialogStates(classic, town_actions)
             if not config[name + "Dialog"]["properties"]["questIds"]:
                 del config[name + "Dialog"]["properties"]["questIds"]
+            if classic_shop:
+                config[name + "Dialog"]["properties"]["talkText"] = classic_shop["greeting"]
         area_types = container_types[area_id]
         if area_types["sha256"] != area["sha256"] or len(area_types["types"]) != len(area["containers"]):
             raise ValueError("City container records differ from the artwork audit in " + area_id)
@@ -1618,8 +1699,20 @@ def compileCity(source, quests=None):
         "BaldursGateStart", canStep=True, animation="images/misc/signpost", alwaysSimulate=True
     )
     place("cityStart", entry)
+    interior_labels = {
+        code: {"label": row["label"], "portals": []}
+        for code, row in areas_metadata.items()
+        if row["classification"] == "interior" and row["label"] != code
+    }
+    for link in links:
+        if link["to"] in interior_labels:
+            interior_labels[link["to"]]["portals"].append(link["object"])
+    config["cityInteriorLabels"] = definition(
+        "CGameObject", plugin_cityInteriorNames=json.dumps(interior_labels, separators=(",", ":"))
+    )
     config["cityClock"] = definition(
         "BaldursGateClock",
+        plugin_cityInteriorLabelsCurrent=True,
         canStep=True,
         animation="images/ambient/street_lantern",
         alwaysSimulate=True,
