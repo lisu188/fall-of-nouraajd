@@ -2300,19 +2300,43 @@ def focused_sdl_window():
     return sdl.SDL_GetKeyboardFocus() or sdl.SDL_GetMouseFocus()
 
 
-def assert_focused_sdl_window_resizable(test_case):
-    if isOffscreenGameplayChild():
-        test_case.skipTest("SDL dummy/offscreen has no desktop focus; resize flag inspection requires isolated Xvfb.")
+def resizeTargetWindow(sdl):
+    """A dummy or offscreen game owns a real SDL window even when it has no desktop focus."""
+    if not isOffscreenGameplayChild():
+        return focused_sdl_window()
+
+    import ctypes
+
+    sdl.SDL_GetCurrentVideoDriver.restype = ctypes.c_char_p
+    if sdl.SDL_GetCurrentVideoDriver() != os.environ["SDL_VIDEO_DRIVER"].encode("ascii"):
+        raise AssertionError("The live SDL video driver does not match the isolated gameplay child.")
+    count = ctypes.c_int()
+    sdl.SDL_GetWindows.argtypes = [ctypes.POINTER(ctypes.c_int)]
+    sdl.SDL_GetWindows.restype = ctypes.POINTER(ctypes.c_void_p)
+    windows = sdl.SDL_GetWindows(ctypes.byref(count))
+    if not windows:
+        raise_sdl_error(sdl, "SDL_GetWindows")
+    try:
+        if count.value != 1 or not windows[0]:
+            raise AssertionError(f"Expected one SDL window in the isolated gameplay child, got {count.value}.")
+        return windows[0]
+    finally:
+        sdl.SDL_free.argtypes = [ctypes.c_void_p]
+        sdl.SDL_free.restype = None
+        sdl.SDL_free(windows)
+
+
+def assertGameplayWindowResizable(test_case):
     import ctypes
 
     sdl = load_sdl_library()
-    focused_window = focused_sdl_window()
-    if not focused_window:
+    window = resizeTargetWindow(sdl)
+    if not window:
         raise AssertionError("Expected a focused SDL window for resize flag inspection.")
 
     sdl.SDL_GetWindowFlags.argtypes = [ctypes.c_void_p]
     sdl.SDL_GetWindowFlags.restype = ctypes.c_uint64
-    flags = sdl.SDL_GetWindowFlags(focused_window)
+    flags = sdl.SDL_GetWindowFlags(window)
     test_case.assertTrue(
         flags & SDL_WINDOW_RESIZABLE,
         f"SDL window flags should include SDL_WINDOW_RESIZABLE, got 0x{flags:x}.",
@@ -2324,7 +2348,9 @@ def assert_focused_sdl_window_resizable(test_case):
         ctypes.POINTER(ctypes.c_int),
         ctypes.POINTER(ctypes.c_int),
     ]
-    sdl.SDL_GetWindowMinimumSize(focused_window, ctypes.byref(min_width), ctypes.byref(min_height))
+    sdl.SDL_GetWindowMinimumSize.restype = ctypes.c_bool
+    if not sdl.SDL_GetWindowMinimumSize(window, ctypes.byref(min_width), ctypes.byref(min_height)):
+        raise_sdl_error(sdl, "SDL_GetWindowMinimumSize")
     test_case.assertEqual((SDL_WINDOW_MIN_WIDTH, SDL_WINDOW_MIN_HEIGHT), (min_width.value, min_height.value))
 
 
@@ -2430,31 +2456,29 @@ def isolatedGameplaySdlWindow(sdl):
 
 
 def push_sdl_window_size_changed_event(width, height):
-    if isOffscreenGameplayChild():
-        raise unittest.SkipTest("This resize injection requires window focus; SDL dummy/offscreen cannot provide it.")
     import ctypes
 
     from sdl_runtime import Event as SDL_Event
 
     sdl = load_sdl_library()
-    focused_window = focused_sdl_window() or isolatedGameplaySdlWindow(sdl)
-    if not focused_window:
+    window = resizeTargetWindow(sdl) or isolatedGameplaySdlWindow(sdl)
+    if not window:
         raise AssertionError("Expected a focused SDL window for resize event injection.")
 
     sdl.SDL_SetWindowSize.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
     sdl.SDL_SetWindowSize.restype = ctypes.c_bool
-    if not sdl.SDL_SetWindowSize(focused_window, width, height):
+    if not sdl.SDL_SetWindowSize(window, width, height):
         raise AssertionError("SDL_SetWindowSize failed.")
     sdl.SDL_SyncWindow.argtypes = [ctypes.c_void_p]
     sdl.SDL_SyncWindow.restype = ctypes.c_bool
-    if not sdl.SDL_SyncWindow(focused_window):
+    if not sdl.SDL_SyncWindow(window):
         raise AssertionError("SDL_SyncWindow failed.")
 
     actual_width = ctypes.c_int()
     actual_height = ctypes.c_int()
     sdl.SDL_GetWindowSize.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int)]
     sdl.SDL_GetWindowSize.restype = ctypes.c_bool
-    if not sdl.SDL_GetWindowSize(focused_window, ctypes.byref(actual_width), ctypes.byref(actual_height)):
+    if not sdl.SDL_GetWindowSize(window, ctypes.byref(actual_width), ctypes.byref(actual_height)):
         raise AssertionError("SDL_GetWindowSize failed.")
     if actual_width.value <= 0 or actual_height.value <= 0:
         raise AssertionError(f"SDL_GetWindowSize returned {actual_width.value}x{actual_height.value}.")
@@ -2465,7 +2489,7 @@ def push_sdl_window_size_changed_event(width, height):
     event = SDL_Event()
     event.type = SDL_EVENT_WINDOW_RESIZED
     event.window.type = SDL_EVENT_WINDOW_RESIZED
-    event.window.windowID = sdl.SDL_GetWindowID(focused_window)
+    event.window.windowID = sdl.SDL_GetWindowID(window)
     event.window.data1 = actual_width.value
     event.window.data2 = actual_height.value
 
@@ -23234,7 +23258,7 @@ class XvfbGameplayProcessTest(unittest.TestCase):
         _, g, _, _ = create_xvfb_gameplay_session(self)
         gui = g.getGui()
         map_graph = collect_gui_children(gui, "CMapGraphicsObject")[0]
-        assert_focused_sdl_window_resizable(self)
+        assertGameplayWindowResizable(self)
         width, height = push_sdl_window_size_changed_event(1280, 720)
         self.assertTrue(
             pump_event_loop_until(
@@ -24396,13 +24420,7 @@ class XvfbGameplayProcessTest(unittest.TestCase):
         panel = g.getGuiHandler().openPanel("campaignPanel")
         wait_for_panel_class(self, g, "CGameCampaignPanel")
         try:
-            if isOffscreenGameplayChild():
-                from scripts.generate_screenshots import resizeCaptureWindow
-
-                resizeCaptureWindow(types.SimpleNamespace(gameInstance=g, pumpEvents=pump_event_loop), 800, 600)
-                width, height = 800, 600
-            else:
-                width, height = push_sdl_window_size_changed_event(800, 600)
+            width, height = push_sdl_window_size_changed_event(800, 600)
             panel_width, panel_height = max(640, int(width * 0.94)), max(480, int(height * 0.94))
             expected = (width // 2 - panel_width // 2, height // 2 - panel_height // 2, panel_width, panel_height)
             self.assertTrue(

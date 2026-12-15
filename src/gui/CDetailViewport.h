@@ -30,7 +30,7 @@ class Layout {
         }
         paragraphs.clear();
         contentHeight = 0;
-        const int lineHeight = std::max(1, textManager->measureText("Ag", width).second);
+        lineHeight = std::max(1, textManager->measureText("Ag", width).second);
         std::istringstream lines(text);
         std::string line;
         while (std::getline(lines, line)) {
@@ -59,6 +59,7 @@ class Layout {
     }
 
     int getContentHeight() const { return contentHeight; }
+    int getLineHeight() const { return lineHeight; }
     const std::vector<Paragraph> &getParagraphs() const { return paragraphs; }
 
     void draw(const std::shared_ptr<CGui> &gui, const std::shared_ptr<SDL_Rect> &viewport, int offset) const {
@@ -77,6 +78,7 @@ class Layout {
     double measuredScale = -1;
     std::weak_ptr<CTextManager> measuredManager;
     int contentHeight = 0;
+    int lineHeight = 1;
 };
 
 inline std::shared_ptr<SDL_Rect> contentRect(const std::shared_ptr<CGui> &gui, const std::shared_ptr<SDL_Rect> &rect,

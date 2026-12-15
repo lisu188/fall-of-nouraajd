@@ -271,6 +271,23 @@ void testShortMenusFitTheLongestPreviewAndRestoreTheDefaultBounds() {
     const auto name = draw();
     expect_true(name.w == 900 && name.h < 500 && browser->getInputText() == "Hearthfall",
                 "save entry keeps a smaller sheet and the selected suggestion");
+    const std::string preview = "Strength 14\nAgility 6\nStamina 11\nIntelligence 4\nHealth 77\nMana 98"
+                                "\n\nStarting abilities\nStrike\n\nStarting equipment\nSword";
+    browser->configureCharacterChoices(
+        {{"warrior", "Warrior", "", true, {{"human", preview}}, "images/players/warrior.png"},
+         {"scout", "Scout", "", true, {{"human", "Agility 10"}}}},
+        {{"human", "Human", "Balanced", true}});
+    const auto sheet = draw();
+    const auto begin = browser->getConfirmationBounds();
+    expect_true(sheet.w < 1804 && sheet.h < 900 && sheet.x == 960 - sheet.w / 2 && sheet.y == 540 - sheet.h / 2 &&
+                    browser->getVisibleDetailText().ends_with("Begin adventure.\n"),
+                "a wide character sheet leaves a margin around the parchment and fits the entire starter preview");
+    browser->keyboardEvent(gui, SDL_EVENT_KEY_DOWN, SDLK_LEFT);
+    browser->keyboardEvent(gui, SDL_EVENT_KEY_DOWN, SDLK_DOWN);
+    const auto shorter = draw();
+    expect_true(browser->getVisibleDetailText().starts_with("Scout / Human") && shorter.w == sheet.w &&
+                    shorter.h == sheet.h && browser->getConfirmationBounds().y == begin.y && !browser->hasChoice(),
+                "the character sheet and confirmation plate stay still while browsing different classes");
     std::vector<CGameCampaignBrowserPanel::ChoiceOption> rows;
     for (int index = 0; index < 20; ++index)
         rows.push_back({std::to_string(index), "Row", "", true});
@@ -538,6 +555,65 @@ void testNarrowFrontendKeepsChoicesAndPreviewOnKeyboardPages() {
     expect_true(browser->awaitChoice() == "one", "explicit confirmation remains available from the details page");
 }
 
+void testCharacterPreviewReservesMarginsAndShowsWholeRows() {
+    auto gui = std::make_shared<CGui>();
+    auto browser = std::make_shared<CGameCampaignBrowserPanel>();
+    const std::string stats = "Strength 14\nAgility 6\nStamina 11\nIntelligence 4\nHealth 77\nMana 98";
+    browser->configureCharacterChoices(
+        {{"warrior",
+          "Warrior",
+          "",
+          true,
+          {{"human", stats + "\n\nStarting abilities\nStrike\n\nStarting equipment\nSword"}},
+          "images/players/warrior.png"}},
+        {{"human", "Human", "Balanced", true}});
+    const auto bounds = std::make_shared<SDL_Rect>(SDL_Rect{0, 0, 752, 564});
+    renderBrowser(browser, gui, bounds);
+    browser->keyboardEvent(gui, SDL_EVENT_KEY_DOWN, SDLK_TAB);
+    browser->keyboardEvent(gui, SDL_EVENT_KEY_DOWN, SDLK_TAB);
+    renderBrowser(browser, gui, bounds);
+    const auto viewport = browser->getDetailViewport();
+    const auto text = browser->getTextBounds();
+    const auto art = browser->getArtworkBounds();
+    expect_true(text.x > viewport.x && text.y > viewport.y && text.x + text.w < viewport.x + viewport.w &&
+                    text.y + text.h < viewport.y + viewport.h,
+                "character text stays inside the focus frame and clear of the scrollbar");
+    expect_true(art.w > 0 && art.x + art.w < text.x && art.y >= text.y,
+                "the 800x600 preview uses the space beside the portrait for character stats");
+    expect_true(browser->getVisibleDetailText().find(stats) != std::string::npos,
+                "the initial preview fits all six attributes through the Mana row");
+    const auto lineHeight = gui->getTextManager()->measureText("Ag", text.w).second;
+    browser->setDetailText("First\nSecond\nThird");
+    browser->renderDetail(gui, std::make_shared<SDL_Rect>(SDL_Rect{0, 0, 700, 2 * lineHeight + 24}), 0);
+    expect_true(browser->getVisibleDetailText() == "First\nSecond\n", "a sliver of a third line is not a readable row");
+    browser->setDetailText(stats + "\n\nStarting abilities\nStrike\n\nStarting equipment\nSword");
+    renderBrowser(browser, gui, bounds);
+    browser->keyboardEvent(gui, SDL_EVENT_KEY_DOWN, SDLK_END);
+    renderBrowser(browser, gui, bounds);
+    expect_true(browser->getDetailScrollOffset() > 0 && browser->getVisibleDetailText().ends_with("Sword\n") &&
+                    !browser->hasChoice(),
+                "End exposes the complete final line without confirming the character");
+    const auto endOffset = browser->getDetailScrollOffset();
+    browser->mouseWheelEvent(gui, SDL_EVENT_MOUSE_WHEEL, viewport.x + 8, viewport.y + 8, 1, 0);
+    renderBrowser(browser, gui, bounds);
+    expect_true(browser->getDetailScrollOffset() == endOffset && browser->getVisibleDetailText().ends_with("Sword\n"),
+                "horizontal wheel movement does not shift the final preview row out of view");
+    browser->keyboardEvent(gui, SDL_EVENT_KEY_DOWN, SDLK_HOME);
+    browser->setDetailText(stats + "\nA deliberately wrapped preview of the character's starting abilities and "
+                                   "equipment, on a separate row between the attributes and the final instructions."
+                                   "\nLast line\nLast detail\nFinal note");
+    renderBrowser(browser, gui, bounds);
+    const auto firstPage = browser->getVisibleDetailText();
+    browser->keyboardEvent(gui, SDL_EVENT_KEY_DOWN, SDLK_PAGEDOWN);
+    renderBrowser(browser, gui, bounds);
+    expect_true(firstPage.find("deliberately") == std::string::npos &&
+                    browser->getVisibleDetailText().find("deliberately") != std::string::npos,
+                "Page Down reveals a wrapped paragraph that did not fit below the last complete stat");
+    browser->keyboardEvent(gui, SDL_EVENT_KEY_DOWN, SDLK_PAGEUP);
+    renderBrowser(browser, gui, bounds);
+    expect_true(browser->getVisibleDetailText() == firstPage, "Page Up returns to the first complete stats");
+}
+
 void testEnlargedCharacterPreviewRetainsReadableViewport() {
     auto gui = std::make_shared<CGui>();
     gui->setNumericProperty("width", 1280);
@@ -560,6 +636,9 @@ void testEnlargedCharacterPreviewRetainsReadableViewport() {
     const auto lineHeight = gui->getTextManager()->measureText("Ag", viewport.w, "body").second;
     expect_true(viewport.h >= 200 && viewport.h >= lineHeight * 4,
                 "720p at 200 percent keeps at least four full character-preview lines above the actions");
+    const auto visible = browser->getVisibleDetailText();
+    expect_true(visible.starts_with("Warrior / Human\nStrength 14\nAgility 6\nStamina 11\n"),
+                "the enlarged first page actually draws the heading and three complete attributes");
     browser->keyboardEvent(gui, SDL_EVENT_KEY_DOWN, SDLK_PAGEDOWN);
     expect_true(browser->getDetailScrollOffset() > 0 && !browser->hasChoice(),
                 "keyboard readers can reach overflow details without starting the adventure");
@@ -887,6 +966,7 @@ int main() {
     testCharacterBackPreservesPreviewWithoutConfirmingIt();
     testManagementPanelsReuseStateAndDoNotStack();
     testNarrowFrontendKeepsChoicesAndPreviewOnKeyboardPages();
+    testCharacterPreviewReservesMarginsAndShowsWholeRows();
     testEnlargedCharacterPreviewRetainsReadableViewport();
     testContinueReadersAllowEscapeAndCloseWithoutStartingAChapter();
     testLoadingConsumesDismissalInputUntilExplicitlyClosed();
