@@ -1305,6 +1305,72 @@ class ContentValidatorTest(unittest.TestCase):
         gooby_issues = [str(issue) for issue in issues if "gooby" in str(issue).lower()]
         self.assertEqual([], gooby_issues)
 
+    def testCityClockResolvesOnlySpawnedCreatureNamesAndAuthoredOutcomeReads(self):
+        import ast
+
+        from scripts.validate_content import ConfigEntry, MapContext, ScriptAnalyzer
+
+        directory = REPO_ROOT / "res/maps/baldursGate"
+        registry = {
+            "actorDefinitions": 'city-json:[{"id":"captain","sourceCreature":"SCAR","sourceArea":"AR0607"}]',
+            "questDefinitions": 'city-json:{"quests":[{"id":"report","outcomes":[{"id":"complete"}]}]}',
+        }
+        actor = {"class": "CCreature", "properties": {"sourceCreature": "SCAR", "sourceArea": "AR0607"}}
+        clock = {"class": "BaldursGateClock", "properties": registry}
+        config = {"cityClock": clock, "captain": actor, "unusedCaptain": actor}
+        entries = {key: ConfigEntry(key, value, directory / "config.json") for key, value in config.items()}
+        script = """
+            class BaldursGateClock:
+                def spawnActors(self):
+                    for row in read(self, "actorDefinitions", []):
+                        actor = self.getGame().createObject(row["id"])
+                        actor.setStringProperty("name", row["id"])
+                        self.getMap().addObject(actor)
+            class BaldursGateDialog:
+                def canQuestOutcome(self, key, outcome_key):
+                    return not self.getMap().getBoolProperty(questOutcomeProperty(key, outcome_key))
+                def report(self):
+                    game_map = self.getMap()
+                    game_map.getObjectByName("captain")
+                    game_map.getObjectByName("unusedCaptain")
+                    game_map.setBoolProperty("plugin_cityOutcome_report_complete", True)
+                    game_map.setBoolProperty("plugin_cityOutcome_report_typo", True)
+        """
+
+        def validate(source=script, name="baldursGate"):
+            analyzer = ScriptAnalyzer(directory / "script.py")
+            analyzer.visit(ast.parse(textwrap.dedent(source)))
+            context = MapContext(name, directory, directory / "map.json", {}, entries, {}, analyzer.info, {"cityClock"})
+            validator = ContentValidator(REPO_ROOT)
+            validator._validate_script_refs(context, entries, set(), set())
+            validator._validate_script_property_hygiene(context)
+            return sorted(issue.message for issue in validator.issues)
+
+        issues = validate()
+        self.assertEqual(2, len(issues), issues)
+        self.assertIn('unknown map object name "unusedCaptain"', issues)
+        self.assertTrue(any("write-only map" in issue and "report_typo" in issue for issue in issues))
+        self.assertEqual(4, len(validate(name="elsewhere")))
+        for before, after in (
+            ('setStringProperty("name"', 'setStringProperty("label"'),
+            ('"actorDefinitions"', '"otherDefinitions"'),
+            ('createObject(row["id"])', 'createObject(row["alias"])'),
+            ("self.getMap().addObject(actor)", "self.getGame().addObject(actor)"),
+        ):
+            with self.subTest(missing=before):
+                self.assertIn('unknown map object name "captain"', validate(script.replace(before, after)))
+        for before, after in (
+            ("questOutcomeProperty", "otherProperty"),
+            ("questOutcomeProperty(key, outcome_key)", "questOutcomeProperty(outcome_key, key)"),
+            ("self.getMap().getBoolProperty", "self.getMap().getPlayer().getBoolProperty"),
+        ):
+            with self.subTest(missing=before):
+                self.assertTrue(any("report_complete" in issue for issue in validate(script.replace(before, after))))
+        actor["properties"]["sourceCreature"] = "OTHER"
+        self.assertIn('unknown map object name "captain"', validate())
+        registry["questDefinitions"] = "city-json:invalid"
+        self.assertEqual(4, len(validate()))
+
     def testCityPropertyAllowancesHaveExactDataAndNativeConsumers(self):
         from scripts.validate_content import SCRIPT_PROPERTY_HYGIENE_ALLOWLIST
 

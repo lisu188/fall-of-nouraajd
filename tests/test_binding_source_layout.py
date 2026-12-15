@@ -138,8 +138,8 @@ class BindingSourceLayoutTest(unittest.TestCase):
                 auto area = map.getViewAreaAt(viewer);
                 if (!area || area->label.empty())
                     return std::nullopt;
-                return std::pair{area->label, std::array{area->minX, area->minY, area->z, area->maxX - area->minX + 1,
-                                                         area->maxY - area->minY + 1}};
+                return std::pair{area->label, std::array{
+                    area->minX, area->minY, area->z, area->maxX - area->minX + 1, area->maxY - area->minY + 1}};
             },
             "Return the named display rectangle containing the coordinates, if any.")
             """,
