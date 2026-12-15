@@ -175,6 +175,7 @@ class BaldursGatePoisonFollowupTest(unittest.TestCase):
                 ledger_builder.DOPMER_PATH,
                 ledger_builder.STOCK_PATH,
                 ledger_builder.PALACE_PATH,
+                ledger_builder.PATCH_PATH,
                 ledger_builder.ROUTES_PATH,
             ):
                 target = root / relative
@@ -194,6 +195,7 @@ class BaldursGatePoisonFollowupTest(unittest.TestCase):
                     ("dopmer", ledger_builder.DOPMER_PATH),
                     ("stock", ledger_builder.STOCK_PATH),
                     ("palace", ledger_builder.PALACE_PATH),
+                    ("classic_patch", ledger_builder.PATCH_PATH),
                 ):
                     self.assertEqual(read(relative), producer.call_args.kwargs[keyword])
                 for keyword, relative in (

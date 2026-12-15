@@ -2300,6 +2300,7 @@ class BaldursGateCityRoutesTest(unittest.TestCase):
                 "baldurs-gate-nadine-stolen-reward",
                 "baldurs-gate-voleta-maze-warning",
             }
+            | {"baldurs-gate-tick-" + outcome for outcome in routes.TICK_REPLIES}
             | {case.id for case in routes.sevenSunsWarningCases()}
             | {case.id for case in routes.sevenSunsMerchantCases()}
             | {case.id for case in routes.generatedQuestCases() if case.isolated_gui}

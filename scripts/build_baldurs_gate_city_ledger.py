@@ -53,6 +53,7 @@ else:
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE_PATH = "tests/fixtures/baldurs_gate_city_source.json"
 PALACE_PATH = "tests/fixtures/baldurs_gate_palace_scene_audit.json"
+PATCH_PATH = "tests/fixtures/baldurs_gate_city_classic_patch.json"
 QUEST_PATH = "tests/fixtures/baldurs_gate_city_quests.json"
 CONFIG_PATH = "res/maps/baldursGate/config.json"
 SCRIPT_PATH = "res/maps/baldursGate/script.py"
@@ -123,6 +124,7 @@ def buildLedger(
     captive=None,
     original_palace=None,
     palace=None,
+    classic_patch=None,
 ):
     """All obligations originate in source rows, never in the set of implemented objects."""
     entries = []
@@ -328,6 +330,26 @@ def buildLedger(
             )
             dialogue = actor.get("dialogue") or cre.get("dialogue", "")
             if dialogue:
+                if (
+                    dialogue == "TICK"
+                    and classic_patch is not None
+                    and "tickConversation" in methods.get("BaldursGateDialog", set())
+                ):
+                    tick_dialogs = [
+                        name for target in targets for name, actions in actor_dialogs[target] if "talk" in actions
+                    ]
+                    if tick_dialogs:
+                        add(
+                            source_id + ":conversation",
+                            "actorConversation",
+                            proof,
+                            area=area_id,
+                            targets=tick_dialogs,
+                            callbacks=["talk", "tickConversation"],
+                            facts={"dialogue": dialogue, "sourceGraph": "TICK.DLG:behavior"},
+                            gaps=["The original creature's autonomous approach script remains unaudited."],
+                        )
+                        continue
                 authored = []
                 for target in targets:
                     authored.extend(
@@ -590,6 +612,42 @@ def buildLedger(
                 "storage": "plugin_cityCustodyJournal",
                 "tests": ["tests/test_baldurs_gate_custody_source.py", "baldurs-gate-native-custody"],
             }
+        if resource == "TICK.DLG" and classic_patch is not None:
+            original = classic_patch["resources"][resource]
+            callbacks = sorted({"talk", "tickConversation"} & methods.get("BaldursGateDialog", set()))
+            mapped = len(callbacks) == 2 and bool(targets)
+            row = add(
+                "TICK.DLG:behavior",
+                "dialogueResource",
+                [
+                    evidence("/references/" + resource, metadata["sha256"], resource),
+                    {
+                        "fixture": PATCH_PATH,
+                        "pointer": "/resources/TICK.DLG",
+                        "sha256": original["classicSha256"],
+                        "resource": resource,
+                    },
+                ],
+                area="AR0200",
+                targets=targets,
+                callbacks=callbacks,
+                status="partial" if mapped else "planned",
+                facts={
+                    "states": original["classicStates"],
+                    "nativeCases": [
+                        "baldurs-gate-tick-" + path
+                        for path in ("insult", "challenge-directions", "directions", "kiddo")
+                    ],
+                },
+                prerequisites={"entry": "True()", "interaction": "Talk to the living Tick in the North Ward."},
+                effects={"terminalEdges": [4, 5, 8], "action": "EscapeArea", "journal": [], "rewards": []},
+                conversion={"exit": "Park the same actor permanently after his final line."},
+                gaps=["Original CRE/BCS approach timing and flee movement remain unverified."],
+            )
+            row["editionDifferences"] = [
+                "Original and EE dialogue headers differ. The six states and nine edges match."
+            ]
+            continue
         # Merely copying a DLG/BCS resref onto an actor is provenance, not implementation.
         add(
             resource + ":behavior",
@@ -1097,6 +1155,7 @@ def buildLedger(
             SOURCE_PATH: fingerprint(source),
             **({CAPTIVE_PATH: fingerprint(captive)} if captive is not None else {}),
             **({PALACE_ORIGINAL_PATH: fingerprint(original_palace)} if original_palace is not None else {}),
+            **({PATCH_PATH: fingerprint(classic_patch)} if classic_patch is not None else {}),
             QUEST_PATH: fingerprint(quests),
             CONFIG_PATH: fingerprint(config),
             SCRIPT_PATH: hashlib.sha256(script.encode()).hexdigest(),
@@ -1204,6 +1263,7 @@ def validateLedger(ledger, expected=None, require_mapped=False, require_acceptan
             if not proof.get("pointer", "").startswith("/") or proof.get("fixture") not in {
                 SOURCE_PATH,
                 CAPTIVE_PATH,
+                PATCH_PATH,
                 QUEST_PATH,
                 TAMOKO_PATH,
                 POISON_PATH,
@@ -1269,6 +1329,7 @@ def main(argv=None):
         tamoko=readJson(ROOT / TAMOKO_PATH),
         tamoko_routes=(ROOT / TAMOKO_ROUTES_PATH).read_text(encoding="utf-8"),
         original_palace=readJson(ROOT / PALACE_ORIGINAL_PATH) if (ROOT / PALACE_ORIGINAL_PATH).is_file() else None,
+        classic_patch=readJson(ROOT / PATCH_PATH) if (ROOT / PATCH_PATH).is_file() else None,
         poison=readJson(ROOT / POISON_PATH),
         followup=readJson(ROOT / FOLLOWUP_PATH),
         captive=readJson(ROOT / CAPTIVE_PATH),
