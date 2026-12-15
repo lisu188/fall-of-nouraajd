@@ -166,6 +166,7 @@ class BaldursGatePoisonFollowupTest(unittest.TestCase):
                 ledger_builder.CONFIG_PATH,
                 ledger_builder.SCRIPT_PATH,
                 ledger_builder.OUTPUT_PATH,
+                ledger_builder.CAPTIVE_PATH,
                 POISON_PATH,
                 FOLLOWUP_PATH,
                 ledger_builder.TAMOKO_PATH,
@@ -186,6 +187,7 @@ class BaldursGatePoisonFollowupTest(unittest.TestCase):
                 for keyword, relative in (
                     ("tamoko", ledger_builder.TAMOKO_PATH),
                     ("warning", ledger_builder.WARNING_PATH),
+                    ("captive", ledger_builder.CAPTIVE_PATH),
                     ("dopmer", ledger_builder.DOPMER_PATH),
                     ("stock", ledger_builder.STOCK_PATH),
                 ):
