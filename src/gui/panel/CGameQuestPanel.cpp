@@ -24,6 +24,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "gui/CTextManager.h"
 #include "gui/CDetailViewport.h"
 #include "gui/CUiTheme.h"
+#include "gui/object/CWidget.h"
 #include "object/CPlayer.h"
 #include "object/CQuest.h"
 
@@ -73,9 +74,31 @@ void CGameQuestPanel::renderObject(std::shared_ptr<CGui> gui, std::shared_ptr<SD
         return;
     }
     for (const auto &child : getChildren()) {
+        if (auto tab = vstd::cast<CButton>(child); tab && tab->getBoolProperty("uiTab")) {
+            const auto click = tab->getClick();
+            tab->setSelected((click == "showActive" && activeTab == "active") ||
+                             (click == "showCompleted" && activeTab == "completed") ||
+                             (click == "showHistory" && activeTab == "history"));
+        }
+    }
+    for (const auto &child : getChildren()) {
         auto list = vstd::cast<CListView>(child);
         if (list && list->getCollection() == "questCollection") {
             CGamePanel::renderObject(gui, rect, i);
+            if (list->isVisible() && list->getLayout()) {
+                const auto left = list->getLayout()->getRect(list);
+                if (left->w < rect->w / 2) {
+                    const int fold = rect->x + rect->w * 38 / 100;
+                    const int y = rect->y + rect->h * 18 / 100;
+                    const int height = rect->h * 70 / 100;
+                    const int gap = UiTheme::scaled(gui, 4);
+                    for (int dx : {-gap, 0, gap})
+                        UiTheme::fill(gui->getRenderer(), {fold + dx, y, dx == 0 ? 2 : 1, height},
+                                      gui->isHighContrast() ? UiTheme::Ivory
+                                      : dx == 0             ? UiTheme::Border
+                                                            : UiTheme::Selection);
+                }
+            }
             return;
         }
     }

@@ -120,6 +120,7 @@ class CGameCampaignBrowserPanel : public CGamePanel {
     void renderObject(std::shared_ptr<CGui> gui, std::shared_ptr<SDL_Rect> rect, int frameTime) override;
 
   protected:
+    void fitContent(const std::shared_ptr<CGui> &gui) override;
     bool event(std::shared_ptr<CGui> gui, SDL_Event *event) override;
 
   private:
@@ -131,6 +132,7 @@ class CGameCampaignBrowserPanel : public CGamePanel {
         std::string text;
         int y;
         int height;
+        bool heading;
     };
     std::vector<DetailParagraph> detailParagraphs;
     int detailMeasuredWidth = 0;
@@ -150,6 +152,9 @@ class CGameCampaignBrowserPanel : public CGamePanel {
     SDL_Rect backRect() const;
     SDL_Rect inputRect() const;
     SDL_Rect pageRect(int page) const;
+    SDL_Rect hintRect() const;
+    void renderFrontispiece(const std::shared_ptr<CGui> &gui, const SDL_Rect &bounds, int titleHeight,
+                            const std::string &titleRole);
     void selectPage(int page);
     void scrollDetail(int delta);
 
@@ -162,6 +167,7 @@ class CGameCampaignBrowserPanel : public CGamePanel {
     std::string actionLabel = "Select";
     std::string backLabel = "Back";
     bool managedChoices = false;
+    bool frontispiece = false;
     bool characterChoices = false;
     bool textInputMode = false;
     bool compactLayout = false;

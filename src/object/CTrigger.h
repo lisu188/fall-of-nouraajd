@@ -50,15 +50,15 @@ class CCustomTrigger : public CTrigger {
     std::function<vstd::task<void>(std::shared_ptr<CGameObject>, std::shared_ptr<CGameEvent>)> _triggerAsync;
 
   public:
-    template <fn::TriggerCallback T> CCustomTrigger(std::string object, std::string event, T __trigger) {
+    template <fn::TriggerCallback T> CCustomTrigger(std::string object, std::string event, T callback) {
         if constexpr (std::same_as<std::invoke_result_t<T &, std::shared_ptr<CGameObject>, std::shared_ptr<CGameEvent>>,
                                    vstd::task<void>>) {
-            _triggerAsync = std::move(__trigger);
+            _triggerAsync = std::move(callback);
         } else {
-            _trigger = std::move(__trigger);
+            _trigger = std::move(callback);
         }
-        setObject(object);
-        setEvent(event);
+        setObject(std::move(object));
+        setEvent(std::move(event));
     }
 
     void trigger(std::shared_ptr<CGameObject> object, std::shared_ptr<CGameEvent> event) override;

@@ -3,6 +3,7 @@
 """City appearance source/model and resource checks; these do not award native or source-parity credit."""
 
 from copy import deepcopy
+from functools import lru_cache
 import hashlib
 import json
 from pathlib import Path, PurePosixPath
@@ -19,6 +20,7 @@ from tests.city_item_art_review import normalizeItemAnimations
 from tests.test_baldurs_gate_city_container_art import normalizeContainerAnimations
 from tests.test_baldurs_gate_city_environment import normalizeDoorAnimations, normalizeEnvironmentAnimations
 from tests.city_material_review import normalizeFloorMaterials
+from tests.test_ui_dialogue import beforeEltanReports
 
 ROOT = Path(__file__).resolve().parents[1]
 MAP_ROOT = ROOT / "res/maps/baldursGate"
@@ -51,8 +53,126 @@ def sourceActors(config):
     }
 
 
+def projectReviewedCityChanges(config):
+    """Project the patrol and Eltan reports back to the appearance baseline at b8437d06."""
+    custody = config["cityCustody"]["properties"]
+    patrol = (
+        "I doubt the charges against you. The Fist trusted Scar more than we trust Angelo. "
+        "Still, Angelo commands us now, and even for a friend I must carry out his orders."
+    )
+    encoded = custody["custodyDefinitions"]
+    reply = json.loads(encoded.removeprefix("city-json:"))["dialogues"]["FFHUNT"][1]
+    if reply["text"] != patrol or encoded.count(patrol) != 1:
+        raise ValueError("The reviewed FFHUNT reply changed")
+    custody["custodyDefinitions"] = encoded.replace(
+        patrol,
+        "I distrust these charges too, but Angelo commands the Fist now. Friendship cannot release me from his orders.",
+    )
+
+    duke, rescue = "cityAr0608ScriptActorDeltanDialog", "cityAr0608ScriptActorDeltan2Dialog"
+    config[duke], config[rescue] = beforeEltanReports(config[duke], config[rescue])
+    clock = config["cityClock"]["properties"]
+    definitions = json.loads(clock["questDefinitions"].removeprefix("city-json:"))
+    if clock["questDefinitions"] != "city-json:" + json.dumps(definitions, separators=(",", ":")):
+        raise ValueError("Noncanonical city quest encoding")
+    (quest,) = (row for row in definitions["quests"] if row["id"] == "eltanIronThrone")
+    # Pin the complete source-backed DELTAN quest from 68562e8d before undoing its two report paths.
+    if digest(quest) != "2efbf4166fc93499f2c95d6c85bc93ae3c48ab8a733b49ed1011705a5b42c72f":
+        raise ValueError("Eltan's reviewed Iron Throne investigation changed")
+    del quest["phaseMax"]
+    quest["givers"] = [{"label": "Duke Eltan", "area": "AR0608"}]
+    complete, _ = quest["outcomes"]
+    complete["text"] = "Complete: Eltan: investigate the Iron Throne"
+    complete["conditions"] = {"items": [{"anyOf": [code], "count": 1} for code in ("SCRL2O", "SCRL2P")]}
+    del complete["effects"]["items"]
+    quest["outcomes"] = [complete]
+    quest["sources"] = quest["sources"][:1]
+    quest["sourceStatus"] = "classic-guide-supported; original-data parity pending"
+    quest["acceptanceGaps"] = [
+        "Exact revealing letter IDs require original-source confirmation before parity approval."
+    ]
+    clock["questDefinitions"] = "city-json:" + json.dumps(definitions, separators=(",", ":"))
+
+
+@lru_cache(maxsize=1)
+def previousMaltzDialog():
+    """Build the previous store pages with the same inventory and pricing rules."""
+    quests = readJson(builder.QUESTS)
+    del quests["classicStoreDialogs"]
+    _, config, _ = builder.compileCity(readJson(builder.SOURCE), quests)
+    return config["cityAr0803Actor1Dialog"]
+
+
+def verifiedMaltzDefinitions(config):
+    """Check the complete #1744 exception before comparing the older snapshots."""
+    clock = config["cityClock"]["properties"]
+    definitions = json.loads(clock["questDefinitions"].removeprefix("city-json:"))
+    if clock["questDefinitions"] != "city-json:" + json.dumps(definitions, separators=(",", ":")):
+        raise ValueError("Noncanonical city quest encoding")
+    actor = config["cityAr0803Actor1"]["properties"]
+    reviewed = [definitions.pop("classicStoreDialogs"), actor["sourceStore"], config["cityAr0803Actor1Dialog"]]
+    if digest(reviewed) != "12a8444b3b2c3fd68047637ebadd575622de67e01d4632b6dd71d5ea430f6183":
+        raise ValueError("Unreviewed change to Maltz's store or dialogue")
+    return definitions
+
+
+def projectMaltzShop(config):
+    definitions = verifiedMaltzDefinitions(config)
+    clock = config["cityClock"]["properties"]
+    actor = config["cityAr0803Actor1"]["properties"]
+    clock["questDefinitions"] = "city-json:" + json.dumps(definitions, separators=(",", ":"))
+    actor["sourceStore"] = "TAV0810"
+    config["cityAr0803Actor1Dialog"] = deepcopy(previousMaltzDialog())
+
+
+# Only these former area-code placeholders changed names in #1745.
+NAMED_INTERIORS = """
+AR0004 AR0005 AR0006 AR0007 AR0008 AR0009 AR0010 AR0011 AR0012 AR0013 AR0014 AR0015 AR0016 AR0017 AR0018 AR0019
+AR0020 AR0021 AR0155 AR0156 AR0159 AR0160 AR0163 AR0164 AR0165 AR0166 AR0169 AR0170 AR0302 AR0303 AR0304 AR0305
+AR0306 AR0707 AR0708 AR0709 AR0710 AR0711 AR0712 AR0713 AR0714 AR0717 AR0718 AR0722 AR0723 AR0801 AR0802 AR0807
+AR0808 AR0811 AR0812 AR1101 AR1102 AR1103 AR1104 AR1105 AR1106 AR1107 AR1108 AR1110 AR1201 AR1202 AR1203 AR1204
+AR1205 AR1206 AR1210 AR1301 AR1304 AR1305 AR1306 AR1307 AR1308 AR1309 AR1310 AR1311 AR1314 AR1315 AR1316 AR1317
+""".split()
+
+
+def projectInteriorNames(config, geometry, dialogs):
+    """Verify the reviewed names, migration index and directions before restoring the old labels."""
+    index = config.pop("cityInteriorLabels")
+    clock = config["cityClock"]["properties"]
+    if digest(index) != "0a4d42b125e57e9deaca99e52a1704443b0d010a7b5d4ef988e0b46f4a9733a2":
+        raise ValueError("Unreviewed interior name or portal index")
+    if clock.pop("plugin_cityInteriorLabelsCurrent") is not True:
+        raise ValueError("Missing new-game interior name marker")
+    atlas = geometry["atlas"]
+    if clock["areaAtlas"] != "city-json:" + json.dumps(atlas, separators=(",", ":")):
+        raise ValueError("Runtime and geometry area names disagree")
+    names = json.loads(index["properties"]["plugin_cityInteriorNames"].removeprefix("city-json:"))
+    for code in NAMED_INTERIORS:
+        name = names[code]["label"]
+        if atlas[code]["label"] != name:
+            raise ValueError("Unexpected interior name for " + code)
+        atlas[code]["label"] = code
+        for key in names[code]["portals"]:
+            portal = config[key]["properties"]
+            label = "Passage to " + name
+            if portal["destinationArea"] != code or portal["label"] != label:
+                raise ValueError("Unexpected destination or name on " + key)
+            portal["label"] = "Passage to " + code
+            if key + "Dialog" in dialogs:
+                dialog = dialogs[key + "Dialog"]["properties"]
+                entry = dialog["states"][0]["properties"]
+                if dialog["actorId"] != key or dialog["speaker"] != label or entry["text"] != label:
+                    raise ValueError("Unexpected entrance dialogue on " + key)
+                dialog["speaker"] = entry["text"] = portal["label"]
+    clock["areaAtlas"] = "city-json:" + json.dumps(atlas, separators=(",", ":"))
+
+
 def withoutAppearance(document, config, geometry, dialogs):
     document, config = deepcopy(document), deepcopy(config)
+    projectReviewedCityChanges(config)
+    projectMaltzShop(config)
+    geometry, dialogs = deepcopy(geometry), deepcopy(dialogs)
+    projectInteriorNames(config, geometry, dialogs)
     document.pop("assets", None)
     assert config.pop("cityCharmEffect") == {
         "class": "CEffect",
@@ -273,8 +393,51 @@ class BaldursGateCityAppearanceTest(unittest.TestCase):
         self.assertEqual("EMITAR2", corpses[0]["sourceCreature"])
         self.assertEqual(PREFIX + "corpse", corpses[0]["animation"])
 
+    def testShopProjectionRejectsChangedStockActionsAndStoreOwnership(self):
+        for name in ("cityAr0803Actor1", "cityAr0803Actor1Dialog"):
+            with self.subTest(name=name):
+                config = deepcopy(self.config)
+                props = config[name]["properties"]
+                if name.endswith("Dialog"):
+                    props["states"][1]["properties"]["options"][0]["properties"]["action"] = "talk"
+                else:
+                    props["sourceStore"] = "TAV0810"
+                with self.assertRaisesRegex(ValueError, "Maltz"):
+                    projectMaltzShop(config)
+
+    def testInteriorProjectionRejectsMisdirectedDoorsAndEditedDialogue(self):
+        key = "cityAr0100Portal10"
+        for field in ("destinationArea", "label", "speaker", "text"):
+            with self.subTest(field=field):
+                config, geometry, dialogs = deepcopy((self.config, self.geometry, self.dialogs))
+                dialog = dialogs[key + "Dialog"]["properties"]
+                if field in ("label", "destinationArea"):
+                    config[key]["properties"][field] = "AR0004"
+                elif field == "speaker":
+                    dialog[field] = "Different speaker"
+                else:
+                    dialog["states"][0]["properties"][field] = "Different reply"
+                with self.assertRaisesRegex(ValueError, key):
+                    projectInteriorNames(config, geometry, dialogs)
+
+    def testAppearanceProjectionRejectsUnreviewedCustodyAndEltanChanges(self):
+        names = ("cityCustody", "cityClock", "cityAr0608ScriptActorDeltanDialog", "cityAr0608ScriptActorDeltan2Dialog")
+        for owner, field, before, after in (
+            ("cityCustody", "custodyDefinitions", "The Fist trusted Scar", "The Fist trusted Angelo"),
+            ("cityClock", "questDefinitions", "SCRL3C", "SCRL2O"),
+        ):
+            with self.subTest(owner=owner):
+                config = {name: deepcopy(self.config[name]) for name in names}
+                props = config[owner]["properties"]
+                self.assertIn(before, props[field])
+                props[field] = props[field].replace(before, after)
+                with self.assertRaises(ValueError):
+                    projectReviewedCityChanges(config)
+
     def testOnlySourceActorAppearanceAndDeclaredAssetsDifferFromFrozenGameplay(self):
         actors = sourceActors(self.config)
+        self.assertEqual(1328, len(actors.keys() - {"citySevenSunsRevealedDoppss"}))
+        self.assertEqual(PREFIX + "commonerMan", actors["cityAr0111Actor4"]["properties"]["animation"])
         self.assertEqual(1327, len(actors.keys() - {"citySevenSunsRevealedDoppss", "cityAr0111Actor4"}))
         self.assertEqual("SLAVE4", actors["cityAr0111Actor4"]["properties"]["sourceCreature"])
         self.assertEqual(PREFIX + "doppelganger", actors["citySevenSunsRevealedDoppss"]["properties"]["animation"])

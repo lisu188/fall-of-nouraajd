@@ -173,18 +173,20 @@ class CityNativeLoadingRuntimeTest(unittest.TestCase):
             if source_path is None:
                 raise AssertionError('staged city script is required for profiler source identity')
             source_text = source_path.read_text(encoding='utf8')
-            # Match CPluginLoader/pybind exec framing; compile only, never execute a replacement plugin.
-            compiled = compile('# -*- coding: utf-8 -*-\\n' + source_text + '\\n', '<string>', 'exec', dont_inherit=True)
             def codes(value):
                 result = [value]
                 for child in value.co_consts:
                     if isinstance(child, types.CodeType):
                         result.extend(codes(child))
                 return result
-            expected = [code for code in codes(compiled) if code.co_qualname == 'load.<locals>.BaldursGateQuest.getHint']
-            if len(expected) != 1:
-                raise AssertionError(('staged authored getHint code must be unique', len(expected)))
-            expected_code = expected[0]
+            # pybind exec can prepend an encoding cookie. Bind its framing to the live plugin entry point.
+            hint_name = 'load.<locals>.BaldursGateQuest.getHint'
+            framed = {}
+            for prefix in ('', '# -*- coding: utf-8 -*-\\n'):
+                module = compile(prefix + source_text + '\\n', '<string>', 'exec', dont_inherit=True)
+                loader, = (c for c in module.co_consts if isinstance(c, types.CodeType) and c.co_qualname == 'load')
+                hint, = (c for c in codes(loader) if c.co_qualname == hint_name)
+                framed[loader.co_firstlineno] = (loader, hint)
             native_identity = game.CGameObject.ptr(candidate)
             candidate_name = game.CGameObject.getName(candidate)
             candidate_type = game.CGameObject.getTypeId(candidate)
@@ -207,10 +209,12 @@ class CityNativeLoadingRuntimeTest(unittest.TestCase):
                 previous = sys.getprofile()
                 def count(frame, event, argument):
                     code = frame.f_code
-                    if event != 'call' or code.co_qualname != expected_code.co_qualname:
+                    if event != 'call' or code.co_qualname != hint_name:
                         return
-                    if (code.co_filename != expected_code.co_filename or code.co_firstlineno != expected_code.co_firstlineno
-                            or code != expected_code or frame.f_globals.get('__file__') != logical_script):
+                    actual_loader = getattr(frame.f_globals.get('load'), '__code__', None)
+                    expected = framed.get(getattr(actual_loader, 'co_firstlineno', None))
+                    if (expected is None or actual_loader != expected[0] or code.co_filename != expected[1].co_filename
+                            or code != expected[1] or frame.f_globals.get('__file__') != logical_script):
                         if len(mismatches) < 8:
                             mismatches.append('source code identity')
                         return
@@ -242,8 +246,8 @@ class CityNativeLoadingRuntimeTest(unittest.TestCase):
                 assert sys.getprofile() is previous, 'quest hint probe must restore the prior profiler'
                 print('native city quest hint override calls=' + str(len(calls)), flush=True)
                 print('native city quest hint identity=' + json.dumps(dict(
-                    filename=expected_code.co_filename, qualname=expected_code.co_qualname,
-                    firstLine=expected_code.co_firstlineno, pluginFile=logical_script,
+                    filename=observed_codes[0].co_filename if observed_codes else None, qualname=hint_name,
+                    firstLine=observed_codes[0].co_firstlineno if observed_codes else None, pluginFile=logical_script,
                     nativeName=candidate_name, nativeType=candidate_type,
                     codeObjects=len(observed_codes), mismatches=mismatches)), flush=True)
                 if not calls or mismatches:

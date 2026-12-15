@@ -671,7 +671,13 @@ def load(self, context):
     def quest(obj, key):
         if key == "nadineEuric":
             restoreNadineQuest(obj)
-        return firstMatch((entry for entry in definitions(obj) if entry["id"] == key), None)
+        row = firstMatch((entry for entry in definitions(obj) if entry["id"] == key), None)
+        if key == "eltanIronThrone" and row and len(row["outcomes"]) == 1:
+            # Older saves retain the two Merchant League letters as their sole report.
+            # Read the current report choices without replacing any saved stages or possessions.
+            current = read(obj.getGame().createObject("cityClock"), "questDefinitions", {})
+            return firstMatch((entry for entry in current.get("quests", []) if entry["id"] == key), row)
+        return row
 
     def restoreNadineQuest(obj):
         game_map = world(obj)
@@ -1176,6 +1182,8 @@ def load(self, context):
                     effects.append(outcome.get("effects", {}))
             for effect in effects:
                 for row in effect.get("items", []):
+                    if row.get("sourceOwned"):
+                        continue
                     required[row["item"]] = max(required.get(row["item"], 0), row.get("count", 1))
         for code, count in required.items():
             present = sum(quantity(item) for item in possessions(actor) if sourceCode(item) == code)
@@ -1255,6 +1263,42 @@ def load(self, context):
     def custody(obj):
         return world(obj).getObjectByName("cityCustody")
 
+    custody_journal_ids = {26841: 6537, 26842: 6538, 26843: 11755, 26844: 11754, 26845: 11753, 26846: 7088, 26847: 6539}
+    custody_journal_notes = {
+        6537: "Duke Eltan no longer commands the Flaming Fist. Angelo claims his place.",
+        6538: "Angelo has sentenced our company to hang.",
+        6539: "Shar-Teel appears to be Angelo's daughter. He released us for her sake. We must avoid another arrest.",
+        7088: "Neb says Duke Eltan is ill and Scar is dead.",
+        11753: "We refused arrest. We should evade Angelo Dosan's guards without killing them.",
+        11754: (
+            "We surrendered to face Angelo Dosan's judgment. The guards are following orders. "
+            "Even if we must escape, we should spare them."
+        ),
+        11755: "A charmed guard distrusts Angelo but must obey him. The Fist will pursue us, and killing a guard would turn the city against us.",
+    }
+
+    def originalCustodyEntries(entries):
+        result = []
+        seen = set()
+        for value in entries:
+            if type(value) is int:
+                value = custody_journal_ids.get(value, value)
+                if value in custody_journal_notes:
+                    if value in seen:
+                        continue
+                    seen.add(value)
+            result.append(value)
+        return result
+
+    def withCustodyNotes(objective, entries):
+        if not isinstance(entries, list):
+            return objective
+        lines = objective.splitlines()
+        for value in originalCustodyEntries(entries):
+            if type(value) is int and value in custody_journal_notes and custody_journal_notes[value] not in lines:
+                lines.append(custody_journal_notes[value])
+        return "\n".join(lines)
+
     @register(context)
     @mapQuest("baldursGate")
     class BaldursGateSevenSunsWarningLeadQuest(CQuest):
@@ -1280,20 +1324,24 @@ def load(self, context):
             return world(self).getStringProperty("plugin_cityCustodyState") in ("escaped", "released")
 
         def getObjective(self):
-            state = world(self).getStringProperty("plugin_cityCustodyState")
-            return {
+            game_map = world(self)
+            state = game_map.getStringProperty("plugin_cityCustodyState")
+            objective = {
                 "hearing": "The Flaming Fist has arrested you; answer Angelo's accusations.",
                 "jailed": "Angelo has imprisoned you; find a way out of the headquarters.",
                 "escaped": "You escaped with Neb through a hidden route.",
                 "released": "Angelo released your company after Shar-Teel intervened.",
                 "fought": "You resisted the arrest patrol; the Flaming Fist is hostile.",
             }.get(state, "The Flaming Fist is hunting your company.")
+            return withCustodyNotes(objective, read(game_map, "plugin_cityCustodyJournal", []))
 
         def getReward(self):
             return "Arrest and escape grant no gold, experience, or equipment."
 
         def getHint(self):
-            return "Speak to the people in the headquarters; the cell door starts open."
+            if world(self).getStringProperty("plugin_cityCustodyState") == "jailed":
+                return "Speak to the other prisoners in the headquarters."
+            return "Avoid a fight with the Flaming Fist patrols."
 
         def onComplete(self):
             pass
@@ -1337,9 +1385,12 @@ def load(self, context):
                 ),
                 name,
             )
-            return self.custodyCall(binding, binding["map"], "getObjectByName", native_id) or self.custodyCall(
-                binding, self, "getObjectProperty", "plugin_cityActor_" + native_id
-            )
+            registered = self.custodyCall(binding, binding["map"], "getObjectByName", native_id)
+            if registered:
+                return registered
+            retained = optionalObjectProperty(self, "plugin_cityActor_" + native_id)
+            self.requireCustodyBinding(binding)
+            return retained
 
         def globalValue(self, name, scope, binding=None):
             binding = binding if binding is not None else self.captureCustodyBinding()
@@ -1444,12 +1495,39 @@ def load(self, context):
 
         def journal(self, number, erase=False, binding=None):
             binding = binding if binding is not None else self.captureCustodyBinding()
-            entries = self.custodyRead(binding, binding["map"], "plugin_cityCustodyJournal", [])
+            prior = self.custodyRead(binding, binding["map"], "plugin_cityCustodyJournal", [])
+            entries = originalCustodyEntries(prior)
+            number = custody_journal_ids.get(number, number)
             if erase:
                 entries = [value for value in entries if value != number]
             elif number not in entries:
                 entries.append(number)
-            self.custodyWrite(binding, binding["map"], "plugin_cityCustodyJournal", entries)
+            if entries != prior:
+                self.custodyWrite(binding, binding["map"], "plugin_cityCustodyJournal", entries)
+            if not erase and number in custody_journal_notes:
+                self.ensureQuest(binding)
+
+        def restoreOriginalJournal(self):
+            binding = self.captureCustodyBinding()
+            prior = self.custodyRead(binding, binding["map"], "plugin_cityCustodyJournal", [])
+            if not isinstance(prior, list):
+                return
+            entries = originalCustodyEntries(prior)
+            if not any(type(value) is int and value in custody_journal_notes for value in entries):
+                return
+            if prior != entries:
+                self.custodyWrite(binding, binding["map"], "plugin_cityCustodyJournal", entries)
+            self.ensureQuest(binding)
+            for entry in self.custodyCall(binding, binding["player"], "getCompletedQuests"):
+                if self.custodyCall(binding, entry, "getTypeId") != "cityCustodyQuest":
+                    continue
+                if self.custodyCall(binding, entry, "getStringProperty", "questJournalOrigin") != "baldursGate":
+                    continue
+                current = self.custodyCall(binding, entry, "getStringProperty", "questJournalObjective")
+                if current:
+                    updated = withCustodyNotes(current, entries)
+                    if current != updated:
+                        self.custodyCall(binding, entry, "setStringProperty", "questJournalObjective", updated)
 
         def ensureQuest(self, binding=None):
             binding = binding if binding is not None else self.captureCustodyBinding()
@@ -1990,7 +2068,18 @@ def load(self, context):
                         "plugin_cityCustodyDialogue",
                         {"actorId": binding["actorName"], "code": code, "state": state_id},
                     )
-                    request = self.custodyRequest(binding, "showReader", state.get("speaker", code), state["text"])
+                    speaker = self.custodyCall(binding, actor, "getStringProperty", "label") or {
+                        "FFHUNT": "Flaming Fist patrol",
+                        "FLAMC7": "Flaming Fist escort",
+                        "ANGELO": "Angelo Dosan",
+                        "SHARTJ": "Shar-Teel",
+                        "NEB": "Neb",
+                    }[code]
+                    speech = state["text"]
+                    if code == "FFHUNT" and state_id == 1 and "Scar" not in speech:
+                        # Older saves serialize the authored dialogue with the custody coordinator.
+                        speech += " We trusted Scar more than we trust Angelo."
+                    request = self.custodyRequest(binding, "showReader", speaker, speech)
                     yield request
                     self.requireCustodyBinding(binding)
                     roll = None
@@ -2016,7 +2105,7 @@ def load(self, context):
                         request = self.custodyRequest(
                             binding,
                             "choose",
-                            state["text"],
+                            speech,
                             [{"id": str(edge["id"]), "label": edge["reply"]} for edge in eligible],
                             "Answer",
                             "Continue later",
@@ -2094,7 +2183,7 @@ def load(self, context):
             pass
 
         def captureCustodyBinding(self, actor=None):
-            from game import CGame, CGameObject, CMap, CPlayer
+            from game import CGame, CGameObject, CMap, CMapObject, CPlayer
 
             game = self.getGame()
             map_epoch = CGame.getMapBindingEpoch(game) if game else None
@@ -2120,6 +2209,7 @@ def load(self, context):
                 "playerClass": CPlayer,
                 "objectClass": CGameObject,
                 "mapClass": CMap,
+                "mapObjectClass": CMapObject,
                 "clock": registry,
                 "encoded": encoded,
                 "actorDefinitions": registry.getStringProperty("actorDefinitions") if registry else "",
@@ -2343,15 +2433,15 @@ def load(self, context):
                 or game.getContext() is not binding["context"]
                 or not binding["context"].isTransitionGenerationCurrent(binding["generation"])
                 or native.getGame(self) is not game
-                or native.getMap(self) is not game_map
+                or binding["mapObjectClass"].getMap(self) is not game_map
                 or native.getName(self) != "cityCustody"
                 or native_map.getObjectByName(game_map, "cityCustody") is not self
                 or native.getGame(registry) is not game
-                or native.getMap(registry) is not game_map
+                or binding["mapObjectClass"].getMap(registry) is not game_map
                 or native.getName(registry) != "cityClock"
                 or native_map.getObjectByName(game_map, "cityClock") is not registry
                 or native.getGame(player) is not game
-                or native.getMap(player) is not game_map
+                or binding["mapObjectClass"].getMap(player) is not game_map
                 or native.getName(player) != "player"
                 or native_map.getObjectByName(game_map, "player") is not player
                 or native_map.getAssignedPlayer(game_map) is not player
@@ -2362,7 +2452,7 @@ def load(self, context):
                 registered = native_map.getObjectByName(game_map, binding["actorName"])
                 if (
                     native.getGame(actor) is not game
-                    or native.getMap(actor) is not game_map
+                    or binding["mapObjectClass"].getMap(actor) is not game_map
                     or native.getName(actor) != binding["actorName"]
                     or registered is not actor
                     and not (registered is None and actor in binding["detached"])
@@ -2389,6 +2479,7 @@ def load(self, context):
             staged = {
                 "id": row["id"],
                 "name": native.getName(actor),
+                "awaitingInitialHealth": not CCreature.isAlive(actor),
                 "row": dict(row),
                 "source": {
                     key: native.getStringProperty(actor, key)
@@ -2409,13 +2500,18 @@ def load(self, context):
             rows = decodeData(binding["actorDefinitions"] or "[]")
             matching = [row for row in rows if row.get("id") == staged["id"]]
             expected = actor if registered else None
+            # CMap.addObject heals a freshly constructed level-zero creature during registration.
+            if not registered and staged["awaitingInitialHealth"]:
+                valid_health = CCreature.getHp(actor) == 0 and CCreature.getLevel(actor) == 0
+            else:
+                valid_health = CCreature.isAlive(actor)
             if (
                 matching != [staged["row"]]
                 or native.getGame(actor) is not binding["game"].resolve()
                 or native.getTypeId(actor) != staged["id"]
                 or native.getName(actor) != staged["name"]
-                or native.getMap(actor) is not binding["map"]
-                or not CCreature.isAlive(actor)
+                or binding["mapObjectClass"].getMap(actor) is not binding["map"]
+                or not valid_health
                 or native_map.getObjectByName(binding["map"], staged["id"]) is not expected
                 or native_map.getObjectByName(binding["map"], staged["name"]) is not expected
                 or any(native.getStringProperty(actor, key) != value for key, value in staged["source"].items())
@@ -5384,2658 +5480,2672 @@ def load(self, context):
 
         # QUEST_CALLBACKS_BEGIN
         def canAcceptQuinnDagger(self):
-            return self.canAcceptQuest("quinnDagger")
+            return self.canAcceptQuest('quinnDagger')
 
         def acceptQuinnDagger(self):
-            return self.acceptQuest("quinnDagger")
+            return self.acceptQuest('quinnDagger')
 
         def canQuestQuinnDaggerComplete(self):
-            return self.canQuestOutcome("quinnDagger", "complete")
+            return self.canQuestOutcome('quinnDagger', 'complete')
 
         @resumableHook
         def questQuinnDaggerComplete(self):
-            return (yield from self.performQuestOutcomeFlow("quinnDagger", "complete"))
+            return (yield from self.performQuestOutcomeFlow('quinnDagger', 'complete'))
 
         def canAcceptRinnieBook(self):
-            return self.canAcceptQuest("rinnieBook")
+            return self.canAcceptQuest('rinnieBook')
 
         def acceptRinnieBook(self):
-            return self.acceptQuest("rinnieBook")
+            return self.acceptQuest('rinnieBook')
 
         def canQuestRinnieBookFavorable(self):
-            return self.canQuestOutcome("rinnieBook", "favorable")
+            return self.canQuestOutcome('rinnieBook', 'favorable')
 
         @resumableHook
         def questRinnieBookFavorable(self):
-            return (yield from self.performQuestOutcomeFlow("rinnieBook", "favorable"))
+            return (yield from self.performQuestOutcomeFlow('rinnieBook', 'favorable'))
 
         def canQuestRinnieBookComplete(self):
-            return self.canQuestOutcome("rinnieBook", "complete")
+            return self.canQuestOutcome('rinnieBook', 'complete')
 
         @resumableHook
         def questRinnieBookComplete(self):
-            return (yield from self.performQuestOutcomeFlow("rinnieBook", "complete"))
+            return (yield from self.performQuestOutcomeFlow('rinnieBook', 'complete'))
 
         def canAcceptPetrineRing(self):
-            return self.canAcceptQuest("petrineRing")
+            return self.canAcceptQuest('petrineRing')
 
         def acceptPetrineRing(self):
-            return self.acceptQuest("petrineRing")
+            return self.acceptQuest('petrineRing')
 
         def canQuestPetrineRingComplete(self):
-            return self.canQuestOutcome("petrineRing", "complete")
+            return self.canQuestOutcome('petrineRing', 'complete')
 
         @resumableHook
         def questPetrineRingComplete(self):
-            return (yield from self.performQuestOutcomeFlow("petrineRing", "complete"))
+            return (yield from self.performQuestOutcomeFlow('petrineRing', 'complete'))
 
         def canQuestPetrineRingCatKilled(self):
-            return self.canQuestOutcome("petrineRing", "catKilled")
+            return self.canQuestOutcome('petrineRing', 'catKilled')
 
         @resumableHook
         def questPetrineRingCatKilled(self):
-            return (yield from self.performQuestOutcomeFlow("petrineRing", "catKilled"))
+            return (yield from self.performQuestOutcomeFlow('petrineRing', 'catKilled'))
 
         def canAcceptBherenCat(self):
-            return self.canAcceptQuest("bherenCat")
+            return self.canAcceptQuest('bherenCat')
 
         def acceptBherenCat(self):
-            return self.acceptQuest("bherenCat")
+            return self.acceptQuest('bherenCat')
 
         def canQuestBherenCatComplete(self):
-            return self.canQuestOutcome("bherenCat", "complete")
+            return self.canQuestOutcome('bherenCat', 'complete')
 
         @resumableHook
         def questBherenCatComplete(self):
-            return (yield from self.performQuestOutcomeFlow("bherenCat", "complete"))
+            return (yield from self.performQuestOutcomeFlow('bherenCat', 'complete'))
 
         def canQuestBherenCatLowStanding(self):
-            return self.canQuestOutcome("bherenCat", "lowStanding")
+            return self.canQuestOutcome('bherenCat', 'lowStanding')
 
         @resumableHook
         def questBherenCatLowStanding(self):
-            return (yield from self.performQuestOutcomeFlow("bherenCat", "lowStanding"))
+            return (yield from self.performQuestOutcomeFlow('bherenCat', 'lowStanding'))
 
         def canAcceptBogeyman(self):
-            return self.canAcceptQuest("bogeyman")
+            return self.canAcceptQuest('bogeyman')
 
         def acceptBogeyman(self):
-            return self.acceptQuest("bogeyman")
+            return self.acceptQuest('bogeyman')
 
         def canQuestBogeymanVoltine(self):
-            return self.canQuestOutcome("bogeyman", "voltine")
+            return self.canQuestOutcome('bogeyman', 'voltine')
 
         @resumableHook
         def questBogeymanVoltine(self):
-            return (yield from self.performQuestOutcomeFlow("bogeyman", "voltine"))
+            return (yield from self.performQuestOutcomeFlow('bogeyman', 'voltine'))
 
         def canQuestBogeymanComplete(self):
-            return self.canQuestOutcome("bogeyman", "complete")
+            return self.canQuestOutcome('bogeyman', 'complete')
 
         @resumableHook
         def questBogeymanComplete(self):
-            return (yield from self.performQuestOutcomeFlow("bogeyman", "complete"))
+            return (yield from self.performQuestOutcomeFlow('bogeyman', 'complete'))
 
         def canAcceptPheirkasCloak(self):
-            return self.canAcceptQuest("pheirkasCloak")
+            return self.canAcceptQuest('pheirkasCloak')
 
         def acceptPheirkasCloak(self):
-            return self.acceptQuest("pheirkasCloak")
+            return self.acceptQuest('pheirkasCloak')
 
         def canQuestPheirkasCloakFavorable(self):
-            return self.canQuestOutcome("pheirkasCloak", "favorable")
+            return self.canQuestOutcome('pheirkasCloak', 'favorable')
 
         @resumableHook
         def questPheirkasCloakFavorable(self):
-            return (yield from self.performQuestOutcomeFlow("pheirkasCloak", "favorable"))
+            return (yield from self.performQuestOutcomeFlow('pheirkasCloak', 'favorable'))
 
         def canQuestPheirkasCloakComplete(self):
-            return self.canQuestOutcome("pheirkasCloak", "complete")
+            return self.canQuestOutcome('pheirkasCloak', 'complete')
 
         @resumableHook
         def questPheirkasCloakComplete(self):
-            return (yield from self.performQuestOutcomeFlow("pheirkasCloak", "complete"))
+            return (yield from self.performQuestOutcomeFlow('pheirkasCloak', 'complete'))
 
         def canAcceptDegrodelHelm(self):
-            return self.canAcceptQuest("degrodelHelm")
+            return self.canAcceptQuest('degrodelHelm')
 
         def acceptDegrodelHelm(self):
-            return self.acceptQuest("degrodelHelm")
+            return self.acceptQuest('degrodelHelm')
 
         def canQuestDegrodelHelmComplete(self):
-            return self.canQuestOutcome("degrodelHelm", "complete")
+            return self.canQuestOutcome('degrodelHelm', 'complete')
 
         @resumableHook
         def questDegrodelHelmComplete(self):
-            return (yield from self.performQuestOutcomeFlow("degrodelHelm", "complete"))
+            return (yield from self.performQuestOutcomeFlow('degrodelHelm', 'complete'))
 
         def canAcceptBalduranCloak(self):
-            return self.canAcceptQuest("balduranCloak")
+            return self.canAcceptQuest('balduranCloak')
 
         def acceptBalduranCloak(self):
-            return self.acceptQuest("balduranCloak")
+            return self.acceptQuest('balduranCloak')
 
         def canQuestBalduranCloakComplete(self):
-            return self.canQuestOutcome("balduranCloak", "complete")
+            return self.canQuestOutcome('balduranCloak', 'complete')
 
         @resumableHook
         def questBalduranCloakComplete(self):
-            return (yield from self.performQuestOutcomeFlow("balduranCloak", "complete"))
+            return (yield from self.performQuestOutcomeFlow('balduranCloak', 'complete'))
 
         def canQuestBalduranCloakBluff(self):
-            return self.canQuestOutcome("balduranCloak", "bluff")
+            return self.canQuestOutcome('balduranCloak', 'bluff')
 
         @resumableHook
         def questBalduranCloakBluff(self):
-            return (yield from self.performQuestOutcomeFlow("balduranCloak", "bluff"))
+            return (yield from self.performQuestOutcomeFlow('balduranCloak', 'bluff'))
 
         def canAcceptRamazithNymph(self):
-            return self.canAcceptQuest("ramazithNymph")
+            return self.canAcceptQuest('ramazithNymph')
 
         def acceptRamazithNymph(self):
-            return self.acceptQuest("ramazithNymph")
+            return self.acceptQuest('ramazithNymph')
 
         def canQuestRamazithNymphComplete(self):
-            return self.canQuestOutcome("ramazithNymph", "complete")
+            return self.canQuestOutcome('ramazithNymph', 'complete')
 
         @resumableHook
         def questRamazithNymphComplete(self):
-            return (yield from self.performQuestOutcomeFlow("ramazithNymph", "complete"))
+            return (yield from self.performQuestOutcomeFlow('ramazithNymph', 'complete'))
 
         def canAcceptRagefastNymph(self):
-            return self.canAcceptQuest("ragefastNymph")
+            return self.canAcceptQuest('ragefastNymph')
 
         def acceptRagefastNymph(self):
-            return self.acceptQuest("ragefastNymph")
+            return self.acceptQuest('ragefastNymph')
 
         def canQuestRagefastNymphPersuade(self):
-            return self.canQuestOutcome("ragefastNymph", "persuade")
+            return self.canQuestOutcome('ragefastNymph', 'persuade')
 
         @resumableHook
         def questRagefastNymphPersuade(self):
-            return (yield from self.performQuestOutcomeFlow("ragefastNymph", "persuade"))
+            return (yield from self.performQuestOutcomeFlow('ragefastNymph', 'persuade'))
 
         def canQuestRagefastNymphComplete(self):
-            return self.canQuestOutcome("ragefastNymph", "complete")
+            return self.canQuestOutcome('ragefastNymph', 'complete')
 
         @resumableHook
         def questRagefastNymphComplete(self):
-            return (yield from self.performQuestOutcomeFlow("ragefastNymph", "complete"))
+            return (yield from self.performQuestOutcomeFlow('ragefastNymph', 'complete'))
 
         def canQuestRagefastNymphAbduct(self):
-            return self.canQuestOutcome("ragefastNymph", "abduct")
+            return self.canQuestOutcome('ragefastNymph', 'abduct')
 
         @resumableHook
         def questRagefastNymphAbduct(self):
-            return (yield from self.performQuestOutcomeFlow("ragefastNymph", "abduct"))
+            return (yield from self.performQuestOutcomeFlow('ragefastNymph', 'abduct'))
 
         def canAcceptNymphCloak(self):
-            return self.canAcceptQuest("nymphCloak")
+            return self.canAcceptQuest('nymphCloak')
 
         def acceptNymphCloak(self):
-            return self.acceptQuest("nymphCloak")
+            return self.acceptQuest('nymphCloak')
 
         def canQuestNymphCloakComplete(self):
-            return self.canQuestOutcome("nymphCloak", "complete")
+            return self.canQuestOutcome('nymphCloak', 'complete')
 
         @resumableHook
         def questNymphCloakComplete(self):
-            return (yield from self.performQuestOutcomeFlow("nymphCloak", "complete"))
+            return (yield from self.performQuestOutcomeFlow('nymphCloak', 'complete'))
 
         def canQuestNymphCloakSellHair(self):
-            return self.canQuestOutcome("nymphCloak", "sellHair")
+            return self.canQuestOutcome('nymphCloak', 'sellHair')
 
         @resumableHook
         def questNymphCloakSellHair(self):
-            return (yield from self.performQuestOutcomeFlow("nymphCloak", "sellHair"))
+            return (yield from self.performQuestOutcomeFlow('nymphCloak', 'sellHair'))
 
         def canAcceptArkionCorpse(self):
-            return self.canAcceptQuest("arkionCorpse")
+            return self.canAcceptQuest('arkionCorpse')
 
         def acceptArkionCorpse(self):
-            return self.acceptQuest("arkionCorpse")
+            return self.acceptQuest('arkionCorpse')
 
         def canQuestArkionCorpseComplete(self):
-            return self.canQuestOutcome("arkionCorpse", "complete")
+            return self.canQuestOutcome('arkionCorpse', 'complete')
 
         @resumableHook
         def questArkionCorpseComplete(self):
-            return (yield from self.performQuestOutcomeFlow("arkionCorpse", "complete"))
+            return (yield from self.performQuestOutcomeFlow('arkionCorpse', 'complete'))
 
         def canAcceptNemphreAmulet(self):
-            return self.canAcceptQuest("nemphreAmulet")
+            return self.canAcceptQuest('nemphreAmulet')
 
         def acceptNemphreAmulet(self):
-            return self.acceptQuest("nemphreAmulet")
+            return self.acceptQuest('nemphreAmulet')
 
         def canQuestNemphreAmuletComplete(self):
-            return self.canQuestOutcome("nemphreAmulet", "complete")
+            return self.canQuestOutcome('nemphreAmulet', 'complete')
 
         @resumableHook
         def questNemphreAmuletComplete(self):
-            return (yield from self.performQuestOutcomeFlow("nemphreAmulet", "complete"))
+            return (yield from self.performQuestOutcomeFlow('nemphreAmulet', 'complete'))
 
         def canAcceptOrdulinianMages(self):
-            return self.canAcceptQuest("ordulinianMages")
+            return self.canAcceptQuest('ordulinianMages')
 
         def acceptOrdulinianMages(self):
-            return self.acceptQuest("ordulinianMages")
+            return self.acceptQuest('ordulinianMages')
 
         def canQuestOrdulinianMagesComplete(self):
-            return self.canQuestOutcome("ordulinianMages", "complete")
+            return self.canQuestOutcome('ordulinianMages', 'complete')
 
         @resumableHook
         def questOrdulinianMagesComplete(self):
-            return (yield from self.performQuestOutcomeFlow("ordulinianMages", "complete"))
+            return (yield from self.performQuestOutcomeFlow('ordulinianMages', 'complete'))
 
         def canAcceptBrevlikTelescope(self):
-            return self.canAcceptQuest("brevlikTelescope")
+            return self.canAcceptQuest('brevlikTelescope')
 
         def acceptBrevlikTelescope(self):
-            return self.acceptQuest("brevlikTelescope")
+            return self.acceptQuest('brevlikTelescope')
 
         def canQuestBrevlikTelescopeComplete(self):
-            return self.canQuestOutcome("brevlikTelescope", "complete")
+            return self.canQuestOutcome('brevlikTelescope', 'complete')
 
         @resumableHook
         def questBrevlikTelescopeComplete(self):
-            return (yield from self.performQuestOutcomeFlow("brevlikTelescope", "complete"))
+            return (yield from self.performQuestOutcomeFlow('brevlikTelescope', 'complete'))
 
         def canQuestBrevlikTelescopeThreaten(self):
-            return self.canQuestOutcome("brevlikTelescope", "threaten")
+            return self.canQuestOutcome('brevlikTelescope', 'threaten')
 
         @resumableHook
         def questBrevlikTelescopeThreaten(self):
-            return (yield from self.performQuestOutcomeFlow("brevlikTelescope", "threaten"))
+            return (yield from self.performQuestOutcomeFlow('brevlikTelescope', 'threaten'))
 
         def canAcceptAreanaBlackmail(self):
-            return self.canAcceptQuest("areanaBlackmail")
+            return self.canAcceptQuest('areanaBlackmail')
 
         def acceptAreanaBlackmail(self):
-            return self.acceptQuest("areanaBlackmail")
+            return self.acceptQuest('areanaBlackmail')
 
         def canQuestAreanaBlackmailComplete(self):
-            return self.canQuestOutcome("areanaBlackmail", "complete")
+            return self.canQuestOutcome('areanaBlackmail', 'complete')
 
         @resumableHook
         def questAreanaBlackmailComplete(self):
-            return (yield from self.performQuestOutcomeFlow("areanaBlackmail", "complete"))
+            return (yield from self.performQuestOutcomeFlow('areanaBlackmail', 'complete'))
 
         def canAcceptAlatosTheft(self):
-            return self.canAcceptQuest("alatosTheft")
+            return self.canAcceptQuest('alatosTheft')
 
         def acceptAlatosTheft(self):
-            return self.acceptQuest("alatosTheft")
+            return self.acceptQuest('alatosTheft')
 
         def canQuestAlatosTheftComplete(self):
-            return self.canQuestOutcome("alatosTheft", "complete")
+            return self.canQuestOutcome('alatosTheft', 'complete')
 
         @resumableHook
         def questAlatosTheftComplete(self):
-            return (yield from self.performQuestOutcomeFlow("alatosTheft", "complete"))
+            return (yield from self.performQuestOutcomeFlow('alatosTheft', 'complete'))
 
         def canAcceptNarlenLookout(self):
-            return self.canAcceptQuest("narlenLookout")
+            return self.canAcceptQuest('narlenLookout')
 
         def acceptNarlenLookout(self):
-            return self.acceptQuest("narlenLookout")
+            return self.acceptQuest('narlenLookout')
 
         def canQuestNarlenLookoutComplete(self):
-            return self.canQuestOutcome("narlenLookout", "complete")
+            return self.canQuestOutcome('narlenLookout', 'complete')
 
         @resumableHook
         def questNarlenLookoutComplete(self):
-            return (yield from self.performQuestOutcomeFlow("narlenLookout", "complete"))
+            return (yield from self.performQuestOutcomeFlow('narlenLookout', 'complete'))
 
         def canQuestNarlenLookoutOfficerKilled(self):
-            return self.canQuestOutcome("narlenLookout", "officerKilled")
+            return self.canQuestOutcome('narlenLookout', 'officerKilled')
 
         @resumableHook
         def questNarlenLookoutOfficerKilled(self):
-            return (yield from self.performQuestOutcomeFlow("narlenLookout", "officerKilled"))
+            return (yield from self.performQuestOutcomeFlow('narlenLookout', 'officerKilled'))
 
         def canAcceptNarlenRogueStone(self):
-            return self.canAcceptQuest("narlenRogueStone")
+            return self.canAcceptQuest('narlenRogueStone')
 
         def acceptNarlenRogueStone(self):
-            return self.acceptQuest("narlenRogueStone")
+            return self.acceptQuest('narlenRogueStone')
 
         def canQuestNarlenRogueStoneComplete(self):
-            return self.canQuestOutcome("narlenRogueStone", "complete")
+            return self.canQuestOutcome('narlenRogueStone', 'complete')
 
         @resumableHook
         def questNarlenRogueStoneComplete(self):
-            return (yield from self.performQuestOutcomeFlow("narlenRogueStone", "complete"))
+            return (yield from self.performQuestOutcomeFlow('narlenRogueStone', 'complete'))
 
         def canAcceptBrielbaraBook(self):
-            return self.canAcceptQuest("brielbaraBook")
+            return self.canAcceptQuest('brielbaraBook')
 
         def acceptBrielbaraBook(self):
-            return self.acceptQuest("brielbaraBook")
+            return self.acceptQuest('brielbaraBook')
 
         def canQuestBrielbaraBookComplete(self):
-            return self.canQuestOutcome("brielbaraBook", "complete")
+            return self.canQuestOutcome('brielbaraBook', 'complete')
 
         @resumableHook
         def questBrielbaraBookComplete(self):
-            return (yield from self.performQuestOutcomeFlow("brielbaraBook", "complete"))
+            return (yield from self.performQuestOutcomeFlow('brielbaraBook', 'complete'))
 
         def canAcceptGhorakSkull(self):
-            return self.canAcceptQuest("ghorakSkull")
+            return self.canAcceptQuest('ghorakSkull')
 
         def acceptGhorakSkull(self):
-            return self.acceptQuest("ghorakSkull")
+            return self.acceptQuest('ghorakSkull')
 
         def canQuestGhorakSkullComplete(self):
-            return self.canQuestOutcome("ghorakSkull", "complete")
+            return self.canQuestOutcome('ghorakSkull', 'complete')
 
         @resumableHook
         def questGhorakSkullComplete(self):
-            return (yield from self.performQuestOutcomeFlow("ghorakSkull", "complete"))
+            return (yield from self.performQuestOutcomeFlow('ghorakSkull', 'complete'))
 
         def canAcceptNoraleeGauntlets(self):
-            return self.canAcceptQuest("noraleeGauntlets")
+            return self.canAcceptQuest('noraleeGauntlets')
 
         def acceptNoraleeGauntlets(self):
-            return self.acceptQuest("noraleeGauntlets")
+            return self.acceptQuest('noraleeGauntlets')
 
         def canQuestNoraleeGauntletsFavorable(self):
-            return self.canQuestOutcome("noraleeGauntlets", "favorable")
+            return self.canQuestOutcome('noraleeGauntlets', 'favorable')
 
         @resumableHook
         def questNoraleeGauntletsFavorable(self):
-            return (yield from self.performQuestOutcomeFlow("noraleeGauntlets", "favorable"))
+            return (yield from self.performQuestOutcomeFlow('noraleeGauntlets', 'favorable'))
 
         def canQuestNoraleeGauntletsComplete(self):
-            return self.canQuestOutcome("noraleeGauntlets", "complete")
+            return self.canQuestOutcome('noraleeGauntlets', 'complete')
 
         @resumableHook
         def questNoraleeGauntletsComplete(self):
-            return (yield from self.performQuestOutcomeFlow("noraleeGauntlets", "complete"))
+            return (yield from self.performQuestOutcomeFlow('noraleeGauntlets', 'complete'))
 
         def canAcceptNadarinBasilisk(self):
-            return self.canAcceptQuest("nadarinBasilisk")
+            return self.canAcceptQuest('nadarinBasilisk')
 
         def acceptNadarinBasilisk(self):
-            return self.acceptQuest("nadarinBasilisk")
+            return self.acceptQuest('nadarinBasilisk')
 
         def canQuestNadarinBasiliskFavorable(self):
-            return self.canQuestOutcome("nadarinBasilisk", "favorable")
+            return self.canQuestOutcome('nadarinBasilisk', 'favorable')
 
         @resumableHook
         def questNadarinBasiliskFavorable(self):
-            return (yield from self.performQuestOutcomeFlow("nadarinBasilisk", "favorable"))
+            return (yield from self.performQuestOutcomeFlow('nadarinBasilisk', 'favorable'))
 
         def canQuestNadarinBasiliskComplete(self):
-            return self.canQuestOutcome("nadarinBasilisk", "complete")
+            return self.canQuestOutcome('nadarinBasilisk', 'complete')
 
         @resumableHook
         def questNadarinBasiliskComplete(self):
-            return (yield from self.performQuestOutcomeFlow("nadarinBasilisk", "complete"))
+            return (yield from self.performQuestOutcomeFlow('nadarinBasilisk', 'complete'))
 
         def canAcceptGaxirFortune(self):
-            return self.canAcceptQuest("gaxirFortune")
+            return self.canAcceptQuest('gaxirFortune')
 
         def acceptGaxirFortune(self):
-            return self.acceptQuest("gaxirFortune")
+            return self.acceptQuest('gaxirFortune')
 
         def canQuestGaxirFortuneComplete(self):
-            return self.canQuestOutcome("gaxirFortune", "complete")
+            return self.canQuestOutcome('gaxirFortune', 'complete')
 
         @resumableHook
         def questGaxirFortuneComplete(self):
-            return (yield from self.performQuestOutcomeFlow("gaxirFortune", "complete"))
+            return (yield from self.performQuestOutcomeFlow('gaxirFortune', 'complete'))
 
         def canAcceptNadineEuric(self):
-            return self.canAcceptQuest("nadineEuric")
+            return self.canAcceptQuest('nadineEuric')
 
         def acceptNadineEuric(self):
-            return self.acceptQuest("nadineEuric")
+            return self.acceptQuest('nadineEuric')
 
         def canQuestNadineEuricFavorable(self):
-            return self.canQuestOutcome("nadineEuric", "favorable")
+            return self.canQuestOutcome('nadineEuric', 'favorable')
 
         @resumableHook
         def questNadineEuricFavorable(self):
-            return (yield from self.performQuestOutcomeFlow("nadineEuric", "favorable"))
+            return (yield from self.performQuestOutcomeFlow('nadineEuric', 'favorable'))
 
         def canQuestNadineEuricComplete(self):
-            return self.canQuestOutcome("nadineEuric", "complete")
+            return self.canQuestOutcome('nadineEuric', 'complete')
 
         @resumableHook
         def questNadineEuricComplete(self):
-            return (yield from self.performQuestOutcomeFlow("nadineEuric", "complete"))
+            return (yield from self.performQuestOutcomeFlow('nadineEuric', 'complete'))
 
         def canQuestNadineEuricDeliver(self):
-            return self.canQuestOutcome("nadineEuric", "deliver")
+            return self.canQuestOutcome('nadineEuric', 'deliver')
 
         @resumableHook
         def questNadineEuricDeliver(self):
-            return (yield from self.performQuestOutcomeFlow("nadineEuric", "deliver"))
+            return (yield from self.performQuestOutcomeFlow('nadineEuric', 'deliver'))
 
         def canAcceptFergusRing(self):
-            return self.canAcceptQuest("fergusRing")
+            return self.canAcceptQuest('fergusRing')
 
         def acceptFergusRing(self):
-            return self.acceptQuest("fergusRing")
+            return self.acceptQuest('fergusRing')
 
         def canQuestFergusRingComplete(self):
-            return self.canQuestOutcome("fergusRing", "complete")
+            return self.canQuestOutcome('fergusRing', 'complete')
 
         @resumableHook
         def questFergusRingComplete(self):
-            return (yield from self.performQuestOutcomeFlow("fergusRing", "complete"))
+            return (yield from self.performQuestOutcomeFlow('fergusRing', 'complete'))
 
         def canAcceptFentenShells(self):
-            return self.canAcceptQuest("fentenShells")
+            return self.canAcceptQuest('fentenShells')
 
         def acceptFentenShells(self):
-            return self.acceptQuest("fentenShells")
+            return self.acceptQuest('fentenShells')
 
         def canQuestFentenShellsComplete(self):
-            return self.canQuestOutcome("fentenShells", "complete")
+            return self.canQuestOutcome('fentenShells', 'complete')
 
         @resumableHook
         def questFentenShellsComplete(self):
-            return (yield from self.performQuestOutcomeFlow("fentenShells", "complete"))
+            return (yield from self.performQuestOutcomeFlow('fentenShells', 'complete'))
 
         def canAcceptCordyrSirines(self):
-            return self.canAcceptQuest("cordyrSirines")
+            return self.canAcceptQuest('cordyrSirines')
 
         def acceptCordyrSirines(self):
-            return self.acceptQuest("cordyrSirines")
+            return self.acceptQuest('cordyrSirines')
 
         def canQuestCordyrSirinesComplete(self):
-            return self.canQuestOutcome("cordyrSirines", "complete")
+            return self.canQuestOutcome('cordyrSirines', 'complete')
 
         @resumableHook
         def questCordyrSirinesComplete(self):
-            return (yield from self.performQuestOutcomeFlow("cordyrSirines", "complete"))
+            return (yield from self.performQuestOutcomeFlow('cordyrSirines', 'complete'))
 
         def canQuestCordyrSirinesOrdinary(self):
-            return self.canQuestOutcome("cordyrSirines", "ordinary")
+            return self.canQuestOutcome('cordyrSirines', 'ordinary')
 
         @resumableHook
         def questCordyrSirinesOrdinary(self):
-            return (yield from self.performQuestOutcomeFlow("cordyrSirines", "ordinary"))
+            return (yield from self.performQuestOutcomeFlow('cordyrSirines', 'ordinary'))
 
         def canAcceptVarciCasson(self):
-            return self.canAcceptQuest("varciCasson")
+            return self.canAcceptQuest('varciCasson')
 
         def acceptVarciCasson(self):
-            return self.acceptQuest("varciCasson")
+            return self.acceptQuest('varciCasson')
 
         def canQuestVarciCassonComplete(self):
-            return self.canQuestOutcome("varciCasson", "complete")
+            return self.canQuestOutcome('varciCasson', 'complete')
 
         @resumableHook
         def questVarciCassonComplete(self):
-            return (yield from self.performQuestOutcomeFlow("varciCasson", "complete"))
+            return (yield from self.performQuestOutcomeFlow('varciCasson', 'complete'))
 
         def canQuestVarciCassonReward(self):
-            return self.canQuestOutcome("varciCasson", "reward")
+            return self.canQuestOutcome('varciCasson', 'reward')
 
         @resumableHook
         def questVarciCassonReward(self):
-            return (yield from self.performQuestOutcomeFlow("varciCasson", "reward"))
+            return (yield from self.performQuestOutcomeFlow('varciCasson', 'reward'))
 
         def canAcceptLarzeAssassin(self):
-            return self.canAcceptQuest("larzeAssassin")
+            return self.canAcceptQuest('larzeAssassin')
 
         def acceptLarzeAssassin(self):
-            return self.acceptQuest("larzeAssassin")
+            return self.acceptQuest('larzeAssassin')
 
         def canQuestLarzeAssassinComplete(self):
-            return self.canQuestOutcome("larzeAssassin", "complete")
+            return self.canQuestOutcome('larzeAssassin', 'complete')
 
         @resumableHook
         def questLarzeAssassinComplete(self):
-            return (yield from self.performQuestOutcomeFlow("larzeAssassin", "complete"))
+            return (yield from self.performQuestOutcomeFlow('larzeAssassin', 'complete'))
 
         def canAcceptTaxekBurglary(self):
-            return self.canAcceptQuest("taxekBurglary")
+            return self.canAcceptQuest('taxekBurglary')
 
         def acceptTaxekBurglary(self):
-            return self.acceptQuest("taxekBurglary")
+            return self.acceptQuest('taxekBurglary')
 
         def canQuestTaxekBurglaryComplete(self):
-            return self.canQuestOutcome("taxekBurglary", "complete")
+            return self.canQuestOutcome('taxekBurglary', 'complete')
 
         @resumableHook
         def questTaxekBurglaryComplete(self):
-            return (yield from self.performQuestOutcomeFlow("taxekBurglary", "complete"))
+            return (yield from self.performQuestOutcomeFlow('taxekBurglary', 'complete'))
 
         def canQuestTaxekBurglaryRelease(self):
-            return self.canQuestOutcome("taxekBurglary", "release")
+            return self.canQuestOutcome('taxekBurglary', 'release')
 
         @resumableHook
         def questTaxekBurglaryRelease(self):
-            return (yield from self.performQuestOutcomeFlow("taxekBurglary", "release"))
+            return (yield from self.performQuestOutcomeFlow('taxekBurglary', 'release'))
 
         def canAcceptForthelBallad(self):
-            return self.canAcceptQuest("forthelBallad")
+            return self.canAcceptQuest('forthelBallad')
 
         def acceptForthelBallad(self):
-            return self.acceptQuest("forthelBallad")
+            return self.acceptQuest('forthelBallad')
 
         def canQuestForthelBalladComplete(self):
-            return self.canQuestOutcome("forthelBallad", "complete")
+            return self.canQuestOutcome('forthelBallad', 'complete')
 
         @resumableHook
         def questForthelBalladComplete(self):
-            return (yield from self.performQuestOutcomeFlow("forthelBallad", "complete"))
+            return (yield from self.performQuestOutcomeFlow('forthelBallad', 'complete'))
 
         def canAcceptNiklosGuild(self):
-            return self.canAcceptQuest("niklosGuild")
+            return self.canAcceptQuest('niklosGuild')
 
         def acceptNiklosGuild(self):
-            return self.acceptQuest("niklosGuild")
+            return self.acceptQuest('niklosGuild')
 
         def canQuestNiklosGuildComplete(self):
-            return self.canQuestOutcome("niklosGuild", "complete")
+            return self.canQuestOutcome('niklosGuild', 'complete')
 
         @resumableHook
         def questNiklosGuildComplete(self):
-            return (yield from self.performQuestOutcomeFlow("niklosGuild", "complete"))
+            return (yield from self.performQuestOutcomeFlow('niklosGuild', 'complete'))
 
         def canAcceptScarSevenSuns(self):
-            return self.canAcceptQuest("scarSevenSuns")
+            return self.canAcceptQuest('scarSevenSuns')
 
         def acceptScarSevenSuns(self):
-            return self.acceptQuest("scarSevenSuns")
+            return self.acceptQuest('scarSevenSuns')
 
         def canQuestScarSevenSunsComplete(self):
-            return self.canQuestOutcome("scarSevenSuns", "complete")
+            return self.canQuestOutcome('scarSevenSuns', 'complete')
 
         @resumableHook
         def questScarSevenSunsComplete(self):
-            return (yield from self.performQuestOutcomeFlow("scarSevenSuns", "complete"))
+            return (yield from self.performQuestOutcomeFlow('scarSevenSuns', 'complete'))
 
         def canAcceptScarDoppelgangers(self):
-            return self.canAcceptQuest("scarDoppelgangers")
+            return self.canAcceptQuest('scarDoppelgangers')
 
         def acceptScarDoppelgangers(self):
-            return self.acceptQuest("scarDoppelgangers")
+            return self.acceptQuest('scarDoppelgangers')
 
         def canQuestScarDoppelgangersComplete(self):
-            return self.canQuestOutcome("scarDoppelgangers", "complete")
+            return self.canQuestOutcome('scarDoppelgangers', 'complete')
 
         @resumableHook
         def questScarDoppelgangersComplete(self):
-            return (yield from self.performQuestOutcomeFlow("scarDoppelgangers", "complete"))
+            return (yield from self.performQuestOutcomeFlow('scarDoppelgangers', 'complete'))
 
         def canQuestScarDoppelgangersJhassoDead(self):
-            return self.canQuestOutcome("scarDoppelgangers", "jhassoDead")
+            return self.canQuestOutcome('scarDoppelgangers', 'jhassoDead')
 
         @resumableHook
         def questScarDoppelgangersJhassoDead(self):
-            return (yield from self.performQuestOutcomeFlow("scarDoppelgangers", "jhassoDead"))
+            return (yield from self.performQuestOutcomeFlow('scarDoppelgangers', 'jhassoDead'))
 
         def canAcceptScarSewers(self):
-            return self.canAcceptQuest("scarSewers")
+            return self.canAcceptQuest('scarSewers')
 
         def acceptScarSewers(self):
-            return self.acceptQuest("scarSewers")
+            return self.acceptQuest('scarSewers')
 
         def canQuestScarSewersComplete(self):
-            return self.canQuestOutcome("scarSewers", "complete")
+            return self.canQuestOutcome('scarSewers', 'complete')
 
         @resumableHook
         def questScarSewersComplete(self):
-            return (yield from self.performQuestOutcomeFlow("scarSewers", "complete"))
+            return (yield from self.performQuestOutcomeFlow('scarSewers', 'complete'))
 
         def canQuestScarSewersWithoutRing(self):
-            return self.canQuestOutcome("scarSewers", "withoutRing")
+            return self.canQuestOutcome('scarSewers', 'withoutRing')
 
         @resumableHook
         def questScarSewersWithoutRing(self):
-            return (yield from self.performQuestOutcomeFlow("scarSewers", "withoutRing"))
+            return (yield from self.performQuestOutcomeFlow('scarSewers', 'withoutRing'))
 
         def canAcceptEltanIronThrone(self):
-            return self.canAcceptQuest("eltanIronThrone")
+            return self.canAcceptQuest('eltanIronThrone')
 
         def acceptEltanIronThrone(self):
-            return self.acceptQuest("eltanIronThrone")
+            return self.acceptQuest('eltanIronThrone')
 
         def canQuestEltanIronThroneComplete(self):
-            return self.canQuestOutcome("eltanIronThrone", "complete")
+            return self.canQuestOutcome('eltanIronThrone', 'complete')
 
         @resumableHook
         def questEltanIronThroneComplete(self):
-            return (yield from self.performQuestOutcomeFlow("eltanIronThrone", "complete"))
+            return (yield from self.performQuestOutcomeFlow('eltanIronThrone', 'complete'))
+
+        def canQuestEltanIronThroneInvitation(self):
+            return self.canQuestOutcome("eltanIronThrone", "invitation")
+
+        @resumableHook
+        def questEltanIronThroneInvitation(self):
+            return (yield from self.performQuestOutcomeFlow("eltanIronThrone", "invitation"))
+
+        def canQuestEltanIronThroneInvitation(self):
+            return self.canQuestOutcome("eltanIronThrone", "invitation")
+
+        @resumableHook
+        def questEltanIronThroneInvitation(self):
+            return (yield from self.performQuestOutcomeFlow("eltanIronThrone", "invitation"))
 
         def canAcceptCythandriaDiary(self):
-            return self.canAcceptQuest("cythandriaDiary")
+            return self.canAcceptQuest('cythandriaDiary')
 
         def acceptCythandriaDiary(self):
-            return self.acceptQuest("cythandriaDiary")
+            return self.acceptQuest('cythandriaDiary')
 
         def canQuestCythandriaDiaryComplete(self):
-            return self.canQuestOutcome("cythandriaDiary", "complete")
+            return self.canQuestOutcome('cythandriaDiary', 'complete')
 
         @resumableHook
         def questCythandriaDiaryComplete(self):
-            return (yield from self.performQuestOutcomeFlow("cythandriaDiary", "complete"))
+            return (yield from self.performQuestOutcomeFlow('cythandriaDiary', 'complete'))
 
         def canAcceptRescueEltan(self):
-            return self.canAcceptQuest("rescueEltan")
+            return self.canAcceptQuest('rescueEltan')
 
         def acceptRescueEltan(self):
-            return self.acceptQuest("rescueEltan")
+            return self.acceptQuest('rescueEltan')
 
         def canQuestRescueEltanCarry(self):
-            return self.canQuestOutcome("rescueEltan", "carry")
+            return self.canQuestOutcome('rescueEltan', 'carry')
 
         @resumableHook
         def questRescueEltanCarry(self):
-            return (yield from self.performQuestOutcomeFlow("rescueEltan", "carry"))
+            return (yield from self.performQuestOutcomeFlow('rescueEltan', 'carry'))
 
         def canQuestRescueEltanComplete(self):
-            return self.canQuestOutcome("rescueEltan", "complete")
+            return self.canQuestOutcome('rescueEltan', 'complete')
 
         @resumableHook
         def questRescueEltanComplete(self):
-            return (yield from self.performQuestOutcomeFlow("rescueEltan", "complete"))
+            return (yield from self.performQuestOutcomeFlow('rescueEltan', 'complete'))
 
         def canAcceptDucalAssassins(self):
-            return self.canAcceptQuest("ducalAssassins")
+            return self.canAcceptQuest('ducalAssassins')
 
         def acceptDucalAssassins(self):
-            return self.acceptQuest("ducalAssassins")
+            return self.acceptQuest('ducalAssassins')
 
         def canQuestDucalAssassinsComplete(self):
-            return self.canQuestOutcome("ducalAssassins", "complete")
+            return self.canQuestOutcome('ducalAssassins', 'complete')
 
         @resumableHook
         def questDucalAssassinsComplete(self):
-            return (yield from self.performQuestOutcomeFlow("ducalAssassins", "complete"))
+            return (yield from self.performQuestOutcomeFlow('ducalAssassins', 'complete'))
 
         def canAcceptDucalPalace(self):
-            return self.canAcceptQuest("ducalPalace")
+            return self.canAcceptQuest('ducalPalace')
 
         def acceptDucalPalace(self):
-            return self.acceptQuest("ducalPalace")
+            return self.acceptQuest('ducalPalace')
 
         def canQuestDucalPalaceComplete(self):
-            return self.canQuestOutcome("ducalPalace", "complete")
+            return self.canQuestOutcome('ducalPalace', 'complete')
 
         @resumableHook
         def questDucalPalaceComplete(self):
-            return (yield from self.performQuestOutcomeFlow("ducalPalace", "complete"))
+            return (yield from self.performQuestOutcomeFlow('ducalPalace', 'complete'))
 
         def canAcceptThievesMaze(self):
-            return self.canAcceptQuest("thievesMaze")
+            return self.canAcceptQuest('thievesMaze')
 
         def acceptThievesMaze(self):
-            return self.acceptQuest("thievesMaze")
+            return self.acceptQuest('thievesMaze')
 
         def canQuestThievesMazeComplete(self):
-            return self.canQuestOutcome("thievesMaze", "complete")
+            return self.canQuestOutcome('thievesMaze', 'complete')
 
         @resumableHook
         def questThievesMazeComplete(self):
-            return (yield from self.performQuestOutcomeFlow("thievesMaze", "complete"))
+            return (yield from self.performQuestOutcomeFlow('thievesMaze', 'complete'))
 
         def canAcceptTamokoMercy(self):
-            return self.canAcceptQuest("tamokoMercy")
+            return self.canAcceptQuest('tamokoMercy')
 
         def acceptTamokoMercy(self):
-            return self.acceptQuest("tamokoMercy")
+            return self.acceptQuest('tamokoMercy')
 
         def canQuestTamokoMercyComplete(self):
-            return self.canQuestOutcome("tamokoMercy", "complete")
+            return self.canQuestOutcome('tamokoMercy', 'complete')
 
         @resumableHook
         def questTamokoMercyComplete(self):
-            return (yield from self.performQuestOutcomeFlow("tamokoMercy", "complete"))
+            return (yield from self.performQuestOutcomeFlow('tamokoMercy', 'complete'))
 
         def canQuestTamokoMercyFight(self):
-            return self.canQuestOutcome("tamokoMercy", "fight")
+            return self.canQuestOutcome('tamokoMercy', 'fight')
 
         @resumableHook
         def questTamokoMercyFight(self):
-            return (yield from self.performQuestOutcomeFlow("tamokoMercy", "fight"))
+            return (yield from self.performQuestOutcomeFlow('tamokoMercy', 'fight'))
 
         def canAcceptSarevokFinale(self):
-            return self.canAcceptQuest("sarevokFinale")
+            return self.canAcceptQuest('sarevokFinale')
 
         def acceptSarevokFinale(self):
-            return self.acceptQuest("sarevokFinale")
+            return self.acceptQuest('sarevokFinale')
 
         def canQuestSarevokFinaleComplete(self):
-            return self.canQuestOutcome("sarevokFinale", "complete")
+            return self.canQuestOutcome('sarevokFinale', 'complete')
 
         @resumableHook
         def questSarevokFinaleComplete(self):
-            return (yield from self.performQuestOutcomeFlow("sarevokFinale", "complete"))
+            return (yield from self.performQuestOutcomeFlow('sarevokFinale', 'complete'))
 
         def canAcceptAldethLeague(self):
-            return self.canAcceptQuest("aldethLeague")
+            return self.canAcceptQuest('aldethLeague')
 
         def acceptAldethLeague(self):
-            return self.acceptQuest("aldethLeague")
+            return self.acceptQuest('aldethLeague')
 
         def canQuestAldethLeagueComplete(self):
-            return self.canQuestOutcome("aldethLeague", "complete")
+            return self.canQuestOutcome('aldethLeague', 'complete')
 
         @resumableHook
         def questAldethLeagueComplete(self):
-            return (yield from self.performQuestOutcomeFlow("aldethLeague", "complete"))
+            return (yield from self.performQuestOutcomeFlow('aldethLeague', 'complete'))
 
         def canAcceptMarekPoison(self):
-            return self.canAcceptQuest("marekPoison")
+            return self.canAcceptQuest('marekPoison')
 
         def acceptMarekPoison(self):
-            return self.acceptQuest("marekPoison")
+            return self.acceptQuest('marekPoison')
 
         def canQuestMarekPoisonComplete(self):
-            return self.canQuestOutcome("marekPoison", "complete")
+            return self.canQuestOutcome('marekPoison', 'complete')
 
         @resumableHook
         def questMarekPoisonComplete(self):
-            return (yield from self.performQuestOutcomeFlow("marekPoison", "complete"))
+            return (yield from self.performQuestOutcomeFlow('marekPoison', 'complete'))
 
         def canAcceptLothanderGeas(self):
-            return self.canAcceptQuest("lothanderGeas")
+            return self.canAcceptQuest('lothanderGeas')
 
         def acceptLothanderGeas(self):
-            return self.acceptQuest("lothanderGeas")
+            return self.acceptQuest('lothanderGeas')
 
         def canQuestLothanderGeasComplete(self):
-            return self.canQuestOutcome("lothanderGeas", "complete")
+            return self.canQuestOutcome('lothanderGeas', 'complete')
 
         @resumableHook
         def questLothanderGeasComplete(self):
-            return (yield from self.performQuestOutcomeFlow("lothanderGeas", "complete"))
+            return (yield from self.performQuestOutcomeFlow('lothanderGeas', 'complete'))
 
         def canAcceptJalanthaBook(self):
-            return self.canAcceptQuest("jalanthaBook")
+            return self.canAcceptQuest('jalanthaBook')
 
         def acceptJalanthaBook(self):
-            return self.acceptQuest("jalanthaBook")
+            return self.acceptQuest('jalanthaBook')
 
         def canQuestJalanthaBookComplete(self):
-            return self.canQuestOutcome("jalanthaBook", "complete")
+            return self.canQuestOutcome('jalanthaBook', 'complete')
 
         @resumableHook
         def questJalanthaBookComplete(self):
-            return (yield from self.performQuestOutcomeFlow("jalanthaBook", "complete"))
+            return (yield from self.performQuestOutcomeFlow('jalanthaBook', 'complete'))
 
         def canAcceptChanthalasTome(self):
-            return self.canAcceptQuest("chanthalasTome")
+            return self.canAcceptQuest('chanthalasTome')
 
         def acceptChanthalasTome(self):
-            return self.acceptQuest("chanthalasTome")
+            return self.acceptQuest('chanthalasTome')
 
         def canQuestChanthalasTomeComplete(self):
-            return self.canQuestOutcome("chanthalasTome", "complete")
+            return self.canQuestOutcome('chanthalasTome', 'complete')
 
         @resumableHook
         def questChanthalasTomeComplete(self):
-            return (yield from self.performQuestOutcomeFlow("chanthalasTome", "complete"))
+            return (yield from self.performQuestOutcomeFlow('chanthalasTome', 'complete'))
 
         def canQuestChanthalasTomePlead(self):
-            return self.canQuestOutcome("chanthalasTome", "plead")
+            return self.canQuestOutcome('chanthalasTome', 'plead')
 
         @resumableHook
         def questChanthalasTomePlead(self):
-            return (yield from self.performQuestOutcomeFlow("chanthalasTome", "plead"))
+            return (yield from self.performQuestOutcomeFlow('chanthalasTome', 'plead'))
 
         def canAcceptLusselynWager(self):
-            return self.canAcceptQuest("lusselynWager")
+            return self.canAcceptQuest('lusselynWager')
 
         def acceptLusselynWager(self):
-            return self.acceptQuest("lusselynWager")
+            return self.acceptQuest('lusselynWager')
 
         def canQuestLusselynWagerComplete(self):
-            return self.canQuestOutcome("lusselynWager", "complete")
+            return self.canQuestOutcome('lusselynWager', 'complete')
 
         @resumableHook
         def questLusselynWagerComplete(self):
-            return (yield from self.performQuestOutcomeFlow("lusselynWager", "complete"))
+            return (yield from self.performQuestOutcomeFlow('lusselynWager', 'complete'))
 
         def canAcceptShadePantaloons(self):
-            return self.canAcceptQuest("shadePantaloons")
+            return self.canAcceptQuest('shadePantaloons')
 
         def acceptShadePantaloons(self):
-            return self.acceptQuest("shadePantaloons")
+            return self.acceptQuest('shadePantaloons')
 
         def canQuestShadePantaloonsDeceived(self):
-            return self.canQuestOutcome("shadePantaloons", "deceived")
+            return self.canQuestOutcome('shadePantaloons', 'deceived')
 
         @resumableHook
         def questShadePantaloonsDeceived(self):
-            return (yield from self.performQuestOutcomeFlow("shadePantaloons", "deceived"))
+            return (yield from self.performQuestOutcomeFlow('shadePantaloons', 'deceived'))
 
         def canQuestShadePantaloonsRefuse(self):
-            return self.canQuestOutcome("shadePantaloons", "refuse")
+            return self.canQuestOutcome('shadePantaloons', 'refuse')
 
         @resumableHook
         def questShadePantaloonsRefuse(self):
-            return (yield from self.performQuestOutcomeFlow("shadePantaloons", "refuse"))
+            return (yield from self.performQuestOutcomeFlow('shadePantaloons', 'refuse'))
 
         def canAcceptSilenceFee(self):
-            return self.canAcceptQuest("silenceFee")
+            return self.canAcceptQuest('silenceFee')
 
         def acceptSilenceFee(self):
-            return self.acceptQuest("silenceFee")
+            return self.acceptQuest('silenceFee')
 
         def canQuestSilenceFeePay(self):
-            return self.canQuestOutcome("silenceFee", "pay")
+            return self.canQuestOutcome('silenceFee', 'pay')
 
         @resumableHook
         def questSilenceFeePay(self):
-            return (yield from self.performQuestOutcomeFlow("silenceFee", "pay"))
+            return (yield from self.performQuestOutcomeFlow('silenceFee', 'pay'))
 
         def canQuestSilenceFeeFavorable(self):
-            return self.canQuestOutcome("silenceFee", "favorable")
+            return self.canQuestOutcome('silenceFee', 'favorable')
 
         @resumableHook
         def questSilenceFeeFavorable(self):
-            return (yield from self.performQuestOutcomeFlow("silenceFee", "favorable"))
+            return (yield from self.performQuestOutcomeFlow('silenceFee', 'favorable'))
 
         def canQuestSilenceFeeLeave(self):
-            return self.canQuestOutcome("silenceFee", "leave")
+            return self.canQuestOutcome('silenceFee', 'leave')
 
         @resumableHook
         def questSilenceFeeLeave(self):
-            return (yield from self.performQuestOutcomeFlow("silenceFee", "leave"))
+            return (yield from self.performQuestOutcomeFlow('silenceFee', 'leave'))
 
         def canAcceptDivinerPoison(self):
-            return self.canAcceptQuest("divinerPoison")
+            return self.canAcceptQuest('divinerPoison')
 
         def acceptDivinerPoison(self):
-            return self.acceptQuest("divinerPoison")
+            return self.acceptQuest('divinerPoison')
 
         def canQuestDivinerPoisonPay(self):
-            return self.canQuestOutcome("divinerPoison", "pay")
+            return self.canQuestOutcome('divinerPoison', 'pay')
 
         @resumableHook
         def questDivinerPoisonPay(self):
-            return (yield from self.performQuestOutcomeFlow("divinerPoison", "pay"))
+            return (yield from self.performQuestOutcomeFlow('divinerPoison', 'pay'))
 
         def canAcceptVoletaMaze(self):
-            return self.canAcceptQuest("voletaMaze")
+            return self.canAcceptQuest('voletaMaze')
 
         def acceptVoletaMaze(self):
-            return self.acceptQuest("voletaMaze")
+            return self.acceptQuest('voletaMaze')
 
         def canQuestVoletaMazeHear(self):
-            return self.canQuestOutcome("voletaMaze", "hear")
+            return self.canQuestOutcome('voletaMaze', 'hear')
 
         @resumableHook
         def questVoletaMazeHear(self):
-            return (yield from self.performQuestOutcomeFlow("voletaMaze", "hear"))
+            return (yield from self.performQuestOutcomeFlow('voletaMaze', 'hear'))
 
         def canAcceptWinskiMaze(self):
-            return self.canAcceptQuest("winskiMaze")
+            return self.canAcceptQuest('winskiMaze')
 
         def acceptWinskiMaze(self):
-            return self.acceptQuest("winskiMaze")
+            return self.acceptQuest('winskiMaze')
 
         def canQuestWinskiMazeHear(self):
-            return self.canQuestOutcome("winskiMaze", "hear")
+            return self.canQuestOutcome('winskiMaze', 'hear')
 
         @resumableHook
         def questWinskiMazeHear(self):
-            return (yield from self.performQuestOutcomeFlow("winskiMaze", "hear"))
+            return (yield from self.performQuestOutcomeFlow('winskiMaze', 'hear'))
 
         def canAcceptVailClue(self):
-            return self.canAcceptQuest("vailClue")
+            return self.canAcceptQuest('vailClue')
 
         def acceptVailClue(self):
-            return self.acceptQuest("vailClue")
+            return self.acceptQuest('vailClue')
 
         def canQuestVailClueHear(self):
-            return self.canQuestOutcome("vailClue", "hear")
+            return self.canQuestOutcome('vailClue', 'hear')
 
         @resumableHook
         def questVailClueHear(self):
-            return (yield from self.performQuestOutcomeFlow("vailClue", "hear"))
+            return (yield from self.performQuestOutcomeFlow('vailClue', 'hear'))
 
         def canExcursionNester(self):
-            return self.canExcursion("nester")
+            return self.canExcursion('nester')
 
         @resumableHook
         def excursionNesterRecover(self):
-            return (yield from self.excursionFlow("nester", "recover"))
+            return (yield from self.excursionFlow('nester', 'recover'))
 
         @resumableHook
         def excursionNesterLater(self):
-            return (yield from self.excursionFlow("nester", "later"))
+            return (yield from self.excursionFlow('nester', 'later'))
 
         def canExcursionAlgernon(self):
-            return self.canExcursion("algernon")
+            return self.canExcursion('algernon')
 
         @resumableHook
         def excursionAlgernonSteal(self):
-            return (yield from self.excursionFlow("algernon", "steal"))
+            return (yield from self.excursionFlow('algernon', 'steal'))
 
         @resumableHook
         def excursionAlgernonKill(self):
-            return (yield from self.excursionFlow("algernon", "kill"))
+            return (yield from self.excursionFlow('algernon', 'kill'))
 
         @resumableHook
         def excursionAlgernonLater(self):
-            return (yield from self.excursionFlow("algernon", "later"))
+            return (yield from self.excursionFlow('algernon', 'later'))
 
         def canExcursionSil(self):
-            return self.canExcursion("sil")
+            return self.canExcursion('sil')
 
         @resumableHook
         def excursionSilKill(self):
-            return (yield from self.excursionFlow("sil", "kill"))
+            return (yield from self.excursionFlow('sil', 'kill'))
 
         @resumableHook
         def excursionSilSpare(self):
-            return (yield from self.excursionFlow("sil", "spare"))
+            return (yield from self.excursionFlow('sil', 'spare'))
 
         def canUseStoreTav0705(self):
-            return self.canUseStore("TAV0705")
+            return self.canUseStore('TAV0705')
 
         def drinkStoreTav07050(self):
-            return self.buyDrink("TAV0705", 0)
+            return self.buyDrink('TAV0705', 0)
 
         def drinkStoreTav07051(self):
-            return self.buyDrink("TAV0705", 1)
+            return self.buyDrink('TAV0705', 1)
 
         def drinkStoreTav07052(self):
-            return self.buyDrink("TAV0705", 2)
+            return self.buyDrink('TAV0705', 2)
 
         def drinkStoreTav07053(self):
-            return self.buyDrink("TAV0705", 3)
+            return self.buyDrink('TAV0705', 3)
 
         def drinkStoreTav07054(self):
-            return self.buyDrink("TAV0705", 4)
+            return self.buyDrink('TAV0705', 4)
 
         def drinkStoreTav07055(self):
-            return self.buyDrink("TAV0705", 5)
+            return self.buyDrink('TAV0705', 5)
 
         def canUseStoreTav0133(self):
-            return self.canUseStore("TAV0133")
+            return self.canUseStore('TAV0133')
 
         def drinkStoreTav01330(self):
-            return self.buyDrink("TAV0133", 0)
+            return self.buyDrink('TAV0133', 0)
 
         def drinkStoreTav01331(self):
-            return self.buyDrink("TAV0133", 1)
+            return self.buyDrink('TAV0133', 1)
 
         def drinkStoreTav01332(self):
-            return self.buyDrink("TAV0133", 2)
+            return self.buyDrink('TAV0133', 2)
 
         def drinkStoreTav01333(self):
-            return self.buyDrink("TAV0133", 3)
+            return self.buyDrink('TAV0133', 3)
 
         def drinkStoreTav01334(self):
-            return self.buyDrink("TAV0133", 4)
+            return self.buyDrink('TAV0133', 4)
 
         def drinkStoreTav01335(self):
-            return self.buyDrink("TAV0133", 5)
+            return self.buyDrink('TAV0133', 5)
 
         def drinkStoreTav01336(self):
-            return self.buyDrink("TAV0133", 6)
+            return self.buyDrink('TAV0133', 6)
 
         def restStoreTav01330(self):
-            return self.rest("TAV0133", 0)
+            return self.rest('TAV0133', 0)
 
         def restStoreTav01331(self):
-            return self.rest("TAV0133", 1)
+            return self.rest('TAV0133', 1)
 
         def canUseStoreTav0720(self):
-            return self.canUseStore("TAV0720")
+            return self.canUseStore('TAV0720')
 
         def drinkStoreTav07200(self):
-            return self.buyDrink("TAV0720", 0)
+            return self.buyDrink('TAV0720', 0)
 
         def drinkStoreTav07201(self):
-            return self.buyDrink("TAV0720", 1)
+            return self.buyDrink('TAV0720', 1)
 
         def drinkStoreTav07202(self):
-            return self.buyDrink("TAV0720", 2)
+            return self.buyDrink('TAV0720', 2)
 
         def drinkStoreTav07203(self):
-            return self.buyDrink("TAV0720", 3)
+            return self.buyDrink('TAV0720', 3)
 
         def drinkStoreTav07204(self):
-            return self.buyDrink("TAV0720", 4)
+            return self.buyDrink('TAV0720', 4)
 
         def drinkStoreTav07205(self):
-            return self.buyDrink("TAV0720", 5)
+            return self.buyDrink('TAV0720', 5)
 
         def restStoreTav07200(self):
-            return self.rest("TAV0720", 0)
+            return self.rest('TAV0720', 0)
 
         def restStoreTav07201(self):
-            return self.rest("TAV0720", 1)
+            return self.rest('TAV0720', 1)
 
         def restStoreTav07202(self):
-            return self.rest("TAV0720", 2)
+            return self.rest('TAV0720', 2)
 
         def restStoreTav07203(self):
-            return self.rest("TAV0720", 3)
+            return self.rest('TAV0720', 3)
 
         def canUseStoreTavbar11(self):
-            return self.canUseStore("TAVBAR11")
+            return self.canUseStore('TAVBAR11')
 
         def drinkStoreTavbar110(self):
-            return self.buyDrink("TAVBAR11", 0)
+            return self.buyDrink('TAVBAR11', 0)
 
         def drinkStoreTavbar111(self):
-            return self.buyDrink("TAVBAR11", 1)
+            return self.buyDrink('TAVBAR11', 1)
 
         def drinkStoreTavbar112(self):
-            return self.buyDrink("TAVBAR11", 2)
+            return self.buyDrink('TAVBAR11', 2)
 
         def drinkStoreTavbar113(self):
-            return self.buyDrink("TAVBAR11", 3)
+            return self.buyDrink('TAVBAR11', 3)
 
         def drinkStoreTavbar114(self):
-            return self.buyDrink("TAVBAR11", 4)
+            return self.buyDrink('TAVBAR11', 4)
 
         def drinkStoreTavbar115(self):
-            return self.buyDrink("TAVBAR11", 5)
+            return self.buyDrink('TAVBAR11', 5)
 
         def restStoreTavbar110(self):
-            return self.rest("TAVBAR11", 0)
+            return self.rest('TAVBAR11', 0)
 
         def restStoreTavbar111(self):
-            return self.rest("TAVBAR11", 1)
+            return self.rest('TAVBAR11', 1)
 
         def restStoreTavbar112(self):
-            return self.rest("TAVBAR11", 2)
+            return self.rest('TAVBAR11', 2)
 
         def restStoreTavbar113(self):
-            return self.rest("TAVBAR11", 3)
+            return self.rest('TAVBAR11', 3)
 
         def canUseStoreTav0721(self):
-            return self.canUseStore("TAV0721")
+            return self.canUseStore('TAV0721')
 
         def drinkStoreTav07210(self):
-            return self.buyDrink("TAV0721", 0)
+            return self.buyDrink('TAV0721', 0)
 
         def drinkStoreTav07211(self):
-            return self.buyDrink("TAV0721", 1)
+            return self.buyDrink('TAV0721', 1)
 
         def drinkStoreTav07212(self):
-            return self.buyDrink("TAV0721", 2)
+            return self.buyDrink('TAV0721', 2)
 
         def drinkStoreTav07213(self):
-            return self.buyDrink("TAV0721", 3)
+            return self.buyDrink('TAV0721', 3)
 
         def drinkStoreTav07214(self):
-            return self.buyDrink("TAV0721", 4)
+            return self.buyDrink('TAV0721', 4)
 
         def drinkStoreTav07215(self):
-            return self.buyDrink("TAV0721", 5)
+            return self.buyDrink('TAV0721', 5)
 
         def restStoreTav07210(self):
-            return self.rest("TAV0721", 0)
+            return self.rest('TAV0721', 0)
 
         def restStoreTav07211(self):
-            return self.rest("TAV0721", 1)
+            return self.rest('TAV0721', 1)
 
         def restStoreTav07212(self):
-            return self.rest("TAV0721", 2)
+            return self.rest('TAV0721', 2)
 
         def restStoreTav07213(self):
-            return self.rest("TAV0721", 3)
+            return self.rest('TAV0721', 3)
 
         def canUseStoreTav0154(self):
-            return self.canUseStore("TAV0154")
+            return self.canUseStore('TAV0154')
 
         def drinkStoreTav01540(self):
-            return self.buyDrink("TAV0154", 0)
+            return self.buyDrink('TAV0154', 0)
 
         def drinkStoreTav01541(self):
-            return self.buyDrink("TAV0154", 1)
+            return self.buyDrink('TAV0154', 1)
 
         def drinkStoreTav01542(self):
-            return self.buyDrink("TAV0154", 2)
+            return self.buyDrink('TAV0154', 2)
 
         def drinkStoreTav01543(self):
-            return self.buyDrink("TAV0154", 3)
+            return self.buyDrink('TAV0154', 3)
 
         def drinkStoreTav01544(self):
-            return self.buyDrink("TAV0154", 4)
+            return self.buyDrink('TAV0154', 4)
 
         def drinkStoreTav01545(self):
-            return self.buyDrink("TAV0154", 5)
+            return self.buyDrink('TAV0154', 5)
 
         def drinkStoreTav01546(self):
-            return self.buyDrink("TAV0154", 6)
+            return self.buyDrink('TAV0154', 6)
 
         def restStoreTav01540(self):
-            return self.rest("TAV0154", 0)
+            return self.rest('TAV0154', 0)
 
         def restStoreTav01541(self):
-            return self.rest("TAV0154", 1)
+            return self.rest('TAV0154', 1)
 
         def canUseStoreTav1215(self):
-            return self.canUseStore("TAV1215")
+            return self.canUseStore('TAV1215')
 
         def drinkStoreTav12150(self):
-            return self.buyDrink("TAV1215", 0)
+            return self.buyDrink('TAV1215', 0)
 
         def drinkStoreTav12151(self):
-            return self.buyDrink("TAV1215", 1)
+            return self.buyDrink('TAV1215', 1)
 
         def drinkStoreTav12152(self):
-            return self.buyDrink("TAV1215", 2)
+            return self.buyDrink('TAV1215', 2)
 
         def drinkStoreTav12153(self):
-            return self.buyDrink("TAV1215", 3)
+            return self.buyDrink('TAV1215', 3)
 
         def drinkStoreTav12154(self):
-            return self.buyDrink("TAV1215", 4)
+            return self.buyDrink('TAV1215', 4)
 
         def drinkStoreTav12155(self):
-            return self.buyDrink("TAV1215", 5)
+            return self.buyDrink('TAV1215', 5)
 
         def restStoreTav12150(self):
-            return self.rest("TAV1215", 0)
+            return self.rest('TAV1215', 0)
 
         def restStoreTav12151(self):
-            return self.rest("TAV1215", 1)
+            return self.rest('TAV1215', 1)
 
         def restStoreTav12152(self):
-            return self.rest("TAV1215", 2)
+            return self.rest('TAV1215', 2)
 
         def restStoreTav12153(self):
-            return self.rest("TAV1215", 3)
+            return self.rest('TAV1215', 3)
 
         def canUseStoreInn0103(self):
-            return self.canUseStore("INN0103")
+            return self.canUseStore('INN0103')
 
         def drinkStoreInn01030(self):
-            return self.buyDrink("INN0103", 0)
+            return self.buyDrink('INN0103', 0)
 
         def drinkStoreInn01031(self):
-            return self.buyDrink("INN0103", 1)
+            return self.buyDrink('INN0103', 1)
 
         def drinkStoreInn01032(self):
-            return self.buyDrink("INN0103", 2)
+            return self.buyDrink('INN0103', 2)
 
         def drinkStoreInn01033(self):
-            return self.buyDrink("INN0103", 3)
+            return self.buyDrink('INN0103', 3)
 
         def restStoreInn01030(self):
-            return self.rest("INN0103", 0)
+            return self.rest('INN0103', 0)
 
         def restStoreInn01031(self):
-            return self.rest("INN0103", 1)
+            return self.rest('INN0103', 1)
 
         def restStoreInn01032(self):
-            return self.rest("INN0103", 2)
+            return self.rest('INN0103', 2)
 
         def restStoreInn01033(self):
-            return self.rest("INN0103", 3)
+            return self.rest('INN0103', 3)
 
         def canUseStoreInn0705(self):
-            return self.canUseStore("INN0705")
+            return self.canUseStore('INN0705')
 
         def drinkStoreInn07050(self):
-            return self.buyDrink("INN0705", 0)
+            return self.buyDrink('INN0705', 0)
 
         def drinkStoreInn07051(self):
-            return self.buyDrink("INN0705", 1)
+            return self.buyDrink('INN0705', 1)
 
         def drinkStoreInn07052(self):
-            return self.buyDrink("INN0705", 2)
+            return self.buyDrink('INN0705', 2)
 
         def drinkStoreInn07053(self):
-            return self.buyDrink("INN0705", 3)
+            return self.buyDrink('INN0705', 3)
 
         def drinkStoreInn07054(self):
-            return self.buyDrink("INN0705", 4)
+            return self.buyDrink('INN0705', 4)
 
         def drinkStoreInn07055(self):
-            return self.buyDrink("INN0705", 5)
+            return self.buyDrink('INN0705', 5)
 
         def restStoreInn07050(self):
-            return self.rest("INN0705", 0)
+            return self.rest('INN0705', 0)
 
         def restStoreInn07051(self):
-            return self.rest("INN0705", 1)
+            return self.rest('INN0705', 1)
 
         def restStoreInn07052(self):
-            return self.rest("INN0705", 2)
+            return self.rest('INN0705', 2)
 
         def restStoreInn07053(self):
-            return self.rest("INN0705", 3)
+            return self.rest('INN0705', 3)
 
         def canUseStoreInn0116(self):
-            return self.canUseStore("INN0116")
+            return self.canUseStore('INN0116')
 
         def drinkStoreInn01160(self):
-            return self.buyDrink("INN0116", 0)
+            return self.buyDrink('INN0116', 0)
 
         def drinkStoreInn01161(self):
-            return self.buyDrink("INN0116", 1)
+            return self.buyDrink('INN0116', 1)
 
         def drinkStoreInn01162(self):
-            return self.buyDrink("INN0116", 2)
+            return self.buyDrink('INN0116', 2)
 
         def drinkStoreInn01163(self):
-            return self.buyDrink("INN0116", 3)
+            return self.buyDrink('INN0116', 3)
 
         def drinkStoreInn01164(self):
-            return self.buyDrink("INN0116", 4)
+            return self.buyDrink('INN0116', 4)
 
         def restStoreInn01160(self):
-            return self.rest("INN0116", 0)
+            return self.rest('INN0116', 0)
 
         def restStoreInn01161(self):
-            return self.rest("INN0116", 1)
+            return self.rest('INN0116', 1)
 
         def restStoreInn01162(self):
-            return self.rest("INN0116", 2)
+            return self.rest('INN0116', 2)
 
         def restStoreInn01163(self):
-            return self.rest("INN0116", 3)
+            return self.rest('INN0116', 3)
 
         def canUseStoreStoblack(self):
-            return self.canUseStore("STOBLACK")
+            return self.canUseStore('STOBLACK')
 
         def buyStoreStoblack0(self):
-            return self.buyStock("STOBLACK", 0)
+            return self.buyStock('STOBLACK', 0)
 
         def buyStoreStoblack1(self):
-            return self.buyStock("STOBLACK", 1)
+            return self.buyStock('STOBLACK', 1)
 
         def buyStoreStoblack2(self):
-            return self.buyStock("STOBLACK", 2)
+            return self.buyStock('STOBLACK', 2)
 
         def buyStoreStoblack3(self):
-            return self.buyStock("STOBLACK", 3)
+            return self.buyStock('STOBLACK', 3)
 
         def buyStoreStoblack4(self):
-            return self.buyStock("STOBLACK", 4)
+            return self.buyStock('STOBLACK', 4)
 
         def buyStoreStoblack5(self):
-            return self.buyStock("STOBLACK", 5)
+            return self.buyStock('STOBLACK', 5)
 
         def buyStoreStoblack6(self):
-            return self.buyStock("STOBLACK", 6)
+            return self.buyStock('STOBLACK', 6)
 
         def buyStoreStoblack7(self):
-            return self.buyStock("STOBLACK", 7)
+            return self.buyStock('STOBLACK', 7)
 
         def buyStoreStoblack8(self):
-            return self.buyStock("STOBLACK", 8)
+            return self.buyStock('STOBLACK', 8)
 
         def buyStoreStoblack9(self):
-            return self.buyStock("STOBLACK", 9)
+            return self.buyStock('STOBLACK', 9)
 
         def buyStoreStoblack10(self):
-            return self.buyStock("STOBLACK", 10)
+            return self.buyStock('STOBLACK', 10)
 
         def buyStoreStoblack11(self):
-            return self.buyStock("STOBLACK", 11)
+            return self.buyStock('STOBLACK', 11)
 
         def buyStoreStoblack12(self):
-            return self.buyStock("STOBLACK", 12)
+            return self.buyStock('STOBLACK', 12)
 
         def buyStoreStoblack13(self):
-            return self.buyStock("STOBLACK", 13)
+            return self.buyStock('STOBLACK', 13)
 
         def buyStoreStoblack14(self):
-            return self.buyStock("STOBLACK", 14)
+            return self.buyStock('STOBLACK', 14)
 
         def buyStoreStoblack15(self):
-            return self.buyStock("STOBLACK", 15)
+            return self.buyStock('STOBLACK', 15)
 
         def buyStoreStoblack16(self):
-            return self.buyStock("STOBLACK", 16)
+            return self.buyStock('STOBLACK', 16)
 
         def buyStoreStoblack17(self):
-            return self.buyStock("STOBLACK", 17)
+            return self.buyStock('STOBLACK', 17)
 
         def buyStoreStoblack18(self):
-            return self.buyStock("STOBLACK", 18)
+            return self.buyStock('STOBLACK', 18)
 
         def buyStoreStoblack19(self):
-            return self.buyStock("STOBLACK", 19)
+            return self.buyStock('STOBLACK', 19)
 
         def buyStoreStoblack20(self):
-            return self.buyStock("STOBLACK", 20)
+            return self.buyStock('STOBLACK', 20)
 
         def buyStoreStoblack21(self):
-            return self.buyStock("STOBLACK", 21)
+            return self.buyStock('STOBLACK', 21)
 
         def buyStoreStoblack22(self):
-            return self.buyStock("STOBLACK", 22)
+            return self.buyStock('STOBLACK', 22)
 
         def buyStoreStoblack23(self):
-            return self.buyStock("STOBLACK", 23)
+            return self.buyStock('STOBLACK', 23)
 
         def buyStoreStoblack24(self):
-            return self.buyStock("STOBLACK", 24)
+            return self.buyStock('STOBLACK', 24)
 
         def buyStoreStoblack25(self):
-            return self.buyStock("STOBLACK", 25)
+            return self.buyStock('STOBLACK', 25)
 
         def buyStoreStoblack26(self):
-            return self.buyStock("STOBLACK", 26)
+            return self.buyStock('STOBLACK', 26)
 
         def buyStoreStoblack27(self):
-            return self.buyStock("STOBLACK", 27)
+            return self.buyStock('STOBLACK', 27)
 
         def buyStoreStoblack28(self):
-            return self.buyStock("STOBLACK", 28)
+            return self.buyStock('STOBLACK', 28)
 
         def buyStoreStoblack29(self):
-            return self.buyStock("STOBLACK", 29)
+            return self.buyStock('STOBLACK', 29)
 
         def buyStoreStoblack30(self):
-            return self.buyStock("STOBLACK", 30)
+            return self.buyStock('STOBLACK', 30)
 
         def buyStoreStoblack31(self):
-            return self.buyStock("STOBLACK", 31)
+            return self.buyStock('STOBLACK', 31)
 
         def buyStoreStoblack32(self):
-            return self.buyStock("STOBLACK", 32)
+            return self.buyStock('STOBLACK', 32)
 
         def buyStoreStoblack33(self):
-            return self.buyStock("STOBLACK", 33)
+            return self.buyStock('STOBLACK', 33)
 
         def identifyStoreStoblack(self):
-            return self.identify("STOBLACK")
+            return self.identify('STOBLACK')
 
         def canUseStoreTav0114(self):
-            return self.canUseStore("TAV0114")
+            return self.canUseStore('TAV0114')
 
         def drinkStoreTav01140(self):
-            return self.buyDrink("TAV0114", 0)
+            return self.buyDrink('TAV0114', 0)
 
         def drinkStoreTav01141(self):
-            return self.buyDrink("TAV0114", 1)
+            return self.buyDrink('TAV0114', 1)
 
         def drinkStoreTav01142(self):
-            return self.buyDrink("TAV0114", 2)
+            return self.buyDrink('TAV0114', 2)
 
         def drinkStoreTav01143(self):
-            return self.buyDrink("TAV0114", 3)
+            return self.buyDrink('TAV0114', 3)
 
         def drinkStoreTav01144(self):
-            return self.buyDrink("TAV0114", 4)
+            return self.buyDrink('TAV0114', 4)
 
         def drinkStoreTav01145(self):
-            return self.buyDrink("TAV0114", 5)
+            return self.buyDrink('TAV0114', 5)
 
         def drinkStoreTav01146(self):
-            return self.buyDrink("TAV0114", 6)
+            return self.buyDrink('TAV0114', 6)
 
         def drinkStoreTav01147(self):
-            return self.buyDrink("TAV0114", 7)
+            return self.buyDrink('TAV0114', 7)
 
         def restStoreTav01140(self):
-            return self.rest("TAV0114", 0)
+            return self.rest('TAV0114', 0)
 
         def restStoreTav01141(self):
-            return self.rest("TAV0114", 1)
+            return self.rest('TAV0114', 1)
 
         def restStoreTav01142(self):
-            return self.rest("TAV0114", 2)
+            return self.rest('TAV0114', 2)
 
         def canUseStoreTem0132(self):
-            return self.canUseStore("TEM0132")
+            return self.canUseStore('TEM0132')
 
         def buyStoreTem01320(self):
-            return self.buyStock("TEM0132", 0)
+            return self.buyStock('TEM0132', 0)
 
         def buyStoreTem01321(self):
-            return self.buyStock("TEM0132", 1)
+            return self.buyStock('TEM0132', 1)
 
         def buyStoreTem01322(self):
-            return self.buyStock("TEM0132", 2)
+            return self.buyStock('TEM0132', 2)
 
         def buyStoreTem01323(self):
-            return self.buyStock("TEM0132", 3)
+            return self.buyStock('TEM0132', 3)
 
         def buyStoreTem01324(self):
-            return self.buyStock("TEM0132", 4)
+            return self.buyStock('TEM0132', 4)
 
         def identifyStoreTem0132(self):
-            return self.identify("TEM0132")
+            return self.identify('TEM0132')
 
         def canUseStoreSto0703(self):
-            return self.canUseStore("STO0703")
+            return self.canUseStore('STO0703')
 
         def buyStoreSto07030(self):
-            return self.buyStock("STO0703", 0)
+            return self.buyStock('STO0703', 0)
 
         def buyStoreSto07031(self):
-            return self.buyStock("STO0703", 1)
+            return self.buyStock('STO0703', 1)
 
         def buyStoreSto07032(self):
-            return self.buyStock("STO0703", 2)
+            return self.buyStock('STO0703', 2)
 
         def buyStoreSto07033(self):
-            return self.buyStock("STO0703", 3)
+            return self.buyStock('STO0703', 3)
 
         def buyStoreSto07034(self):
-            return self.buyStock("STO0703", 4)
+            return self.buyStock('STO0703', 4)
 
         def buyStoreSto07035(self):
-            return self.buyStock("STO0703", 5)
+            return self.buyStock('STO0703', 5)
 
         def buyStoreSto07036(self):
-            return self.buyStock("STO0703", 6)
+            return self.buyStock('STO0703', 6)
 
         def buyStoreSto07037(self):
-            return self.buyStock("STO0703", 7)
+            return self.buyStock('STO0703', 7)
 
         def buyStoreSto07038(self):
-            return self.buyStock("STO0703", 8)
+            return self.buyStock('STO0703', 8)
 
         def buyStoreSto07039(self):
-            return self.buyStock("STO0703", 9)
+            return self.buyStock('STO0703', 9)
 
         def buyStoreSto070310(self):
-            return self.buyStock("STO0703", 10)
+            return self.buyStock('STO0703', 10)
 
         def buyStoreSto070311(self):
-            return self.buyStock("STO0703", 11)
+            return self.buyStock('STO0703', 11)
 
         def buyStoreSto070312(self):
-            return self.buyStock("STO0703", 12)
+            return self.buyStock('STO0703', 12)
 
         def buyStoreSto070313(self):
-            return self.buyStock("STO0703", 13)
+            return self.buyStock('STO0703', 13)
 
         def buyStoreSto070314(self):
-            return self.buyStock("STO0703", 14)
+            return self.buyStock('STO0703', 14)
 
         def buyStoreSto070315(self):
-            return self.buyStock("STO0703", 15)
+            return self.buyStock('STO0703', 15)
 
         def buyStoreSto070316(self):
-            return self.buyStock("STO0703", 16)
+            return self.buyStock('STO0703', 16)
 
         def buyStoreSto070317(self):
-            return self.buyStock("STO0703", 17)
+            return self.buyStock('STO0703', 17)
 
         def buyStoreSto070318(self):
-            return self.buyStock("STO0703", 18)
+            return self.buyStock('STO0703', 18)
 
         def buyStoreSto070319(self):
-            return self.buyStock("STO0703", 19)
+            return self.buyStock('STO0703', 19)
 
         def buyStoreSto070320(self):
-            return self.buyStock("STO0703", 20)
+            return self.buyStock('STO0703', 20)
 
         def buyStoreSto070321(self):
-            return self.buyStock("STO0703", 21)
+            return self.buyStock('STO0703', 21)
 
         def buyStoreSto070322(self):
-            return self.buyStock("STO0703", 22)
+            return self.buyStock('STO0703', 22)
 
         def buyStoreSto070323(self):
-            return self.buyStock("STO0703", 23)
+            return self.buyStock('STO0703', 23)
 
         def buyStoreSto070324(self):
-            return self.buyStock("STO0703", 24)
+            return self.buyStock('STO0703', 24)
 
         def buyStoreSto070325(self):
-            return self.buyStock("STO0703", 25)
+            return self.buyStock('STO0703', 25)
 
         def buyStoreSto070326(self):
-            return self.buyStock("STO0703", 26)
+            return self.buyStock('STO0703', 26)
 
         def buyStoreSto070327(self):
-            return self.buyStock("STO0703", 27)
+            return self.buyStock('STO0703', 27)
 
         def buyStoreSto070328(self):
-            return self.buyStock("STO0703", 28)
+            return self.buyStock('STO0703', 28)
 
         def buyStoreSto070329(self):
-            return self.buyStock("STO0703", 29)
+            return self.buyStock('STO0703', 29)
 
         def buyStoreSto070330(self):
-            return self.buyStock("STO0703", 30)
+            return self.buyStock('STO0703', 30)
 
         def buyStoreSto070331(self):
-            return self.buyStock("STO0703", 31)
+            return self.buyStock('STO0703', 31)
 
         def buyStoreSto070332(self):
-            return self.buyStock("STO0703", 32)
+            return self.buyStock('STO0703', 32)
 
         def buyStoreSto070333(self):
-            return self.buyStock("STO0703", 33)
+            return self.buyStock('STO0703', 33)
 
         def buyStoreSto070334(self):
-            return self.buyStock("STO0703", 34)
+            return self.buyStock('STO0703', 34)
 
         def buyStoreSto070335(self):
-            return self.buyStock("STO0703", 35)
+            return self.buyStock('STO0703', 35)
 
         def buyStoreSto070336(self):
-            return self.buyStock("STO0703", 36)
+            return self.buyStock('STO0703', 36)
 
         def buyStoreSto070337(self):
-            return self.buyStock("STO0703", 37)
+            return self.buyStock('STO0703', 37)
 
         def buyStoreSto070338(self):
-            return self.buyStock("STO0703", 38)
+            return self.buyStock('STO0703', 38)
 
         def buyStoreSto070339(self):
-            return self.buyStock("STO0703", 39)
+            return self.buyStock('STO0703', 39)
 
         def buyStoreSto070340(self):
-            return self.buyStock("STO0703", 40)
+            return self.buyStock('STO0703', 40)
 
         def buyStoreSto070341(self):
-            return self.buyStock("STO0703", 41)
+            return self.buyStock('STO0703', 41)
 
         def buyStoreSto070342(self):
-            return self.buyStock("STO0703", 42)
+            return self.buyStock('STO0703', 42)
 
         def buyStoreSto070343(self):
-            return self.buyStock("STO0703", 43)
+            return self.buyStock('STO0703', 43)
 
         def buyStoreSto070344(self):
-            return self.buyStock("STO0703", 44)
+            return self.buyStock('STO0703', 44)
 
         def buyStoreSto070345(self):
-            return self.buyStock("STO0703", 45)
+            return self.buyStock('STO0703', 45)
 
         def buyStoreSto070346(self):
-            return self.buyStock("STO0703", 46)
+            return self.buyStock('STO0703', 46)
 
         def buyStoreSto070347(self):
-            return self.buyStock("STO0703", 47)
+            return self.buyStock('STO0703', 47)
 
         def buyStoreSto070348(self):
-            return self.buyStock("STO0703", 48)
+            return self.buyStock('STO0703', 48)
 
         def buyStoreSto070349(self):
-            return self.buyStock("STO0703", 49)
+            return self.buyStock('STO0703', 49)
 
         def buyStoreSto070350(self):
-            return self.buyStock("STO0703", 50)
+            return self.buyStock('STO0703', 50)
 
         def buyStoreSto070351(self):
-            return self.buyStock("STO0703", 51)
+            return self.buyStock('STO0703', 51)
 
         def buyStoreSto070352(self):
-            return self.buyStock("STO0703", 52)
+            return self.buyStock('STO0703', 52)
 
         def buyStoreSto070353(self):
-            return self.buyStock("STO0703", 53)
+            return self.buyStock('STO0703', 53)
 
         def buyStoreSto070354(self):
-            return self.buyStock("STO0703", 54)
+            return self.buyStock('STO0703', 54)
 
         def buyStoreSto070355(self):
-            return self.buyStock("STO0703", 55)
+            return self.buyStock('STO0703', 55)
 
         def buyStoreSto070356(self):
-            return self.buyStock("STO0703", 56)
+            return self.buyStock('STO0703', 56)
 
         def buyStoreSto070357(self):
-            return self.buyStock("STO0703", 57)
+            return self.buyStock('STO0703', 57)
 
         def buyStoreSto070358(self):
-            return self.buyStock("STO0703", 58)
+            return self.buyStock('STO0703', 58)
 
         def buyStoreSto070359(self):
-            return self.buyStock("STO0703", 59)
+            return self.buyStock('STO0703', 59)
 
         def buyStoreSto070360(self):
-            return self.buyStock("STO0703", 60)
+            return self.buyStock('STO0703', 60)
 
         def buyStoreSto070361(self):
-            return self.buyStock("STO0703", 61)
+            return self.buyStock('STO0703', 61)
 
         def buyStoreSto070362(self):
-            return self.buyStock("STO0703", 62)
+            return self.buyStock('STO0703', 62)
 
         def buyStoreSto070363(self):
-            return self.buyStock("STO0703", 63)
+            return self.buyStock('STO0703', 63)
 
         def buyStoreSto070364(self):
-            return self.buyStock("STO0703", 64)
+            return self.buyStock('STO0703', 64)
 
         def buyStoreSto070365(self):
-            return self.buyStock("STO0703", 65)
+            return self.buyStock('STO0703', 65)
 
         def buyStoreSto070366(self):
-            return self.buyStock("STO0703", 66)
+            return self.buyStock('STO0703', 66)
 
         def buyStoreSto070367(self):
-            return self.buyStock("STO0703", 67)
+            return self.buyStock('STO0703', 67)
 
         def buyStoreSto070368(self):
-            return self.buyStock("STO0703", 68)
+            return self.buyStock('STO0703', 68)
 
         def buyStoreSto070369(self):
-            return self.buyStock("STO0703", 69)
+            return self.buyStock('STO0703', 69)
 
         def buyStoreSto070370(self):
-            return self.buyStock("STO0703", 70)
+            return self.buyStock('STO0703', 70)
 
         def buyStoreSto070371(self):
-            return self.buyStock("STO0703", 71)
+            return self.buyStock('STO0703', 71)
 
         def buyStoreSto070372(self):
-            return self.buyStock("STO0703", 72)
+            return self.buyStock('STO0703', 72)
 
         def buyStoreSto070373(self):
-            return self.buyStock("STO0703", 73)
+            return self.buyStock('STO0703', 73)
 
         def buyStoreSto070374(self):
-            return self.buyStock("STO0703", 74)
+            return self.buyStock('STO0703', 74)
 
         def buyStoreSto070375(self):
-            return self.buyStock("STO0703", 75)
+            return self.buyStock('STO0703', 75)
 
         def buyStoreSto070376(self):
-            return self.buyStock("STO0703", 76)
+            return self.buyStock('STO0703', 76)
 
         def buyStoreSto070377(self):
-            return self.buyStock("STO0703", 77)
+            return self.buyStock('STO0703', 77)
 
         def buyStoreSto070378(self):
-            return self.buyStock("STO0703", 78)
+            return self.buyStock('STO0703', 78)
 
         def buyStoreSto070379(self):
-            return self.buyStock("STO0703", 79)
+            return self.buyStock('STO0703', 79)
 
         def buyStoreSto070380(self):
-            return self.buyStock("STO0703", 80)
+            return self.buyStock('STO0703', 80)
 
         def buyStoreSto070381(self):
-            return self.buyStock("STO0703", 81)
+            return self.buyStock('STO0703', 81)
 
         def buyStoreSto070382(self):
-            return self.buyStock("STO0703", 82)
+            return self.buyStock('STO0703', 82)
 
         def buyStoreSto070383(self):
-            return self.buyStock("STO0703", 83)
+            return self.buyStock('STO0703', 83)
 
         def buyStoreSto070384(self):
-            return self.buyStock("STO0703", 84)
+            return self.buyStock('STO0703', 84)
 
         def buyStoreSto070385(self):
-            return self.buyStock("STO0703", 85)
+            return self.buyStock('STO0703', 85)
 
         def buyStoreSto070386(self):
-            return self.buyStock("STO0703", 86)
+            return self.buyStock('STO0703', 86)
 
         def buyStoreSto070387(self):
-            return self.buyStock("STO0703", 87)
+            return self.buyStock('STO0703', 87)
 
         def buyStoreSto070388(self):
-            return self.buyStock("STO0703", 88)
+            return self.buyStock('STO0703', 88)
 
         def buyStoreSto070389(self):
-            return self.buyStock("STO0703", 89)
+            return self.buyStock('STO0703', 89)
 
         def buyStoreSto070390(self):
-            return self.buyStock("STO0703", 90)
+            return self.buyStock('STO0703', 90)
 
         def buyStoreSto070391(self):
-            return self.buyStock("STO0703", 91)
+            return self.buyStock('STO0703', 91)
 
         def buyStoreSto070392(self):
-            return self.buyStock("STO0703", 92)
+            return self.buyStock('STO0703', 92)
 
         def buyStoreSto070393(self):
-            return self.buyStock("STO0703", 93)
+            return self.buyStock('STO0703', 93)
 
         def buyStoreSto070394(self):
-            return self.buyStock("STO0703", 94)
+            return self.buyStock('STO0703', 94)
 
         def buyStoreSto070395(self):
-            return self.buyStock("STO0703", 95)
+            return self.buyStock('STO0703', 95)
 
         def buyStoreSto070396(self):
-            return self.buyStock("STO0703", 96)
+            return self.buyStock('STO0703', 96)
 
         def buyStoreSto070397(self):
-            return self.buyStock("STO0703", 97)
+            return self.buyStock('STO0703', 97)
 
         def buyStoreSto070398(self):
-            return self.buyStock("STO0703", 98)
+            return self.buyStock('STO0703', 98)
 
         def buyStoreSto070399(self):
-            return self.buyStock("STO0703", 99)
+            return self.buyStock('STO0703', 99)
 
         def buyStoreSto0703100(self):
-            return self.buyStock("STO0703", 100)
+            return self.buyStock('STO0703', 100)
 
         def buyStoreSto0703101(self):
-            return self.buyStock("STO0703", 101)
+            return self.buyStock('STO0703', 101)
 
         def buyStoreSto0703102(self):
-            return self.buyStock("STO0703", 102)
+            return self.buyStock('STO0703', 102)
 
         def buyStoreSto0703103(self):
-            return self.buyStock("STO0703", 103)
+            return self.buyStock('STO0703', 103)
 
         def buyStoreSto0703104(self):
-            return self.buyStock("STO0703", 104)
+            return self.buyStock('STO0703', 104)
 
         def buyStoreSto0703105(self):
-            return self.buyStock("STO0703", 105)
+            return self.buyStock('STO0703', 105)
 
         def buyStoreSto0703106(self):
-            return self.buyStock("STO0703", 106)
+            return self.buyStock('STO0703', 106)
 
         def buyStoreSto0703107(self):
-            return self.buyStock("STO0703", 107)
+            return self.buyStock('STO0703', 107)
 
         def buyStoreSto0703108(self):
-            return self.buyStock("STO0703", 108)
+            return self.buyStock('STO0703', 108)
 
         def buyStoreSto0703109(self):
-            return self.buyStock("STO0703", 109)
+            return self.buyStock('STO0703', 109)
 
         def buyStoreSto0703110(self):
-            return self.buyStock("STO0703", 110)
+            return self.buyStock('STO0703', 110)
 
         def buyStoreSto0703111(self):
-            return self.buyStock("STO0703", 111)
+            return self.buyStock('STO0703', 111)
 
         def buyStoreSto0703112(self):
-            return self.buyStock("STO0703", 112)
+            return self.buyStock('STO0703', 112)
 
         def buyStoreSto0703113(self):
-            return self.buyStock("STO0703", 113)
+            return self.buyStock('STO0703', 113)
 
         def buyStoreSto0703114(self):
-            return self.buyStock("STO0703", 114)
+            return self.buyStock('STO0703', 114)
 
         def buyStoreSto0703115(self):
-            return self.buyStock("STO0703", 115)
+            return self.buyStock('STO0703', 115)
 
         def buyStoreSto0703116(self):
-            return self.buyStock("STO0703", 116)
+            return self.buyStock('STO0703', 116)
 
         def buyStoreSto0703117(self):
-            return self.buyStock("STO0703", 117)
+            return self.buyStock('STO0703', 117)
 
         def buyStoreSto0703118(self):
-            return self.buyStock("STO0703", 118)
+            return self.buyStock('STO0703', 118)
 
         def buyStoreSto0703119(self):
-            return self.buyStock("STO0703", 119)
+            return self.buyStock('STO0703', 119)
 
         def buyStoreSto0703120(self):
-            return self.buyStock("STO0703", 120)
+            return self.buyStock('STO0703', 120)
 
         def buyStoreSto0703121(self):
-            return self.buyStock("STO0703", 121)
+            return self.buyStock('STO0703', 121)
 
         def buyStoreSto0703122(self):
-            return self.buyStock("STO0703", 122)
+            return self.buyStock('STO0703', 122)
 
         def buyStoreSto0703123(self):
-            return self.buyStock("STO0703", 123)
+            return self.buyStock('STO0703', 123)
 
         def buyStoreSto0703124(self):
-            return self.buyStock("STO0703", 124)
+            return self.buyStock('STO0703', 124)
 
         def buyStoreSto0703125(self):
-            return self.buyStock("STO0703", 125)
+            return self.buyStock('STO0703', 125)
 
         def buyStoreSto0703126(self):
-            return self.buyStock("STO0703", 126)
+            return self.buyStock('STO0703', 126)
 
         def buyStoreSto0703127(self):
-            return self.buyStock("STO0703", 127)
+            return self.buyStock('STO0703', 127)
 
         def buyStoreSto0703128(self):
-            return self.buyStock("STO0703", 128)
+            return self.buyStock('STO0703', 128)
 
         def buyStoreSto0703129(self):
-            return self.buyStock("STO0703", 129)
+            return self.buyStock('STO0703', 129)
 
         def buyStoreSto0703130(self):
-            return self.buyStock("STO0703", 130)
+            return self.buyStock('STO0703', 130)
 
         def buyStoreSto0703131(self):
-            return self.buyStock("STO0703", 131)
+            return self.buyStock('STO0703', 131)
 
         def buyStoreSto0703132(self):
-            return self.buyStock("STO0703", 132)
+            return self.buyStock('STO0703', 132)
 
         def buyStoreSto0703133(self):
-            return self.buyStock("STO0703", 133)
+            return self.buyStock('STO0703', 133)
 
         def buyStoreSto0703134(self):
-            return self.buyStock("STO0703", 134)
+            return self.buyStock('STO0703', 134)
 
         def buyStoreSto0703135(self):
-            return self.buyStock("STO0703", 135)
+            return self.buyStock('STO0703', 135)
 
         def buyStoreSto0703136(self):
-            return self.buyStock("STO0703", 136)
+            return self.buyStock('STO0703', 136)
 
         def buyStoreSto0703137(self):
-            return self.buyStock("STO0703", 137)
+            return self.buyStock('STO0703', 137)
 
         def buyStoreSto0703138(self):
-            return self.buyStock("STO0703", 138)
+            return self.buyStock('STO0703', 138)
 
         def buyStoreSto0703139(self):
-            return self.buyStock("STO0703", 139)
+            return self.buyStock('STO0703', 139)
 
         def buyStoreSto0703140(self):
-            return self.buyStock("STO0703", 140)
+            return self.buyStock('STO0703', 140)
 
         def buyStoreSto0703141(self):
-            return self.buyStock("STO0703", 141)
+            return self.buyStock('STO0703', 141)
 
         def buyStoreSto0703142(self):
-            return self.buyStock("STO0703", 142)
+            return self.buyStock('STO0703', 142)
 
         def buyStoreSto0703143(self):
-            return self.buyStock("STO0703", 143)
+            return self.buyStock('STO0703', 143)
 
         def buyStoreSto0703144(self):
-            return self.buyStock("STO0703", 144)
+            return self.buyStock('STO0703', 144)
 
         def buyStoreSto0703145(self):
-            return self.buyStock("STO0703", 145)
+            return self.buyStock('STO0703', 145)
 
         def buyStoreSto0703146(self):
-            return self.buyStock("STO0703", 146)
+            return self.buyStock('STO0703', 146)
 
         def buyStoreSto0703147(self):
-            return self.buyStock("STO0703", 147)
+            return self.buyStock('STO0703', 147)
 
         def buyStoreSto0703148(self):
-            return self.buyStock("STO0703", 148)
+            return self.buyStock('STO0703', 148)
 
         def buyStoreSto0703149(self):
-            return self.buyStock("STO0703", 149)
+            return self.buyStock('STO0703', 149)
 
         def identifyStoreSto0703(self):
-            return self.identify("STO0703")
+            return self.identify('STO0703')
 
         def canUseStoreInn0105(self):
-            return self.canUseStore("INN0105")
+            return self.canUseStore('INN0105')
 
         def drinkStoreInn01050(self):
-            return self.buyDrink("INN0105", 0)
+            return self.buyDrink('INN0105', 0)
 
         def drinkStoreInn01051(self):
-            return self.buyDrink("INN0105", 1)
+            return self.buyDrink('INN0105', 1)
 
         def drinkStoreInn01052(self):
-            return self.buyDrink("INN0105", 2)
+            return self.buyDrink('INN0105', 2)
 
         def drinkStoreInn01053(self):
-            return self.buyDrink("INN0105", 3)
+            return self.buyDrink('INN0105', 3)
 
         def drinkStoreInn01054(self):
-            return self.buyDrink("INN0105", 4)
+            return self.buyDrink('INN0105', 4)
 
         def drinkStoreInn01055(self):
-            return self.buyDrink("INN0105", 5)
+            return self.buyDrink('INN0105', 5)
 
         def restStoreInn01050(self):
-            return self.rest("INN0105", 0)
+            return self.rest('INN0105', 0)
 
         def restStoreInn01051(self):
-            return self.rest("INN0105", 1)
+            return self.rest('INN0105', 1)
 
         def restStoreInn01052(self):
-            return self.rest("INN0105", 2)
+            return self.rest('INN0105', 2)
 
         def restStoreInn01053(self):
-            return self.rest("INN0105", 3)
+            return self.rest('INN0105', 3)
 
         def canUseStoreStocheap(self):
-            return self.canUseStore("STOCHEAP")
+            return self.canUseStore('STOCHEAP')
 
         def buyStoreStocheap0(self):
-            return self.buyStock("STOCHEAP", 0)
+            return self.buyStock('STOCHEAP', 0)
 
         def buyStoreStocheap1(self):
-            return self.buyStock("STOCHEAP", 1)
+            return self.buyStock('STOCHEAP', 1)
 
         def buyStoreStocheap2(self):
-            return self.buyStock("STOCHEAP", 2)
+            return self.buyStock('STOCHEAP', 2)
 
         def buyStoreStocheap3(self):
-            return self.buyStock("STOCHEAP", 3)
+            return self.buyStock('STOCHEAP', 3)
 
         def buyStoreStocheap4(self):
-            return self.buyStock("STOCHEAP", 4)
+            return self.buyStock('STOCHEAP', 4)
 
         def buyStoreStocheap5(self):
-            return self.buyStock("STOCHEAP", 5)
+            return self.buyStock('STOCHEAP', 5)
 
         def buyStoreStocheap6(self):
-            return self.buyStock("STOCHEAP", 6)
+            return self.buyStock('STOCHEAP', 6)
 
         def buyStoreStocheap7(self):
-            return self.buyStock("STOCHEAP", 7)
+            return self.buyStock('STOCHEAP', 7)
 
         def buyStoreStocheap8(self):
-            return self.buyStock("STOCHEAP", 8)
+            return self.buyStock('STOCHEAP', 8)
 
         def buyStoreStocheap9(self):
-            return self.buyStock("STOCHEAP", 9)
+            return self.buyStock('STOCHEAP', 9)
 
         def buyStoreStocheap10(self):
-            return self.buyStock("STOCHEAP", 10)
+            return self.buyStock('STOCHEAP', 10)
 
         def buyStoreStocheap11(self):
-            return self.buyStock("STOCHEAP", 11)
+            return self.buyStock('STOCHEAP', 11)
 
         def buyStoreStocheap12(self):
-            return self.buyStock("STOCHEAP", 12)
+            return self.buyStock('STOCHEAP', 12)
 
         def buyStoreStocheap13(self):
-            return self.buyStock("STOCHEAP", 13)
+            return self.buyStock('STOCHEAP', 13)
 
         def identifyStoreStocheap(self):
-            return self.identify("STOCHEAP")
+            return self.identify('STOCHEAP')
 
         def canUseStoreTav0810(self):
-            return self.canUseStore("TAV0810")
+            return self.canUseStore('TAV0810')
 
         def buyStoreTav08100(self):
-            return self.buyStock("TAV0810", 0)
+            return self.buyStock('TAV0810', 0)
 
         def buyStoreTav08101(self):
-            return self.buyStock("TAV0810", 1)
+            return self.buyStock('TAV0810', 1)
 
         def buyStoreTav08102(self):
-            return self.buyStock("TAV0810", 2)
+            return self.buyStock('TAV0810', 2)
 
         def buyStoreTav08103(self):
-            return self.buyStock("TAV0810", 3)
+            return self.buyStock('TAV0810', 3)
 
         def buyStoreTav08104(self):
-            return self.buyStock("TAV0810", 4)
+            return self.buyStock('TAV0810', 4)
 
         def buyStoreTav08105(self):
-            return self.buyStock("TAV0810", 5)
+            return self.buyStock('TAV0810', 5)
 
         def buyStoreTav08106(self):
-            return self.buyStock("TAV0810", 6)
+            return self.buyStock('TAV0810', 6)
 
         def buyStoreTav08107(self):
-            return self.buyStock("TAV0810", 7)
+            return self.buyStock('TAV0810', 7)
 
         def buyStoreTav08108(self):
-            return self.buyStock("TAV0810", 8)
+            return self.buyStock('TAV0810', 8)
 
         def buyStoreTav08109(self):
-            return self.buyStock("TAV0810", 9)
+            return self.buyStock('TAV0810', 9)
 
         def buyStoreTav081010(self):
-            return self.buyStock("TAV0810", 10)
+            return self.buyStock('TAV0810', 10)
 
         def buyStoreTav081011(self):
-            return self.buyStock("TAV0810", 11)
+            return self.buyStock('TAV0810', 11)
 
         def buyStoreTav081012(self):
-            return self.buyStock("TAV0810", 12)
+            return self.buyStock('TAV0810', 12)
 
         def buyStoreTav081013(self):
-            return self.buyStock("TAV0810", 13)
+            return self.buyStock('TAV0810', 13)
 
         def buyStoreTav081014(self):
-            return self.buyStock("TAV0810", 14)
+            return self.buyStock('TAV0810', 14)
 
         def buyStoreTav081015(self):
-            return self.buyStock("TAV0810", 15)
+            return self.buyStock('TAV0810', 15)
 
         def buyStoreTav081016(self):
-            return self.buyStock("TAV0810", 16)
+            return self.buyStock('TAV0810', 16)
 
         def buyStoreTav081017(self):
-            return self.buyStock("TAV0810", 17)
+            return self.buyStock('TAV0810', 17)
 
         def buyStoreTav081018(self):
-            return self.buyStock("TAV0810", 18)
+            return self.buyStock('TAV0810', 18)
 
         def buyStoreTav081019(self):
-            return self.buyStock("TAV0810", 19)
+            return self.buyStock('TAV0810', 19)
 
         def buyStoreTav081020(self):
-            return self.buyStock("TAV0810", 20)
+            return self.buyStock('TAV0810', 20)
 
         def buyStoreTav081021(self):
-            return self.buyStock("TAV0810", 21)
+            return self.buyStock('TAV0810', 21)
 
         def buyStoreTav081022(self):
-            return self.buyStock("TAV0810", 22)
+            return self.buyStock('TAV0810', 22)
 
         def buyStoreTav081023(self):
-            return self.buyStock("TAV0810", 23)
+            return self.buyStock('TAV0810', 23)
 
         def buyStoreTav081024(self):
-            return self.buyStock("TAV0810", 24)
+            return self.buyStock('TAV0810', 24)
 
         def identifyStoreTav0810(self):
-            return self.identify("TAV0810")
+            return self.identify('TAV0810')
 
         def canUseStoreSto0706(self):
-            return self.canUseStore("STO0706")
+            return self.canUseStore('STO0706')
 
         def buyStoreSto07060(self):
-            return self.buyStock("STO0706", 0)
+            return self.buyStock('STO0706', 0)
 
         def buyStoreSto07061(self):
-            return self.buyStock("STO0706", 1)
+            return self.buyStock('STO0706', 1)
 
         def buyStoreSto07062(self):
-            return self.buyStock("STO0706", 2)
+            return self.buyStock('STO0706', 2)
 
         def buyStoreSto07063(self):
-            return self.buyStock("STO0706", 3)
+            return self.buyStock('STO0706', 3)
 
         def buyStoreSto07064(self):
-            return self.buyStock("STO0706", 4)
+            return self.buyStock('STO0706', 4)
 
         def buyStoreSto07065(self):
-            return self.buyStock("STO0706", 5)
+            return self.buyStock('STO0706', 5)
 
         def buyStoreSto07066(self):
-            return self.buyStock("STO0706", 6)
+            return self.buyStock('STO0706', 6)
 
         def buyStoreSto07067(self):
-            return self.buyStock("STO0706", 7)
+            return self.buyStock('STO0706', 7)
 
         def buyStoreSto07068(self):
-            return self.buyStock("STO0706", 8)
+            return self.buyStock('STO0706', 8)
 
         def identifyStoreSto0706(self):
-            return self.identify("STO0706")
+            return self.identify('STO0706')
 
         def canUseStoreInn0119(self):
-            return self.canUseStore("INN0119")
+            return self.canUseStore('INN0119')
 
         def drinkStoreInn01190(self):
-            return self.buyDrink("INN0119", 0)
+            return self.buyDrink('INN0119', 0)
 
         def drinkStoreInn01191(self):
-            return self.buyDrink("INN0119", 1)
+            return self.buyDrink('INN0119', 1)
 
         def drinkStoreInn01192(self):
-            return self.buyDrink("INN0119", 2)
+            return self.buyDrink('INN0119', 2)
 
         def drinkStoreInn01193(self):
-            return self.buyDrink("INN0119", 3)
+            return self.buyDrink('INN0119', 3)
 
         def restStoreInn01190(self):
-            return self.rest("INN0119", 0)
+            return self.rest('INN0119', 0)
 
         def restStoreInn01191(self):
-            return self.rest("INN0119", 1)
+            return self.rest('INN0119', 1)
 
         def restStoreInn01192(self):
-            return self.rest("INN0119", 2)
+            return self.rest('INN0119', 2)
 
         def restStoreInn01193(self):
-            return self.rest("INN0119", 3)
+            return self.rest('INN0119', 3)
 
         def canUseStoreTem0131(self):
-            return self.canUseStore("TEM0131")
+            return self.canUseStore('TEM0131')
 
         def buyStoreTem01310(self):
-            return self.buyStock("TEM0131", 0)
+            return self.buyStock('TEM0131', 0)
 
         def buyStoreTem01311(self):
-            return self.buyStock("TEM0131", 1)
+            return self.buyStock('TEM0131', 1)
 
         def buyStoreTem01312(self):
-            return self.buyStock("TEM0131", 2)
+            return self.buyStock('TEM0131', 2)
 
         def buyStoreTem01313(self):
-            return self.buyStock("TEM0131", 3)
+            return self.buyStock('TEM0131', 3)
 
         def buyStoreTem01314(self):
-            return self.buyStock("TEM0131", 4)
+            return self.buyStock('TEM0131', 4)
 
         def serviceStoreTem01310(self):
-            return self.buyService("TEM0131", 0)
+            return self.buyService('TEM0131', 0)
 
         def serviceStoreTem01311(self):
-            return self.buyService("TEM0131", 1)
+            return self.buyService('TEM0131', 1)
 
         def serviceStoreTem01312(self):
-            return self.buyService("TEM0131", 2)
+            return self.buyService('TEM0131', 2)
 
         def serviceStoreTem01313(self):
-            return self.buyService("TEM0131", 3)
+            return self.buyService('TEM0131', 3)
 
         def serviceStoreTem01314(self):
-            return self.buyService("TEM0131", 4)
+            return self.buyService('TEM0131', 4)
 
         def serviceStoreTem01315(self):
-            return self.buyService("TEM0131", 5)
+            return self.buyService('TEM0131', 5)
 
         def identifyStoreTem0131(self):
-            return self.identify("TEM0131")
+            return self.identify('TEM0131')
 
         def canUseStoreTem0002(self):
-            return self.canUseStore("TEM0002")
+            return self.canUseStore('TEM0002')
 
         def buyStoreTem00020(self):
-            return self.buyStock("TEM0002", 0)
+            return self.buyStock('TEM0002', 0)
 
         def buyStoreTem00021(self):
-            return self.buyStock("TEM0002", 1)
+            return self.buyStock('TEM0002', 1)
 
         def buyStoreTem00022(self):
-            return self.buyStock("TEM0002", 2)
+            return self.buyStock('TEM0002', 2)
 
         def buyStoreTem00023(self):
-            return self.buyStock("TEM0002", 3)
+            return self.buyStock('TEM0002', 3)
 
         def serviceStoreTem00020(self):
-            return self.buyService("TEM0002", 0)
+            return self.buyService('TEM0002', 0)
 
         def serviceStoreTem00021(self):
-            return self.buyService("TEM0002", 1)
+            return self.buyService('TEM0002', 1)
 
         def serviceStoreTem00022(self):
-            return self.buyService("TEM0002", 2)
+            return self.buyService('TEM0002', 2)
 
         def serviceStoreTem00023(self):
-            return self.buyService("TEM0002", 3)
+            return self.buyService('TEM0002', 3)
 
         def serviceStoreTem00024(self):
-            return self.buyService("TEM0002", 4)
+            return self.buyService('TEM0002', 4)
 
         def serviceStoreTem00025(self):
-            return self.buyService("TEM0002", 5)
+            return self.buyService('TEM0002', 5)
 
         def identifyStoreTem0002(self):
-            return self.identify("TEM0002")
+            return self.identify('TEM0002')
 
         def canUseStoreTav0809(self):
-            return self.canUseStore("TAV0809")
+            return self.canUseStore('TAV0809')
 
         def buyStoreTav08090(self):
-            return self.buyStock("TAV0809", 0)
+            return self.buyStock('TAV0809', 0)
 
         def buyStoreTav08091(self):
-            return self.buyStock("TAV0809", 1)
+            return self.buyStock('TAV0809', 1)
 
         def buyStoreTav08092(self):
-            return self.buyStock("TAV0809", 2)
+            return self.buyStock('TAV0809', 2)
 
         def buyStoreTav08093(self):
-            return self.buyStock("TAV0809", 3)
+            return self.buyStock('TAV0809', 3)
 
         def buyStoreTav08094(self):
-            return self.buyStock("TAV0809", 4)
+            return self.buyStock('TAV0809', 4)
 
         def buyStoreTav08095(self):
-            return self.buyStock("TAV0809", 5)
+            return self.buyStock('TAV0809', 5)
 
         def buyStoreTav08096(self):
-            return self.buyStock("TAV0809", 6)
+            return self.buyStock('TAV0809', 6)
 
         def buyStoreTav08097(self):
-            return self.buyStock("TAV0809", 7)
+            return self.buyStock('TAV0809', 7)
 
         def buyStoreTav08098(self):
-            return self.buyStock("TAV0809", 8)
+            return self.buyStock('TAV0809', 8)
 
         def identifyStoreTav0809(self):
-            return self.identify("TAV0809")
+            return self.identify('TAV0809')
 
         def canUseStoreSto1112(self):
-            return self.canUseStore("STO1112")
+            return self.canUseStore('STO1112')
 
         def buyStoreSto11120(self):
-            return self.buyStock("STO1112", 0)
+            return self.buyStock('STO1112', 0)
 
         def buyStoreSto11121(self):
-            return self.buyStock("STO1112", 1)
+            return self.buyStock('STO1112', 1)
 
         def buyStoreSto11122(self):
-            return self.buyStock("STO1112", 2)
+            return self.buyStock('STO1112', 2)
 
         def buyStoreSto11123(self):
-            return self.buyStock("STO1112", 3)
+            return self.buyStock('STO1112', 3)
 
         def buyStoreSto11124(self):
-            return self.buyStock("STO1112", 4)
+            return self.buyStock('STO1112', 4)
 
         def buyStoreSto11125(self):
-            return self.buyStock("STO1112", 5)
+            return self.buyStock('STO1112', 5)
 
         def buyStoreSto11126(self):
-            return self.buyStock("STO1112", 6)
+            return self.buyStock('STO1112', 6)
 
         def buyStoreSto11127(self):
-            return self.buyStock("STO1112", 7)
+            return self.buyStock('STO1112', 7)
 
         def buyStoreSto11128(self):
-            return self.buyStock("STO1112", 8)
+            return self.buyStock('STO1112', 8)
 
         def buyStoreSto11129(self):
-            return self.buyStock("STO1112", 9)
+            return self.buyStock('STO1112', 9)
 
         def buyStoreSto111210(self):
-            return self.buyStock("STO1112", 10)
+            return self.buyStock('STO1112', 10)
 
         def buyStoreSto111211(self):
-            return self.buyStock("STO1112", 11)
+            return self.buyStock('STO1112', 11)
 
         def buyStoreSto111212(self):
-            return self.buyStock("STO1112", 12)
+            return self.buyStock('STO1112', 12)
 
         def buyStoreSto111213(self):
-            return self.buyStock("STO1112", 13)
+            return self.buyStock('STO1112', 13)
 
         def buyStoreSto111214(self):
-            return self.buyStock("STO1112", 14)
+            return self.buyStock('STO1112', 14)
 
         def buyStoreSto111215(self):
-            return self.buyStock("STO1112", 15)
+            return self.buyStock('STO1112', 15)
 
         def buyStoreSto111216(self):
-            return self.buyStock("STO1112", 16)
+            return self.buyStock('STO1112', 16)
 
         def buyStoreSto111217(self):
-            return self.buyStock("STO1112", 17)
+            return self.buyStock('STO1112', 17)
 
         def buyStoreSto111218(self):
-            return self.buyStock("STO1112", 18)
+            return self.buyStock('STO1112', 18)
 
         def buyStoreSto111219(self):
-            return self.buyStock("STO1112", 19)
+            return self.buyStock('STO1112', 19)
 
         def buyStoreSto111220(self):
-            return self.buyStock("STO1112", 20)
+            return self.buyStock('STO1112', 20)
 
         def buyStoreSto111221(self):
-            return self.buyStock("STO1112", 21)
+            return self.buyStock('STO1112', 21)
 
         def buyStoreSto111222(self):
-            return self.buyStock("STO1112", 22)
+            return self.buyStock('STO1112', 22)
 
         def buyStoreSto111223(self):
-            return self.buyStock("STO1112", 23)
+            return self.buyStock('STO1112', 23)
 
         def buyStoreSto111224(self):
-            return self.buyStock("STO1112", 24)
+            return self.buyStock('STO1112', 24)
 
         def buyStoreSto111225(self):
-            return self.buyStock("STO1112", 25)
+            return self.buyStock('STO1112', 25)
 
         def buyStoreSto111226(self):
-            return self.buyStock("STO1112", 26)
+            return self.buyStock('STO1112', 26)
 
         def identifyStoreSto1112(self):
-            return self.identify("STO1112")
+            return self.identify('STO1112')
 
         def canUseStoreSto1115(self):
-            return self.canUseStore("STO1115")
+            return self.canUseStore('STO1115')
 
         def buyStoreSto11150(self):
-            return self.buyStock("STO1115", 0)
+            return self.buyStock('STO1115', 0)
 
         def buyStoreSto11151(self):
-            return self.buyStock("STO1115", 1)
+            return self.buyStock('STO1115', 1)
 
         def buyStoreSto11152(self):
-            return self.buyStock("STO1115", 2)
+            return self.buyStock('STO1115', 2)
 
         def buyStoreSto11153(self):
-            return self.buyStock("STO1115", 3)
+            return self.buyStock('STO1115', 3)
 
         def buyStoreSto11154(self):
-            return self.buyStock("STO1115", 4)
+            return self.buyStock('STO1115', 4)
 
         def buyStoreSto11155(self):
-            return self.buyStock("STO1115", 5)
+            return self.buyStock('STO1115', 5)
 
         def buyStoreSto11156(self):
-            return self.buyStock("STO1115", 6)
+            return self.buyStock('STO1115', 6)
 
         def buyStoreSto11157(self):
-            return self.buyStock("STO1115", 7)
+            return self.buyStock('STO1115', 7)
 
         def buyStoreSto11158(self):
-            return self.buyStock("STO1115", 8)
+            return self.buyStock('STO1115', 8)
 
         def buyStoreSto11159(self):
-            return self.buyStock("STO1115", 9)
+            return self.buyStock('STO1115', 9)
 
         def buyStoreSto111510(self):
-            return self.buyStock("STO1115", 10)
+            return self.buyStock('STO1115', 10)
 
         def buyStoreSto111511(self):
-            return self.buyStock("STO1115", 11)
+            return self.buyStock('STO1115', 11)
 
         def buyStoreSto111512(self):
-            return self.buyStock("STO1115", 12)
+            return self.buyStock('STO1115', 12)
 
         def buyStoreSto111513(self):
-            return self.buyStock("STO1115", 13)
+            return self.buyStock('STO1115', 13)
 
         def buyStoreSto111514(self):
-            return self.buyStock("STO1115", 14)
+            return self.buyStock('STO1115', 14)
 
         def buyStoreSto111515(self):
-            return self.buyStock("STO1115", 15)
+            return self.buyStock('STO1115', 15)
 
         def buyStoreSto111516(self):
-            return self.buyStock("STO1115", 16)
+            return self.buyStock('STO1115', 16)
 
         def buyStoreSto111517(self):
-            return self.buyStock("STO1115", 17)
+            return self.buyStock('STO1115', 17)
 
         def buyStoreSto111518(self):
-            return self.buyStock("STO1115", 18)
+            return self.buyStock('STO1115', 18)
 
         def buyStoreSto111519(self):
-            return self.buyStock("STO1115", 19)
+            return self.buyStock('STO1115', 19)
 
         def buyStoreSto111520(self):
-            return self.buyStock("STO1115", 20)
+            return self.buyStock('STO1115', 20)
 
         def buyStoreSto111521(self):
-            return self.buyStock("STO1115", 21)
+            return self.buyStock('STO1115', 21)
 
         def buyStoreSto111522(self):
-            return self.buyStock("STO1115", 22)
+            return self.buyStock('STO1115', 22)
 
         def buyStoreSto111523(self):
-            return self.buyStock("STO1115", 23)
+            return self.buyStock('STO1115', 23)
 
         def identifyStoreSto1115(self):
-            return self.identify("STO1115")
+            return self.identify('STO1115')
 
         def canUseStoreSto1116(self):
-            return self.canUseStore("STO1116")
+            return self.canUseStore('STO1116')
 
         def buyStoreSto11160(self):
-            return self.buyStock("STO1116", 0)
+            return self.buyStock('STO1116', 0)
 
         def buyStoreSto11161(self):
-            return self.buyStock("STO1116", 1)
+            return self.buyStock('STO1116', 1)
 
         def buyStoreSto11162(self):
-            return self.buyStock("STO1116", 2)
+            return self.buyStock('STO1116', 2)
 
         def buyStoreSto11163(self):
-            return self.buyStock("STO1116", 3)
+            return self.buyStock('STO1116', 3)
 
         def buyStoreSto11164(self):
-            return self.buyStock("STO1116", 4)
+            return self.buyStock('STO1116', 4)
 
         def buyStoreSto11165(self):
-            return self.buyStock("STO1116", 5)
+            return self.buyStock('STO1116', 5)
 
         def buyStoreSto11166(self):
-            return self.buyStock("STO1116", 6)
+            return self.buyStock('STO1116', 6)
 
         def buyStoreSto11167(self):
-            return self.buyStock("STO1116", 7)
+            return self.buyStock('STO1116', 7)
 
         def buyStoreSto11168(self):
-            return self.buyStock("STO1116", 8)
+            return self.buyStock('STO1116', 8)
 
         def buyStoreSto11169(self):
-            return self.buyStock("STO1116", 9)
+            return self.buyStock('STO1116', 9)
 
         def buyStoreSto111610(self):
-            return self.buyStock("STO1116", 10)
+            return self.buyStock('STO1116', 10)
 
         def buyStoreSto111611(self):
-            return self.buyStock("STO1116", 11)
+            return self.buyStock('STO1116', 11)
 
         def buyStoreSto111612(self):
-            return self.buyStock("STO1116", 12)
+            return self.buyStock('STO1116', 12)
 
         def canUseStoreSto1320(self):
-            return self.canUseStore("STO1320")
+            return self.canUseStore('STO1320')
 
         def buyStoreSto13200(self):
-            return self.buyStock("STO1320", 0)
+            return self.buyStock('STO1320', 0)
 
         def buyStoreSto13201(self):
-            return self.buyStock("STO1320", 1)
+            return self.buyStock('STO1320', 1)
 
         def buyStoreSto13202(self):
-            return self.buyStock("STO1320", 2)
+            return self.buyStock('STO1320', 2)
 
         def buyStoreSto13203(self):
-            return self.buyStock("STO1320", 3)
+            return self.buyStock('STO1320', 3)
 
         def buyStoreSto13204(self):
-            return self.buyStock("STO1320", 4)
+            return self.buyStock('STO1320', 4)
 
         def buyStoreSto13205(self):
-            return self.buyStock("STO1320", 5)
+            return self.buyStock('STO1320', 5)
 
         def buyStoreSto13206(self):
-            return self.buyStock("STO1320", 6)
+            return self.buyStock('STO1320', 6)
 
         def buyStoreSto13207(self):
-            return self.buyStock("STO1320", 7)
+            return self.buyStock('STO1320', 7)
 
         def buyStoreSto13208(self):
-            return self.buyStock("STO1320", 8)
+            return self.buyStock('STO1320', 8)
 
         def buyStoreSto13209(self):
-            return self.buyStock("STO1320", 9)
+            return self.buyStock('STO1320', 9)
 
         def buyStoreSto132010(self):
-            return self.buyStock("STO1320", 10)
+            return self.buyStock('STO1320', 10)
 
         def buyStoreSto132011(self):
-            return self.buyStock("STO1320", 11)
+            return self.buyStock('STO1320', 11)
 
         def buyStoreSto132012(self):
-            return self.buyStock("STO1320", 12)
+            return self.buyStock('STO1320', 12)
 
         def buyStoreSto132013(self):
-            return self.buyStock("STO1320", 13)
+            return self.buyStock('STO1320', 13)
 
         def buyStoreSto132014(self):
-            return self.buyStock("STO1320", 14)
+            return self.buyStock('STO1320', 14)
 
         def buyStoreSto132015(self):
-            return self.buyStock("STO1320", 15)
+            return self.buyStock('STO1320', 15)
 
         def buyStoreSto132016(self):
-            return self.buyStock("STO1320", 16)
+            return self.buyStock('STO1320', 16)
 
         def buyStoreSto132017(self):
-            return self.buyStock("STO1320", 17)
+            return self.buyStock('STO1320', 17)
 
         def buyStoreSto132018(self):
-            return self.buyStock("STO1320", 18)
+            return self.buyStock('STO1320', 18)
 
         def buyStoreSto132019(self):
-            return self.buyStock("STO1320", 19)
+            return self.buyStock('STO1320', 19)
 
         def buyStoreSto132020(self):
-            return self.buyStock("STO1320", 20)
+            return self.buyStock('STO1320', 20)
 
         def buyStoreSto132021(self):
-            return self.buyStock("STO1320", 21)
+            return self.buyStock('STO1320', 21)
 
         def buyStoreSto132022(self):
-            return self.buyStock("STO1320", 22)
+            return self.buyStock('STO1320', 22)
 
         def buyStoreSto132023(self):
-            return self.buyStock("STO1320", 23)
+            return self.buyStock('STO1320', 23)
 
         def identifyStoreSto1320(self):
-            return self.identify("STO1320")
+            return self.identify('STO1320')
 
         def canUseStoreSto1117(self):
-            return self.canUseStore("STO1117")
+            return self.canUseStore('STO1117')
 
         def buyStoreSto11170(self):
-            return self.buyStock("STO1117", 0)
+            return self.buyStock('STO1117', 0)
 
         def buyStoreSto11171(self):
-            return self.buyStock("STO1117", 1)
+            return self.buyStock('STO1117', 1)
 
         def buyStoreSto11172(self):
-            return self.buyStock("STO1117", 2)
+            return self.buyStock('STO1117', 2)
 
         def buyStoreSto11173(self):
-            return self.buyStock("STO1117", 3)
+            return self.buyStock('STO1117', 3)
 
         def buyStoreSto11174(self):
-            return self.buyStock("STO1117", 4)
+            return self.buyStock('STO1117', 4)
 
         def buyStoreSto11175(self):
-            return self.buyStock("STO1117", 5)
+            return self.buyStock('STO1117', 5)
 
         def buyStoreSto11176(self):
-            return self.buyStock("STO1117", 6)
+            return self.buyStock('STO1117', 6)
 
         def identifyStoreSto1117(self):
-            return self.identify("STO1117")
+            return self.identify('STO1117')
 
         def canUseStoreSto1302(self):
-            return self.canUseStore("STO1302")
+            return self.canUseStore('STO1302')
 
         def buyStoreSto13020(self):
-            return self.buyStock("STO1302", 0)
+            return self.buyStock('STO1302', 0)
 
         def buyStoreSto13021(self):
-            return self.buyStock("STO1302", 1)
+            return self.buyStock('STO1302', 1)
 
         def buyStoreSto13022(self):
-            return self.buyStock("STO1302", 2)
+            return self.buyStock('STO1302', 2)
 
         def buyStoreSto13023(self):
-            return self.buyStock("STO1302", 3)
+            return self.buyStock('STO1302', 3)
 
         def buyStoreSto13024(self):
-            return self.buyStock("STO1302", 4)
+            return self.buyStock('STO1302', 4)
 
         def buyStoreSto13025(self):
-            return self.buyStock("STO1302", 5)
+            return self.buyStock('STO1302', 5)
 
         def buyStoreSto13026(self):
-            return self.buyStock("STO1302", 6)
+            return self.buyStock('STO1302', 6)
 
         def buyStoreSto13027(self):
-            return self.buyStock("STO1302", 7)
+            return self.buyStock('STO1302', 7)
 
         def buyStoreSto13028(self):
-            return self.buyStock("STO1302", 8)
+            return self.buyStock('STO1302', 8)
 
         def buyStoreSto13029(self):
-            return self.buyStock("STO1302", 9)
+            return self.buyStock('STO1302', 9)
 
         def buyStoreSto130210(self):
-            return self.buyStock("STO1302", 10)
+            return self.buyStock('STO1302', 10)
 
         def buyStoreSto130211(self):
-            return self.buyStock("STO1302", 11)
+            return self.buyStock('STO1302', 11)
 
         def buyStoreSto130212(self):
-            return self.buyStock("STO1302", 12)
+            return self.buyStock('STO1302', 12)
 
         def identifyStoreSto1302(self):
-            return self.identify("STO1302")
+            return self.identify('STO1302')
 
         def canUseStoreStosilen(self):
-            return self.canUseStore("STOSILEN")
+            return self.canUseStore('STOSILEN')
 
         def buyStoreStosilen0(self):
-            return self.buyStock("STOSILEN", 0)
+            return self.buyStock('STOSILEN', 0)
 
         def buyStoreStosilen1(self):
-            return self.buyStock("STOSILEN", 1)
+            return self.buyStock('STOSILEN', 1)
 
         def buyStoreStosilen2(self):
-            return self.buyStock("STOSILEN", 2)
+            return self.buyStock('STOSILEN', 2)
 
         def buyStoreStosilen3(self):
-            return self.buyStock("STOSILEN", 3)
+            return self.buyStock('STOSILEN', 3)
 
         def buyStoreStosilen4(self):
-            return self.buyStock("STOSILEN", 4)
+            return self.buyStock('STOSILEN', 4)
 
         def buyStoreStosilen5(self):
-            return self.buyStock("STOSILEN", 5)
+            return self.buyStock('STOSILEN', 5)
 
         def buyStoreStosilen6(self):
-            return self.buyStock("STOSILEN", 6)
+            return self.buyStock('STOSILEN', 6)
 
         def buyStoreStosilen7(self):
-            return self.buyStock("STOSILEN", 7)
+            return self.buyStock('STOSILEN', 7)
 
         def buyStoreStosilen8(self):
-            return self.buyStock("STOSILEN", 8)
+            return self.buyStock('STOSILEN', 8)
 
         def buyStoreStosilen9(self):
-            return self.buyStock("STOSILEN", 9)
+            return self.buyStock('STOSILEN', 9)
 
         def buyStoreStosilen10(self):
-            return self.buyStock("STOSILEN", 10)
+            return self.buyStock('STOSILEN', 10)
 
         def buyStoreStosilen11(self):
-            return self.buyStock("STOSILEN", 11)
+            return self.buyStock('STOSILEN', 11)
 
         def buyStoreStosilen12(self):
-            return self.buyStock("STOSILEN", 12)
+            return self.buyStock('STOSILEN', 12)
 
         def buyStoreStosilen13(self):
-            return self.buyStock("STOSILEN", 13)
+            return self.buyStock('STOSILEN', 13)
 
         def buyStoreStosilen14(self):
-            return self.buyStock("STOSILEN", 14)
+            return self.buyStock('STOSILEN', 14)
 
         def buyStoreStosilen15(self):
-            return self.buyStock("STOSILEN", 15)
+            return self.buyStock('STOSILEN', 15)
 
         def buyStoreStosilen16(self):
-            return self.buyStock("STOSILEN", 16)
+            return self.buyStock('STOSILEN', 16)
 
         def buyStoreStosilen17(self):
-            return self.buyStock("STOSILEN", 17)
+            return self.buyStock('STOSILEN', 17)
 
         def restStoreStosilen0(self):
-            return self.rest("STOSILEN", 0)
+            return self.rest('STOSILEN', 0)
 
         def canUseStoreTem2601(self):
-            return self.canUseStore("TEM2601")
+            return self.canUseStore('TEM2601')
 
         def buyStoreTem26010(self):
-            return self.buyStock("TEM2601", 0)
+            return self.buyStock('TEM2601', 0)
 
         def buyStoreTem26011(self):
-            return self.buyStock("TEM2601", 1)
+            return self.buyStock('TEM2601', 1)
 
         def buyStoreTem26012(self):
-            return self.buyStock("TEM2601", 2)
+            return self.buyStock('TEM2601', 2)
 
         def buyStoreTem26013(self):
-            return self.buyStock("TEM2601", 3)
+            return self.buyStock('TEM2601', 3)
 
         def serviceStoreTem26010(self):
-            return self.buyService("TEM2601", 0)
+            return self.buyService('TEM2601', 0)
 
         def serviceStoreTem26011(self):
-            return self.buyService("TEM2601", 1)
+            return self.buyService('TEM2601', 1)
 
         def serviceStoreTem26012(self):
-            return self.buyService("TEM2601", 2)
+            return self.buyService('TEM2601', 2)
 
         def serviceStoreTem26013(self):
-            return self.buyService("TEM2601", 3)
+            return self.buyService('TEM2601', 3)
 
         def serviceStoreTem26014(self):
-            return self.buyService("TEM2601", 4)
+            return self.buyService('TEM2601', 4)
 
         def serviceStoreTem26015(self):
-            return self.buyService("TEM2601", 5)
+            return self.buyService('TEM2601', 5)
 
         def identifyStoreTem2601(self):
-            return self.identify("TEM2601")
+            return self.identify('TEM2601')
 
         # QUEST_CALLBACKS_END
 
@@ -9077,10 +9187,34 @@ def load(self, context):
                     "epoch": binding["epoch"],
                 }
 
+        def restoreInteriorLabels(self):
+            if self.getBoolProperty("plugin_cityInteriorLabelsCurrent"):
+                return
+            names = read(self.getGame().createObject("cityInteriorLabels"), "plugin_cityInteriorNames", {})
+            atlas = read(self, "areaAtlas", {})
+            atlas_changed = False
+            for code, defaults in names.items():
+                area = atlas.get(code)
+                if area and area.get("label") == code:
+                    area["label"] = defaults["label"]
+                    atlas_changed = True
+                for name in defaults["portals"]:
+                    portal = self.getMap().getObjectByName(name)
+                    if (
+                        portal
+                        and portal.getStringProperty("destinationArea") == code
+                        and portal.getStringProperty("label") == "Passage to " + code
+                    ):
+                        portal.setStringProperty("label", "Passage to " + defaults["label"])
+            if atlas_changed:
+                write(self, "areaAtlas", atlas)
+            self.setBoolProperty("plugin_cityInteriorLabelsCurrent", True)
+
         @resumableHook
         def resumeAfterVerifiedLoad(self):
             if not self.ensureCitySourceKillXp():
                 return
+            self.restoreInteriorLabels()
             restoreNadineQuest(self)
             if currentArea(self) == "AR0111":
                 self.settleDucalCaptive()
@@ -9091,6 +9225,13 @@ def load(self, context):
                 if isinstance(door, BaldursGateDoor):
                     door.updateDoorAppearance()
             self.restoreContainerArtwork()
+            if world(self).getStringProperty("plugin_cityCustodyJournal"):
+                owner = custody(self)
+                if isinstance(owner, BaldursGateCustody):
+                    try:
+                        owner.restoreOriginalJournal()
+                    except owner.CustodyBindingChanged:
+                        return
             if self.getBoolProperty("plugin_cityPoisonSourceEnabled"):
                 self.poisonInitializeSource()
             if False:

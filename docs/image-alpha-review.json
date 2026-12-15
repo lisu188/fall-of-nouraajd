@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "description": "All 192 game PNGs reviewed. Alpha masking preserves original RGB artwork and dimensions; optional separately reviewed Lanczos downsampling makes 50 oversized cutouts 512x512. Original source and alpha-stage provenance remain recorded.",
+  "description": "All 193 game PNGs reviewed. Alpha masking preserves original RGB artwork and dimensions; optional separately reviewed Lanczos downsampling makes 50 oversized cutouts 512x512. Original source and alpha-stage provenance remain recorded.",
   "images": [
     {
       "path": "ambient/brazier.png",
@@ -4412,6 +4412,21 @@
           "compressLevel": 9
         }
       }
+    },
+    {
+      "path": "manuscript.png",
+      "size": [
+        1536,
+        1024
+      ],
+      "sourceSha256": "cee976cbc124f2839ed81c9af138ad58d0a43c70f0fe95175493e6548c85912b",
+      "rgbSha256": "e7645dfa638e3c72fc7606e335448417d5e20b5a72ffd283007ca6641ffd08c1",
+      "policy": {
+        "action": "preserve",
+        "reason": "Full-bleed writing parchment with deliberately inked margins."
+      },
+      "resultSha256": "cee976cbc124f2839ed81c9af138ad58d0a43c70f0fe95175493e6548c85912b",
+      "metadataSha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
     },
     {
       "path": "panel.png",
