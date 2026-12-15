@@ -3174,16 +3174,20 @@ void test_save_format_bounds_crafted_documents() {
                 "structural validation should accept many repeated quest references within bounds");
 }
 
-void testScopedEnvironmentRestoresAfterFailure() {
+void testScopedFixturesRestoreAfterFailure() {
     constexpr auto name = "GAME_TEST_ENVIRONMENT_RESTORE";
     const ScopedEnvironmentVariable outer(name, "original");
+    const auto initialRng = vstd::rng();
     struct Interrupted {};
     try {
         const ScopedEnvironmentVariable inner(name, std::nullopt);
         expect_true(std::getenv(name) == nullptr, "a nested fixture can temporarily remove a variable");
         inner.set("temporary");
+        const ScopedRng restoreRng;
+        vstd::rng().discard(3);
         throw Interrupted{};
     } catch (const Interrupted &) {
+        expect_true(vstd::rng() == initialRng, "unwinding a fixture must restore the random engine");
         const char *restored = std::getenv(name);
         expect_true(restored && std::string(restored) == "original",
                     "unwinding a nested fixture must restore its caller's value");
@@ -5417,7 +5421,7 @@ int main() {
     runDiagnosedCase("test_script_rejects_executable_expressions", test_script_rejects_executable_expressions);
     runDiagnosedCase("test_save_format_codec_validation", test_save_format_codec_validation);
     runDiagnosedCase("test_save_format_bounds_crafted_documents", test_save_format_bounds_crafted_documents);
-    runDiagnosedCase("testScopedEnvironmentRestoresAfterFailure", testScopedEnvironmentRestoresAfterFailure);
+    runDiagnosedCase("testScopedFixturesRestoreAfterFailure", testScopedFixturesRestoreAfterFailure);
     runDiagnosedCase("testSerializationScopeRestoration", testSerializationScopeRestoration);
     runDiagnosedCase("testSerializerBaseDestruction", testSerializerBaseDestruction);
     runDiagnosedCase("testTypedJsonCodecsOwnResultsAndPreserveErrors", testTypedJsonCodecsOwnResultsAndPreserveErrors);

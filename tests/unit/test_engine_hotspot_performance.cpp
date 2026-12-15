@@ -581,7 +581,18 @@ void test_moderate_actor_map_move_turn_state_and_revision_bounds() {
     const auto revision_before_move = fixture.map->getNavigationRevision();
     const auto object_count_before_move = fixture.map->getObjects().size();
     const auto turn_before_move = fixture.map->getTurn();
+    const auto navigation = fixture.map->getNavigationService();
+    const auto before = navigation->flowStatistics();
+    const auto searches = navigation->searchCount();
     fixture.map->move();
+    const auto after = navigation->flowStatistics();
+    expect_true(after.batchRequests == before.batchRequests + 1 && after.fieldsCreated == before.fieldsCreated + 1 &&
+                    navigation->searchCount() == searches,
+                "one map turn with a shared target must use one batch, one field and no independent searches");
+    std::cout << "Map turn pursuit: actors=" << actors.size()
+              << " batches=" << after.batchRequests - before.batchRequests
+              << "/1 fields=" << after.fieldsCreated - before.fieldsCreated
+              << "/1 searches=" << navigation->searchCount() - searches << "/0\n";
 
     int moved_actors = 0;
     for (const auto &actor : actors) {
