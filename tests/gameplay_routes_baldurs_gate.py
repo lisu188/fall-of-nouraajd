@@ -2185,6 +2185,28 @@ def palaceAndTrap(d):
     d.test.assertTrue(d.flag("plugin_cityFlag_palaceCourtyardOpen"))
     travel(d, "AR0108")
     d.check("baldursGate.palace.twoSwitches", currentArea(d) == "AR0108")
+    captive = "cityAr0111Actor4"
+    dialog = captive + "Dialog"
+    d.test.assertFalse(d.condition(dialog, "canSpeakDucalCaptive"))
+    planner.contact(captive)
+    d.test.assertEqual("AR0111", currentArea(d))
+    d.test.assertEqual((141, 52, 1), d.coords(d.object(captive)))
+    d.test.assertTrue(d.condition(dialog, "canSpeakDucalCaptive"))
+    d.test.assertFalse(d.condition(dialog, "canSpeakCharmedDucalCaptive"))
+    d.test.assertEqual("FORGE", d.select(dialog, "ENTRY", 0)["nextStateId"])
+    d.test.assertEqual("FREE", d.select(dialog, "FORGE", 1)["nextStateId"])
+    d.select(dialog, "FREE", 0)
+    chest_name = "cityAr0111Container1"
+    planner.contact(chest_name)
+    chest = d.object(chest_name)
+    d.test.assertEqual((131, 63, 1), d.coords(chest))
+    d.test.assertEqual(100, d.call(chest, "getNumericProperty", "sourceLockDifficulty"))
+    d.check(
+        "baldursGate.palace.captiveAndChest",
+        d.call(chest, "getBoolProperty", "forbidPicking") and d.call(chest, "getBoolProperty", "forbidForcing"),
+        dialogue="FORGE",
+        reply="FREE",
+    )
     planner.contact("cityAr0200Door12")
     dialog = "cityAr0200Door12Dialog"
     if d.condition(dialog, "canUnlock"):
@@ -3072,7 +3094,12 @@ CASES = (
             "baldurs-gate-palace-trap",
             MAP,
             (MAP,),
-            ("baldursGate.palace.twoSwitches", "baldursGate.doors.openAndClose", "baldursGate.traps.disarmed"),
+            (
+                "baldursGate.palace.twoSwitches",
+                "baldursGate.palace.captiveAndChest",
+                "baldursGate.doors.openAndClose",
+                "baldursGate.traps.disarmed",
+            ),
             palaceAndTrap,
             classes=("Assasin",),
             race="wandererRace",
@@ -3730,6 +3757,12 @@ SOURCE_BRANCHES.update(
     {
         "res/maps/baldursGate/script.py:BaldursGateDialog.pressPalaceSwitchOne": ("baldursGate.palace.twoSwitches",),
         "res/maps/baldursGate/script.py:BaldursGateDialog.pressPalaceSwitchTwo": ("baldursGate.palace.twoSwitches",),
+        "res/maps/baldursGate/script.py:BaldursGateDialog.canSpeakDucalCaptive": (
+            "baldursGate.palace.captiveAndChest",
+        ),
+        "res/maps/baldursGate/script.py:BaldursGateDialog.canSpeakCharmedDucalCaptive": (
+            "baldursGate.palace.captiveAndChest",
+        ),
         "res/maps/baldursGate/script.py:BaldursGateDialog.close": ("baldursGate.doors.openAndClose",),
         "res/maps/baldursGate/script.py:BaldursGateDialog.disarm": ("baldursGate.traps.disarmed",),
         "res/maps/baldursGate/script.py:BaldursGateDialog.cityInterlude": (
