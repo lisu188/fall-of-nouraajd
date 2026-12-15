@@ -55,22 +55,22 @@ inline void release(const CGameObject *object) {
 }
 
 inline pybind11::object find_override(const CGameObject *object, const char *method_name) {
-    auto *instance = find(object);
-    if (!instance) {
+    const auto *retained = find(object);
+    if (!retained) {
         return pybind11::none();
     }
 
-    pybind11::tuple mro = pybind11::type::of(*instance).attr("__mro__");
+    // Attribute lookup can run Python code that releases this registry entry.
+    const pybind11::object instance = *retained;
+    pybind11::tuple mro = pybind11::type::of(instance).attr("__mro__");
     for (pybind11::handle cls : mro) {
-        pybind11::object dict =
-            pybind11::reinterpret_steal<pybind11::object>(PyObject_GetAttrString(cls.ptr(), "__dict__"));
-        if (!dict.is_none() && PyMapping_HasKeyString(dict.ptr(), method_name) == 1) {
-            pybind11::object module =
-                pybind11::reinterpret_steal<pybind11::object>(PyObject_GetAttrString(cls.ptr(), "__module__"));
+        const pybind11::object dict = cls.attr("__dict__");
+        if (!dict.is_none() && dict.contains(method_name)) {
+            const pybind11::object module = cls.attr("__module__");
             if (module.is_none() || module.cast<std::string>() == "_game") {
                 return pybind11::none();
             }
-            return instance->attr(method_name);
+            return instance.attr(method_name);
         }
     }
 

@@ -54,13 +54,14 @@ class CGameTextPanel : public CGamePanel {
     std::vector<Paragraph> paragraphs;
 
     void measureContent(const std::shared_ptr<CGui> &gui, int width, int height);
+    void fitContent(const std::shared_ptr<CGui> &gui) override;
 
   public:
 #ifdef GAME_UNIT_TESTS
     std::shared_ptr<SDL_Rect> getBodyRectForTest() const { return bodyRect; }
     std::shared_ptr<SDL_Rect> getContinueRectForTest() const { return continueRect; }
 #endif
-    ~CGameTextPanel();
+    ~CGameTextPanel() override;
 
     std::string getText();
 

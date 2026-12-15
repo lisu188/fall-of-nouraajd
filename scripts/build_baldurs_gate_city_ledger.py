@@ -18,6 +18,11 @@ else:
     from .build_baldurs_gate_tamoko_ledger import TAMOKO_PATH, TAMOKO_ROUTES_PATH, buildTamokoObligations
 
 try:
+    from scripts.build_baldurs_gate_ducal_captive_ledger import CAPTIVE_PATH, addCaptiveObligations
+except ModuleNotFoundError:
+    from build_baldurs_gate_ducal_captive_ledger import CAPTIVE_PATH, addCaptiveObligations
+
+try:
     from scripts.build_baldurs_gate_poison_ledger import POISON_PATH, buildPoisonObligations
 except ModuleNotFoundError:
     from build_baldurs_gate_poison_ledger import POISON_PATH, buildPoisonObligations
@@ -114,6 +119,7 @@ def buildLedger(
     followup=None,
     tamoko=None,
     tamoko_routes="",
+    captive=None,
     original_palace=None,
 ):
     """All obligations originate in source rows, never in the set of implemented objects."""
@@ -507,18 +513,70 @@ def buildLedger(
             ],
         )
 
+    custody_journals = {
+        "FFHUNT.DLG": {26843: 11755, 26844: 11754, 26845: 11753},
+        "FLAMC7.DLG": {26844: 11754, 26845: 11753},
+        "ANGELO.DLG": {26841: 6537, 26842: 6538, 26847: 6539},
+        "NEB.DLG": {26846: 7088, 27317: None, 32175: None},
+    }
     for resource, metadata in sorted(source.get("references", {}).items()):
         if resource.rsplit(".", 1)[-1] not in {"BCS", "DLG"}:
             continue
         is_dialogue = resource.endswith(".DLG")
         resource_id = resource.rsplit(".", 1)[0]
         targets = indexed[("sourceDialogue" if is_dialogue else "sourceScript", resource_id)]
+        classic_shop = quests.get("classicStoreDialogs", {}).get(resource)
+        if classic_shop:
+            store = classic_shop["store"]
+            matching = []
+            for name in targets:
+                dialog = config.get(name + "Dialog", {}).get("properties", {})
+                states = {row["properties"]["stateId"]: row["properties"] for row in dialog.get("states", [])}
+                stock_actions = set(dialogActions(states.get("stock0", {})))
+                callbacks = methods.get("BaldursGateDialog", set())
+                if (
+                    actor_configs.get(name, {}).get("sourceStore") == dialog.get("sourceStore") == store
+                    and dialog.get("talkText") == classic_shop["greeting"]
+                    and stock_actions
+                    and {"talk", "buyStock"} | stock_actions <= callbacks
+                    and any(
+                        row["properties"].get("action") == "talk" and row["properties"].get("nextStateId") == "stock0"
+                        for row in states.get("ENTRY", {}).get("options", [])
+                    )
+                ):
+                    matching.append(name)
+            entry = add(
+                resource + ":behavior",
+                "dialogueResource",
+                [
+                    evidence("/references/" + resource, metadata["sha256"], resource),
+                    evidence("/classicStoreDialogs/" + resource, classic_shop["sha256"], resource, quest=True),
+                ],
+                facts={"original": classic_shop, "enhancedEditionStoreReferences": metadata["storeReferences"]},
+                prerequisites={"entryCondition": classic_shop["entryCondition"]},
+                effects={"action": classic_shop["action"], "store": store, "customer": classic_shop["customer"]},
+                ownership={"stockKey": store, "sharedOnRevisit": True},
+                targets=matching,
+                callbacks=["talk", "buyStock"] if matching else [],
+                gaps=["Original store prices, stock and cross-merchant equivalence require the original STO resource."],
+                urls=[classic_shop["sourceUrl"]],
+            )
+            entry["testStatus"]["nativeCases"] = ["baldurs-gate-maltz-shop_Warrior"] if matching else []
+            continue
+        facts = {key: metadata[key] for key in ("states", "transitions", "storeReferences") if key in metadata}
+        if resource in custody_journals:
+            facts["custodyJournal"] = {
+                "originalIdsByEnhancedId": {str(k): v for k, v in custody_journals[resource].items()},
+                "sourceComparison": "docs/design/baldurs_gate_city.md#custody-journal-correspondence",
+                "storage": "plugin_cityCustodyJournal",
+                "tests": ["tests/test_baldurs_gate_custody_source.py", "baldurs-gate-native-custody"],
+            }
         # Merely copying a DLG/BCS resref onto an actor is provenance, not implementation.
         add(
             resource + ":behavior",
             "dialogueResource" if is_dialogue else "scriptResource",
             [evidence("/references/" + resource, metadata["sha256"], resource)],
-            facts={key: metadata[key] for key in ("states", "transitions", "storeReferences") if key in metadata},
+            facts=facts,
             targets=targets,
             status="planned" if targets else "missing",
             gaps=[
@@ -708,6 +766,43 @@ def buildLedger(
                     ),
                 )
                 entry["testStatus"]["nativeCases"] = native_cases[state]
+        if row["id"] == "nadineEuric" and "classicDialogue" in row:
+            classic = row["classicDialogue"]
+            ordinary = "baldurs-gate-nadine-ordinary_Warrior"
+            favorable = "baldurs-gate-nadine-favorable_Sorcerer"
+            stolen = "baldurs-gate-nadine-stolen-reward_Assasin"
+            cases = (
+                ["baldurs-gate-nadine-refused_Warrior"],
+                [ordinary, favorable, stolen],
+                [ordinary, favorable, stolen],
+                [ordinary],
+                [],
+                [],
+                [favorable, stolen],
+            )
+            for state, facts in enumerate(classic["states"]):
+                entry = add(
+                    f"NADIN.DLG:classicState{state}",
+                    "dialogueBehavior",
+                    [
+                        evidence(
+                            f"/quests/{index}/classicDialogue/states/{state}",
+                            classic["sha256"],
+                            "NADIN.DLG",
+                            quest=True,
+                        )
+                    ],
+                    area="AR0715",
+                    facts={"edition": classic["patch"], "state": state, "edge": state, **facts},
+                    targets=selectTargets(row["givers"]),
+                    callbacks=["talk", "nadineConversation"],
+                    gaps=(
+                        ["Unreachable from dialogue in the original patched resource."]
+                        if state == 5
+                        else ["Integrated native validation and owner acceptance pending."]
+                    ),
+                )
+                entry["testStatus"]["nativeCases"] = cases[state]
         key = row["id"][:1].upper() + row["id"][1:]
         choices = [
             (
@@ -731,6 +826,44 @@ def buildLedger(
             for outcome in row["outcomes"]
         ]
         for choice_id, selectors, conditions, effects, action, condition in choices:
+            if row["id"] == "sarevokFinale" and effects.get("finale"):
+                spawn_id = "AR0125.BCS#spawn0"
+                boss = "cityAr0125ScriptActorSarevo"
+                spawn = next((entry for entry in entries if entry["id"] == spawn_id), None)
+                properties = actor_configs.get(boss, {})
+                mapped = (
+                    spawn is not None
+                    and spawn["facts"].get("creature") == "SAREVO"
+                    and spawn["facts"].get("areas") == ["AR0125"]
+                    and properties.get("sourceActor") == boss
+                    and properties.get("sourceCreature") == "SAREVO"
+                    and properties.get("sourceArea") == "AR0125"
+                    and properties.get("sourceSpawnFact") == spawn_id
+                    and "trigger" in methods.get("BaldursGateDeathTrigger", set())
+                )
+                entry = add(
+                    f"quest:{row['id']}:{choice_id}",
+                    "questChoice",
+                    [evidence(f"/quests/{index}", fingerprint(row), quest=True)] + (spawn["evidence"] if spawn else []),
+                    area="AR0125",
+                    phase={"sourceGuideChapter": row["phase"], "adaptation": row["phase"]},
+                    facts={"questId": row["id"], "sourceSpawnFact": spawn_id, "sourceCreature": "SAREVO"},
+                    prerequisites={**conditions, "deathOf": boss},
+                    choices=[choice_id],
+                    effects=effects,
+                    ownership={"rule": "The defeated actor supplies the combat reward once."},
+                    conversion={"completion": "Automatic on the temple boss death after palace clearance."},
+                    targets=[boss] if mapped else [],
+                    status="partial" if mapped else "missing",
+                    callbacks=["BaldursGateDeathTrigger.trigger"],
+                    gaps=list(row.get("acceptanceGaps", []))
+                    + [
+                        "Original temple spawn, confrontation dialogue, battle scripts and ending timing require review."
+                    ],
+                    urls=row.get("sources", []),
+                )
+                entry["testStatus"]["nativeCases"] = ["baldurs-gate-quest-sarevokFinale-complete_Warrior"]
+                continue
             targets = selectTargets(selectors)
             wired = [
                 name
@@ -790,6 +923,8 @@ def buildLedger(
         addStockItemObligations(source, config, stock, add)
 
     addSevenSunsDeathObligation(source, config, methods, add, script=script)
+    if captive is not None:
+        addCaptiveObligations(captive, config, methods, add)
 
     if original_palace is not None:
         original = original_palace["original"]
@@ -834,6 +969,7 @@ def buildLedger(
         "acceptanceReady": False,
         "inputs": {
             SOURCE_PATH: fingerprint(source),
+            **({CAPTIVE_PATH: fingerprint(captive)} if captive is not None else {}),
             **({PALACE_ORIGINAL_PATH: fingerprint(original_palace)} if original_palace is not None else {}),
             QUEST_PATH: fingerprint(quests),
             CONFIG_PATH: fingerprint(config),
@@ -940,6 +1076,7 @@ def validateLedger(ledger, expected=None, require_mapped=False, require_acceptan
         for proof in row.get("evidence", []):
             if not proof.get("pointer", "").startswith("/") or proof.get("fixture") not in {
                 SOURCE_PATH,
+                CAPTIVE_PATH,
                 QUEST_PATH,
                 TAMOKO_PATH,
                 POISON_PATH,
@@ -950,6 +1087,8 @@ def validateLedger(ledger, expected=None, require_mapped=False, require_acceptan
                 PALACE_ORIGINAL_PATH,
             }:
                 problems.append("Invalid source pointer: " + key)
+            if proof.get("fixture") == CAPTIVE_PATH and CAPTIVE_PATH not in ledger.get("inputs", {}):
+                problems.append("Missing palace captive input fingerprint: " + key)
             if proof.get("fixture") == PALACE_ORIGINAL_PATH and PALACE_ORIGINAL_PATH not in ledger.get("inputs", {}):
                 problems.append("Missing original palace input fingerprint: " + key)
             if proof.get("fixture") == WARNING_PATH and WARNING_PATH not in ledger.get("inputs", {}):
@@ -1001,6 +1140,7 @@ def main(argv=None):
         original_palace=readJson(ROOT / PALACE_ORIGINAL_PATH) if (ROOT / PALACE_ORIGINAL_PATH).is_file() else None,
         poison=readJson(ROOT / POISON_PATH),
         followup=readJson(ROOT / FOLLOWUP_PATH),
+        captive=readJson(ROOT / CAPTIVE_PATH),
         warning=readJson(ROOT / WARNING_PATH) if (ROOT / WARNING_PATH).is_file() else None,
         dopmer=readJson(ROOT / DOPMER_PATH) if (ROOT / DOPMER_PATH).is_file() else None,
         stock=readJson(ROOT / STOCK_PATH) if (ROOT / STOCK_PATH).is_file() else None,
