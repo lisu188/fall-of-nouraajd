@@ -9,6 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from scripts import audit_baldurs_gate_original_palace as original_audit
 from scripts import audit_baldurs_gate_palace as audit
 
 FIXTURE = Path(__file__).parent / "fixtures" / "baldurs_gate_palace_scene_audit.json"
@@ -108,6 +109,44 @@ class PalaceAuditParserTest(unittest.TestCase):
             stack.enter_context(patch.object(audit, "spellReplacements", return_value=[]))
             scenes = stack.enter_context(patch.object(audit, "sceneFacts", return_value={}))
             yield {"index": index, "payloads": payloads, "ids": ids, "dialogues": dialogues, "scenes": scenes}
+
+    def testOriginalComparisonReadsRawCreatureWordsAndRejectsMissingPatchInputs(self):
+        names = ("BELT.CRE", "LIIA.CRE", "SAREVO.DLG", "SAREVOK.BCS")
+        with tempfile.TemporaryDirectory() as directory, self.standaloneAuditSources() as data:
+            path = Path(directory)
+            for name in names:
+                base, extension = name.split(".")
+                if extension == "CRE":
+                    payload = syntheticCreature()
+                    struct.pack_into("<hh", payload, 0x24, 31, 33)
+                    data["payloads"][base, extension] = bytes(payload)
+                    struct.pack_into("<hh", payload, 0x24, 42, 44)
+                else:
+                    payload = data["payloads"][base, extension]
+                (path / name.lower()).write_bytes(payload)
+            report = original_audit.auditOriginalPalace(None, path)
+            self.assertEqual(4, len(report["original"]["resources"]))
+            for edition, values in (("original", (42, 44)), ("enhancedEdition", (31, 33))):
+                liia = report[edition]["dukes"]["LIIA"]
+                self.assertEqual(values, (liia["currentHp"], liia["maxHp"]))
+            (path / "liia.cre").unlink()
+            with self.assertRaisesRegex(audit.source.AuditError, "Missing original palace resources: LIIA.CRE"):
+                original_audit.auditOriginalPalace(None, path)
+
+    def testOriginalComparisonCommandWritesTheBoundedReportOnlyToANewFile(self):
+        report = {"original": {"resources": {"LIIA.CRE": {}}}, "originalParityEstablished": False}
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "comparison.json"
+            args = ["--game-root", "install", "--original-override", "patch", "--output", str(output)]
+            with patch.object(original_audit, "auditOriginalPalace", return_value=report) as compare, patch(
+                "builtins.print"
+            ) as summary:
+                original_audit.main(args)
+                compare.assert_called_once_with(Path("install"), Path("patch"))
+                self.assertEqual(1, json.loads(summary.call_args.args[0])["resources"])
+                self.assertEqual(audit.encodeReport(report).encode("utf-8"), output.read_bytes())
+                with self.assertRaises(FileExistsError):
+                    original_audit.main(args)
 
     def testStandaloneAuditPinsChangedDecoderBytesWithTheSameKeyAndHistoricalResources(self):
         with self.standaloneAuditSources() as source:
@@ -522,6 +561,74 @@ class PalaceAuditParserTest(unittest.TestCase):
 
 
 class PalaceSceneSourceContractTest(unittest.TestCase):
+    def testExistingPalaceDukeKeepsInjuryAndOtherActorsThroughMigration(self):
+        from tests.test_baldurs_gate_city_content import CityModel, CityObject
+
+        model = CityModel()
+        name = "cityAr0108ScriptActorLiia"
+        model.resources[name] = {"class": "CCreature"}
+        actor = model.createObject(name)
+        actor.setStringProperty("sourceArea", "AR0108")
+        actor.setStringProperty("sourceCreature", "LIIA")
+        stats = CityObject(model, "existingStats", stamina=7)
+        actor.setObjectProperty("baseStats", stats)
+        actor.setHp(38)
+        model.game_map.addObject(actor)
+        with patch.object(
+            type(actor),
+            "getHpMax",
+            lambda obj: 7 * obj.getObjectProperty("baseStats").getNumericProperty("stamina"),
+            create=True,
+        ):
+            model.clock.restoreOriginalPalaceVitality()
+            self.assertEqual((7, 38), (stats.getNumericProperty("stamina"), actor.getHp()))
+            model.game_map.setStringProperty("activeSimulationRegion", "AR0108")
+            actor.setStringProperty("sourceCreature", "BELT")
+            model.clock.restoreOriginalPalaceVitality()
+            self.assertEqual((7, 38), (stats.getNumericProperty("stamina"), actor.getHp()))
+            actor.setStringProperty("sourceCreature", "LIIA")
+            actor.setHp(0)
+            model.clock.restoreOriginalPalaceVitality()
+            self.assertEqual((7, 0), (stats.getNumericProperty("stamina"), actor.getHp()))
+            actor.setHp(38)
+            model.clock.restoreOriginalPalaceVitality()
+            self.assertEqual((8, 45), (stats.getNumericProperty("stamina"), actor.getHp()))
+            self.assertTrue(model.game_map.getBoolProperty("plugin_cityOriginalLiiaVitality"))
+            actor.setHp(34)
+            model.clock.restoreOriginalPalaceVitality()
+            self.assertEqual((8, 34), (stats.getNumericProperty("stamina"), actor.getHp()))
+
+    def testOriginalDukeHitPointsAreUsedForThePalaceSpawn(self):
+        baseline = json.loads(FIXTURE.with_name("baldurs_gate_palace_original.json").read_bytes())
+        config = json.loads((FIXTURE.parents[2] / "res/maps/baldursGate/config.json").read_bytes())
+        for duke, hp, enhanced_hp, stamina in (("BELT", 102, 102, 15), ("LIIA", 53, 46, 8)):
+            original = baseline["original"]["dukes"][duke]
+            self.assertEqual((hp, hp), (original["currentHp"], original["maxHp"]))
+            self.assertEqual(enhanced_hp, baseline["enhancedEdition"]["dukes"][duke]["maxHp"])
+            actor = config["cityAr0108ScriptActor" + duke.title()]
+            self.assertEqual(stamina, actor["properties"]["baseStats"]["properties"]["stamina"])
+
+    def testOriginalSarevokTimerAndHitPointOutcomesStayDistinct(self):
+        baseline = json.loads(FIXTURE.with_name("baldurs_gate_palace_original.json").read_bytes())
+        source = baseline["original"]
+        (setter,) = source["timerDialogue"]
+        self.assertEqual((10, 11, 2318), (setter["state"], setter["transition"], setter["lineStrref"]))
+        self.assertIn({"op": "SetGlobalTimer", "args": ["SarevokRun", "GLOBAL", 10]}, setter["actions"])
+        hp, escape = source["timerAndHpBlocks"]
+        self.assertEqual("SAREVOK.BCS#block1", hp["sourceId"])
+        self.assertEqual("HPLT", hp["conditions"][0]["operation"])
+        self.assertEqual(150, hp["conditions"][0]["integers"][0])
+        self.assertEqual("StartDialog", hp["actions"][-1]["operation"])
+        self.assertEqual("narrat2", hp["actions"][-1]["strings"][0])
+        self.assertEqual(
+            ["See", "GlobalTimerExpired", "Global", "Exists"], [x["operation"] for x in escape["conditions"]]
+        )
+        self.assertEqual(["SarevokRun", "GLOBAL"], escape["conditions"][1]["strings"])
+        self.assertTrue(escape["conditions"][3]["negated"])
+        self.assertEqual("WINSKI", escape["actions"][0]["strings"][0])
+        self.assertEqual("EndCut01", escape["actions"][-1]["strings"][0])
+        self.assertFalse(baseline["originalParityEstablished"])
+
     @classmethod
     def setUpClass(cls):
         cls.fixture = json.loads(FIXTURE.read_text(encoding="utf-8"))
