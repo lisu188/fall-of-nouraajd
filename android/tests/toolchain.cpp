@@ -40,6 +40,55 @@ ProbeTask runCallback(vstd::move_only_function<void()> callback) {
     co_return;
 }
 
+bool testTemporaryDirectoryLifecycle() {
+    enum class State { absent, empty, inherited, local };
+    using enum State;
+    auto check = [](State initial, bool setupSucceeds, bool restoreSucceeds, int exitCode, int expected) {
+        State current = initial;
+        const char *path = initial == absent ? nullptr : (initial == empty ? "" : "inherited");
+        int launches = 0;
+        int restores = 0;
+        const int result = fn::android::runWithTemporaryDirectory(
+            path,
+            [&](bool overwrite) {
+                if (setupSucceeds && (current == absent || overwrite))
+                    current = local;
+                return setupSucceeds;
+            },
+            [&] {
+                ++launches;
+                return current == (initial == inherited ? inherited : local) ? exitCode : 99;
+            },
+            [&](bool wasEmpty) noexcept {
+                ++restores;
+                current = wasEmpty ? empty : absent;
+                return restoreSucceeds ? 0 : -1;
+            });
+        const bool changed = initial != inherited && setupSucceeds;
+        return result == expected && current == initial && restores == static_cast<int>(changed) &&
+               launches == static_cast<int>(initial == inherited || setupSucceeds);
+    };
+    if (!check(absent, true, true, 0, 0) || !check(empty, true, true, 22, 22) ||
+        !check(inherited, false, false, 0, 0) || !check(absent, false, true, 0, 15) ||
+        !check(empty, true, false, 0, 27) || !check(absent, true, false, 24, 24)) {
+        return false;
+    }
+
+    struct Interrupted {};
+    bool restored = false;
+    try {
+        fn::android::runWithTemporaryDirectory(
+            "", [](bool overwrite) { return overwrite; }, []() -> int { throw Interrupted{}; },
+            [&](bool wasEmpty) noexcept {
+                restored = wasEmpty;
+                return 0;
+            });
+    } catch (const Interrupted &) {
+        return restored;
+    }
+    return false;
+}
+
 bool testPythonLifecycle() {
     int launches = 0;
     int finalizations = 0;
@@ -60,6 +109,17 @@ bool testPythonLifecycle() {
     }
 
     struct Interrupted {};
+    bool interrupted = false;
+    try {
+        fn::android::runEmbeddedPython([]() -> int { throw Interrupted{}; }, [&] { return ++launches; },
+                                       [&]() noexcept { return ++finalizations; });
+    } catch (const Interrupted &) {
+        interrupted = true;
+    }
+    if (!interrupted || launches != 3 || finalizations != 3) {
+        return false;
+    }
+
     try {
         fn::android::runEmbeddedPython([] { return 0; }, []() -> int { throw Interrupted{}; },
                                        [&]() noexcept {
@@ -73,6 +133,9 @@ bool testPythonLifecycle() {
 }
 
 int main() {
+    if (!testTemporaryDirectoryLifecycle()) {
+        return 9;
+    }
     if (!testPythonLifecycle()) {
         return 8;
     }

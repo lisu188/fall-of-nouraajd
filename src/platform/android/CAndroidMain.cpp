@@ -62,12 +62,7 @@ std::optional<std::filesystem::path> find_python_stdlib(const std::filesystem::p
     return errorCode ? std::nullopt : result;
 }
 
-bool configure_python_temp_directory(const std::filesystem::path &writableRoot) {
-    const char *existing = std::getenv("TMPDIR");
-    if (existing != nullptr && *existing != '\0') {
-        return true;
-    }
-
+bool configurePythonTempDirectory(const std::filesystem::path &writableRoot, bool replaceEmpty) {
     const auto tempRoot = writableRoot / "tmp";
     std::error_code errorCode;
     std::filesystem::create_directories(tempRoot, errorCode);
@@ -76,7 +71,9 @@ bool configure_python_temp_directory(const std::filesystem::path &writableRoot) 
                      tempRoot.string().c_str());
         return false;
     }
-    if (::setenv("TMPDIR", tempRoot.string().c_str(), 0) != 0) {
+    const int status = replaceEmpty ? ::setenv("TMPDIR", tempRoot.string().c_str(), 1)
+                                    : ::setenv("TMPDIR", tempRoot.string().c_str(), 0);
+    if (status != 0) {
         SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Failed to configure TMPDIR for embedded Python");
         return false;
     }
@@ -191,7 +188,16 @@ int main(int, char **) try {
                     result = 27;
             }
         });
-        result = configure_python_temp_directory(writableRoot) ? run_python_game(runtimeRoot, pythonRoot) : 15;
+        result = fn::android::runWithTemporaryDirectory(
+            std::getenv("TMPDIR"),
+            [&](bool replaceEmpty) { return configurePythonTempDirectory(writableRoot, replaceEmpty); },
+            [&] { return run_python_game(runtimeRoot, pythonRoot); },
+            [](bool wasEmpty) noexcept {
+                const int status = wasEmpty ? ::setenv("TMPDIR", "", 1) : ::unsetenv("TMPDIR");
+                if (status != 0)
+                    SDL_LogError(SDL_LOG_CATEGORY_APPLICATION, "Failed to restore TMPDIR after embedded Python");
+                return status;
+            });
     }
     return result;
 } catch (const std::exception &error) {

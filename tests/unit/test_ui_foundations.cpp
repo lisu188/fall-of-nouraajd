@@ -66,6 +66,9 @@ void testPreferencesPathOwnsTheSdlDirectory() {
     const auto path = UiPreferences::pathInDirectory(std::move(directory));
     expect_true(!directory && path == std::filesystem::path("isolated preferences") / "interface.json",
                 "the preferences path must survive the SDL buffer");
+    const auto localized = UiPreferences::pathInDirectory(UiPreferences::SdlDirectory(SDL_strdup("\xc5\x9bwiat")));
+    expect_true(localized == std::filesystem::path(u8"\u015bwiat") / "interface.json",
+                "SDL UTF-8 directories must survive a non-UTF-8 system code page");
 }
 
 void testPreferencesUseTheSdlEnvironmentOverride() {
@@ -98,6 +101,40 @@ void testPreferencesUseTheSdlEnvironmentOverride() {
                         "the isolated preferences file must contain the accepted scales");
         }
     }
+}
+
+void testFailedPreferencesReplacementCleansUpTemporaryFile() {
+    const auto *previous = SDL_getenv("GAME_UI_PREFERENCES_PATH");
+    const bool hadOverride = previous != nullptr;
+    const std::string previousPath = previous ? previous : "";
+    const char *path = "ui-foundations-blocked-destination";
+    const std::filesystem::path temporary = std::string(path) + ".tmp";
+    if (std::filesystem::exists(temporary) || !std::filesystem::create_directory(path)) {
+        expect_true(false, "the failed replacement probe needs an isolated destination");
+        return;
+    }
+    const CScopeExit restore([&] {
+        std::error_code ignored;
+        std::filesystem::remove(temporary, ignored);
+        std::filesystem::remove(path, ignored);
+        if (hadOverride)
+            SDL_setenv_unsafe("GAME_UI_PREFERENCES_PATH", previousPath.c_str(), 1);
+        else
+            SDL_unsetenv_unsafe("GAME_UI_PREFERENCES_PATH");
+    });
+    SDL_setenv_unsafe("GAME_UI_PREFERENCES_PATH", path, 1);
+    auto gui = std::make_shared<CGui>();
+    expect_true(!gui->applyUiPreferences(R"({"uiScale":125})"),
+                "an existing directory cannot be replaced with preferences");
+    expect_true(std::filesystem::is_directory(path) && !std::filesystem::exists(temporary),
+                "a failed replacement must keep the destination and remove the temporary file");
+    auto *window = gui->getWindow();
+    const auto originalFlags = SDL_GetWindowFlags(window);
+    expect_true(!gui->applyUiPreferences(R"({"fullscreen":true})"),
+                "an unwritable destination must also reject window mode changes");
+    expect_true((SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) == (originalFlags & SDL_WINDOW_FULLSCREEN) &&
+                    !std::filesystem::exists(temporary),
+                "a failed preference change must restore the window mode and release its temporary file");
 }
 
 void testPreferencesValidateBeforeApplying() {
@@ -440,6 +477,7 @@ int main() {
     testDefaultConstructedGraphicsMetrics();
     testPreferencesPathOwnsTheSdlDirectory();
     testPreferencesUseTheSdlEnvironmentOverride();
+    testFailedPreferencesReplacementCleansUpTemporaryFile();
     testFocusActivationAndRestoration();
     testHeldDismissalCannotReachTheNextPanelOrWorld();
     testTextStyleCacheIsCorrectAndBounded();

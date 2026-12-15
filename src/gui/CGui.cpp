@@ -18,6 +18,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "CGui.h"
 #include "core/CMonotonicClock.h"
 #include "core/CProvider.h"
+#include "core/CScopeExit.h"
 #include "core/CUtil.h"
 #include "gui/CAnimation.h"
 #include "gui/CSdlRuntime.h"
@@ -51,7 +52,7 @@ constexpr int GUI_MIN_HEIGHT = 240;
 std::filesystem::path preferencesPath() {
     // Tests can isolate preferences alongside their other temporary resources.
     if (const auto *path = SDL_getenv("GAME_UI_PREFERENCES_PATH"))
-        return std::filesystem::path(path);
+        return UiPreferences::fromSdlPath(path);
     return UiPreferences::pathInDirectory(UiPreferences::SdlDirectory(SDL_GetPrefPath("nouraajd", "fall-of-nouraajd")));
 }
 
@@ -600,24 +601,41 @@ bool CGui::applyUiPreferences(const std::string &serialized) {
         temporary += ".tmp";
         if (!path.parent_path().empty())
             std::filesystem::create_directories(path.parent_path());
+        bool temporaryCreated = false;
+        CScopeExit cleanup([&]() noexcept {
+            if (temporaryCreated) {
+                std::error_code ignored;
+                std::filesystem::remove(temporary, ignored);
+            }
+        });
         {
             std::ofstream file(temporary, std::ios::trunc);
+            if (!file)
+                return false;
+            temporaryCreated = true;
             file << next.dump(2);
             file.close();
             if (!file)
                 return false;
         }
-        if (next.value("fullscreen", false) != uiPreferences.value("fullscreen", false) &&
-            !fn::sdl::setDesktopFullscreen(window.get(), next.value("fullscreen", false)))
+        const bool previousFullscreen = uiPreferences.value("fullscreen", false);
+        const bool changeFullscreen = next.value("fullscreen", false) != previousFullscreen;
+        if (changeFullscreen && !fn::sdl::setDesktopFullscreen(window.get(), !previousFullscreen))
             return false;
+        CScopeExit restoreFullscreen([&]() noexcept {
+            if (changeFullscreen)
+                fn::sdl::setDesktopFullscreen(window.get(), previousFullscreen);
+        });
         // Resource preferences are separate from save data; replace the small settings file only after validation.
         std::error_code error;
         std::filesystem::rename(temporary, path, error);
         if (error) {
             std::filesystem::copy_file(temporary, path, std::filesystem::copy_options::overwrite_existing);
-            std::filesystem::remove(temporary);
+        } else {
+            cleanup.release();
         }
         uiPreferences = std::move(next);
+        restoreFullscreen.release();
         getTextManager()->clearCache();
         refreshLayout();
         return true;
