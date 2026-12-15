@@ -38,7 +38,7 @@ class CMapObject : public CGameObject, public CCreatable, public CTurnable {
   public:
     CMapObject();
 
-    virtual ~CMapObject();
+    ~CMapObject() override;
 
     void setPosX(int posx);
 
@@ -56,11 +56,11 @@ class CMapObject : public CGameObject, public CCreatable, public CTurnable {
 
     int getPosZ() const;
 
-    virtual void onTurn(std::shared_ptr<CGameEvent>) override;
+    void onTurn(std::shared_ptr<CGameEvent>) override;
 
-    virtual void onCreate(std::shared_ptr<CGameEvent>) override;
+    void onCreate(std::shared_ptr<CGameEvent>) override;
 
-    virtual void onDestroy(std::shared_ptr<CGameEvent>) override;
+    void onDestroy(std::shared_ptr<CGameEvent>) override;
 
     Coords getCoords();
 

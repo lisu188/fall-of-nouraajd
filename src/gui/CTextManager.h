@@ -53,7 +53,7 @@ class CTextManager : public CGameObject {
     int countLines(const std::string &text, int w);
 
     void drawTextStyled(const std::string &text, const std::shared_ptr<SDL_Rect> &rect,
-                        const std::string &role = "body", SDL_Color color = {242, 235, 221, 255}, bool centered = false,
+                        const std::string &role = "body", SDL_Color color = {39, 25, 15, 255}, bool centered = false,
                         int offsetY = 0);
 
     std::pair<int, int> measureText(const std::string &text, int width, const std::string &role = "body");
@@ -67,7 +67,7 @@ class CTextManager : public CGameObject {
 
   private:
     SDL_Texture *getTexture(const std::string &text, int width = 0, const std::string &role = "body",
-                            SDL_Color color = {242, 235, 221, 255});
+                            SDL_Color color = {39, 25, 15, 255});
 
     fn::sdl::TexturePtr loadTexture(const std::string &text, int width, const std::string &role, int size,
                                     SDL_Color color);

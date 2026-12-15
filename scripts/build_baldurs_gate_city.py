@@ -15,11 +15,31 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "tests/fixtures/baldurs_gate_city_source.json"
 QUESTS = ROOT / "tests/fixtures/baldurs_gate_city_quests.json"
 CUSTODY_SOURCE = ROOT / "tests/fixtures/baldurs_gate_city_prison_source.json"
+DUCAL_CAPTIVE = ROOT / "tests/fixtures/baldurs_gate_ducal_captive.json"
 POISON_DIALOGUE = ROOT / "tests/fixtures/baldurs_gate_city_poison_dialogue.json"
 POISON_FOLLOWUP = ROOT / "tests/fixtures/baldurs_gate_city_poison_followup.json"
 POISON_TEXT = ROOT / "tests/fixtures/baldurs_gate_city_poison_semantic.json"
 MERCHANT_STOCK_SOURCE = ROOT / "tests/fixtures/baldurs_gate_seven_suns_stock.json"
+PALACE_SOURCE = ROOT / "tests/fixtures/baldurs_gate_palace_scene_audit.json"
+PALACE_ASSASSINS = ("GDOPP7", "GDOPP71", "GDOPP72", "GDOPP73", "GDOPP74", "GDOPP75")
 CHEST_SOURCE = ROOT / "tests/fixtures/baldurs_gate_city_chests.json"
+CONTAINER_TYPES = ROOT / "tests/fixtures/baldurs_gate_city_container_types.json"
+CONTAINER_ART_INDEX = "data/containerArtwork.json"
+INTERACTION_ART = "maps/baldursGate/images/interactions/"
+CONTAINER_ANIMATIONS = {
+    1: INTERACTION_ART + "clothBag",
+    3: INTERACTION_ART + "woodenDrawers",
+    4: INTERACTION_ART + "gearPile",
+    5: INTERACTION_ART + "woodenTable",
+    6: INTERACTION_ART + "woodenShelves",
+    8: INTERACTION_ART + "nonvisible",
+    9: INTERACTION_ART + "openSpellbook",
+    10: "maps/baldursGate/images/npc/corpse",
+    11: INTERACTION_ART + "woodenBarrel",
+    12: INTERACTION_ART + "shippingCrate",
+}
+PASSAGE_FLOORS = ROOT / "docs/art/baldurs_gate_city_passage_floors.json"
+PASSAGE_ART_INDEX = "data/passageArtwork.json"
 try:
     from scripts.build_baldurs_gate_city_dialogs import prepareStores, questDialogRows, storeDialogRows
     from scripts.build_baldurs_gate_city_relocations import buildRelocations
@@ -266,6 +286,48 @@ CITY_TILE_ASSETS = (
     "rockWall",
 )
 CITY_TILE_APPEARANCES = {"cityStreetTile": "streetCobble", "cityWallTile": "stoneWall"}
+CITY_SEWERS = {"AR0224", "AR0225", "AR0226"}
+CITY_PASSAGE_PREFIX = "maps/baldursGate/images/passages/"
+
+
+def cityAscendingPassages():
+    sources = json.loads(PASSAGE_FLOORS.read_text(encoding="utf-8"))["sources"]
+    return {(lower, upper) for buildings in sources.values() for pairs in buildings.values() for lower, upper in pairs}
+
+
+def cityPassageAnimation(origin, destination, areas, ascents):
+    source_kind = areas[origin]["classification"]
+    destination_kind = areas.get(destination, {}).get("classification")
+    if source_kind == "exterior":
+        if destination in CITY_SEWERS:
+            return CITY_PASSAGE_PREFIX + "sewerGrate"
+        if destination_kind in {None, "exterior"}:
+            return "images/misc/signpost"
+    if (origin in CITY_SEWERS and destination_kind == "exterior") or (origin, destination) in ascents:
+        return "images/buildings/stairs_up"
+    if (destination, origin) in ascents:
+        return "images/buildings/stairs_down"
+    return CITY_PASSAGE_PREFIX + "stoneThreshold"
+
+
+def legacyPassageArtwork(config, areas):
+    replacements = {}
+    for row in config.values():
+        props = row["properties"]
+        if row.get("class") != "BaldursGatePortal" or not props.get("sourceRegion"):
+            continue
+        animation = props["animation"]
+        if animation.startswith("maps/baldursGate/images/buildings/"):
+            continue
+        area, slot = props["sourceRegion"].split("#region")
+        previous = (
+            "images/buildings/stairs_down"
+            if areas[area]["classification"] == "underground"
+            else "images/buildings/town_hall"
+        )
+        if animation != previous:
+            replacements.setdefault(previous, {}).setdefault(animation, {}).setdefault(area, []).append(int(slot))
+    return replacements
 
 
 def applyCityEnvironmentAppearances(source, config):
@@ -297,7 +359,12 @@ def applyCityEnvironmentAppearances(source, config):
         config[name]["properties"]["animation"] = animation
     return [
         {"path": "images/" + directory + "/" + appearance + ".png", "kind": "file"}
-        for directory, appearances in (("buildings", CITY_BUILDING_ASSETS), ("tiles", CITY_TILE_ASSETS))
+        for directory, appearances in (
+            ("buildings", CITY_BUILDING_ASSETS),
+            ("tiles", CITY_TILE_ASSETS),
+            ("interactions", ("openDoor",)),
+            ("passages", ("stoneThreshold", "sewerGrate")),
+        )
         for appearance in appearances
     ]
 
@@ -335,13 +402,22 @@ def applyCityItemAppearances(source, config):
                 raise ValueError("City chest appearance target differs from its source: " + key)
             row["properties"]["animation"] = prefix + "interactions/woodenChest"
 
-    # Open and closed doors share one recipe until the runtime supports state-specific artwork.
+    # Retain the audited closed-door asset alongside the open-door frame.
     paths = {"interactions/woodenChest", "interactions/closedDoor"} | {"items/" + name for name in item_art.values()}
     return [{"kind": "file", "path": "images/" + path + ".png"} for path in sorted(paths)]
 
 
 def cityActorAppearance(properties, source, appearances):
     code = properties["sourceCreature"]
+    if code == "SLAVE4" and properties["sourceActor"] == "AR0111#actor4":
+        if (
+            properties["plugin_cityCreatureSha256"]
+            != "835b279052a6c33899dde32b2e24a44f8f5858aab1f048b8c0a71af5997a242a"
+        ):
+            raise ValueError("Unreviewed palace captive appearance")
+        return CITY_APPEARANCE_PREFIX + "commonerMan"
+    if code in PALACE_ASSASSINS:
+        return CITY_APPEARANCE_PREFIX + "doppelganger"
     creature = source["creatures"][code]
     if code not in appearances:
         raise ValueError("Unaudited City appearance for " + code)
@@ -418,6 +494,24 @@ def applyCityAppearances(source, config):
 
 LANDMARKS = {
     "AR0002": "Temple of Helm",
+    "AR0004": "Bheren's house: ground floor",
+    "AR0005": "Bheren's house: upper floor",
+    "AR0006": "Rinnie's house: ground floor",
+    "AR0007": "Rinnie's house: upper floor",
+    "AR0008": "North ward house 1: ground floor",
+    "AR0009": "North ward house 1: upper floor",
+    "AR0010": "Jardak's house: ground floor",
+    "AR0011": "Jardak's house: upper floor",
+    "AR0012": "North ward house 2: ground floor",
+    "AR0013": "North ward house 2: upper floor",
+    "AR0014": "North ward house 3: ground floor",
+    "AR0015": "North ward house 3: upper floor",
+    "AR0016": "North ward house 4: ground floor",
+    "AR0017": "North ward house 4: upper floor",
+    "AR0018": "North ward house 5: ground floor",
+    "AR0019": "North ward house 5: upper floor",
+    "AR0020": "North ward house 6: ground floor",
+    "AR0021": "North ward house 6: upper floor",
     "AR0101": "Silvershield estate: ground floor",
     "AR0102": "Silvershield estate: upper floor",
     "AR0103": "Splurging Sturgeon: ground floor",
@@ -464,13 +558,28 @@ LANDMARKS = {
     "AR0152": "Guild front house: east center",
     "AR0153": "Thieves' Guild",
     "AR0154": "Keexie's tavern: ground floor",
+    "AR0155": "Northwest ward house 3: ground floor",
+    "AR0156": "Northwest ward house 3: upper floor",
     "AR0157": "Quinn's house: ground floor",
     "AR0158": "Quinn's house: upper floor",
+    "AR0159": "Northwest ward house 1: ground floor",
+    "AR0160": "Northwest ward house 1: upper floor",
     "AR0161": "Degrodel's house",
     "AR0162": "Laerta and Louise's house",
+    "AR0163": "Northwest ward house 2: ground floor",
+    "AR0164": "Northwest ward house 2: upper floor",
+    "AR0165": "Northwest ward tavern: ground floor",
+    "AR0166": "Northwest ward tavern: upper floor",
     "AR0167": "Pheirkas's house: ground floor",
     "AR0168": "Pheirkas's house: upper floor",
+    "AR0169": "Northwest ward house 4: ground floor",
+    "AR0170": "Northwest ward house 4: upper floor",
     "AR0171": "Keexie's tavern: upper floor",
+    "AR0302": "Northeast ward house 2: ground floor",
+    "AR0303": "Northeast ward house 2: upper floor",
+    "AR0304": "Northeast ward store",
+    "AR0305": "Northeast ward house 1: ground floor",
+    "AR0306": "Northeast ward house 1: upper floor",
     "AR0307": "Counting House: ground floor",
     "AR0308": "Counting House: upper floor",
     "AR0601": "Seven Suns: ground floor",
@@ -496,23 +605,50 @@ LANDMARKS = {
     "AR0704": "Sorcerous Sundries: upper floor",
     "AR0705": "Elfsong Tavern: ground floor",
     "AR0706": "Elfsong Tavern: upper floor",
+    "AR0707": "Central ward house 3: ground floor",
+    "AR0708": "Central ward house 3: upper floor",
+    "AR0709": "Central ward house 2: ground floor",
+    "AR0710": "Central ward house 2: upper floor",
+    "AR0711": "Central ward house 1: ground floor",
+    "AR0712": "Central ward house 1: upper floor",
+    "AR0713": "Central ward house 5: ground floor",
+    "AR0714": "Central ward house 5: upper floor",
     "AR0715": "Nadine's house: ground floor",
     "AR0716": "Nadine's house: upper floor",
+    "AR0717": "Central ward house 6: ground floor",
+    "AR0718": "Central ward house 6: upper floor",
     "AR0719": "Felonius Gist's house",
     "AR0720": "Drakon Tavern",
     "AR0721": "Chicken warehouse",
+    "AR0722": "Central ward house 4: ground floor",
+    "AR0723": "Central ward house 4: upper floor",
     "AR0724": "Market tent: dice",
     "AR0725": "Market tent: games",
     "AR0726": "Diviner's tent",
+    "AR0801": "East ward house 6: ground floor",
+    "AR0802": "East ward house 6: upper floor",
     "AR0803": "Maltz's shop: ground floor",
     "AR0804": "Maltz's shop: upper floor",
     "AR0805": "Arkion's house: ground floor",
     "AR0806": "Arkion's house: upper floor",
+    "AR0807": "East ward inn: ground floor",
+    "AR0808": "East ward inn: upper floor",
     "AR0809": "Silence's shop",
     "AR0810": "Lucky Aello's shop",
+    "AR0811": "East ward house 1: ground floor",
+    "AR0812": "East ward house 1: upper floor",
     "AR0813": "Nemphre's house: ground floor",
     "AR0814": "Nemphre's house: upper floor",
+    "AR1101": "Wiven's house: ground floor",
+    "AR1102": "Wiven's house: upper floor",
+    "AR1103": "Southwest ward house 3: ground floor",
+    "AR1104": "Southwest ward house 3: upper floor",
+    "AR1105": "Southwest ward house 1: ground floor",
+    "AR1106": "Southwest ward house 1: upper floor",
+    "AR1107": "Southwest ward house 2: ground floor",
+    "AR1108": "Southwest ward house 2: upper floor",
     "AR1109": "Phandalyn's tavern: ground floor",
+    "AR1110": "Phandalyn's tavern: upper floor",
     "AR1111": "Sunin's house",
     "AR1112": "Weapons shop: southwest",
     "AR1113": "Ye Olde Inn: ground floor",
@@ -520,18 +656,38 @@ LANDMARKS = {
     "AR1115": "Potion shop: west",
     "AR1116": "Weapons shop: south",
     "AR1117": "Potion shop: south",
+    "AR1201": "Ogre mages' house: ground floor",
+    "AR1202": "Ogre mages' house: upper floor",
+    "AR1203": "Docks ward house 2: ground floor",
+    "AR1204": "Docks ward house 2: upper floor",
+    "AR1205": "Docks ward house 1: ground floor",
+    "AR1206": "Docks ward house 1: upper floor",
     "AR1207": "Basilisk warehouse",
     "AR1208": "Noralee's warehouse",
     "AR1209": "Larriaz's house",
+    "AR1210": "Larriaz's house: upper floor",
     "AR1211": "Ghorak's house: ground floor",
     "AR1212": "Ghorak's house: upper floor",
     "AR1213": "Cordyr's house: ground floor",
     "AR1214": "Cordyr's house: upper floor",
     "AR1215": "Jopalin's tavern",
+    "AR1301": "Southeast ward warehouse",
     "AR1302": "Well-Adjusted Al's shop",
     "AR1303": "Nadarin's warehouse",
+    "AR1304": "Southeast ward house 3: ground floor",
+    "AR1305": "Southeast ward house 3: upper floor",
+    "AR1306": "Southeast ward inn: ground floor",
+    "AR1307": "Southeast ward inn: upper floor",
+    "AR1308": "Southeast ward house 4: ground floor",
+    "AR1309": "Southeast ward house 4: upper floor",
+    "AR1310": "Southeast ward house 2: ground floor",
+    "AR1311": "Southeast ward house 2: upper floor",
     "AR1312": "Gantolandan's house: ground floor",
     "AR1313": "Gantolandan's house: upper floor",
+    "AR1314": "Southeast ward house 1: ground floor",
+    "AR1315": "Southeast ward house 1: upper floor",
+    "AR1316": "Burgled house: ground floor",
+    "AR1317": "Burgled house: upper floor",
     "AR1320": "Southeastern shop",
 }
 DESTINATION = ROOT / "res/maps/baldursGate"
@@ -574,6 +730,45 @@ def protectCityDefinitions(document):
         elif isinstance(row, list):
             pending.extend(row)
     return document
+
+
+def addPalaceAssassins(config):
+    audit = json.loads(PALACE_SOURCE.read_text(encoding="utf-8"))
+    for shape in audit["transformations"]:
+        (replacement,) = shape["replacements"]
+        code = replacement["creature"]
+        disguise = config[identity("AR0108 Script Actor " + shape["disguise"])]["properties"]
+        creature = audit["creatureMetadata"][code]
+        if replacement["opcode"] != 151 or replacement["mode"] != 0 or code != creature["death_variable"]:
+            raise ValueError("Palace replacement identity changed: " + code)
+        properties = copy.deepcopy(config["cityAr0603Actor2"]["properties"])
+        properties.update(
+            label="Greater doppelganger",
+            sourceArea="AR0108",
+            simulationRegion="AR0108",
+            sourceActor=disguise["sourceSpawnFact"] + "/" + shape["spell"],
+            sourceCreature=code,
+            sourceDisguise=shape["disguise"],
+            sourceSchedule=disguise["sourceSchedule"],
+            phaseMin=7,
+            phaseMax=7,
+            sourceKillXp=creature["kill_xp"],
+            gold=creature["gold"],
+            sourceItemSlots=json.dumps(creature["itemSlots"], separators=(",", ":")),
+            sourceInventory=json.dumps(
+                [
+                    dict(item, sourceIndex=index)
+                    for index, item in enumerate(creature["items"])
+                    if item["item"] != "RNDTRE05"
+                ],
+                separators=(",", ":"),
+            ),
+            pendingTreasure="RNDTRE05",
+        )
+        properties["baseStats"]["properties"]["stamina"] = math.ceil(creature["hit_points"] / 7)
+        config[identity("Palace " + code)] = definition("CCreature", **properties)
+    if {row["replacements"][0]["creature"] for row in audit["transformations"]} != set(PALACE_ASSASSINS):
+        raise ValueError("Palace transformations must bind the six audited death variables")
 
 
 def sevenSunsMerchantProperties(name, creature, source_creature):
@@ -626,7 +821,7 @@ def nativeItem(source_id, item):
     elif item_type == 9:
         animation = "images/items/potions/life"
     props = {
-        "label": item.get("displayName") or source_id,
+        "label": item.get("displayName") or item.get("unidentifiedName") or source_id,
         "animation": animation,
         "description": "A city possession converted to native item rules. Its source identity and ownership persist.",
         "plugin_citySourceItem": source_id,
@@ -655,6 +850,19 @@ def nativeItem(source_id, item):
         )
     if source_id == "BOOK08":
         class_id = "BaldursGateUnderstandingTome"
+    if source_id == "SCRL69":
+        class_id = "BaldursGateCharmPersonScroll"
+        facts = json.loads((SOURCE.parent / "baldurs_gate_city_charm_person.json").read_text(encoding="utf-8"))
+        profiles = {
+            code: [group["saveVsSpell"], group["magicResistance"], group["innateCharmImmunity"]]
+            for group in facts["groups"]
+            for code in group["creatures"]
+        }
+        props.update(
+            description="A sorcerer can cast this scroll on one humanoid in sight. A successful spell lasts 17 rounds.",
+            plugin_cityCharmProfiles=json.dumps(profiles, sort_keys=True, separators=(",", ":")),
+            plugin_cityCharmProtection=json.dumps(sorted(facts["protectionWhileEquipped"])),
+        )
     if bonus:
         props["bonus"] = definition("CStats", **bonus)
     if item.get("flags", 0) & 2 and class_id in {"CWeapon", "CSmallWeapon"}:
@@ -725,9 +933,133 @@ def layoutAreas(areas):
     return width, height, result
 
 
+def nativeActorProperties(actor, area_id, cre):
+    hostile = cre.get("allegiance", 128) >= 200
+    stats = {
+        "strength": 6,
+        "agility": 6,
+        "stamina": max(1, math.ceil(cre.get("max_hit_points", 35) / 7)),
+        "intelligence": 6,
+        "dmgMin": 4,
+        "dmgMax": 8,
+        "hit": 75,
+        "mainStat": "strength",
+    }
+    return {
+        "label": actor.get("displayName") or actor["name"] or actor["creature"],
+        "npc": not hostile,
+        "canStep": True,
+        "affiliation": "cityHostile" if hostile else "cityResidents",
+        "simulationRegion": area_id,
+        "sourceArea": area_id,
+        "sourceCreature": actor["creature"],
+        "sourceActor": actor.get("sourceId", ""),
+        "sourceDialogue": actor.get("dialogue") or cre.get("dialogue", ""),
+        "sourceSchedule": actor["schedule"],
+        "sourceKillXp": cre.get("kill_xp", 0),
+        "sw": -20,
+        "baseStats": definition("CStats", **stats),
+        "fightController": definition("CMonsterFightController"),
+        "actions": [{"ref": "Attack"}],
+        "sourceInventory": json.dumps(cre.get("items", []), separators=(",", ":")),
+        "sourceItemSlots": json.dumps(cre.get("itemSlots", []), separators=(",", ":")),
+        "controller": (definition("CTargetController", target="player") if hostile else definition("CController")),
+        "gold": cre.get("gold", 0),
+    }
+
+
+def addDucalCaptive(source, facts, config, place, usablePosition):
+    placement = facts["classicPlacement"]
+    creature = facts["creature"]
+    existing = [row["creature"] for row in source["areas"]["AR0111"]["actors"]]
+    if existing != facts["eeAreaActorCodes"] or existing != ["FLAM7", "FLAM7", "FLAM9"]:
+        raise ValueError("Review the palace basement's existing placements before adding the original fourth actor")
+    if (placement["sourceId"], placement["creature"], placement["position"]) != ("AR0111#actor4", "SLAVE4", [996, 278]):
+        raise ValueError("Original palace captive placement changed")
+    name = identity(placement["sourceId"])
+    if name in config or name + "Dialog" in config:
+        raise ValueError("Palace captive resource identity already exists")
+    props = nativeActorProperties(placement, "AR0111", creature)
+    props.update(plugin_cityCreatureSha256=creature["sha256"], plugin_cityOriginalAreaSha256=placement["areaSha256"])
+    point = usablePosition("AR0111", placement["position"], reserve=True)
+    props.update(
+        plugin_citySourcePlacementX=point[0], plugin_citySourcePlacementY=point[1], plugin_citySourcePlacementZ=point[2]
+    )
+    config[name] = definition("CCreature", **props)
+    place(name, point)
+
+    def option(number, text, target="EXIT", **args):
+        return definition("CDialogOption", number=number, text=text, nextStateId=target, **args)
+
+    def state(name, text, *options):
+        return definition("CDialogState", stateId=name, text=text, options=list(options))
+
+    config[name + "Dialog"] = definition(
+        "BaldursGateDialog",
+        speaker=placement["name"],
+        actorId=name,
+        states=[
+            state(
+                "ENTRY",
+                "The captive looks up.",
+                option(0, "Speak.", "FORGE", condition="canSpeakDucalCaptive"),
+                option(1, "Speak.", "CHARMED", condition="canSpeakCharmedDucalCaptive"),
+                option(2, "Inspect possessions.", "ENTRY", action="showInventory"),
+                option(3, "Attempt theft.", "ENTRY", action="pickPocket"),
+                option(4, "Attack.", action="attack"),
+                option(5, "Leave."),
+            ),
+            state(
+                "FORGE",
+                "The heat from the forge is unbearable. Have you come to free us?",
+                option(0, "No. Stay at your post.", "WORK"),
+                option(1, "You're free. You can leave.", "FREE"),
+            ),
+            state("WORK", "As you command.", option(0, "Leave.")),
+            state("FREE", "We owe you our thanks!", option(0, "Leave.")),
+            state("CHARMED", "I am only a captive. They tell me nothing.", option(0, "Leave.")),
+        ],
+    )
+def voletaDialogStates(classic, utilities):
+    states = []
+    for index, row in enumerate(classic["states"]):
+        options = []
+        for number, reply in enumerate(row["choices"]):
+            destination = reply["next"]
+            props = {"text": reply["text"], "nextStateId": "EXIT" if destination is None else f"STATE{destination}"}
+            if index == 0:
+                props.update(condition="canAcceptVoletaMaze", action="acceptVoletaMaze")
+            if reply.get("journal") == 11735:
+                props.update(condition="canQuestVoletaMazeHear", action="questVoletaMazeHear")
+            options.append(definition("CDialogOption", number=number, **props))
+        if index == 0:
+            for option in utilities:
+                option["properties"]["number"] = len(options)
+                options.append(option)
+        states.append(
+            definition("CDialogState", stateId=f"STATE{index}" if index else "ENTRY", text=row["text"], options=options)
+        )
+    return states
+
+
 def compileCity(source, quests=None):
     quests = quests or json.loads(QUESTS.read_text(encoding="utf-8"))
     source = copy.deepcopy(source)
+    captive = json.loads(DUCAL_CAPTIVE.read_text(encoding="utf-8"))
+    chest_lock = captive["classicContainerLock"]
+    chest = source["areas"]["AR0111"]["containers"][0]
+    if (
+        chest["sourceId"] != chest_lock["sourceId"]
+        or chest["position"] != chest_lock["position"]
+        or chest["lock_difficulty"] != chest_lock["eeDifficulty"]
+    ):
+        raise ValueError("Unrecognized first palace basement container")
+    chest["lock_difficulty"] = chest_lock["originalDifficulty"]
+    container_types = json.loads(CONTAINER_TYPES.read_text(encoding="utf-8"))["areas"]
+    if source["areas"].keys() != container_types.keys():
+        raise ValueError("City areas differ from the audited container records")
+    palace_original = json.loads((ROOT / "tests/fixtures/baldurs_gate_palace_original.json").read_text(encoding="utf-8"))
+    original_dukes = palace_original["original"]["dukes"]
     custody_source = json.loads(CUSTODY_SOURCE.read_text(encoding="utf-8"))
     prepareCustodyActors(source, custody_source)
     departure_rule = source.get("scriptSourceRules", {}).get("LEAVECH7.BCS", {})
@@ -941,6 +1273,7 @@ def compileCity(source, quests=None):
     relocations = buildRelocations(source, usablePosition=lambda area, point: usablePosition(area, point, reserve=True))
     relocation_by_actor = {row["canonicalActorId"]: row for row in relocations}
     links, represented_doors, geometry_doors = [], set(), []
+    ascents = cityAscendingPassages()
     for area_id, area in sorted(areas.items()):
         for index, region in enumerate(area["regions"], 1):
             destination = region.get("destination")
@@ -951,11 +1284,7 @@ def compileCity(source, quests=None):
             name = identity(area_id + " Portal " + str(index))
             props = {
                 "label": "Passage to " + areas[destination]["label"] if destination in areas else "City boundary",
-                "animation": (
-                    "images/buildings/stairs_down"
-                    if area["classification"] == "underground"
-                    else "images/buildings/town_hall"
-                ),
+                "animation": cityPassageAnimation(area_id, destination, areas, ascents),
                 "canStep": True,
                 "sourceArea": area_id,
                 "sourceRegion": region.get("sourceId", ""),
@@ -1028,40 +1357,9 @@ def compileCity(source, quests=None):
                 else identity(actor.get("sourceId", area_id + " Actor " + str(index)))
             )
             cre = source["creatures"].get(actor.get("creatureMetadata", actor["creature"]), {})
-            hostile = cre.get("allegiance", 128) >= 200
-            stats = {
-                "strength": 6,
-                "agility": 6,
-                "stamina": max(1, math.ceil(cre.get("max_hit_points", 35) / 7)),
-                "intelligence": 6,
-                "dmgMin": 4,
-                "dmgMax": 8,
-                "hit": 75,
-                "mainStat": "strength",
-            }
-            props = {
-                "label": actor.get("displayName") or actor["name"] or actor["creature"],
-                "npc": not hostile,
-                "canStep": True,
-                "affiliation": "cityHostile" if hostile else "cityResidents",
-                "simulationRegion": area_id,
-                "sourceArea": area_id,
-                "sourceCreature": actor["creature"],
-                "sourceActor": actor.get("sourceId", ""),
-                "sourceDialogue": actor.get("dialogue") or cre.get("dialogue", ""),
-                "sourceSchedule": actor["schedule"],
-                "sourceKillXp": cre.get("kill_xp", 0),
-                "sw": -20,
-                "baseStats": definition("CStats", **stats),
-                "fightController": definition("CMonsterFightController"),
-                "actions": [{"ref": "Attack"}],
-                "sourceInventory": json.dumps(cre.get("items", []), separators=(",", ":")),
-                "sourceItemSlots": json.dumps(cre.get("itemSlots", []), separators=(",", ":")),
-                "controller": (
-                    definition("CTargetController", target="player") if hostile else definition("CController")
-                ),
-                "gold": cre.get("gold", 0),
-            }
+            if area_id == "AR0108" and actor["creature"] in original_dukes:
+                cre = dict(cre, max_hit_points=original_dukes[actor["creature"]]["maxHp"])
+            props = nativeActorProperties(actor, area_id, cre)
             props.update(sevenSunsMerchantProperties(name, actor["creature"], cre))
             if "LEAVECH7" in cre.get("scripts", []):
                 props.update(phaseMax=5, sourceDepartureScript="LEAVECH7")
@@ -1134,9 +1432,12 @@ def compileCity(source, quests=None):
                 definition("CDialogOption", number=3, text="Attack.", action="attack", nextStateId="EXIT"),
                 definition("CDialogOption", number=4, text="Leave.", nextStateId="EXIT"),
             ]
-            store_refs = (
-                source.get("references", {}).get(props["sourceDialogue"] + ".DLG", {}).get("storeReferences", [])
-            )
+            dialog_resource = props["sourceDialogue"] + ".DLG"
+            classic_shop = quests.get("classicStoreDialogs", {}).get(dialog_resource)
+            store_refs = source.get("references", {}).get(dialog_resource, {}).get("storeReferences", [])
+            if classic_shop:
+                store_refs = [classic_shop["store"]]
+                options[0]["properties"]["nextStateId"] = "stock0"
             if len(store_refs) == 1:
                 props["sourceStore"] = store_refs[0]
             elif store_refs:
@@ -1315,14 +1616,27 @@ def compileCity(source, quests=None):
                 states=[definition("CDialogState", stateId="ENTRY", text=props["label"], options=options)]
                 + shop_states,
             )
+            if props["sourceActor"] == "AR0146#actor8" and props["sourceDialogue"] == "VOLETA":
+                classic = next(row["classicDialogue"] for row in quests["quests"] if row["id"] == "voletaMaze")
+                town_actions = [
+                    option
+                    for option in options
+                    if option["properties"].get("action") in ("showInventory", "pickPocket", "attack", None)
+                ]
+                config[name + "Dialog"]["properties"]["states"] = voletaDialogStates(classic, town_actions)
             if not config[name + "Dialog"]["properties"]["questIds"]:
                 del config[name + "Dialog"]["properties"]["questIds"]
-        for index, container in enumerate(area["containers"], 1):
+            if classic_shop:
+                config[name + "Dialog"]["properties"]["talkText"] = classic_shop["greeting"]
+        area_types = container_types[area_id]
+        if area_types["sha256"] != area["sha256"] or len(area_types["types"]) != len(area["containers"]):
+            raise ValueError("City container records differ from the artwork audit in " + area_id)
+        for index, (container, kind) in enumerate(zip(area["containers"], area_types["types"]), 1):
             name = identity(area_id + " Container " + str(index))
             difficulty = container["lock_difficulty"]
             props = {
                 "label": container["name"] or "Container",
-                "animation": "images/misc/chest",
+                "animation": "images/misc/chest" if kind == 2 else CONTAINER_ANIMATIONS[kind],
                 "canStep": True,
                 "sourceArea": area_id,
                 "sourceContainer": container.get("sourceId", ""),
@@ -1345,6 +1659,8 @@ def compileCity(source, quests=None):
                 "forbidPicking": difficulty >= 100 or bool(container["flags"] & 4),
                 "forbidForcing": container["break_difficulty"] >= 100 or bool(container["flags"] & 4),
             }
+            if container["sourceId"] == chest_lock["sourceId"] and difficulty == 100:
+                props["forbidForcing"] = True
             config[name] = definition("BaldursGateContainer", **props)
             place(name, usablePosition(area_id, container["position"], reserve=True))
 
@@ -1367,7 +1683,7 @@ def compileCity(source, quests=None):
             config[name] = definition(
                 "BaldursGateDoor",
                 label="Door",
-                animation="images/misc/closed_door",
+                animation="maps/baldursGate/images/interactions/" + ("openDoor" if door["flags"] & 1 else "closedDoor"),
                 canStep=True,
                 sourceArea=area_id,
                 simulationRegion=area_id,
@@ -1425,6 +1741,9 @@ def compileCity(source, quests=None):
     )
     place("cityCustody", usablePosition("AR0800", [3560, 1380], reserve=True))
     config["cityCustodyQuest"] = definition("BaldursGateCustodyQuest", description="The Flaming Fist pursuit")
+    config["cityCharmEffect"] = definition(
+        "CEffect", label="Charmed", plugin_cityCharmArea="", plugin_cityCharmExpiresAt=0
+    )
     for source_id, qid, description in (
         (27461, "cityTamokoWarningJournalQuest", "Tamoko's warning"),
         (27462, "cityTamokoRefusalJournalQuest", "Tamoko's rejected request"),
@@ -1445,11 +1764,24 @@ def compileCity(source, quests=None):
         "BaldursGateStart", canStep=True, animation="images/misc/signpost", alwaysSimulate=True
     )
     place("cityStart", entry)
+    interior_labels = {
+        code: {"label": row["label"], "portals": []}
+        for code, row in areas_metadata.items()
+        if row["classification"] == "interior" and row["label"] != code
+    }
+    for link in links:
+        if link["to"] in interior_labels:
+            interior_labels[link["to"]]["portals"].append(link["object"])
+    config["cityInteriorLabels"] = definition(
+        "CGameObject", plugin_cityInteriorNames=json.dumps(interior_labels, separators=(",", ":"))
+    )
     config["cityClock"] = definition(
         "BaldursGateClock",
+        plugin_cityInteriorLabelsCurrent=True,
         canStep=True,
         animation="images/ambient/street_lantern",
         alwaysSimulate=True,
+        plugin_cityItemNamesCurrent=True,
         sevenSunsMerchantDefinition=json.dumps(
             {
                 "version": 1,
@@ -1515,6 +1847,8 @@ def compileCity(source, quests=None):
                     "reason": "safe arrival beside occupied source entrance",
                 }
             )
+
+    addDucalCaptive(source, captive, config, place, usablePosition)
 
     # SCARCUT.BCS positions in AR0608 and AR1100.BCS' outside meeting point.
     # Allocate these after ordinary entrances and objects to preserve their existing positions.
@@ -1582,10 +1916,14 @@ def compileCity(source, quests=None):
             "z": "0",
             "label": "Baldur's Gate",
             "guardNativeEncounterSaves": True,
+            "plugin_cityNadineQuestRestored": True,
+            "plugin_cityFlag_euricAmuletGiven": False,
         },
         "propertytypes": {
             **{key: "string" for key in ("x", "y", "z", "label")},
             "guardNativeEncounterSaves": "bool",
+            "plugin_cityNadineQuestRestored": "bool",
+            "plugin_cityFlag_euricAmuletGiven": "bool",
         },
         "layers": layers,
         "tilesets": tile_set,
@@ -1616,10 +1954,18 @@ def compileCity(source, quests=None):
         json.loads(POISON_TEXT.read_text(encoding="utf-8")),
         usablePosition,
     )
+    addPalaceAssassins(config)
     document["assets"] = sorted(
         applyCityAppearances(source, config)
         + applyCityEnvironmentAppearances(source, config)
-        + applyCityItemAppearances(source, config),
+        + applyCityItemAppearances(source, config)
+        + [
+            {"path": animation.removeprefix("maps/baldursGate/") + ".png", "kind": "file"}
+            for animation in CONTAINER_ANIMATIONS.values()
+            if animation.startswith(INTERACTION_ART)
+        ]
+        + [{"path": CONTAINER_ART_INDEX, "kind": "file"}]
+        + [{"kind": "file", "path": PASSAGE_ART_INDEX}],
         key=lambda row: row["path"],
     )
     applyCityFloorMaterials(source, document, config, geometry)
@@ -1699,6 +2045,21 @@ def compileDialogs(config, quests):
                 )
             )
         options.append(definition("CDialogOption", text="Return to exploration.", nextStateId="EXIT"))
+        if class_id == "BaldursGateStart":
+            # Keep the existing reply numbers stable for saved games and native input recordings.
+            for text, action in (
+                ("Earlier history: I paid the mine leader to free the workers.", "historyCloakwoodWorkersFreed"),
+                ("Earlier history: I did not pay to free the mine workers.", "historyCloakwoodWorkersHeld"),
+            ):
+                options.append(
+                    definition(
+                        "CDialogOption",
+                        text=text,
+                        action=action,
+                        condition="canChooseCloakwoodWorkersHistory",
+                        nextStateId="ENTRY",
+                    )
+                )
         for number, option in enumerate(options):
             option["properties"]["number"] = number
         dialogs[name + "Dialog"] = definition(
@@ -1723,7 +2084,17 @@ def main(argv=None):
     args = parser.parse_args(argv)
     source = json.loads(SOURCE.read_text(encoding="utf-8"))
     document, config, geometry = compileCity(source)
+    # Saved objects contain the previous recipe's animation. Group exact source slots for a bounded upgrade.
+    container_art = {}
+    for row in config.values():
+        props = row.get("properties", {})
+        source_id = props.get("sourceContainer")
+        if source_id and props["animation"] in CONTAINER_ANIMATIONS.values():
+            area_id, index = source_id.split("#container")
+            container_art.setdefault(props["animation"], {}).setdefault(area_id, []).append(int(index))
     output = {
+        DESTINATION / CONTAINER_ART_INDEX: container_art,
+        DESTINATION / PASSAGE_ART_INDEX: legacyPassageArtwork(config, source["areas"]),
         DESTINATION / "map.json": document,
         DESTINATION / "config.json": config,
         DESTINATION / "dialog.json": compileDialogs(config, json.loads(QUESTS.read_text(encoding="utf-8"))),
