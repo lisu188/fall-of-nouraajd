@@ -20,7 +20,7 @@ from tests.city_item_art_review import normalizeItemAnimations
 from tests.test_baldurs_gate_city_container_art import normalizeContainerAnimations
 from tests.test_baldurs_gate_city_environment import normalizeDoorAnimations, normalizeEnvironmentAnimations
 from tests.city_material_review import normalizeFloorMaterials
-from tests.test_ui_dialogue import beforeEltanReports
+from tests.test_ui_dialogue import beforeEltanReports, beforeVoletaMazeChoices
 
 ROOT = Path(__file__).resolve().parents[1]
 MAP_ROOT = ROOT / "res/maps/baldursGate"
@@ -169,7 +169,8 @@ def projectInteriorNames(config, geometry, dialogs):
     clock["areaAtlas"] = "city-json:" + json.dumps(atlas, separators=(",", ":"))
 
 
-def projectPalaceChanges(config):
+def projectPalaceAndMaze(config, standalone):
+    """Retain only the requested standalone change when checking its historical snapshot."""
     clock = config["cityClock"]["properties"]
     document = json.loads(clock["questDefinitions"].removeprefix("city-json:"))
     quests = {row["id"]: row for row in document["quests"]}
@@ -179,29 +180,41 @@ def projectPalaceChanges(config):
     replacements = {name: row for name, row in config.items() if name.startswith("cityPalaceGdopp7")}
     if digest(replacements) != "e2ef286b88db84ad68715f43011879e783b76f7ae97d4e1d8bbe4b41bbd73901":
         raise ValueError("The six reviewed palace replacements changed")
-    for name in replacements:
-        del config[name]
-    # The serialized quest payload preserves field order, including the removed acceptance effect.
-    (outcome,) = palace["outcomes"]
-    conditions = outcome["conditions"]
-    outcome["conditions"] = {
-        "kills": [{"creature": "NOBLPA", "area": "AR0108", "minimum": 6}],
-        "all": conditions["all"],
-    }
-    palace["acceptEffects"] = {"hostile": [{"creature": "NOBLPA", "area": "AR0108"}]}
-    for key in ("outcomes", "sources", "sourceStatus", "acceptanceGaps"):
-        palace[key] = palace.pop(key)
-    palace["acceptanceGaps"] = [
-        "Native protection encounter uses actual six hostile actors; source transformation scripting, "
-        "Sarevok damage threshold and Winski extraction need original-data confirmation."
-    ]
+    if standalone != "ducalPalace":
+        for name in replacements:
+            del config[name]
+        # The serialized quest payload preserves field order, including the removed acceptance effect.
+        (outcome,) = palace["outcomes"]
+        conditions = outcome["conditions"]
+        outcome["conditions"] = {
+            "kills": [{"creature": "NOBLPA", "area": "AR0108", "minimum": 6}],
+            "all": conditions["all"],
+        }
+        palace["acceptEffects"] = {"hostile": [{"creature": "NOBLPA", "area": "AR0108"}]}
+        for key in ("outcomes", "sources", "sourceStatus", "acceptanceGaps"):
+            palace[key] = palace.pop(key)
+        palace["acceptanceGaps"] = [
+            "Native protection encounter uses actual six hostile actors; source transformation scripting, "
+            "Sarevok damage threshold and Winski extraction need original-data confirmation."
+        ]
+
+    maze = quests["voletaMaze"]
+    if digest(maze) != "714484ba38eb44807d75b08a5990cd3957dfdf5efb06bdb5f7e08fb45389124c":
+        raise ValueError("The reviewed Voleta quest changed")
+    if standalone != "voletaMaze":
+        config["cityAr0146Actor8Dialog"] = beforeVoletaMazeChoices(config["cityAr0146Actor8Dialog"])
+        del maze["classicDialogue"]
+        maze["acceptConditions"] = {"flags": ["palaceCleared"]}
+        del maze["outcomes"][0]["effects"]["journal"]
+        maze["sourceStatus"] = "classic-guide-supported; original-data parity pending"
+        maze["acceptanceGaps"] = []
     clock["questDefinitions"] = "city-json:" + json.dumps(document, separators=(",", ":"))
 
 
-def withoutAppearance(document, config, geometry, dialogs):
+def withoutAppearance(document, config, geometry, dialogs, *, standalone=None):
     document, config = deepcopy(document), deepcopy(config)
     projectReviewedCityChanges(config)
-    projectPalaceChanges(config)
+    projectPalaceAndMaze(config, standalone)
     projectMaltzShop(config)
     geometry, dialogs = deepcopy(geometry), deepcopy(dialogs)
     projectInteriorNames(config, geometry, dialogs)
@@ -292,6 +305,32 @@ def withoutHarborDelivery(value):
         "Delivery consumes the portable body; source journals, EltanMove/BroughtEltan and the returned Duke remain pending."
     )
     properties["questDefinitions"] = "city-json:" + json.dumps(quests, separators=(",", ":"))
+    return previous
+
+
+def beforeNadineRestoration(value):
+    """Remove the audited Nadine fields absent from the standalone palace and maze revisions."""
+    previous = deepcopy(value)
+    for name, initial in (("plugin_cityFlag_euricAmuletGiven", False), ("plugin_cityNadineQuestRestored", True)):
+        assert previous["map"]["properties"].pop(name) is initial
+        assert previous["map"]["propertytypes"].pop(name) == "bool"
+    clock = previous["config"]["cityClock"]["properties"]
+    definitions = json.loads(clock["questDefinitions"].removeprefix("city-json:"))
+    (nadine,) = (row for row in definitions["quests"] if row["id"] == "nadineEuric")
+    if digest(nadine) != "339f70822b56f663d7a9f60e4c8e2d5ca1230a131155e1505717f0c232fc102a":
+        raise ValueError("Nadine's reviewed outcomes changed")
+    favorable, ordinary, delivery = nadine["outcomes"]
+    for row in (favorable, ordinary):
+        del row["conditions"]["not"]
+        del row["effects"]["departActors"]
+    del ordinary["conditions"]["minSocial"]
+    del delivery["conditions"]["items"][0]["fromParty"]
+    del delivery["effects"]["takeItems"][0]["fromParty"]
+    nadine["sources"] = nadine["sources"][:1]
+    nadine["sourceStatus"] = "classic-guide-supported; original-data parity pending"
+    del nadine["classicDialogue"]
+    nadine["acceptanceGaps"] = []
+    clock["questDefinitions"] = "city-json:" + json.dumps(definitions, separators=(",", ":"))
     return previous
 
 
@@ -508,6 +547,53 @@ class BaldursGateCityAppearanceTest(unittest.TestCase):
             self.assertEqual(row, changed, key)
         untouched = self.config.keys() - sourceActors(self.config).keys()
         self.assertEqual({key: before[key] for key in untouched}, {key: config[key] for key in untouched})
+
+    def testStandalonePalaceAndMazeSnapshotsRetainTheirReviewedGameplayAndHarborChecks(self):
+        for standalone, gameplay, harbor in (
+            (
+                None,
+                GAMEPLAY_SHA256_WITH_SEVEN_SUNS,
+                "7c6146fb23ed3469a4694b012d0cf5039779f601036864015bfadd723847e133",
+            ),
+            (
+                "ducalPalace",
+                "0f76fac399e161e7e24e2d924af080c59963b95b4fff9098b14cfc4ee0df66ee",
+                "0b357fdd01dc3fa4537b029d0396742ca6efcb894c5cd2702d090aa0ea7d0c1d",
+            ),
+            (
+                "voletaMaze",
+                "ab4e6e54051523c83d5f6353d589df7f83817a59280ebf1683c63acf75c106ec",
+                "d8f79e6ab85d1d4c9517ce2bf81c77b32ee569e4a4bdae22b5fca24c06c4eea9",
+            ),
+        ):
+            with self.subTest(standalone=standalone):
+                current = withoutAppearance(
+                    self.document, self.config, self.geometry, self.dialogs, standalone=standalone
+                )
+                previous = beforeNadineRestoration(withoutDucalCaptive(withoutItemNameRestoration(current)))
+                self.assertEqual(gameplay, digest(previous))
+                self.assertEqual(harbor, digest(withoutHarborDelivery(previous)))
+
+    def testProjectionRejectsUnreviewedPalaceFactoriesAndMazeJournalChanges(self):
+        props = self.config["cityPalaceGdopp71"]["properties"]
+        with patch.dict(props, sourceKillXp=3999), self.assertRaisesRegex(ValueError, "palace replacements"):
+            projectPalaceAndMaze(deepcopy(self.config), None)
+        for key, field, value, message in (
+            ("ducalPalace", "palaceAssassinsDefeated", False, "palace quest"),
+            ("voletaMaze", "journal", 11734, "Voleta quest"),
+        ):
+            with self.subTest(quest=key):
+                config = deepcopy(self.config)
+                clock = config["cityClock"]["properties"]
+                document = json.loads(clock["questDefinitions"].removeprefix("city-json:"))
+                quest = next(q for q in document["quests"] if q["id"] == key)
+                outcome = quest["outcomes"][0]
+                section = "conditions" if key == "ducalPalace" else "effects"
+                self.assertIn(field, outcome[section])
+                outcome[section][field] = value
+                clock["questDefinitions"] = "city-json:" + json.dumps(document, separators=(",", ":"))
+                with self.assertRaisesRegex(ValueError, message):
+                    projectPalaceAndMaze(config, None)
 
     def testFiveReviewedNamesAndTheMigrationMarkerReconstructThePreviousGameplay(self):
         current = withoutAppearance(self.document, self.config, self.geometry, self.dialogs)
