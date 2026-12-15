@@ -243,7 +243,7 @@ MAIN_STAT_NUMERIC_TYPE_TOKEN = "int"
 # earlier grant at load time instead of being reported.
 CREATURE_CLASS_CONSTRUCTOR_CLASS = "CCreatureClass"
 CREATURE_CLASS_ACTIONS_PROPERTY = "actions"
-CREATURE_CLASS_LEVELLING_PROPERTY = "levelling"
+CREATURE_LEVELLING_PROPERTY = "levelling"
 MAX_UNLOCK_LEVEL = 2**31 - 1
 INTERACTION_BASE_CLASS = "CInteraction"
 # Explicit effect target routing (EPIC_06/STORY_01/SUBSTORY_03).  CInteraction routes
@@ -2726,7 +2726,17 @@ class ContentValidator:
         if not isinstance(properties, dict):
             return
         class_name = self._effective_object_class(value, visible)
-        if not class_name or class_name in self.python_registered_classes:
+        if not class_name:
+            return
+
+        levels = properties.get(CREATURE_LEVELLING_PROPERTY)
+        if isinstance(levels, dict) and (
+            self._class_inherits_from(class_name, CREATURE_BASE_CLASS)
+            or self._class_inherits_from(class_name, CREATURE_CLASS_CONSTRUCTOR_CLASS)
+        ):
+            self._validateUnlockLevels(path, location, levels)
+
+        if class_name in self.python_registered_classes:
             return
         property_schema = self._metadata_property_schema(class_name)
         if property_schema is None:
@@ -4659,9 +4669,8 @@ class ContentValidator:
 
         Recurses through the config tree so a CCreatureClass node nested under a ref
         chain or another object is still checked.  For every node whose effective
-        class is ``CCreatureClass`` it verifies that each ``actions`` entry resolves
-        to a ``CInteraction``, that each ``levelling`` key is a positive-integer
-        string whose value resolves to a ``CInteraction``, and that no effective
+        class is ``CCreatureClass`` it verifies that both ``actions`` entries and
+        ``levelling`` values resolve to ``CInteraction`` objects and that no effective
         action id (the ref target id) is granted more than once across both blocks.
         """
         if isinstance(value, dict):
@@ -4690,8 +4699,8 @@ class ContentValidator:
         )
         self._validate_creature_class_levelling(
             path,
-            append_field(properties_location, CREATURE_CLASS_LEVELLING_PROPERTY),
-            properties.get(CREATURE_CLASS_LEVELLING_PROPERTY),
+            append_field(properties_location, CREATURE_LEVELLING_PROPERTY),
+            properties.get(CREATURE_LEVELLING_PROPERTY),
             visible,
             seen_action_ids,
         )
@@ -4714,6 +4723,16 @@ class ContentValidator:
             self._validate_creature_class_interaction_entry(path, entry_location, action, visible)
             self._record_effective_action_id(path, entry_location, action, seen_action_ids)
 
+    def _validateUnlockLevels(self, path: Path, location: str, levels: dict[str, Any]) -> None:
+        levels_location = append_field(append_field(location, "properties"), CREATURE_LEVELLING_PROPERTY)
+        for key in levels:
+            if not isValidUnlockLevel(key):
+                self._issue(
+                    path,
+                    append_field(levels_location, key),
+                    f"levelling key {json.dumps(key)} must be a positive-integer string from 1 to {MAX_UNLOCK_LEVEL}",
+                )
+
     def _validate_creature_class_levelling(
         self,
         path: Path,
@@ -4729,13 +4748,6 @@ class ContentValidator:
             return
         for level_key, action in levelling.items():
             entry_location = append_field(location, level_key)
-            if not isValidUnlockLevel(level_key):
-                self._issue(
-                    path,
-                    entry_location,
-                    f"levelling key {json.dumps(level_key)} must be a positive-integer string "
-                    f"from 1 to {MAX_UNLOCK_LEVEL}",
-                )
             self._validate_creature_class_interaction_entry(path, entry_location, action, visible)
             self._record_effective_action_id(path, entry_location, action, seen_action_ids)
 
