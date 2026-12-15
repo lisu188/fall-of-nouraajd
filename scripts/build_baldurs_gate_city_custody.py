@@ -12,7 +12,10 @@ ESCORT_IDS = ["cityCustodyEscortFlame" + str(index) for index in range(1, 5)]
 STATE_TEXT = {
     "FFHUNT": {
         0: "Stop. Angelo Dosan has ordered your arrest for murder. Come peacefully or his orders require us to fight.",
-        1: "I distrust these charges too, but Angelo commands the Fist now. Friendship cannot release me from his orders.",
+        1: (
+            "I doubt the charges against you. The Fist trusted Scar more than we trust Angelo. "
+            "Still, Angelo commands us now, and even for a friend I must carry out his orders."
+        ),
         2: "Come with us. You may state your defense before Angelo.",
         3: "Scar is dead. Angelo holds his command, and we must follow his orders. Surrender or defend yourselves.",
         4: "Keep your money. The Fist's duty cannot be bought. Will you surrender?",

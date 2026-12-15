@@ -21,6 +21,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "core/CGameContext.h"
 #include "core/CJsonUtil.h"
 #include "core/CMap.h"
+#include "core/CScopeExit.h"
 #include "core/CStats.h"
 #include "core/CTypeRegistration.h"
 #include "core/CTypes.h"
@@ -28,6 +29,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "gui/CLayout.h"
 #include "gui/CTextManager.h"
 #include "gui/CUiArtwork.h"
+#include "gui/CSdlNativeResources.h"
 #include "gui/object/CWidget.h"
 #include "gui/panel/CGameCampaignBrowserPanel.h"
 #include "gui/panel/CGameCampaignPanel.h"
@@ -131,19 +133,18 @@ void testArtworkPreservesAspectAndReclaimsMissingImages() {
     expect_true(landscape.w == 900 && landscape.h == 450 && portrait.w == 250 && portrait.h == 500,
                 "authored artwork fits inside its bounds without distorting its aspect ratio");
     auto gui = std::make_shared<CGui>();
-    auto texture = SDL_CreateTexture(gui->getRenderContext().getRenderer(), SDL_PIXELFORMAT_RGBA8888,
-                                     SDL_TEXTUREACCESS_STATIC, 600, 1200);
+    const fn::sdl::TexturePtr texture(SDL_CreateTexture(gui->getRenderContext().getRenderer(), SDL_PIXELFORMAT_RGBA8888,
+                                                        SDL_TEXTUREACCESS_STATIC, 600, 1200));
     expect_true(texture != nullptr, "offscreen artwork fixture texture is available");
-    const auto wide = UiArtwork::layout(gui, texture, bounds, false);
+    const auto wide = UiArtwork::layout(gui, texture.get(), bounds, false);
     expect_true(wide.image.w > 0 && wide.image.x + wide.image.w < wide.text.x && wide.inset == 0,
                 "wide campaign artwork and readable text occupy separate columns");
-    const auto compact = UiArtwork::layout(gui, texture, bounds, true);
+    const auto compact = UiArtwork::layout(gui, texture.get(), bounds, true);
     expect_true(compact.image.h <= bounds.h / 4 && compact.inset > compact.image.h && compact.text.w == bounds.w,
                 "compact artwork becomes a modest thumbnail above full-width scrolling text");
     const auto missing = UiArtwork::layout(gui, nullptr, bounds, false);
     expect_true(missing.image.w == 0 && missing.text.w == bounds.w && missing.inset == 0,
                 "missing artwork returns all available space to the text");
-    SDL_DestroyTexture(texture);
 
     auto browser = std::make_shared<CGameCampaignBrowserPanel>();
     browser->configureChoices("Campaign", CGameCampaignBrowserPanel::parseChoices(R"([
@@ -181,6 +182,102 @@ void testChoiceSelectionRequiresConfirmationAndBlocksDisabledRows() {
     expect_true(!browser->hasChoice(), "moving selection must not activate it");
     browser->keyboardEvent(nullptr, SDL_EVENT_KEY_DOWN, SDLK_RETURN);
     expect_true(browser->awaitChoice() == "available", "Enter confirms the highlighted enabled stable id");
+}
+
+void testFrontispieceKeepsTheChartClearAndUsesTheDrawnActions() {
+    auto gui = std::make_shared<CGui>();
+    auto browser = std::make_shared<CGameCampaignBrowserPanel>();
+    const auto menu = [&]() {
+        browser->configureChoices("Fall of Nouraajd",
+                                  {{"continue", "Continue", "No save", false},
+                                   {"new", "New adventure", "Choose a campaign", true},
+                                   {"quit", "Quit", "Leave the game", true}},
+                                  "Open", "Quit");
+    };
+    menu();
+    const auto bounds = std::make_shared<SDL_Rect>(SDL_Rect{0, 0, 1800, 1000});
+    renderBrowser(browser, gui, bounds);
+    const auto choices = browser->getChoiceViewport();
+    const auto details = browser->getDetailViewport();
+    const auto action = browser->getConfirmationBounds();
+    expect_true(browser->getBoolProperty("uiFrontispiece") && choices.x + choices.w < bounds->w / 2 &&
+                    details.x > bounds->w / 2 && details.y > bounds->h / 2,
+                "the title menu leaves the upper right polar chart unobstructed");
+    expect_true(action.y > details.y + details.h && action.x >= details.x &&
+                    action.x + action.w <= details.x + details.w,
+                "the confirmation plate belongs below the description on the same sheet");
+    auto confirm = [&]() {
+        for (auto type : {SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_EVENT_MOUSE_BUTTON_UP})
+            browser->mouseEvent(gui, type, SDL_BUTTON_LEFT, action.x + action.w / 2, action.y + action.h / 2);
+    };
+    confirm();
+    expect_true(!browser->hasChoice(), "the unavailable Continue plate remains inert");
+    browser->keyboardEvent(gui, SDL_EVENT_KEY_DOWN, SDLK_TAB);
+    browser->keyboardEvent(gui, SDL_EVENT_KEY_DOWN, SDLK_TAB);
+    browser->keyboardEvent(gui, SDL_EVENT_KEY_DOWN, SDLK_DOWN);
+    confirm();
+    expect_true(browser->hasChoice() && browser->awaitChoice() == "new", "the drawn Open plate confirms the selection");
+
+    menu();
+    gui->applyUiPreferences(R"({"uiScale":200,"textScale":200,"highContrast":true})");
+    const auto compact = std::make_shared<SDL_Rect>(SDL_Rect{0, 0, 1202, 676});
+    renderBrowser(browser, gui, compact);
+    browser->keyboardEvent(gui, SDL_EVENT_KEY_DOWN, SDLK_TAB);
+    renderBrowser(browser, gui, compact);
+    const auto preview = browser->getDetailViewport();
+    expect_true(browser->isCompactLayout() && browser->getActivePage() == 1 && preview.h > 0 &&
+                    preview.y + preview.h < browser->getConfirmationBounds().y && !browser->hasChoice(),
+                "large text exposes a separate details page clear of the actions");
+    browser->configureTextInput("Save", "Name", "A test save");
+    renderBrowser(browser, gui, compact);
+    const SDL_Rect sample{compact->w / 2, browser->getShellHeaderHeight(gui) + 22, 1, 1};
+    SDL_Color color{255, 255, 255, 255};
+    expect_true(!browser->getBoolProperty("uiFrontispiece") &&
+                    readTestPixels(gui->getRenderer(), &sample, SDL_PIXELFORMAT_RGBA32, &color, sizeof(color)) &&
+                    color.r < 100 && color.g < 100 && color.b < 100,
+                "reusing the chooser restores a dark selected name field in high contrast");
+    gui->applyUiPreferences("{}");
+}
+
+void testShortMenusFitTheLongestPreviewAndRestoreTheDefaultBounds() {
+    auto gui = std::make_shared<CGui>();
+    gui->setLayout(std::make_shared<CLayout>());
+    gui->getLayout()->setRuntimeRect(0, 0, 1920, 1080);
+    auto browser = std::make_shared<CGameCampaignBrowserPanel>();
+    auto layout = std::make_shared<CCenteredLayout>();
+    layout->setRect(0, 0, 1804, 1015);
+    browser->setLayout(layout);
+    gui->pushChild(browser);
+    const auto draw = [&]() {
+        browser->renderShell(gui, layout->getRect(browser));
+        auto bounds = layout->getRect(browser);
+        browser->renderObject(gui, bounds, 0);
+        return *bounds;
+    };
+    browser->configureChoices("New adventure",
+                              {{"campaign", "Campaign", "Travel to the marches.", true},
+                               {"scenario", "Scenario", "One\nTwo\nThree\nFour\nFive\nSix\nSeven", true}},
+                              "Continue", "Back");
+    const auto original = draw();
+    const auto action = browser->getConfirmationBounds();
+    browser->keyboardEvent(gui, SDL_EVENT_KEY_DOWN, SDLK_DOWN);
+    const auto next = draw();
+    expect_true(original.w == 1200 && original.h < 600 && original.x == 360 && original.y == 540 - original.h / 2,
+                "short choice lists use a centered sheet with space left around it");
+    expect_true(next.h == original.h && browser->getConfirmationBounds().y == action.y &&
+                    browser->getVisibleDetailText().find("Seven") != std::string::npos && !browser->hasChoice(),
+                "the longer preview fits without moving the confirmation plate or confirming a choice");
+    browser->configureTextInput("Save", "Choose a name.", "Hearthfall");
+    const auto name = draw();
+    expect_true(name.w == 900 && name.h < 500 && browser->getInputText() == "Hearthfall",
+                "save entry keeps a smaller sheet and the selected suggestion");
+    std::vector<CGameCampaignBrowserPanel::ChoiceOption> rows;
+    for (int index = 0; index < 20; ++index)
+        rows.push_back({std::to_string(index), "Row", "", true});
+    browser->configureChoices("Options", rows, "Open", "Back");
+    const auto longList = draw();
+    expect_true(longList.w == 1804 && longList.h == 1015, "a long list regains the authored full-size chooser");
+    browser->close();
 }
 
 void testChoiceCancellationAndLongLists() {
@@ -227,15 +324,32 @@ void testNamedSaveInputEditingAndCancellation() {
     expect_true(browser->getInputText() == "Before the gate", "typing replaces the selected suggestion");
     browser->keyboardEvent(nullptr, SDL_EVENT_KEY_DOWN, SDLK_BACKSPACE);
     expect_true(browser->getInputText() == "Before the gat", "Backspace edits the current input");
-    browser->appendInput("e");
+    {
+        const CScopeExit restoreModifiers([previous = SDL_GetModState()] noexcept { SDL_SetModState(previous); });
+        SDL_SetModState(SDL_KMOD_NONE);
+        browser->keyboardEvent(nullptr, SDL_EVENT_KEY_DOWN, SDLK_A);
+        browser->appendInput("e");
+        expect_true(browser->getInputText() == "Before the gate", "A without Ctrl keeps the existing name");
+        SDL_SetModState(SDL_KMOD_LCTRL);
+        browser->keyboardEvent(nullptr, SDL_EVENT_KEY_DOWN, SDLK_A);
+        browser->appendInput("At the tower");
+        expect_true(browser->getInputText() == "At the tower", "typing after Ctrl+A replaces the whole name");
+    }
     browser->appendInput("\ninvalid");
-    expect_true(browser->getInputText() == "Before the gate", "control characters cannot enter a single-line name");
+    expect_true(browser->getInputText() == "At the tower", "control characters cannot enter a single-line name");
     browser->clickSelect(nullptr);
-    expect_true(browser->awaitChoice() == "Before the gate", "save name is returned only on confirmation");
+    expect_true(browser->awaitChoice() == "At the tower", "save name is returned only on confirmation");
     browser->configureTextInput("Save", "Name", "");
     browser->clickSelect(nullptr);
     expect_true(!browser->hasChoice(), "empty names cannot confirm");
     browser->appendInput("Discard me");
+    const auto modifiers = SDL_GetModState();
+    SDL_SetModState(SDL_KMOD_CTRL);
+    browser->keyboardEvent(nullptr, SDL_EVENT_KEY_DOWN, SDLK_A);
+    SDL_SetModState(modifiers);
+    browser->appendInput("Replacement");
+    expect_true(browser->getInputText() == "Replacement" && !browser->hasChoice(),
+                "Ctrl+A reselects an edited save name without submitting it");
     browser->keyboardEvent(nullptr, SDL_EVENT_KEY_DOWN, SDLK_ESCAPE);
     expect_true(browser->awaitChoice().empty(), "Escape discards entered text");
 }
@@ -404,7 +518,7 @@ void testNarrowFrontendKeepsChoicesAndPreviewOnKeyboardPages() {
         {{"warrior", "Warrior", "Health 20", true}},
         {{"human", "Human", "Balanced", true}, {"river", "River folk", "Agility +1", true}});
     renderBrowser(browser, gui, std::make_shared<SDL_Rect>(SDL_Rect{0, 0, 900, 676}));
-    expect_true(browser->isCompactLayout() && browser->getActivePage(),
+    expect_true(browser->isCompactLayout() && browser->getActivePage() == 0,
                 "narrow character creation presents one readable region at a time");
     browser->keyboardEvent(gui, SDL_EVENT_KEY_DOWN, SDLK_TAB);
     browser->keyboardEvent(gui, SDL_EVENT_KEY_DOWN, SDLK_DOWN);
@@ -762,6 +876,8 @@ int main() {
     testRestoredChoiceRemainsVisibleAfterMeasuringLargeText();
     testArtworkPreservesAspectAndReclaimsMissingImages();
     testChoiceSelectionRequiresConfirmationAndBlocksDisabledRows();
+    testFrontispieceKeepsTheChartClearAndUsesTheDrawnActions();
+    testShortMenusFitTheLongestPreviewAndRestoreTheDefaultBounds();
     testChoiceCancellationAndLongLists();
     testCharacterPreviewDoesNotStartUntilExplicitConfirmation();
     testNamedSaveInputEditingAndCancellation();

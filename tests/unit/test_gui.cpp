@@ -2380,6 +2380,12 @@ void testMinimapFreshTraversalPreservesTerrainUpdates() {
     upstairs->setTileType("water");
     tile->setTileType("water");
     expect_true(render_pixel() == 0x001d5694u, "direct native tileType changes must appear on the next minimap frame");
+    tile->setTileType("cityStreet");
+    expect_true(render_pixel() == 0x00a38a61u, "city paving must stand out from masonry on the minimap");
+    tile->setTileType("cityWall");
+    expect_true(render_pixel() == 0x0033383eu, "a placed city wall must replace paving in the cached terrain");
+    tile->setTileType("unrecognizedTerrain");
+    expect_true(render_pixel() == 0x003e3f3au, "unknown tile types must retain the fallback color");
     tile->setTileType("");
     tile->setTypeId("RoadTile");
     expect_true(render_pixel() == 0x00766748u,
@@ -2397,6 +2403,10 @@ void testMinimapFreshTraversalPreservesTerrainUpdates() {
     expect_true(render_pixel() == 0x002d6f37u, "actual replacement tiles must appear without a stale cached signature");
     map->moveTile(replacement, 3, 2, 0);
     expect_true(render_pixel() == 0x00564830u, "moving a registered native tile must clear its previous minimap cell");
+    map->setDefaultTiles({{0, "cityWallTile"}, {1, "GroundTile"}});
+    expect_true(render_pixel() == 0x0033383eu, "the city's default wall must match placed masonry");
+    map->setDefaultTiles({{0, "cityStreetTile"}, {1, "GroundTile"}});
+    expect_true(render_pixel() == 0x00a38a61u, "city paving must keep its color when resolved by resource id");
     map->setDefaultTiles({{0, "WaterTile"}, {1, "GroundTile"}});
     expect_true(render_pixel() == 0x001d5694u, "changed authored default terrain must refresh uncovered cells");
     harness.player->setPosZ(1);

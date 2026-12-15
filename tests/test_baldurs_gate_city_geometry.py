@@ -11,6 +11,7 @@ import math
 from pathlib import Path
 import re
 import unittest
+from unittest.mock import patch
 
 from scripts.build_baldurs_gate_city import decodeCityData
 from tests.test_ui_dialogue import custodyScriptedActorFacts, poisonSourceContentFacts
@@ -67,6 +68,87 @@ def propertyValues(document):
 
 
 class BaldursGateCityGeometryTest(unittest.TestCase):
+    def testVerifiedSaveRestoreUpdatesOnlyLegacyRoomAndPortalLabels(self):
+        from tests.test_baldurs_gate_city_content import CityModel
+
+        model = CityModel()
+        model.resources = self.config
+        clock = model.clock
+        atlas = {
+            "AR0004": {"label": "AR0004", "bounds": [10, 20, 1, 8, 8], "classification": "interior"},
+            "AR0005": {"label": "My recorded room name", "bounds": [30, 20, 1, 8, 8], "classification": "interior"},
+            "CUSTOM": {"label": "CUSTOM", "bounds": [50, 20, 1, 8, 8]},
+        }
+        clock.setStringProperty("areaAtlas", json.dumps(atlas))
+        clock.setNumericProperty("plugin_cityTicks", 19)
+        valid, customized, redirected = ("cityAr0200Portal10", "cityAr0004Portal1", "cityAr1101Portal2")
+        for name, destination, title in (
+            (valid, "AR0004", "Passage to AR0004"),
+            (customized, "AR0005", "My custom passage"),
+            (redirected, "CUSTOM", "Passage to AR1102"),
+        ):
+            portal = model.createObject("CMapObject")
+            portal.setStringProperty("name", name)
+            portal.setStringProperty("destinationArea", destination)
+            portal.setStringProperty("label", title)
+            portal.setBoolProperty("locked", True)
+            model.game_map.addObject(portal)
+
+        templates = decodeCityData(self.config["cityInteriorLabels"]["properties"]["plugin_cityInteriorNames"])
+        lookups = sum(len(row["portals"]) for row in templates.values())
+        self.assertEqual(331, lookups)
+        with (
+            patch.object(type(clock), "ensureCitySourceKillXp", return_value=True),
+            patch.object(model.game_map, "getObjectByName", wraps=model.game_map.getObjectByName) as find,
+            patch.object(model.game_map, "getObjects", side_effect=AssertionError("full-map scan")),
+        ):
+            list(clock.resumeAfterVerifiedLoadFlow())
+        self.assertEqual(lookups, find.call_count)
+        atlas["AR0004"]["label"] = "Bheren's house: ground floor"
+        self.assertEqual(atlas, decodeCityData(clock.getStringProperty("areaAtlas")))
+        for name, title in (
+            (valid, "Passage to Bheren's house: ground floor"),
+            (customized, "My custom passage"),
+            (redirected, "Passage to AR1102"),
+        ):
+            portal = model.game_map.getObjectByName(name)
+            self.assertEqual(title, portal.getStringProperty("label"))
+            self.assertTrue(portal.getBoolProperty("locked"))
+        self.assertEqual(19, clock.getNumericProperty("plugin_cityTicks"))
+        self.assertTrue(clock.getBoolProperty("plugin_cityInteriorLabelsCurrent"))
+        with patch.object(model, "createObject", side_effect=AssertionError("repeated template load")):
+            clock.restoreInteriorLabels()
+
+    def testInteriorAreaAndPortalNamesIdentifyTheDocumentedFloor(self):
+        atlas = self.geometry["atlas"]
+        runtime = decodeCityData(self.config["cityClock"]["properties"]["areaAtlas"])
+        for code, area in atlas.items():
+            if area["classification"] == "interior":
+                self.assertNotEqual(code, area["label"], code)
+                self.assertEqual(area["label"], runtime[code]["label"], code)
+
+        houses = {
+            ("AR0004", "AR0005"): "Bheren's house",
+            ("AR0006", "AR0007"): "Rinnie's house",
+            ("AR0010", "AR0011"): "Jardak's house",
+            ("AR0707", "AR0708"): "Central ward house 3",
+            ("AR1101", "AR1102"): "Wiven's house",
+            ("AR1201", "AR1202"): "Ogre mages' house",
+            ("AR1316", "AR1317"): "Burgled house",
+        }
+        for (lower, upper), name in houses.items():
+            self.assertEqual(name + ": ground floor", atlas[lower]["label"])
+            self.assertEqual(name + ": upper floor", atlas[upper]["label"])
+        self.assertEqual("Northeast ward store", atlas["AR0304"]["label"])
+        self.assertEqual("Phandalyn's tavern: upper floor", atlas["AR1110"]["label"])
+        self.assertEqual("Larriaz's house: upper floor", atlas["AR1210"]["label"])
+        self.assertEqual("Southeast ward warehouse", atlas["AR1301"]["label"])
+        for link in self.geometry["connections"]:
+            destination = atlas[link["to"]]
+            if destination["classification"] == "interior":
+                portal = self.config[link["object"]]["properties"]
+                self.assertEqual("Passage to " + destination["label"], portal["label"], link["object"])
+
     def testSourceActorsUseConstructibleNativeCreaturesWithoutAnEmptyPythonSubclass(self):
         tree = ast.parse((MAP_ROOT / "script.py").read_text(encoding="utf-8"))
         self.assertNotIn("BaldursGateActor", {node.name for node in ast.walk(tree) if isinstance(node, ast.ClassDef)})

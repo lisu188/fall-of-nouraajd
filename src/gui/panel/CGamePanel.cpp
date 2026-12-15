@@ -44,7 +44,8 @@ bool CGamePanel::keyboardEvent(std::shared_ptr<CGui> gui, SDL_EventType type, SD
 }
 
 int CGamePanel::getShellCloseWidth(const std::shared_ptr<CGui> &gui) {
-    return std::max(UiTheme::scaled(gui, 112), gui->getTextManager()->measureText("Close  ×", 0, "body").first);
+    return std::max(UiTheme::scaled(gui, 112),
+                    gui->getTextManager()->measureText("Close  ×", 0, "body").first + UiTheme::scaled(gui, 28));
 }
 
 int CGamePanel::getShellHeaderHeight(const std::shared_ptr<CGui> &gui) {
@@ -53,39 +54,51 @@ int CGamePanel::getShellHeaderHeight(const std::shared_ptr<CGui> &gui) {
     const int titleHeight =
         gui->getTextManager()->measureText(title.empty() ? "Adventure" : title, width, "heading").second;
     const int closeHeight = closeable ? gui->getTextManager()->measureText("Close  ×", 0, "body").second : 0;
-    return std::max(UiTheme::scaled(gui, 56), std::max(titleHeight, closeHeight) + UiTheme::scaled(gui, 16));
+    return std::max(UiTheme::scaled(gui, 64), std::max(titleHeight, closeHeight) + UiTheme::scaled(gui, 24));
 }
 
 void CGamePanel::renderShell(std::shared_ptr<CGui> gui, std::shared_ptr<SDL_Rect> rect) {
-    if (!gui || !rect || getParent() != gui) {
+    if (!gui || !rect || getParent() != gui || getBoolProperty("uiFrontispiece")) {
         return;
+    }
+    if (!resizable && vstd::cast<CCenteredLayout>(getLayout())) {
+        fitContent(gui);
+        rect = getSelfRect();
     }
     auto renderer = gui->getRenderer();
     SDL_BlendMode previous;
     SDL_GetRenderDrawBlendMode(renderer, &previous);
     SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
     UiTheme::fill(renderer, SDL_Rect{0, 0, gui->getWidth(), gui->getHeight()}, {0, 0, 0, 120});
-    UiTheme::fill(renderer, *rect, UiTheme::Panel);
-    UiTheme::stroke(renderer, *rect, UiTheme::Border);
     SDL_SetRenderDrawBlendMode(renderer, previous);
+    const double displayScale = std::max(1.0, gui->getHeight() / 1080.0);
+    const int side = static_cast<int>(16 * displayScale);
+    const int end = static_cast<int>(11 * displayScale);
+    UiTheme::chart(gui, *rect);
+    UiTheme::stroke(renderer, *rect, UiTheme::Ink);
+    UiTheme::paper(gui, {rect->x + side, rect->y + end, rect->w - 2 * side, rect->h - 2 * end});
     const int padding = UiTheme::scaled(gui, 24);
     const int header = getShellHeaderHeight(gui);
     const int closeWidth = getShellCloseWidth(gui);
     layoutResponsiveChildren(gui, rect);
     gui->getTextManager()->drawTextStyled(
         title.empty() ? "Adventure" : title,
-        CUtil::rect(rect->x + padding, rect->y + UiTheme::scaled(gui, 8),
+        CUtil::rect(rect->x + padding, rect->y + UiTheme::scaled(gui, 16),
                     std::max(1, rect->w - padding * 2 - (closeable ? closeWidth + padding : 0)),
-                    header - UiTheme::scaled(gui, 16)),
+                    header - UiTheme::scaled(gui, 24)),
         "heading", UiTheme::Text);
     if (closeable) {
+        UiTheme::plate(gui,
+                       {rect->x + rect->w - padding - closeWidth, rect->y + UiTheme::scaled(gui, 14), closeWidth,
+                        header - UiTheme::scaled(gui, 20)},
+                       closePressed, true, false);
         gui->getTextManager()->drawTextStyled("Close  ×",
                                               CUtil::rect(rect->x + rect->w - padding - closeWidth,
-                                                          rect->y + UiTheme::scaled(gui, 8), closeWidth,
-                                                          header - UiTheme::scaled(gui, 16)),
-                                              "body", UiTheme::Accent, true);
+                                                          rect->y + UiTheme::scaled(gui, 14), closeWidth,
+                                                          header - UiTheme::scaled(gui, 20)),
+                                              "body", UiTheme::Ink, true);
     }
-    UiTheme::fill(renderer, SDL_Rect{rect->x + padding, rect->y + header, rect->w - padding * 2, 1}, UiTheme::Border);
+    UiTheme::rule(gui, {rect->x + padding, rect->y + header, rect->w - padding * 2, 1});
 }
 
 bool CGamePanel::mouseEvent(std::shared_ptr<CGui> sharedPtr, SDL_EventType type, int button, int x, int y) {
@@ -410,7 +423,7 @@ void CGamePanel::layoutResponsiveChildren(const std::shared_ptr<CGui> &gui, cons
         int bottom = contentBottom;
         if (auto list = vstd::cast<CListView>(child)) {
             if (list->getSearchable())
-                top += UiTheme::scaled(gui, 30);
+                top += std::max(UiTheme::scaled(gui, 30), static_cast<int>(std::lround(30 * gui->getTextScale())));
             bottom -=
                 std::max(UiTheme::scaled(gui, 40),
                          gui->getTextManager()->measureText("Previous", 0, "body").second + UiTheme::scaled(gui, 16)) +

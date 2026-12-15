@@ -41,7 +41,7 @@ class PythonPluginSandboxTest(unittest.TestCase):
 
     def test_python_plugins_can_only_import_allowlisted_modules(self):
         self.assertIn("restricted_plugin_import", self.loader_source)
-        self.assertIn('safeBuiltins["__import__"] = pybind11::reinterpret_steal<pybind11::object>', self.loader_source)
+        self.assertIn('safeBuiltins["__import__"] = takePythonReference', self.loader_source)
         self.assertIn("PyCFunction_New(&importMethod, nullptr)", self.loader_source)
         self.assertIn('std::string(name) == "game" || std::string(name) == "json"', self.loader_source)
         self.assertIn("Python resource plugins may only import the game and json modules", self.loader_source)
@@ -64,7 +64,7 @@ class PythonPluginSandboxTest(unittest.TestCase):
         self.assertIn("import json", self.game_source)
         self.assertRegex(
             self.loader_source,
-            r'proxy\.attr\("loads"\)\s*=\s*pybind11::reinterpret_steal<pybind11::object>',
+            r'proxy\.attr\("loads"\)\s*=\s*takePythonReference\(PyCFunction_New\(&loadsMethod, decodeError\.ptr\(\)\)\)',
         )
         self.assertNotIn('proxy.attr("JSONDecoder")', self.loader_source)
         self.assertNotIn('proxy.attr("JSONDecodeError") = pybind11::module_', self.loader_source)
@@ -108,6 +108,54 @@ class PythonPluginSandboxTest(unittest.TestCase):
 
 
 class PythonPluginSandboxRuntimeTest(unittest.TestCase):
+    def testJsonProxyLookupPropagatesNonAttributeErrorsAndCanRetry(self):
+        from tests.test_python_callback_lifecycle import PythonCallbackLifecycleTest
+
+        child = PythonCallbackLifecycleTest(methodName="runTest")
+        output = child.runChild(r"""
+            from pathlib import Path
+            import tempfile
+            import json
+
+            owner = game.CGameLoader.loadGame()
+            try:
+                resources = owner.getResourcesProvider()
+                root = Path(resources.getPath("config/items.json")).parent.parent
+                with tempfile.TemporaryDirectory(prefix="plugin-proxy-lookup-", dir=root / "maps") as directory:
+                    plugin = Path(directory) / "script.py"
+                    plugin.write_text(
+                        "def load(unused, owner):\n"
+                        "    try:\n"
+                        "        import json\n"
+                        "    except Exception as error:\n"
+                        "        owner.setStringProperty('jsonProxyResult', str(error))\n"
+                        "    else:\n"
+                        "        owner.setStringProperty('jsonProxyResult', json.loads('\"ready\"'))\n",
+                        encoding="utf-8",
+                    )
+                    relative = plugin.relative_to(root).as_posix()
+                    key = "_nouraajd_resource_decode_error"
+                    vars(json).pop(key, None)
+                    def failLookup(name):
+                        if name == key:
+                            raise RuntimeError("JSON proxy lookup failed")
+                        raise AttributeError(name)
+                    json.__getattr__ = failLookup
+                    try:
+                        assert game.CPluginLoader.loadPlugin(owner, relative)
+                        result = owner.getStringProperty("jsonProxyResult")
+                        assert result == "JSON proxy lookup failed", result
+                        assert key not in vars(json)
+                    finally:
+                        del json.__getattr__
+                    assert game.CPluginLoader.loadPlugin(owner, relative)
+                    assert owner.getStringProperty("jsonProxyResult") == "ready"
+                    print("JSON proxy errors preserved and retry succeeded", flush=True)
+            finally:
+                owner.getContext().shutdown()
+            """)
+        self.assertIn("JSON proxy errors preserved and retry succeeded", output)
+
     def testRestrictedPostedCampaignFlowsPreserveTheImportBoundary(self):
         from tests.test_python_callback_lifecycle import PythonCallbackLifecycleTest
 
