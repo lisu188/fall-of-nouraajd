@@ -18,7 +18,7 @@ MAP = ROOT / "res/maps/baldursGate"
 LOCAL = "maps/baldursGate/images/interactions/"
 EXPECTED = {
     1: LOCAL + "clothBag",
-    2: "images/misc/chest",
+    2: LOCAL + "woodenChest",
     3: LOCAL + "woodenDrawers",
     4: LOCAL + "gearPile",
     5: LOCAL + "woodenTable",
@@ -42,7 +42,8 @@ def normalizeContainerAnimations(config):
             props = config[f"cityAr{code[2:]}Container{index}"]["properties"]
             if props["sourceContainer"] != f"{code}#container{index}" or props["animation"] != EXPECTED[kind]:
                 raise ValueError(f"Unexpected City container appearance for {code} slot {index}")
-            props["animation"] = "images/misc/chest"
+            if kind != 2:
+                props["animation"] = "images/misc/chest"
 
 
 class BaldursGateContainerArtworkTest(unittest.TestCase):
@@ -154,4 +155,4 @@ class BaldursGateContainerArtworkTest(unittest.TestCase):
                         for y in (0, image.height - 1):
                             self.assertEqual(0, alpha.getpixel((x, y)))
             hashes.add(hashlib.sha256(path.read_bytes()).hexdigest())
-        self.assertEqual(9, len(hashes))
+        self.assertEqual(len({path for path in EXPECTED.values() if path.startswith(LOCAL)}), len(hashes))

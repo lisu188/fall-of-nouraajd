@@ -282,6 +282,54 @@ def beforeTamokoMeetingChoices(dialog):
     return result
 
 
+def beforeEltanReports(duke_dialog, rescue_dialog):
+    """Check DELTAN's two Chapter 5 reports and DELTAN2's rescue-only role before projecting the legacy pair."""
+
+    def report(number, text, suffix):
+        return {
+            "class": "CDialogOption",
+            "properties": {
+                "number": number,
+                "text": text,
+                "action": "questEltanIronThrone" + suffix,
+                "condition": "canQuestEltanIronThrone" + suffix,
+                "nextStateId": "ENTRY",
+            },
+        }
+
+    duke, rescue = copy.deepcopy((duke_dialog, rescue_dialog))
+    first = duke["properties"]["states"][0]["properties"]["options"]
+    sick = rescue["properties"]["states"][0]["properties"]["options"]
+    if len(first) != 9 or first[2:4] != [
+        report(2, "Report that Rieltar has taken the evidence to Candlekeep.", "Complete"),
+        report(3, "Report Tuth’s invitation to meet the Iron Throne leaders at Candlekeep.", "Invitation"),
+    ]:
+        raise ValueError("Eltan's Iron Throne report choices changed")
+    if len(sick) != 6 or rescue["properties"].get("questIds") != "cityRescueEltanQuest":
+        raise ValueError("Sick Eltan's rescue dialogue changed")
+    for options in (first, sick):
+        for index, option in enumerate(options):
+            number = option["properties"].get("number")
+            if type(number) is not int or number != index:
+                raise ValueError("Eltan's dialogue option numbering changed")
+
+    first[2]["properties"]["text"] = "Complete: Eltan: investigate the Iron Throne"
+    del first[3]
+    rescue["properties"]["questIds"] = "cityEltanIronThroneQuest,cityRescueEltanQuest"
+    sick[1:1] = copy.deepcopy(first[1:3])
+    for options in (first, sick):
+        for index, option in enumerate(options):
+            option["properties"]["number"] = index
+    return duke, rescue
+
+
+def beforeMaltzShop(dialog):
+    from tests.test_baldurs_gate_city_appearances import previousMaltzDialog
+
+    canonical = json.dumps(dialog, sort_keys=True, separators=(",", ":")).encode()
+    if hashlib.sha256(canonical).hexdigest() != "054a668bb3b527c493025d4115d45aba3392de04998bd07fee8bd56d6f6ac1f1":
+        raise ValueError("Maltz's reviewed STO1112 dialogue changed")
+    return copy.deepcopy(previousMaltzDialog())
 def beforeVoletaMazeChoices(dialog):
     """Project the reviewed nine-state maze conversation onto its original one-state menu."""
     canonical = json.dumps(dialog, sort_keys=True, separators=(",", ":")).encode()
@@ -423,9 +471,23 @@ def poisonSourceContentFacts(config, source, document, dialogue, followup):
         and isinstance(row.get("properties", {}).get("states"), list)
         and name not in new_dialogues
     }
+    # The original AR0111 placement has its own dialogue, separate from the poison quest's frozen set.
+    from tests.test_baldurs_gate_city_appearances import verifiedMaltzDefinitions
+
+    verifiedMaltzDefinitions(config)
+    legacy["cityAr0803Actor1Dialog"] = beforeMaltzShop(legacy["cityAr0803Actor1Dialog"])
+    captive = legacy.pop("cityAr0111Actor4Dialog", None)
+    require(
+        hashlib.sha256(json.dumps(captive, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+        == "122d4f0c51afb13343bb1acd52b54d67ffae696bb42d7e478c1cca1376a9efbf",
+        "The palace captive's dialogue, speaker, or conditions changed",
+    )
     tamoko = "cityAr0800ScriptActorTamokoDialog"
     require(tamoko in legacy, "Tamoko's dialogue owner is missing")
     legacy[tamoko] = beforeTamokoMeetingChoices(legacy[tamoko])
+    duke, rescue = "cityAr0608ScriptActorDeltanDialog", "cityAr0608ScriptActorDeltan2Dialog"
+    require(duke in legacy and rescue in legacy, "An Eltan dialogue owner is missing")
+    legacy[duke], legacy[rescue] = beforeEltanReports(legacy[duke], legacy[rescue])
     voleta = "cityAr0146Actor8Dialog"
     require(voleta in legacy, "Voleta's dialogue owner is missing")
     legacy[voleta] = beforeVoletaMazeChoices(legacy[voleta])
@@ -1009,6 +1071,9 @@ class DialogueContentTest(unittest.TestCase):
                     documents.append(value)
 
             if map_dir.name == "baldursGate":
+                captive_id = "cityAr0111Actor4"
+                self.assertEqual("SLAVE4", definitions[captive_id]["properties"]["sourceDialogue"])
+                self.assertEqual(captive_id, definitions[captive_id + "Dialog"]["properties"]["actorId"])
                 custody_facts = assertCustodyDialogueProvenance(
                     self, definitions, readJson("tests/fixtures/baldurs_gate_city_prison_source.json")
                 )
@@ -1058,7 +1123,7 @@ class DialogueContentTest(unittest.TestCase):
                         self.assertEqual(len(numbers), len(set(numbers)))
         self.assertEqual(
             {
-                "baldursGate": 2124 + len(custody_facts) + len(poison_facts["dialogueIds"]),
+                "baldursGate": 2125 + len(custody_facts) + len(poison_facts["dialogueIds"]),
                 "candlekeep": 84,
                 "castleGriffinCliff": 2,
                 "castleGuardianAngels": 2,
@@ -1314,6 +1379,42 @@ class DialogueContentTest(unittest.TestCase):
             with self.subTest(index=index, field=field), self.assertRaises(ValueError):
                 beforeTamokoMeetingChoices(changed)
 
+    def testMaltzProjectionRequiresTheReviewedShopAndPreservesTheHistoricalDialogue(self):
+        dialog = readJson("res/maps/baldursGate/config.json")["cityAr0803Actor1Dialog"]
+        original = beforeMaltzShop(dialog)
+        canonical = json.dumps(original, sort_keys=True, separators=(",", ":")).encode()
+        self.assertEqual(
+            "0ce21d986992afdc6fa8cc2ae309b48a03588a8732d58fb9bdf55ed48f9dbc6a", hashlib.sha256(canonical).hexdigest()
+        )
+        self.assertEqual("STO1112", dialog["properties"]["sourceStore"])
+        changed = copy.deepcopy(dialog)
+        changed["properties"]["states"][0]["properties"]["options"][0]["properties"]["nextStateId"] = "ENTRY"
+        with self.assertRaisesRegex(ValueError, "STO1112"):
+            beforeMaltzShop(changed)
+
+    def testEltanReportProjectionRetainsBothOriginalDialogues(self):
+        config = readJson("res/maps/baldursGate/config.json")
+        pair = (config["cityAr0608ScriptActorDeltanDialog"], config["cityAr0608ScriptActorDeltan2Dialog"])
+        original = beforeEltanReports(*pair)
+        canonical = json.dumps(original, sort_keys=True, separators=(",", ":")).encode()
+        self.assertEqual(
+            "14304fead2e6b89156c8c841787f25801f1b2b03dc8ca374f7893065ea0482a0", hashlib.sha256(canonical).hexdigest()
+        )
+        for owner, index, field, value in (
+            (0, 2, "text", "Different evidence"),
+            (0, 3, "condition", "always"),
+            (0, 3, "action", "questEltanIronThroneComplete"),
+            (1, 1, "number", True),
+        ):
+            changed = copy.deepcopy(pair)
+            options = changed[owner]["properties"]["states"][0]["properties"]["options"]
+            options[index]["properties"][field] = value
+            with self.subTest(owner=owner, field=field), self.assertRaises(ValueError):
+                beforeEltanReports(*changed)
+        changed = copy.deepcopy(pair)
+        changed[1]["properties"]["questIds"] = "cityEltanIronThroneQuest,cityRescueEltanQuest"
+        with self.assertRaises(ValueError):
+            beforeEltanReports(*changed)
     def testVoletaProjectionPreservesTheOriginalMenuAndRejectsChangedMazeChoices(self):
         dialog = readJson("res/maps/baldursGate/config.json")["cityAr0146Actor8Dialog"]
         original = beforeVoletaMazeChoices(dialog)
