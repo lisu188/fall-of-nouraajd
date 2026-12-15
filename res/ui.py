@@ -423,7 +423,11 @@ def characterChoices(game):
         detail = "\n\n".join(part for part in (description, statSummary(stats)) if part)
         if actions:
             detail += "\n\nStarting abilities\n" + ", ".join(actions)
-        classes.append({"id": class_id, "label": label, "detail": detail})
+        row = {"id": class_id, "label": label, "detail": detail}
+        animation = template.getStringProperty("animation")
+        if isinstance(animation, str) and re.fullmatch(r"images/players/[A-Za-z0-9_-]+(?:\.png)?", animation):
+            row["image"] = animation.removesuffix(".png") + ".png"
+        classes.append(row)
     for race_id in sorted(game.getObjectHandler().getAllSubTypes("CCreatureRace")):
         race = game.createObject(race_id)
         if not race.getBoolProperty("playerSelectable"):

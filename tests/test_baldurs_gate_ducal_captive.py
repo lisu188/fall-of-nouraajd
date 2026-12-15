@@ -106,6 +106,10 @@ class DucalCaptiveSourceTest(unittest.TestCase):
         self.assertEqual(
             {"ENTRY", "FORGE", "WORK", "FREE", "CHARMED"}, {row["properties"]["stateId"] for row in authored}
         )
+        text = {row["properties"]["stateId"]: row["properties"]["text"].lower() for row in authored}
+        self.assertEqual(4420, self.source["dialogueStates"][0]["speakerStrref"])
+        self.assertIn("forge", text["FORGE"])
+        self.assertNotIn("forge", text["ENTRY"])
         warning = self.source["dialogueStates"][4]
         self.assertIsNone(warning["triggerIndex"])
         self.assertFalse(

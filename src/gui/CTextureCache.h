@@ -36,7 +36,7 @@ class CTextureCache : public CGameObject {
 
     CTextureCache();
 
-    ~CTextureCache();
+    ~CTextureCache() override;
 
     SDL_Texture *getTexture(std::string path);
 
@@ -56,8 +56,8 @@ class CTextureCache : public CGameObject {
         fn::sdl::GuiTexturePtr texture;
     };
 
-    fn::sdl::TexturePtr loadTexture(std::string path, int targetWidth = 0, int targetHeight = 0,
-                                    bool *scaleSafe = nullptr);
+    fn::sdl::GuiTexturePtr loadTexture(const std::string &path, int targetWidth = 0, int targetHeight = 0,
+                                       bool *scaleSafe = nullptr);
 
     std::weak_ptr<CGui> _gui;
     std::unordered_map<std::string, TileTexture> tileTextures;

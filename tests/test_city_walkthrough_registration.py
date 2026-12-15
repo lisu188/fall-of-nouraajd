@@ -198,6 +198,7 @@ class CityWalkthroughRegistrationTest(unittest.TestCase):
                 "CityNativeLoadingRuntimeTest.testOptionalCityReferencesRespectActualNativeMissingPropertyContract",
                 "CityNativeLoadingRuntimeTest.testNativeLoadDiagnosticsAreExactOptInAndPreserveOwnedItems",
                 "CityNativeLoadingRuntimeTest.testNativeLoadDiagnosticsIdentifyBackupAndMalformedFailureWithoutChangingTheMap",
+                "CityNativeLoadingRuntimeTest.testSavedCityItemsKeepTheirOwnersAndIdentificationWhenOldLabelsAreRestored",
             },
             set(names),
         )
