@@ -1,9 +1,33 @@
 # Interface and dialogue design
 
-The interface uses opaque charcoal surfaces, warm ivory text and restrained gold selection accents. Existing
-world artwork, gameplay rules, resource identifiers, character eligibility and quest outcomes remain authoritative.
-Source Sans 3 supplies controls and prose; Source Serif 4 supplies headings. Both font assets and their SIL Open
-Font License notices ship through the existing CMake resource handling.
+The title screen opens on the original tentacle chart. The same chart frames pale manuscript pages in play.
+Ampersand supplies the hand-lettered titles and button labels. Source Serif 4 sets dialogue and covers labels
+with missing glyphs. Source Sans 3 sets running text, numbers and keyboard hints. High contrast replaces the
+writing surfaces with dark fields and white type. The original world art, gameplay rules, resource identifiers,
+character eligibility and quest outcomes are unchanged.
+
+## Artwork
+
+The renderer crops `panel.png` to fit the frame. It preserves the corners of the original `button_on.png`,
+`button_off.png` and `tooltip.png` with nine-slice scaling. Inventory and trader stock use `item.png` for their
+wooden slots. The selected object's description and statistics appear in the inspection area. Equipment keeps
+named rows, including unoccupied slots. The two sides of a wide trade flank the transaction summary.
+
+The new [writing surface](../../res/images/manuscript.png) was made with the built-in image generator.
+The prompt used for the texture follows.
+
+> Generate a single production game texture for the Fall of Nouraajd occult manuscript interface. Full
+> bleed landscape 3:2 scanned sheet of pale antique laid paper edge-to-edge. The whole canvas IS paper. No
+> surrounding table, no other objects. Color of the entire writing field warm wheat-cream #F1DFB8, low
+> contrast subtle visible natural cotton fibers, subdued tiny foxing, barely visible crossfold. Delicate
+> antique cartographic drypoint linework confined to the extreme outer margins only: thin umber sepia
+> engraved compass arcs with radial tick marks peeking in at upper right, a single faint ink outline of a
+> curling octopus arm and its suckers in the lower left margin, no other illustration. Asymmetrical,
+> authentic late nineteenth century polar expedition field notes stationery. Very narrow irregular burnt
+> sienna worn edges at outermost 1 percent. The middle 90% is intentionally entirely clean blank LIGHT
+> paper for dark overprinted text. No writing of any kind, letters, labels, numbers, pseudo-writing, UI,
+> borders, boxes, symbols, black shapes, masks, scenery or people. Orthographic flat scan, even light, no
+> perspective or drop shadow.
 
 ## Interaction
 
@@ -74,13 +98,26 @@ specific display check rather than opening a window on the user's desktop. Scree
 loadable PNGs and dimensions, and includes every registered panel, every authored map, a random map, frontend states
 and enlarged-scale variants. The capture generator refreshes the README image aliases from the same run.
 
-The shared text colors meet the 4.5:1 body-text target on the background, panel and selected surfaces. The lowest
-ratio among ordinary text roles on the selected surface is 5.11:1 for the gold accent; primary text is 10.00:1 and
-secondary text 5.69:1. The smallest bundled font's measured `Agpq` glyph body is 19 pixels at reference scale and
-39 pixels at 4K scale. These asset checks are separate from rendered screen/overflow inspection. The reference
+The shared text colors meet the 4.5:1 body-text target on the background, panel and selected surfaces.
+`tests/test_ui_accessibility.py` compares relative luminance in both foreground polarities. It also checks
+the darkest channel values in the writing areas of the artwork after the corresponding color wash.
+These asset checks are separate from rendered screen and overflow inspection. The reference
 criteria are [XAG 101 text display](https://learn.microsoft.com/en-us/xbox/accessibility/xbox-accessibility-guidelines/101),
 [XAG 112 navigation](https://learn.microsoft.com/en-us/xbox/accessibility/xbox-accessibility-guidelines/112), and
 [WCAG contrast](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html).
+
+### Rendering checks for the manuscript interface
+
+The Windows Release comparison used clang-cl 20, Ninja and SDL 3 with the dummy display and software renderer.
+Run `ctest --test-dir cmake-build-release -C Release --verbose -L performance` from each checkout after building
+the performance and navigation targets. The base revision `22b6245e` required `/DSDL_ENABLE_OLD_NAMES` for
+its use of `KMOD_CTRL`. The updated chooser uses `SDL_KMOD_CTRL` and needs no compatibility define.
+
+Both runs passed all seven tests. Each loaded six text textures for the waiting reader and zero more over 25
+unchanged redraws. The new guard counts the chart, sheet, button slices and text runs. It observed 350 copies
+and no additional artwork loads over those redraws. Both runs also recorded 64 cached minimap copies with
+zero warm terrain builds, and two index builds for two list refreshes with no idle rebuilds in 64 frames.
+These checks bound renderer work and cache use. They do not measure frame rate.
 
 Focused native suites are `ui_foundations_unit_tests`, `ui_navigation_unit_tests`, `ui_management_unit_tests`,
 `ui_frontend_unit_tests` and `ui_dialogue_unit_tests`. They also belong to `for_unit_tests` for repository CI.

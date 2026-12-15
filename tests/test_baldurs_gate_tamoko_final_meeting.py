@@ -69,6 +69,7 @@ def callbackCode(source, filename):
         "quantity",
         "hasItems",
         "findItems",
+        "cityFlag",
         "applyCondition",
         "recordMatches",
         "setStanding",

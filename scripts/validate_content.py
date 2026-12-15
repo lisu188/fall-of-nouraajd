@@ -12,12 +12,16 @@ from __future__ import annotations
 import argparse
 import ast
 import json
+import math
 import re
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+JSON_DEPTH_LIMIT = 1024  # simdjson's default for CJson.
+JSON_SCHEMA_STACK_RESERVE = 64
+JSON_DIGIT_TABLE = bytes.maketrans(b"0123456789", b"0" * 10)
 OBJECT_SCHEMA_KEYS = {"class", "ref", "properties"}
 # Registered primitive-collection wrapper classes (see src/core/CCoreTypeRegistration.cpp). A property
 # whose declared engine type is one of these may be authored either in the legacy schema-1 object-shape
@@ -158,6 +162,8 @@ REVIEWED_DYNAMIC_PROPERTY_TYPES = {
         "phaseMin": "int",
         "phaseMax": "int",
         "sourceSpawnFact": "std::string",
+        "sourceDisguise": "std::string",
+        "pendingTreasure": "std::string",
         "sourceStore": "std::string",
         "custodyRole": "std::string",
         "patrolArea": "std::string",
@@ -900,7 +906,7 @@ class MapContext:
     name: str
     directory: Path
     map_path: Path
-    map_data: Any
+    map_data: dict[str, Any]
     config_entries: dict[str, ConfigEntry]
     config_files: dict[Path, Any]
     script_info: ScriptInfo | None
@@ -912,7 +918,7 @@ class CampaignContext:
     name: str
     directory: Path
     manifest_path: Path
-    data: Any
+    data: dict[str, Any]
 
 
 class ScriptAnalyzer(ast.NodeVisitor):
@@ -1633,6 +1639,45 @@ def is_safe_map_relative_path(path: str) -> bool:
     return all(segment not in ("", ".", "..") for segment in path.split("/"))
 
 
+def parseJsonInteger(token: str) -> int:
+    # CJson stores int64 or uint64. Bound the text before invoking Python's arbitrary-precision parser.
+    if len(token) <= 20:
+        value = int(token)
+        if -(2**63) <= value < 2**64:
+            return value
+    raise ValueError(f"JSON integer out of range for int64 or uint64: {token[:24]}")
+
+
+def parseJsonFloat(token: str) -> float:
+    value = float(token)
+    if not math.isfinite(value):
+        raise ValueError(f"non-finite JSON number: {token[:24]}")
+    return value
+
+
+def checkJsonTree(root: dict[str, Any], max_depth: int, check_strings: bool) -> None:
+    # Valid surrogate pairs have already been combined by the decoder. Any halves left in
+    # strings, including object keys, cannot be encoded as UTF-8.
+    pending: list[tuple[dict[str, Any] | list[Any], int]] = [(root, 1)]
+    while pending:
+        container, depth = pending.pop()
+        if depth > max_depth:
+            raise ValueError(f"JSON nesting exceeds the validation limit of {max_depth} nonempty containers")
+        if isinstance(container, dict):
+            if check_strings:
+                for key in container:
+                    key.encode("utf-8")
+            children = container.values()
+        else:
+            children = container
+        for child in children:
+            kind = type(child)
+            if (kind is dict or kind is list) and child:
+                pending.append((child, depth + 1))
+            elif check_strings and kind is str:
+                child.encode("utf-8")
+
+
 class ContentValidator:
     def __init__(
         self,
@@ -1699,9 +1744,6 @@ class ContentValidator:
             return
         data = self._load_json(path)
         if data is None:
-            return
-        if not isinstance(data, dict):
-            self._issue(path, "$", "expected top-level JSON object")
             return
         if data.get("version") != 2:
             self._issue(path, "version", "plugin manifest must declare version 2")
@@ -1998,13 +2040,10 @@ class ContentValidator:
             if data is None:
                 continue
             self.global_files[path] = data
-            if isinstance(data, dict):
-                for key, value in data.items():
-                    self.global_entries[key] = ConfigEntry(key=key, data=value, path=path)
-                    if not is_runtime_registered_config(value):
-                        self.data_only_config_ids.add(key)
-            else:
-                self._issue(path, "$", "expected top-level JSON object")
+            for key, value in data.items():
+                self.global_entries[key] = ConfigEntry(key=key, data=value, path=path)
+                if not is_runtime_registered_config(value):
+                    self.data_only_config_ids.add(key)
 
     def _load_maps(self) -> None:
         maps_dir = self.repo_root / "res" / "maps"
@@ -2022,13 +2061,10 @@ class ContentValidator:
                 if data is None:
                     continue
                 config_files[path] = data
-                if isinstance(data, dict):
-                    for key, value in data.items():
-                        config_entries[key] = ConfigEntry(key=key, data=value, path=path)
-                        if not is_runtime_registered_config(value):
-                            self.data_only_config_ids.add(key)
-                else:
-                    self._issue(path, "$", "expected top-level JSON object")
+                for key, value in data.items():
+                    config_entries[key] = ConfigEntry(key=key, data=value, path=path)
+                    if not is_runtime_registered_config(value):
+                        self.data_only_config_ids.add(key)
             script_info = self._parse_script(directory / "script.py")
             if script_info:
                 self._merge_python_class_bases(script_info)
@@ -2061,30 +2097,54 @@ class ContentValidator:
         for class_name, base_names in info.class_bases.items():
             self.python_class_bases.setdefault(class_name, set()).update(base_names)
 
-    def _load_json(self, path: Path) -> Any:
-        if not path.exists():
-            self._issue(path, "$", "missing required JSON file")
-            return None
+    def _load_json(self, path: Path) -> dict[str, Any] | None:
         try:
-            # Reject duplicate object keys. Python's json (and simdjson, which the
-            # content tools and the game's Python layer use) silently keep the last
-            # value for a duplicated key, but the engine's strict C++ JSON parser
-            # rejects the whole document ("duplicate JSON object key"), so a file
-            # with duplicate keys passes every repo-reading check yet fails to load
-            # at runtime. Catch it here where it is cheap and unambiguous.
-            return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=self._reject_duplicate_keys(path))
+            raw = path.read_bytes()
+            # Even the smallest overflowing integer needs 19 digits. Fold all digits to zero for a
+            # cheap precheck so large tile layers don't call a Python function for every cell.
+            integer_parser = parseJsonInteger if b"0" * 19 in raw.translate(JSON_DIGIT_TABLE) else int
+            data = json.loads(
+                raw.decode("utf-8"),
+                object_pairs_hook=self._reject_duplicate_keys(path),
+                parse_constant=parseJsonFloat,
+                parse_float=parseJsonFloat,
+                parse_int=integer_parser,
+            )
+            if not isinstance(data, dict):
+                self._issue(path, "$", "expected top-level JSON object")
+                return None
+
+            # Python's decoder may accept deeper trees than the recursive schema checks can
+            # visit. Leave stack space for the caller, field formatting and diagnostic paths.
+            max_depth = min(JSON_DEPTH_LIMIT - 1, sys.getrecursionlimit() - JSON_SCHEMA_STACK_RESERVE)
+            check_strings = b"\\ud" in raw or b"\\uD" in raw
+            if check_strings or raw.count(b"{") + raw.count(b"[") > max_depth:
+                checkJsonTree(data, max_depth, check_strings)
+            return data
+        except FileNotFoundError:
+            self._issue(path, "$", "missing required JSON file")
+        except OSError as exc:
+            self._issue(path, "$", f"cannot read JSON file: {exc.strerror}")
         except json.JSONDecodeError as exc:
             self._issue(path, f"line {exc.lineno} column {exc.colno}", exc.msg)
-            return None
+        except UnicodeDecodeError as exc:
+            self._issue(path, f"byte {exc.start}", f"invalid UTF-8: {exc.reason}")
+        except UnicodeEncodeError as exc:
+            self._issue(path, "$", f"unpaired Unicode surrogate U+{ord(exc.object[exc.start]):04X}")
+        except RecursionError:
+            self._issue(path, "$", "JSON nesting exceeds the validator limit")
+        except ValueError as exc:
+            self._issue(path, "$", str(exc))
+        return None
 
     def _reject_duplicate_keys(self, path: Path):
         def hook(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-            seen: set[str] = set()
-            for key, _ in pairs:
-                if key in seen:
-                    self._issue(path, "$", f'duplicate JSON object key "{key}"')
-                seen.add(key)
-            return dict(pairs)
+            result = {}
+            for key, value in pairs:
+                if key in result:
+                    self._issue(path, "$", f"duplicate JSON object key {json.dumps(key)}")
+                result[key] = value
+            return result
 
         return hook
 
@@ -2094,9 +2154,6 @@ class ContentValidator:
             return
         data = self._load_json(path)
         if data is None:
-            return
-        if not isinstance(data, dict):
-            self._issue(path, "$", "expected top-level JSON object")
             return
         exclusions = data.get("exclusions")
         if not isinstance(exclusions, list):
@@ -2204,11 +2261,7 @@ class ContentValidator:
         legitimately be both registered for serialization and excluded from content
         instantiation, and either fact is enough to make it "accounted for".
         """
-        registered = (
-            self.fallback_registered_classes
-            | self.static_registered_classes
-            | self.python_registered_classes
-        )
+        registered = self.fallback_registered_classes | self.static_registered_classes | self.python_registered_classes
         manifest_path = self.repo_root / TYPE_REGISTRATION_EXCLUSIONS_PATH
         for class_name in sorted(self.metadata_declared_classes):
             if class_name in registered or class_name in self.registration_exclusions:
@@ -2324,9 +2377,6 @@ class ContentValidator:
     ) -> None:
         path = context.manifest_path
         data = context.data
-        if not isinstance(data, dict):
-            self._issue(path, "$", "expected top-level JSON object")
-            return
         for key in sorted(CAMPAIGN_MANIFEST_REQUIRED_KEYS - set(data)):
             self._issue(path, "$", f'missing required key "{key}"')
         for key in sorted(set(data) - CAMPAIGN_MANIFEST_KEYS):
@@ -3074,9 +3124,6 @@ class ContentValidator:
         archetype_ids: set[str],
     ) -> None:
         data = context.map_data
-        if not isinstance(data, dict):
-            self._issue(context.map_path, "$", "expected top-level JSON object")
-            return
         layers = data.get("layers")
         if not isinstance(layers, list):
             self._issue(context.map_path, "layers", "expected array")

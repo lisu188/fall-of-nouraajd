@@ -154,8 +154,7 @@ void CCreatureView::renderObject(std::shared_ptr<CGui> gui, std::shared_ptr<SDL_
     if (!gui || !rect) {
         return;
     }
-    UiTheme::fill(gui->getRenderer(), *rect, UiTheme::Background);
-    UiTheme::stroke(gui->getRenderer(), *rect, UiTheme::Border);
+    UiTheme::paper(gui, *rect);
     auto creature = getCreature();
     if (!creature) {
         return;
