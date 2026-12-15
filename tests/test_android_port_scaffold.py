@@ -20,9 +20,9 @@ class AndroidPortScaffoldTest(unittest.TestCase):
         self.assertIn('std::getenv("TMPDIR")', source)
         self.assertIn('::setenv("TMPDIR", tempRoot.string().c_str(), 0)', source)
         self.assertIn("PyConfig_SetBytesString(&config, &config.home, pythonRoot.string().c_str())", source)
-        self.assertIn("PyList_Insert(sysPath, 0, runtimePath)", source)
+        self.assertIn("PyList_Insert(sysPath, 0, runtimePath.ptr())", source)
         self.assertIn('PyImport_ImportModule("game")', source)
-        self.assertIn('PyObject_CallMethod(gameModule, "new", nullptr)', source)
+        self.assertIn('PyObject_CallMethod(gameModule.ptr(), "new", nullptr)', source)
         self.assertIn('filesRoot / "runtime"', source)
         self.assertIn('filesRoot / "user"', source)
         self.assertIn('filesRoot / "python"', source)
@@ -95,7 +95,13 @@ class AndroidPortScaffoldTest(unittest.TestCase):
                 f'set(GAME_ANDROID_PYTHON_INCLUDE_DIR "{python_include.as_posix()}" CACHE PATH "Fixture headers")\n'
                 f'set(GAME_ANDROID_PYTHON_LIBRARY "{python_library.as_posix()}" CACHE FILEPATH "Fixture library")\n'
                 + discovery
-                + '\nfile(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/python-$<CONFIG>.txt" '
+                + "\nget_target_property(imports game_android_python IMPORTED_CONFIGURATIONS)\n"
+                'if (NOT "RELEASE" IN_LIST imports)\n'
+                'message(FATAL_ERROR "The Python runtime must declare its Release import")\nendif ()\n'
+                "get_target_property(release_path game_android_python IMPORTED_LOCATION_RELEASE)\n"
+                "if (NOT release_path STREQUAL GAME_ANDROID_PYTHON_LIBRARY)\n"
+                'message(FATAL_ERROR "Release does not use the selected Python library")\nendif ()\n'
+                'file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/python-$<CONFIG>.txt" '
                 'CONTENT "$<TARGET_FILE:game_android_python>")\n'
                 + "".join(
                     f'if (NOT TARGET {target})\nmessage(FATAL_ERROR "Missing target package: {target}")\nendif ()\n'
@@ -112,16 +118,30 @@ class AndroidPortScaffoldTest(unittest.TestCase):
                 'message(STATUS "Android target packages resolved without host fallback")\n',
                 encoding="utf-8",
             )
-            completed = subprocess.run(
-                [cmake, "-S", str(project), "-B", str(project / "build"), "-DCMAKE_BUILD_TYPE=Debug"],
-                capture_output=True,
-                text=True,
-                timeout=60,
-            )
-            self.assertEqual(0, completed.returncode, completed.stdout + completed.stderr)
-            self.assertIn("Android target packages resolved without host fallback", completed.stdout)
-            resolved = (project / "build/python-Debug.txt").read_text(encoding="utf-8")
-            self.assertEqual(python_library, Path(resolved))
+            build = project / "build"
+            configurations = ("Debug", "Release", "RelWithDebInfo", "MinSizeRel")
+            for config in configurations:
+                with self.subTest(config=config):
+                    resolved = build / f"python-{config}.txt"
+                    # Multi-config generators write all four results in the first configure.
+                    if not resolved.is_file():
+                        completed = subprocess.run(
+                            [
+                                cmake,
+                                "-S",
+                                str(project),
+                                "-B",
+                                str(build),
+                                f"-DCMAKE_BUILD_TYPE={config}",
+                                f"-DCMAKE_CONFIGURATION_TYPES={';'.join(configurations)}",
+                            ],
+                            capture_output=True,
+                            text=True,
+                            timeout=60,
+                        )
+                        self.assertEqual(0, completed.returncode, completed.stdout + completed.stderr)
+                        self.assertIn("Android target packages resolved without host fallback", completed.stdout)
+                    self.assertEqual(python_library, Path(resolved.read_text(encoding="utf-8")))
 
     def testAndroidCmakeRequiresTheGameCxx26Standard(self):
         source = (ROOT / "android/CMakeLists.txt").read_text(encoding="utf-8")
@@ -334,11 +354,11 @@ class AndroidPortScaffoldTest(unittest.TestCase):
                 "        check(prepareRuntimeAssets.get().destinationDir == assetsSource)\n"
                 '        check(prepareNativeLibraries.get().destinationDir == File(nativeSource, "arm64-v8a"))\n'
                 '        val staged = File(nativeSource, "arm64-v8a")\n'
-                '        for (name in listOf("libb2.so", "libmpdec.so", "libpng.so")) {\n'
-                '            check(!File(staged, name).exists()) { "Unexpected vcpkg library $name" }\n'
-                "        }\n"
                 '        for (name in listOf("libSDL3.so", "libSDL3_image.so", "libSDL3_ttf.so", "libc++_shared.so", "libpython3.14.so", "libpython3.13.so", "libpython3.15.so")) {\n'
                 '            check(!File(staged, name).exists()) { "Unexpected staged library $name" }\n'
+                "        }\n"
+                '        for (name in listOf("libb2.so", "libmpdec.so", "libpng.so")) {\n'
+                '            check(!File(staged, name).exists()) { "Unexpected unused library or alias $name" }\n'
                 "        }\n"
                 '        for (name in listOf("libpng16.so", "libfreetype.so", "libSDL3_mixer.so")) {\n'
                 '            check(File(staged, name).readBytes().contentEquals(File(dependencyPrefix, "lib/$name").readBytes()))\n'

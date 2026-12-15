@@ -34,8 +34,7 @@ def verify_apk(apk, readelf, system_libraries):
         native = [
             info
             for info in entries
-            if info.filename.startswith("lib/")
-            or (info.filename.startswith("assets/") and info.filename.endswith(".so"))
+            if info.filename.startswith("lib/") or (info.filename.startswith("assets/") and info.filename.endswith(".so"))
         ]
         counts = collections.Counter(info.filename for info in native)
         errors.extend(f"duplicate APK entry: {name}" for name, count in counts.items() if count > 1)

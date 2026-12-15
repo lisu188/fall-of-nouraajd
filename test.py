@@ -339,6 +339,15 @@ COVERAGE_SAFE_EXCLUDED_TEST_NAMES = {
     "McpServerTest.test_stdio_map_walkthrough_ninemarches",
     "McpServerTest.test_stdio_scene_manager_map_transition_walkthrough",
 }
+# Overlapping full city loads and save round trips in Windows workers consumed the 30-second
+# child deadline. Run just the affected cases in the existing serial worker, with the same limits.
+WINDOWS_CITY_SAVE_ROUND_TRIPS = {
+    "CityNativeLoadingRuntimeTest.testBook08NativeHandInBeforeUsePreservesBookAndRewardAfterSave",
+    "CityNativeLoadingRuntimeTest.testBook08NativeUseBeforeHandInBlocksBookEntryAfterSave",
+    "CityNativeLoadingRuntimeTest.testBook08SpentStateSurvivesNativeSaveReload",
+    "CityNativeLoadingRuntimeTest.testBook08UnspentSubclassSurvivesNativeSaveReloadThenUses",
+    "CityNativeLoadingRuntimeTest.testCityStructuredMetadataAndOwnedItemsSurviveSaveReload",
+}
 SERIAL_TEST_NAMES = {
     "GameTest.test_load_saved_map_slot_name_does_not_override_object_type_configs",
     "GameTest.test_missing_save_resource_directory_lists_empty",
@@ -6127,15 +6136,28 @@ class GameTest(unittest.TestCase):
         calls = []
 
         class Callback:
+
             def __call__(self):
                 calls.append("cancelled callback ran")
 
+        def abandonSession():
+            previous = game.CGameLoader.loadGame()
+            pending = Callback()
+            previous.post(pending)
+            cycle = [previous]
+            cycle.append(cycle)
+            return weakref.ref(pending)
+
+        abandoned = abandonSession()
+        # Finalizing an older game can pump shared work. Collect it before observing this session's queue.
+        gc.collect()
         callback = Callback()
         lifetime = weakref.ref(callback)
         owner.post(callback)
         del callback
         gc.collect()
         self.assertIsNotNone(lifetime(), "queued work must own its Python callback")
+        self.assertIsNone(abandoned(), "the previous session must release its cancelled callback")
         owner.getContext().shutdown()
         for _ in range(8):
             loop.run()
@@ -26716,7 +26738,10 @@ runpy.run_path("test.py", run_name="__main__")
             envelope = guiChildTracebackEnv(270)
         for system, environment in (
             ("posix", {"GAME_XVFB_GAMEPLAY_CHILD": "1", "SDL_VIDEO_DRIVER": "x11", "DISPLAY": ":1"}),
-            ("nt", {"GAME_OFFSCREEN_GAMEPLAY_CHILD": "1", "SDL_VIDEO_DRIVER": "dummy", "SDL_RENDER_DRIVER": "software"}),
+            (
+                "nt",
+                {"GAME_OFFSCREEN_GAMEPLAY_CHILD": "1", "SDL_VIDEO_DRIVER": "dummy", "SDL_RENDER_DRIVER": "software"},
+            ),
         ):
             with (
                 self.subTest(system=system),
@@ -27885,6 +27910,17 @@ runpy.run_path("test.py", run_name="__main__")
         # Order-sensitive saves and the bounded full-map round trip use the existing serial worker.
         self.assertTrue(is_serial_test_name("GameTest.test_missing_save_resource_directory_lists_empty"))
 
+    def testWindowsCitySaveRoundTripsKeepTheirDeadlinesOutsideConcurrentWorkers(self):
+        from unittest.mock import patch
+
+        self.assertEqual(5, len(WINDOWS_CITY_SAVE_ROUND_TRIPS))
+        ordinary = "CityNativeLoadingRuntimeTest.testBook08NativeUseChangesOwnedBaseAndFreshCompositionOnce"
+        for platform in ("win32", "linux"):
+            with self.subTest(platform=platform), patch.object(sys, "platform", platform):
+                for name in WINDOWS_CITY_SAVE_ROUND_TRIPS:
+                    self.assertEqual(platform == "win32", is_serial_test_name(name), name)
+                self.assertFalse(is_serial_test_name(ordinary))
+
     def testFullMapHuntSaveFixtureRunsOnceAfterAllConcurrentWorkersFinish(self):
         from unittest.mock import patch
 
@@ -27895,7 +27931,8 @@ runpy.run_path("test.py", run_name="__main__")
             "McpServerTest.test_stdio_map_walkthrough_test",
         ]
         ordered_save = "GameTest.test_missing_save_resource_directory_lists_empty"
-        names = [partial, *parallel, ordered_save, XVFB_GAMEPLAY_PARENT_TEST]
+        city_saves = sorted(WINDOWS_CITY_SAVE_ROUND_TRIPS) if sys.platform == "win32" else []
+        names = [partial, *parallel, *city_saves, ordered_save, XVFB_GAMEPLAY_PARENT_TEST]
         for suite_name in ("gameplay", "coverage-safe", "full"):
             self.assertIn(partial, filter_test_names_by_suite(names, suite_name))
         self.assertTrue(all(not is_serial_test_name(name) for name in parallel))
@@ -27937,7 +27974,7 @@ runpy.run_path("test.py", run_name="__main__")
 
                     starts = [event for event in events if event[0] == "start"]
                     serial = [event for event in starts if event[1] == "serial"]
-                    self.assertEqual([("start", "serial", (partial, ordered_save))], serial)
+                    self.assertEqual([("start", "serial", (partial, *city_saves, ordered_save))], serial)
                     self.assertEqual(1, sum(event[2].count(partial) for event in starts))
                     concurrent_starts = [event for event in starts if event[1] not in ("serial", "xvfb-long")]
                     self.assertEqual({"xvfb", "1", "2", "3"}, {event[1] for event in concurrent_starts})
@@ -27948,7 +27985,7 @@ runpy.run_path("test.py", run_name="__main__")
                     serial_start = events.index(serial[0])
                     for event in concurrent_starts:
                         self.assertLess(events.index(("wait", event[1], event[2])), serial_start)
-                    serial_wait = events.index(("wait", "serial", (partial, ordered_save)))
+                    serial_wait = events.index(("wait", "serial", (partial, *city_saves, ordered_save)))
                     self.assertLess(
                         serial_wait,
                         events.index(("start", "xvfb-long", (XVFB_GAMEPLAY_PARENT_TEST,))),
@@ -32123,6 +32160,8 @@ def test_duration_weight(test_name, timings):
 
 
 def is_serial_test_name(test_name):
+    if sys.platform == "win32" and test_name in WINDOWS_CITY_SAVE_ROUND_TRIPS:
+        return True
     return test_name in SERIAL_TEST_NAMES or any(test_name.startswith(prefix) for prefix in SERIAL_TEST_PREFIXES)
 
 

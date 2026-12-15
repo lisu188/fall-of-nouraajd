@@ -58,7 +58,7 @@ class CGameCharacterPanel : public CGamePanel {
 
     void setCharSheet(std::shared_ptr<CMapStringString> charSheet);
 
-    ~CGameCharacterPanel();
+    ~CGameCharacterPanel() override;
 
     CListView::collection_pointer interactionsCollection(std::shared_ptr<CGui> gui);
 

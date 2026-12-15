@@ -2,6 +2,22 @@
   "schemaVersion": 1,
   "scope": "classic BG1 city Chapters5 and7; native adaptation",
   "originalParityEstablished": false,
+  "classicStoreDialogs": {
+    "MALTZ.DLG": {
+      "edition": "International original BG1 patch 1.1.4315",
+      "sha256": "182e4ff80334bd9fe649d989be399bac2e719119fc5b1fbbd35eeb62cdba1e53",
+      "size": 160,
+      "state": 0,
+      "transition": 0,
+      "textRef": 10085,
+      "entryCondition": "True()",
+      "action": "StartStore",
+      "store": "STO1112",
+      "customer": "LastTalkedToBy()",
+      "greeting": "Welcome. I'm Maltz. This place suits me well enough for a shop. What can I get for you?",
+      "sourceUrl": "https://www.forgottenwars.com/bg1/ar0800.htm"
+    }
+  },
   "runtimeSchema": {
     "questProperty": "cityClock.questDefinitions JSON",
     "actorSelectors": "label and optional area/creature",
@@ -1767,7 +1783,7 @@
         ]
       },
       "acceptanceGaps": [
-        "Original EURIC.DLG is absent from the partial classic patch. Confirm the original item transaction, inventory destination, state order, repeats and journal. Original English entry 15244 acknowledges delivery. BGMain.exe 1.1.4315 (SHA-256 eeff4ad22b7aef78b8a94ccb599a37634cec9806ceb0916f86bcb99e5776c131) rejects action 204 used in EE EURIC.DLG (SHA-256 1cedfd09dacf5599baa67e378062f441793a60486fab892631e9bc73ac9cb319)."
+        "Original EURIC.DLG is absent from the partial classic patch. Confirm its delivery, repeat states and journal in original BG1."
       ]
     },
     {
@@ -2365,7 +2381,7 @@
       "phase": 5,
       "givers": [
         {
-          "label": "Duke Eltan",
+          "creature": "DELTAN",
           "area": "AR0608"
         }
       ],
@@ -2378,18 +2394,69 @@
       "outcomes": [
         {
           "id": "complete",
-          "text": "Complete: Eltan: investigate the Iron Throne",
+          "text": "Report that Rieltar has taken the evidence to Candlekeep.",
           "conditions": {
             "any": [
-              {"visitedAreas": ["AR0616"]},
-              {"visitedAreas": ["AR0612"]},
-              {"visitedAreas": ["AR0613"]},
-              {"visitedAreas": ["AR0614"]},
-              {"visitedAreas": ["AR0615"]}
+              {
+                "visitedAreas": [
+                  "AR0616"
+                ]
+              },
+              {
+                "visitedAreas": [
+                  "AR0612"
+                ]
+              },
+              {
+                "visitedAreas": [
+                  "AR0613"
+                ]
+              },
+              {
+                "visitedAreas": [
+                  "AR0614"
+                ]
+              },
+              {
+                "visitedAreas": [
+                  "AR0615"
+                ]
+              }
             ]
           },
           "effects": {
             "gold": 2000,
+            "items": [
+              {
+                "item": "BOOK68",
+                "sourceOwned": true
+              }
+            ],
+            "flags": {
+              "cityInterludeReady": true
+            }
+          },
+          "terminal": true
+        },
+        {
+          "id": "invitation",
+          "text": "Report Tuth’s invitation to meet the Iron Throne leaders at Candlekeep.",
+          "conditions": {
+            "items": [
+              {
+                "item": "SCRL3C",
+                "count": 1
+              }
+            ]
+          },
+          "effects": {
+            "gold": 2000,
+            "items": [
+              {
+                "item": "BOOK68",
+                "sourceOwned": true
+              }
+            ],
             "flags": {
               "cityInterludeReady": true
             }
@@ -2398,12 +2465,16 @@
         }
       ],
       "sources": [
-        "https://www.forgottenwars.com/bg1/ar1100.htm"
+        "https://www.forgottenwars.com/bg1/ar1100.htm",
+        "https://www.forgottenwars.com/bg1/ar1200.htm",
+        "https://mikesrpgcenter.com/bgate/walkthrough.html"
       ],
-      "sourceStatus": "classic-guide-supported; original-data parity pending",
+      "sourceStatus": "Classic patch English text and classic guides corroborate both reports. Trigger and action identities use base EE resources.",
       "acceptanceGaps": [
-        "The visit report follows the base EE SearchIronThrone area triggers. The invitation report and original conditions remain unverified in this adaptation."
-      ]
+        "Compare the original DELTAN.DLG and AR0612–AR0616.BCS binaries with the installed base EE records.",
+        "Scar’s introduction and alternate access to Eltan, including Scar’s death, require a separate original-script audit."
+      ],
+      "phaseMax": 5
     },
     {
       "id": "cythandriaDiary",
@@ -2614,26 +2685,11 @@
           }
         ]
       },
-      "acceptEffects": {
-        "hostile": [
-          {
-            "creature": "NOBLPA",
-            "area": "AR0108"
-          }
-        ]
-      },
       "outcomes": [
         {
           "id": "complete",
           "text": "Present the conspiracy evidence to a surviving duke.",
           "conditions": {
-            "kills": [
-              {
-                "creature": "NOBLPA",
-                "area": "AR0108",
-                "minimum": 6
-              }
-            ],
             "all": [
               {
                 "any": [
@@ -2676,7 +2732,8 @@
                   }
                 ]
               }
-            ]
+            ],
+            "palaceAssassinsDefeated": true
           },
           "effects": {
             "flags": {
@@ -2693,7 +2750,7 @@
       ],
       "sourceStatus": "classic-guide-supported; original-data parity pending",
       "acceptanceGaps": [
-        "Native protection encounter uses actual six hostile actors; source transformation scripting, Sarevok damage threshold and Winski extraction need original-data confirmation."
+        "Six source-identified greater doppelgangers replace their disguises. The full ceremony, protected-duke combat, random treasure, Sarevok and Winski extraction still require implementation and original-game verification."
       ]
     },
     {
@@ -3340,11 +3397,7 @@
           "area": "AR0146"
         }
       ],
-      "acceptConditions": {
-        "flags": [
-          "palaceCleared"
-        ]
-      },
+      "acceptConditions": {},
       "acceptEffects": {},
       "outcomes": [
         {
@@ -3354,7 +3407,8 @@
           "effects": {
             "flags": {
               "voletaWarned": true
-            }
+            },
+            "journal": 11735
           },
           "terminal": true
         }
@@ -3362,8 +3416,159 @@
       "sources": [
         "https://www.forgottenwars.com/bg1/ar0146.htm"
       ],
-      "sourceStatus": "classic-guide-supported; original-data parity pending",
-      "acceptanceGaps": []
+      "sourceStatus": "Patched original dialogue and English talk table verified. The maze entrance has separate travel prerequisites.",
+      "acceptanceGaps": [
+        "The installed EE actor script initiates the first conversation on sight after a short wait. Exact original script scheduling and the native automatic greeting require separate verification."
+      ],
+      "classicDialogue": {
+        "patch": "BG1 international 1.1.4315",
+        "resource": "VOLETA.DLG",
+        "sha256": "42492a57619c219735b7c15a7bfd559388f0677f5889ce6a09303f42840e1b21",
+        "englishTlkSha256": "5dcbcbab5df9f808b42d0d1ffa88e63ce264f0aeb3f8682f4da2e7d661635678",
+        "entryTrigger": "True()",
+        "states": [
+          {
+            "line": 10833,
+            "text": "Who sent you? If you serve the man who struck me, may the spirits who built this maze take you all.",
+            "choices": [
+              {
+                "transition": 0,
+                "reply": 10836,
+                "next": 1,
+                "text": "Enough. Did Sarevok pass this way?"
+              },
+              {
+                "transition": 1,
+                "reply": 10838,
+                "next": 3,
+                "text": "You're hurt. Who did this?"
+              },
+              {
+                "transition": 2,
+                "reply": 10839,
+                "next": 2,
+                "text": "I mean you no harm. I'm after Sarevok."
+              }
+            ]
+          },
+          {
+            "line": 10834,
+            "text": "Yes, he came through! I was out of his way and he cut me anyway. He's dragging a mage along. Let's see how they fare against the traps.",
+            "choices": [
+              {
+                "transition": 3,
+                "reply": 10837,
+                "next": 4,
+                "text": "Where does this passage go?"
+              },
+              {
+                "transition": 4,
+                "reply": 10842,
+                "next": 5,
+                "text": "I can look after myself."
+              }
+            ]
+          },
+          {
+            "line": 10835,
+            "text": "Then good hunting. He could have passed without touching me. I hope the traps catch him and that mage he hauled away.",
+            "choices": [
+              {
+                "transition": 5,
+                "reply": 10849,
+                "next": 6,
+                "text": "Will you guide me past the traps?"
+              },
+              {
+                "transition": 6,
+                "reply": 10850,
+                "next": 5,
+                "text": "Traps or no traps, I'll catch them."
+              }
+            ]
+          },
+          {
+            "line": 10840,
+            "text": "Sarevok. I recognized him from a little business of mine at the Iron Throne. He was in a hurry. I'll live. Go after him with my blessing.",
+            "choices": [
+              {
+                "transition": 7,
+                "reply": 10845,
+                "next": 6,
+                "text": "Can you show me the way to him?"
+              },
+              {
+                "transition": 8,
+                "reply": 10846,
+                "next": 5,
+                "text": "Keep your blessing. He won't get away."
+              }
+            ]
+          },
+          {
+            "line": 10843,
+            "text": "You'd follow him? The guild uses this place as a false escape route. It reaches the Undercity, so they say. I've never seen anyone come out. The dead and the jellies see to that. Go on. I need a moment.",
+            "choices": [
+              {
+                "transition": 9,
+                "reply": 11730,
+                "next": 8,
+                "text": "What lies at the far end of the maze?"
+              }
+            ]
+          },
+          {
+            "line": 10844,
+            "text": "Brave words. I'd like to see you put an end to Sarevok, but I'll wait here. No one has made it through this maze alive. The dead who built it still tend it, and jellies keep it clean.",
+            "choices": [
+              {
+                "transition": 10,
+                "reply": 11729,
+                "next": 8,
+                "text": "What lies at the far end of the maze?"
+              }
+            ]
+          },
+          {
+            "line": 10848,
+            "text": "Me, guide you? I haven't seen a soul get out alive. You can try your luck with the dead who tend the passages and the jellies that clean them. I'll stay and get my breath back.",
+            "choices": [
+              {
+                "transition": 11,
+                "reply": 11727,
+                "next": 8,
+                "text": "What lies at the far end of the maze?"
+              }
+            ]
+          },
+          {
+            "line": 11733,
+            "text": "Just see that Sarevok answers for this.",
+            "choices": [
+              {
+                "transition": 12,
+                "reply": null,
+                "next": null,
+                "text": "Continue.",
+                "journal": 11735
+              }
+            ]
+          },
+          {
+            "line": 11734,
+            "text": "They say another city stood here before Baldur's Gate. Its ruins are still down there. Ask a scholar if you want its history. All I've heard of living there now are the dead.",
+            "choices": [
+              {
+                "transition": 13,
+                "reply": 10029,
+                "next": 7,
+                "text": "I understand. Rest here."
+              }
+            ]
+          }
+        ],
+        "editionDifference": "EE adds journal 27505 on all six replies in states 1, 2 and 3. The original writes only 11735 on the terminal transition from state 7."
+      }
     },
     {
       "id": "winskiMaze",

@@ -130,6 +130,19 @@ class BindingSourceLayoutTest(unittest.TestCase):
                 return game->getContext()->spawnTask(gui.moveMapTurnAsync());
             }, "Start one presented map turn and allow input while its panels are open.")
             """,
+            """
+        .def("setViewAreas", &CMap::setViewAreas, "Frame the map display by named [x, y, z, width, height] rectangles.")
+        .def(
+            "getViewAreaAt",
+            [](CMap &map, Coords viewer) -> std::optional<std::pair<std::string, std::array<int, 5>>> {
+                auto area = map.getViewAreaAt(viewer);
+                if (!area || area->label.empty())
+                    return std::nullopt;
+                return std::pair{area->label, std::array{area->minX, area->minY, area->z, area->maxX - area->minX + 1,
+                                                         area->maxY - area->minY + 1}};
+            },
+            "Return the named display rectangle containing the coordinates, if any.")
+            """,
         )
         for declaration in additions:
             addition = registrationTokens(declaration)
@@ -138,7 +151,7 @@ class BindingSourceLayoutTest(unittest.TestCase):
         self.assertEqual(
             "1c7712af72eb5d2b09b878a822bda6c0b84b4cf70a9592b1234d4616da81886e",
             hashlib.sha256(tokens.encode()).hexdigest(),
-            "Removing only the presented turn API must restore the world binding contract from before #1719",
+            "Removing the presented turn and view area APIs must restore the world contract from before #1719",
         )
 
     def testRegistrationContractPreservesSignaturesDefaultsAliasesAndOrder(self):

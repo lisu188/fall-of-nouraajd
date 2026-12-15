@@ -689,6 +689,10 @@ std::shared_ptr<CTrigger> make_unit_trigger(const std::string &name, const std::
 }
 
 void test_event_handler_trigger_registration_uses_named_comparison_helpers() {
+    static_assert(std::is_same_v<decltype(CGameEvent::CType::onEnter), std::string>);
+    expect_true(CGameEvent::CType::inventoryChanged == "inventoryChanged" &&
+                    CGameEvent::CType::equippedChanged == "equippedChanged",
+                "both inventory-related public event names must retain their signal spelling");
     CEventHandler handler;
     auto first = make_unit_trigger("unitDuplicateTrigger", "unitDuplicateTriggerType");
     auto duplicate = make_unit_trigger("unitDuplicateTrigger", "unitDuplicateTriggerType");
@@ -1086,7 +1090,79 @@ void test_fight_handler_reports_explicit_outcomes_and_final_status() {
                 "self-defeat should remove the defeated attacker from the map");
 }
 
+void runEventHandlerLifetimeRegression() {
+    auto object = std::make_shared<TurnHookRegistrationProbe>();
+    object->setName("unitHandlerLifetime");
+    const auto event = std::make_shared<CGameEvent>(CGameEvent::CType::onTurn);
+    auto handler = std::make_shared<CEventHandler>();
+    const std::weak_ptr<CEventHandler> lifetime = handler;
+    bool delivered = false;
+    handler->registerTrigger(std::make_shared<CCustomTrigger>(
+        object->getName(), event->getType(), [&](auto, auto) { delivered = !handler && !lifetime.expired(); }));
+    object->hook = [&] { handler.reset(); };
+    handler->gameEvent(object, event);
+    expect_true(delivered && lifetime.expired(),
+                "an object hook can drop the last external handler owner before trigger selection");
+}
+
+void runCombatHandlerLifetimeRegression() {
+    auto object = std::make_shared<TurnHookRegistrationProbe>();
+    object->setName("unitCombatLifetime");
+    const auto &kind = CGameEvent::CType::onCombatAttempt;
+    auto handler = std::make_shared<CEventHandler>();
+    const std::weak_ptr<CEventHandler> lifetime = handler;
+    bool delivered = false;
+    handler->registerTrigger(std::make_shared<CCustomTrigger>(
+        object->getName(), kind, [&](auto, auto) { delivered = !handler && !lifetime.expired(); }));
+    auto current = [&] {
+        handler.reset();
+        return true;
+    };
+    const bool completed =
+        handler->combatEvent(object, kind, [&] { return std::make_shared<CGameEvent>(kind); }, current);
+    expect_true(completed && delivered && lifetime.expired(),
+                "the first combat validity check can release the handler before trigger selection");
+}
+
+void runSynchronousTriggerRegistrationRegression() {
+    auto object = std::make_shared<TurnHookRegistrationProbe>();
+    object->setName("unitSyncHook");
+    const auto event = std::make_shared<CGameEvent>(CGameEvent::CType::onTurn);
+    int earlyCalls = 0;
+    int lateCalls = 0;
+    int unrelatedCalls = 0;
+    CEventHandler handler;
+    auto late = std::make_shared<CCustomTrigger>(object->getName(), event->getType(), [&](auto, auto) { ++lateCalls; });
+    late->setName("unitLateTrigger");
+    auto registerDuringDispatch = [&](auto, auto) {
+        if (++earlyCalls != 1) {
+            return;
+        }
+        // Grow the table during a callback to invalidate iterators into the live equal_range.
+        for (int i = 0; i < 128; ++i) {
+            handler.registerTrigger(std::make_shared<CCustomTrigger>("unitOther" + std::to_string(i), event->getType(),
+                                                                     [&](auto, auto) { ++unrelatedCalls; }));
+        }
+        handler.registerTrigger(late);
+    };
+    auto first = std::make_shared<CCustomTrigger>(object->getName(), event->getType(), registerDuringDispatch);
+    first->setName("unitFirstTrigger");
+    auto hook = std::make_shared<CCustomTrigger>(object->getName(), event->getType(), registerDuringDispatch);
+    hook->setName("unitHookTrigger");
+    handler.registerTrigger(first);
+    object->hook = [&] { handler.registerTrigger(hook); };
+    handler.gameEvent(object, event);
+    expect_true(earlyCalls == 2 && lateCalls == 0 && unrelatedCalls == 0,
+                "synchronous dispatch must include hook registrations and isolate trigger registrations");
+    handler.gameEvent(object, event);
+    expect_true(earlyCalls == 4 && lateCalls == 1 && unrelatedCalls == 0,
+                "a trigger added during dispatch must run once on the next matching event");
+}
+
 void testAsyncEventsAwaitOrderedTriggerSnapshotsAfterObjectHooks() {
+    runSynchronousTriggerRegistrationRegression();
+    runEventHandlerLifetimeRegression();
+    runCombatHandlerLifetimeRegression();
     auto loop = vstd::event_loop<>::instance();
     auto game = makeWindowlessFightGame();
     auto handler = game->getMap()->getEventHandler();
@@ -7621,19 +7697,19 @@ class ScopedLoadDiagnosticCapture {
             return;
         }
 #ifdef _WIN32
-        file = _wfopen(this->path.c_str(), L"w+b");
+        file.reset(_wfopen(this->path.c_str(), L"w+b"));
         if (file) {
             saved = _dup(_fileno(stderr));
-            if (saved >= 0 && _dup2(_fileno(file), _fileno(stderr)) < 0) {
+            if (saved >= 0 && _dup2(_fileno(file.get()), _fileno(stderr)) < 0) {
                 _close(saved);
                 saved = -1;
             }
         }
 #else
-        file = std::fopen(this->path.c_str(), "w+b");
+        file.reset(std::fopen(this->path.c_str(), "w+b"));
         if (file) {
             saved = dup(fileno(stderr));
-            if (saved >= 0 && dup2(fileno(file), fileno(stderr)) < 0) {
+            if (saved >= 0 && dup2(fileno(file.get()), fileno(stderr)) < 0) {
                 close(saved);
                 saved = -1;
             }
@@ -7646,12 +7722,7 @@ class ScopedLoadDiagnosticCapture {
     ScopedLoadDiagnosticCapture(ScopedLoadDiagnosticCapture &&) = delete;
     ScopedLoadDiagnosticCapture &operator=(ScopedLoadDiagnosticCapture &&) = delete;
 
-    ~ScopedLoadDiagnosticCapture() {
-        restore();
-        if (file) {
-            std::fclose(file);
-        }
-    }
+    ~ScopedLoadDiagnosticCapture() { restore(); }
 
     std::optional<std::string> finish() {
         if (finished || saved < 0 || !file) {
@@ -7659,12 +7730,12 @@ class ScopedLoadDiagnosticCapture {
         }
         finished = true;
         const bool flushed = std::fflush(stderr) == 0;
-        if (!restore() || !flushed || std::fseek(file, 0, SEEK_SET) != 0) {
+        if (!restore() || !flushed || std::fseek(file.get(), 0, SEEK_SET) != 0) {
             return std::nullopt;
         }
         std::string output(MAX_BYTES + 1, '\0');
-        const auto bytes = std::fread(output.data(), 1, output.size(), file);
-        const bool complete = !std::ferror(file) && bytes <= MAX_BYTES;
+        const auto bytes = std::fread(output.data(), 1, output.size(), file.get());
+        const bool complete = !std::ferror(file.get()) && bytes <= MAX_BYTES;
         output.resize(bytes);
         const bool replayed = std::fwrite(output.data(), 1, output.size(), stderr) == output.size();
         const bool replayFlushed = std::fflush(stderr) == 0;
@@ -7673,8 +7744,7 @@ class ScopedLoadDiagnosticCapture {
 
     void cleanup(bool successful) {
         if (file && saved < 0) {
-            std::fclose(file);
-            file = nullptr;
+            file.reset();
         }
         if (successful) {
             std::error_code ignored;
@@ -7685,7 +7755,7 @@ class ScopedLoadDiagnosticCapture {
   private:
     static constexpr std::size_t MAX_BYTES = 32 * 1024;
     std::filesystem::path path;
-    std::FILE *file = nullptr;
+    std::unique_ptr<std::FILE, decltype(&std::fclose)> file{nullptr, &std::fclose};
     int saved = -1;
     bool finished = false;
 

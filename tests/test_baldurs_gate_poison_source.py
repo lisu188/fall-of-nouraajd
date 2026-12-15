@@ -21,14 +21,7 @@ class NoNative(importlib.abc.MetaPathFinder):
             raise AssertionError("Native import forbidden for source-only evidence")
 
 
-from tests.test_baldurs_gate_custody_source import (
-    CompactGame,
-    CompactMap,
-    Creature,
-    Fixture,
-    NativeGameObject,
-    NativeObject,
-)
+from tests.test_baldurs_gate_custody_source import CompactGame, CompactMap, Creature, Fixture, NativeGameObject, NativeObject
 
 
 def addExp(actor, value):
