@@ -78,9 +78,53 @@ def projectMaltzShop(config):
     config["cityAr0803Actor1Dialog"] = deepcopy(previousMaltzDialog())
 
 
+# Only these former area-code placeholders changed names in #1745.
+NAMED_INTERIORS = """
+AR0004 AR0005 AR0006 AR0007 AR0008 AR0009 AR0010 AR0011 AR0012 AR0013 AR0014 AR0015 AR0016 AR0017 AR0018 AR0019
+AR0020 AR0021 AR0155 AR0156 AR0159 AR0160 AR0163 AR0164 AR0165 AR0166 AR0169 AR0170 AR0302 AR0303 AR0304 AR0305
+AR0306 AR0707 AR0708 AR0709 AR0710 AR0711 AR0712 AR0713 AR0714 AR0717 AR0718 AR0722 AR0723 AR0801 AR0802 AR0807
+AR0808 AR0811 AR0812 AR1101 AR1102 AR1103 AR1104 AR1105 AR1106 AR1107 AR1108 AR1110 AR1201 AR1202 AR1203 AR1204
+AR1205 AR1206 AR1210 AR1301 AR1304 AR1305 AR1306 AR1307 AR1308 AR1309 AR1310 AR1311 AR1314 AR1315 AR1316 AR1317
+""".split()
+
+
+def projectInteriorNames(config, geometry, dialogs):
+    """Verify the reviewed names, migration index and directions before restoring the old labels."""
+    index = config.pop("cityInteriorLabels")
+    clock = config["cityClock"]["properties"]
+    if digest(index) != "0a4d42b125e57e9deaca99e52a1704443b0d010a7b5d4ef988e0b46f4a9733a2":
+        raise ValueError("Unreviewed interior name or portal index")
+    if clock.pop("plugin_cityInteriorLabelsCurrent") is not True:
+        raise ValueError("Missing new-game interior name marker")
+    atlas = geometry["atlas"]
+    if clock["areaAtlas"] != "city-json:" + json.dumps(atlas, separators=(",", ":")):
+        raise ValueError("Runtime and geometry area names disagree")
+    names = json.loads(index["properties"]["plugin_cityInteriorNames"].removeprefix("city-json:"))
+    for code in NAMED_INTERIORS:
+        name = names[code]["label"]
+        if atlas[code]["label"] != name:
+            raise ValueError("Unexpected interior name for " + code)
+        atlas[code]["label"] = code
+        for key in names[code]["portals"]:
+            portal = config[key]["properties"]
+            label = "Passage to " + name
+            if portal["destinationArea"] != code or portal["label"] != label:
+                raise ValueError("Unexpected destination or name on " + key)
+            portal["label"] = "Passage to " + code
+            if key + "Dialog" in dialogs:
+                dialog = dialogs[key + "Dialog"]["properties"]
+                entry = dialog["states"][0]["properties"]
+                if dialog["actorId"] != key or dialog["speaker"] != label or entry["text"] != label:
+                    raise ValueError("Unexpected entrance dialogue on " + key)
+                dialog["speaker"] = entry["text"] = portal["label"]
+    clock["areaAtlas"] = "city-json:" + json.dumps(atlas, separators=(",", ":"))
+
+
 def withoutAppearance(document, config, geometry, dialogs):
     document, config = deepcopy(document), deepcopy(config)
     projectMaltzShop(config)
+    geometry, dialogs = deepcopy(geometry), deepcopy(dialogs)
+    projectInteriorNames(config, geometry, dialogs)
     document.pop("assets", None)
     normalizeFloorMaterials(document, config, geometry)
     normalizeEnvironmentAnimations(config)
@@ -242,6 +286,21 @@ class BaldursGateCityAppearanceTest(unittest.TestCase):
                     props["sourceStore"] = "TAV0810"
                 with self.assertRaisesRegex(ValueError, "Maltz"):
                     projectMaltzShop(config)
+
+    def testInteriorProjectionRejectsMisdirectedDoorsAndEditedDialogue(self):
+        key = "cityAr0100Portal10"
+        for field in ("destinationArea", "label", "speaker", "text"):
+            with self.subTest(field=field):
+                config, geometry, dialogs = deepcopy((self.config, self.geometry, self.dialogs))
+                dialog = dialogs[key + "Dialog"]["properties"]
+                if field in ("label", "destinationArea"):
+                    config[key]["properties"][field] = "AR0004"
+                elif field == "speaker":
+                    dialog[field] = "Different speaker"
+                else:
+                    dialog["states"][0]["properties"][field] = "Different reply"
+                with self.assertRaisesRegex(ValueError, key):
+                    projectInteriorNames(config, geometry, dialogs)
 
     def testOnlySourceActorAppearanceAndDeclaredAssetsDifferFromFrozenGameplay(self):
         actors = sourceActors(self.config)
