@@ -5,6 +5,7 @@
 
 import ast
 import copy
+from functools import cache
 import importlib.util
 import hashlib
 import json
@@ -323,6 +324,25 @@ def beforeEltanReports(duke_dialog, rescue_dialog):
     return duke, rescue
 
 
+@cache
+def originalMaltzDialogue():
+    # Rebuild the historical TAV0810 dialogue once for the frozen pre-shop comparisons.
+    from scripts import build_baldurs_gate_city as builder
+
+    quests = readJson("tests/fixtures/baldurs_gate_city_quests.json")
+    del quests["classicStoreDialogs"]
+    source = readJson("tests/fixtures/baldurs_gate_city_source.json")
+    _, config, _ = builder.compileCity(source, quests)
+    return config["cityAr0803Actor1Dialog"]
+
+
+def beforeMaltzShop(dialog):
+    canonical = json.dumps(dialog, sort_keys=True, separators=(",", ":")).encode()
+    if hashlib.sha256(canonical).hexdigest() != "054a668bb3b527c493025d4115d45aba3392de04998bd07fee8bd56d6f6ac1f1":
+        raise ValueError("Maltz's reviewed STO1112 dialogue changed")
+    return copy.deepcopy(originalMaltzDialogue())
+
+
 def poisonSourceContentFacts(config, source, document, dialogue, followup):
     """Validate the finite source-owned poison additions before deriving structural audit counts."""
 
@@ -445,6 +465,9 @@ def poisonSourceContentFacts(config, source, document, dialogue, followup):
     duke, rescue = "cityAr0608ScriptActorDeltanDialog", "cityAr0608ScriptActorDeltan2Dialog"
     require(duke in legacy and rescue in legacy, "An Eltan dialogue owner is missing")
     legacy[duke], legacy[rescue] = beforeEltanReports(legacy[duke], legacy[rescue])
+    maltz = "cityAr0803Actor1Dialog"
+    require(maltz in legacy, "Maltz's dialogue owner is missing")
+    legacy[maltz] = beforeMaltzShop(legacy[maltz])
     legacy_sha = hashlib.sha256(json.dumps(legacy, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     require(
         len(legacy) == 1323 and legacy_sha == "621bc6f055fe8c143a6ebe3480fdc6093ec8734d737ae3c4e248dff5b09c430a",
@@ -1332,6 +1355,19 @@ class DialogueContentTest(unittest.TestCase):
             changed["properties"]["states"][0]["properties"]["options"][index]["properties"][field] = value
             with self.subTest(index=index, field=field), self.assertRaises(ValueError):
                 beforeTamokoMeetingChoices(changed)
+
+    def testMaltzProjectionRequiresTheReviewedShopAndPreservesTheHistoricalDialogue(self):
+        dialog = readJson("res/maps/baldursGate/config.json")["cityAr0803Actor1Dialog"]
+        original = beforeMaltzShop(dialog)
+        canonical = json.dumps(original, sort_keys=True, separators=(",", ":")).encode()
+        self.assertEqual(
+            "0ce21d986992afdc6fa8cc2ae309b48a03588a8732d58fb9bdf55ed48f9dbc6a", hashlib.sha256(canonical).hexdigest()
+        )
+        self.assertEqual("STO1112", dialog["properties"]["sourceStore"])
+        changed = copy.deepcopy(dialog)
+        changed["properties"]["states"][0]["properties"]["options"][0]["properties"]["nextStateId"] = "ENTRY"
+        with self.assertRaisesRegex(ValueError, "STO1112"):
+            beforeMaltzShop(changed)
 
     def testEltanReportProjectionRetainsBothOriginalDialogues(self):
         config = readJson("res/maps/baldursGate/config.json")

@@ -56,6 +56,8 @@ constexpr SDL_Color MINIMAP_UNKNOWN{62, 63, 58, 255};
 constexpr SDL_Color MINIMAP_GRASS{45, 111, 55, 255};
 constexpr SDL_Color MINIMAP_GROUND{86, 72, 48, 255};
 constexpr SDL_Color MINIMAP_ROAD{118, 103, 72, 255};
+constexpr SDL_Color MINIMAP_CITY_STREET{163, 138, 97, 255};
+constexpr SDL_Color MINIMAP_CITY_WALL{51, 56, 62, 255};
 constexpr SDL_Color MINIMAP_WATER{29, 86, 148, 255};
 constexpr SDL_Color MINIMAP_MOUNTAIN{83, 86, 91, 255};
 constexpr SDL_Color MINIMAP_LAVA{190, 62, 38, 255};
@@ -102,6 +104,12 @@ SDL_Color tile_color(const std::string &tileType) {
     }
     if (tileType == "RoadTile" || tileType == "road") {
         return MINIMAP_ROAD;
+    }
+    if (tileType == "cityStreetTile" || tileType == "cityStreet") {
+        return MINIMAP_CITY_STREET;
+    }
+    if (tileType == "cityWallTile" || tileType == "cityWall") {
+        return MINIMAP_CITY_WALL;
     }
     if (tileType == "WaterTile" || tileType == "water") {
         return MINIMAP_WATER;

@@ -19,6 +19,14 @@ python scripts/build_baldurs_gate_source_fixture.py --game-root "C:\Program File
 
 The general auditor retains its existing Candlekeep invocation. Use `--scope city --area AR0800` with `scripts/audit_candlekeep_source.py` to audit the bounded city dependency closure. Audit output belongs outside the original installation and outside resource configuration directories.
 
+Add `--tilesets` to the city audit to record the ordered, nonempty WED overlay slots for each area and a SHA-256
+fingerprint for each distinct base-archive tileset. Each fixed-size BIFF entry records its archive offset, stored byte
+count, tile count and tile size. The auditor streams those bytes directly. A classic palette tile contains 5,120 bytes.
+An Enhanced Edition tile can instead contain a 12-byte reference to an external texture page. In that case the
+fingerprint identifies the references, and confirming the painted artwork also requires the referenced PVRZ pages.
+Missing tilesets appear in the unresolved list. See the [BIFF entry layout](https://gibberlings3.github.io/iesdp/file_formats/ie_formats/bif_v1.htm)
+and [TIS tile formats](https://gibberlings3.github.io/iesdp/file_formats/ie_formats/tis_v1.htm).
+
 ## Nadine and Euric
 
 Nadine lives downstairs in AR0715. Her seven dialogue states are present in the international BG1 1.1.4315 patch. A first reaction below 7 consumes her introductory refusal. A first reaction of 7 or higher starts journal entry 15780 and transfers the amulet she owns. Until delivery she reminds the player to find her son. After delivery a reaction from 7 to 11 earns 300 XP, and a reaction of 12 or higher earns 400 XP. Both rewards require Euric to have survived and grant one local reputation point. Nadine gives her remaining necklace and leaves. A stolen necklace stays with its current owner.
@@ -74,6 +82,15 @@ conversion, warning/fatal scheduler, outside-history producers, progressed-save 
 Unlinked branches remain in the inventory without a claim of natural reachability. Unsupported SHOUT continuations
 are refused before mutation. These holds and the original-versus-EE differences remain acceptance requirements;
 staging these graphs does not close their ledger obligations.
+
+## Maltz's weapon shop
+
+Speaking to Maltz on the ground floor of AR0803 opens the weapon inventory after his greeting, including on repeat visits.
+The international 1.1.4315 original patch contains a single unconditional state in MALTZ.DLG. Its only transition opens
+STO1112 for the speaker. The installed EE dialogue points to TAV0810. The city preserves both references in its ledger
+and uses STO1112 for Maltz. Purchases draw from the same finite stock as the AR1112 storekeeper. The available store
+inventory and price conversions use EE records. The original STO1112 stock and prices still require verification.
+[Classic eastern district walkthrough](https://www.forgottenwars.com/bg1/ar0800.htm)
 
 ## Fenten and the ankheg trade
 

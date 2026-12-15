@@ -689,6 +689,10 @@ std::shared_ptr<CTrigger> make_unit_trigger(const std::string &name, const std::
 }
 
 void test_event_handler_trigger_registration_uses_named_comparison_helpers() {
+    static_assert(std::is_same_v<decltype(CGameEvent::CType::onEnter), std::string>);
+    expect_true(CGameEvent::CType::inventoryChanged == "inventoryChanged" &&
+                    CGameEvent::CType::equippedChanged == "equippedChanged",
+                "both inventory-related public event names must retain their signal spelling");
     CEventHandler handler;
     auto first = make_unit_trigger("unitDuplicateTrigger", "unitDuplicateTriggerType");
     auto duplicate = make_unit_trigger("unitDuplicateTrigger", "unitDuplicateTriggerType");
@@ -7619,19 +7623,19 @@ class ScopedLoadDiagnosticCapture {
             return;
         }
 #ifdef _WIN32
-        file = _wfopen(this->path.c_str(), L"w+b");
+        file.reset(_wfopen(this->path.c_str(), L"w+b"));
         if (file) {
             saved = _dup(_fileno(stderr));
-            if (saved >= 0 && _dup2(_fileno(file), _fileno(stderr)) < 0) {
+            if (saved >= 0 && _dup2(_fileno(file.get()), _fileno(stderr)) < 0) {
                 _close(saved);
                 saved = -1;
             }
         }
 #else
-        file = std::fopen(this->path.c_str(), "w+b");
+        file.reset(std::fopen(this->path.c_str(), "w+b"));
         if (file) {
             saved = dup(fileno(stderr));
-            if (saved >= 0 && dup2(fileno(file), fileno(stderr)) < 0) {
+            if (saved >= 0 && dup2(fileno(file.get()), fileno(stderr)) < 0) {
                 close(saved);
                 saved = -1;
             }
@@ -7644,12 +7648,7 @@ class ScopedLoadDiagnosticCapture {
     ScopedLoadDiagnosticCapture(ScopedLoadDiagnosticCapture &&) = delete;
     ScopedLoadDiagnosticCapture &operator=(ScopedLoadDiagnosticCapture &&) = delete;
 
-    ~ScopedLoadDiagnosticCapture() {
-        restore();
-        if (file) {
-            std::fclose(file);
-        }
-    }
+    ~ScopedLoadDiagnosticCapture() { restore(); }
 
     std::optional<std::string> finish() {
         if (finished || saved < 0 || !file) {
@@ -7657,12 +7656,12 @@ class ScopedLoadDiagnosticCapture {
         }
         finished = true;
         const bool flushed = std::fflush(stderr) == 0;
-        if (!restore() || !flushed || std::fseek(file, 0, SEEK_SET) != 0) {
+        if (!restore() || !flushed || std::fseek(file.get(), 0, SEEK_SET) != 0) {
             return std::nullopt;
         }
         std::string output(MAX_BYTES + 1, '\0');
-        const auto bytes = std::fread(output.data(), 1, output.size(), file);
-        const bool complete = !std::ferror(file) && bytes <= MAX_BYTES;
+        const auto bytes = std::fread(output.data(), 1, output.size(), file.get());
+        const bool complete = !std::ferror(file.get()) && bytes <= MAX_BYTES;
         output.resize(bytes);
         const bool replayed = std::fwrite(output.data(), 1, output.size(), stderr) == output.size();
         const bool replayFlushed = std::fflush(stderr) == 0;
@@ -7671,8 +7670,7 @@ class ScopedLoadDiagnosticCapture {
 
     void cleanup(bool successful) {
         if (file && saved < 0) {
-            std::fclose(file);
-            file = nullptr;
+            file.reset();
         }
         if (successful) {
             std::error_code ignored;
@@ -7683,7 +7681,7 @@ class ScopedLoadDiagnosticCapture {
   private:
     static constexpr std::size_t MAX_BYTES = 32 * 1024;
     std::filesystem::path path;
-    std::FILE *file = nullptr;
+    std::unique_ptr<std::FILE, decltype(&std::fclose)> file{nullptr, &std::fclose};
     int saved = -1;
     bool finished = false;
 

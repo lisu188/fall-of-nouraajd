@@ -19,7 +19,7 @@ from tests.city_item_art_review import normalizeItemAnimations
 from tests.test_baldurs_gate_city_container_art import normalizeContainerAnimations
 from tests.test_baldurs_gate_city_environment import normalizeDoorAnimations, normalizeEnvironmentAnimations
 from tests.city_material_review import normalizeFloorMaterials
-from tests.test_ui_dialogue import beforeEltanReports
+from tests.test_ui_dialogue import beforeEltanReports, beforeMaltzShop
 
 ROOT = Path(__file__).resolve().parents[1]
 MAP_ROOT = ROOT / "res/maps/baldursGate"
@@ -53,7 +53,7 @@ def sourceActors(config):
 
 
 def projectReviewedCityChanges(config):
-    """Project the patrol and Eltan reports back to the appearance baseline at b8437d06."""
+    """Project the patrol, Eltan reports and Maltz shop back to the appearance baseline at b8437d06."""
     custody = config["cityCustody"]["properties"]
     patrol = (
         "I doubt the charges against you. The Fist trusted Scar more than we trust Angelo. "
@@ -74,6 +74,15 @@ def projectReviewedCityChanges(config):
     definitions = json.loads(clock["questDefinitions"].removeprefix("city-json:"))
     if clock["questDefinitions"] != "city-json:" + json.dumps(definitions, separators=(",", ":")):
         raise ValueError("Noncanonical city quest encoding")
+    shops = definitions.pop("classicStoreDialogs", None)
+    if digest(shops) != "d52f44df86d272628647a5794e4c62212db70dab62524eaeb0c3a885fe586c6e":
+        raise ValueError("The reviewed Maltz store source changed")
+    merchant = config["cityAr0803Actor1"]["properties"]
+    if merchant.get("sourceStore") != "STO1112":
+        raise ValueError("Maltz no longer uses the reviewed store")
+    merchant["sourceStore"] = "TAV0810"
+    shop = "cityAr0803Actor1Dialog"
+    config[shop] = beforeMaltzShop(config[shop])
     (quest,) = (row for row in definitions["quests"] if row["id"] == "eltanIronThrone")
     # Pin the complete source-backed DELTAN quest from 68562e8d before undoing its two report paths.
     if digest(quest) != "2efbf4166fc93499f2c95d6c85bc93ae3c48ab8a733b49ed1011705a5b42c72f":
@@ -303,11 +312,20 @@ class BaldursGateCityAppearanceTest(unittest.TestCase):
         self.assertEqual("EMITAR2", corpses[0]["sourceCreature"])
         self.assertEqual(PREFIX + "corpse", corpses[0]["animation"])
 
-    def testAppearanceProjectionRejectsUnreviewedCustodyAndEltanChanges(self):
-        names = ("cityCustody", "cityClock", "cityAr0608ScriptActorDeltanDialog", "cityAr0608ScriptActorDeltan2Dialog")
+    def testAppearanceProjectionRejectsUnreviewedCustodyEltanAndShopChanges(self):
+        names = (
+            "cityCustody",
+            "cityClock",
+            "cityAr0608ScriptActorDeltanDialog",
+            "cityAr0608ScriptActorDeltan2Dialog",
+            "cityAr0803Actor1",
+            "cityAr0803Actor1Dialog",
+        )
         for owner, field, before, after in (
             ("cityCustody", "custodyDefinitions", "The Fist trusted Scar", "The Fist trusted Angelo"),
             ("cityClock", "questDefinitions", "SCRL3C", "SCRL2O"),
+            ("cityClock", "questDefinitions", "STO1112", "TAV0810"),
+            ("cityAr0803Actor1", "sourceStore", "STO1112", "TAV0810"),
         ):
             with self.subTest(owner=owner):
                 config = {name: deepcopy(self.config[name]) for name in names}

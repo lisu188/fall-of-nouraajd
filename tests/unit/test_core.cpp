@@ -29,6 +29,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "core/CProvider.h"
 #include "core/CRuntimeBridge.h"
 #include "core/CSaveFormat.h"
+#include "core/CScopeExit.h"
 #include "core/CSerialization.h"
 #include "core/CScript.h"
 #include "core/CStats.h"
@@ -86,6 +87,12 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 namespace {
 
 static_assert(std::has_virtual_destructor_v<CSerializerBase>);
+static_assert(std::has_virtual_destructor_v<CVisitable> && std::is_destructible_v<CVisitable>);
+static_assert(std::has_virtual_destructor_v<CMoveable> && std::is_destructible_v<CMoveable>);
+static_assert(std::has_virtual_destructor_v<CWearable> && std::is_destructible_v<CWearable>);
+static_assert(std::has_virtual_destructor_v<CUsable> && std::is_destructible_v<CUsable>);
+static_assert(std::has_virtual_destructor_v<CTurnable> && std::is_destructible_v<CTurnable>);
+static_assert(std::has_virtual_destructor_v<CCreatable> && std::is_destructible_v<CCreatable>);
 static_assert(!std::is_copy_constructible_v<CSerialization::StrictScope>);
 static_assert(!std::is_copy_assignable_v<CSerialization::StrictScope>);
 static_assert(!std::is_move_constructible_v<CSerialization::StrictScope>);
@@ -627,7 +634,8 @@ void test_json_parse_expected_success_and_failure() {
     expect_true(!CJsonUtil::isMap(&not_object), "non-object json should not be accepted as maps");
     expect_true(!CJsonUtil::isMap(null_json), "null json should not be accepted as maps");
 
-    auto parsed = CJsonUtil::parse_expected("{\"value\": 3}", "unit-json");
+    const auto slice = std::string_view(R"(prefix{"value":3}suffix)").substr(6, 11);
+    auto parsed = CJsonUtil::parseExpectedView(slice, "unit-json");
     expect_true(parsed.has_value() && parsed->at("value").get<int>() == 3,
                 "parse_expected should return parsed json on success");
 
@@ -637,6 +645,10 @@ void test_json_parse_expected_success_and_failure() {
         expect_true(failed.error().source == "unit-json-error", "parse_expected error should retain source context");
         expect_true(failed.error().preview == "{", "parse_expected error should retain a compact preview");
     }
+    const auto truncated = CJsonUtil::parse_expected(std::string("{") + std::string(200, '\t'), "temporary-input");
+    expect_true(!truncated && truncated.error().preview == "{" + std::string(119, ' ') + "...",
+                "a diagnostic must own the normalized prefix after the input is destroyed");
+
     auto duplicate_key = CJsonUtil::parse_expected(R"({"value": 1, "value": 2})", "unit-json-duplicate");
     expect_true(!duplicate_key.has_value(), "parse_expected should reject duplicate object keys");
     expect_true(CJsonUtil::from_string("{", "unit-json-wrapper") == nullptr,
@@ -724,6 +736,33 @@ void test_sdl_raii_alias_owns_surface() {
     Uint8 a = 0;
     expect_true(SDL_ReadSurfacePixel(surface.get(), 0, 0, &r, &g, &b, &a), "read owned surface");
     expect_true(r == 1 && g == 2 && b == 3 && a == 4, "SurfacePtr should provide raw non-owning access via get");
+}
+
+void testScopeExitOwnership() {
+    int cleanups = 0;
+    auto cleanup = [&] { ++cleanups; };
+    using Guard = CScopeExit<decltype(cleanup)>;
+    static_assert(!std::is_copy_constructible_v<Guard> && !std::is_move_constructible_v<Guard>);
+    static_assert(!std::is_copy_assignable_v<Guard> && !std::is_move_assignable_v<Guard>);
+
+    {
+        CScopeExit guard(cleanup);
+        expect_true(cleanups == 0, "scope cleanup should wait for its owner to leave scope");
+    }
+    expect_true(cleanups == 1, "scope cleanup should run once on normal exit");
+
+    try {
+        CScopeExit guard(cleanup);
+        throw std::runtime_error("unwind");
+    } catch (const std::runtime_error &) {
+        expect_true(cleanups == 2, "scope cleanup should run while unwinding");
+    }
+
+    {
+        CScopeExit guard(cleanup);
+        guard.release();
+    }
+    expect_true(cleanups == 2, "released scope cleanup should stay disarmed");
 }
 
 void testCoreConceptContracts() {
@@ -5184,6 +5223,7 @@ int main() {
     runDiagnosedCase("test_json_parse_expected_success_and_failure", test_json_parse_expected_success_and_failure);
     runDiagnosedCase("test_json_parse_dump_and_type_helpers", test_json_parse_dump_and_type_helpers);
     runDiagnosedCase("test_sdl_raii_alias_owns_surface", test_sdl_raii_alias_owns_surface);
+    runDiagnosedCase("testScopeExitOwnership", testScopeExitOwnership);
     runDiagnosedCase("testCoreConceptContracts", testCoreConceptContracts);
     runDiagnosedCase("test_direction_mapping", test_direction_mapping);
     runDiagnosedCase("test_rect_bounds_inclusion", test_rect_bounds_inclusion);
