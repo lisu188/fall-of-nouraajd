@@ -649,7 +649,7 @@ def buildLedger(
             ]
             continue
         # Merely copying a DLG/BCS resref onto an actor is provenance, not implementation.
-        add(
+        row = add(
             resource + ":behavior",
             "dialogueResource" if is_dialogue else "scriptResource",
             [evidence("/references/" + resource, metadata["sha256"], resource)],
@@ -660,6 +660,36 @@ def buildLedger(
                 "Referenced source program has not been translated exhaustively; resref retention alone provides no behavior coverage."
             ],
         )
+
+        if resource == "FFHUNT.DLG" and metadata["sha256"] == (
+            "303dbef89fae44e0169a70d804cb2bf76f32cdfc6eade9586af4869c521a3f8b"
+        ):
+            row.setdefault("facts", {})["charm"] = {
+                "originalEnglishReply": 15207,
+                "originalEnglishJournal": 11755,
+                "originalPatchTlkSha256": "5dcbcbab5df9f808b42d0d1ffa88e63ce264f0aeb3f8682f4da2e7d661635678",
+                "eeDialogueState": 1,
+                "eeStateSource": "tests/fixtures/baldurs_gate_city_prison_source.json#/dialogues/FFHUNT/1",
+            }
+            row["prerequisites"]["charmedReply"] = "The speaking patrol member has an active charm effect."
+            row["gaps"].append("Original FFHUNT.DLG edge ordering and live item-to-dialogue casting remain unverified.")
+            row["nativeConversion"]["charm"] = {
+                "effect": "cityCharmEffect",
+                "expiresAt": "plugin_cityCharmExpiresAt",
+                "sourceArea": "plugin_cityCharmArea",
+            }
+            custody = config.get("cityCustody", {})
+            if (
+                targets
+                and custody.get("class") == "BaldursGateCustody"
+                and config.get("cityCharmEffect", {}).get("class") == "CEffect"
+                and {"conversation", "condition"} <= methods.get("BaldursGateCustody", set())
+            ):
+                row["implementation"].update(status="partial", callbacks=["conversation", "condition"])
+                row["testStatus"]["model"] = (
+                    "tests.test_baldurs_gate_custody_source.BaldursGateCustodySourceTest."
+                    "testPatrolTalkSelectsCharmOnlyFromAnActiveEffectOnTheSpeaker"
+                )
 
     for creature_id, creature in sorted(source.get("creatures", {}).items()):
         targets = indexed[("sourceCreature", creature_id)]

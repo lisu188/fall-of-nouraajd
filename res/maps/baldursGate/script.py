@@ -439,15 +439,7 @@ def load(self, context):
 
         def actor(self, identity):
             actor = self.resolve(identity)
-            from game import CEffect
-
-            # Only a real active native effect can satisfy STATE_CHARMED. No dialogue/debug boolean qualifies.
-            charmed = any(
-                self.native.hasTag(effect, "cityPoisonCharmed")
-                and self.native.getNumericProperty(effect, "timeLeft") > 0
-                for effect in CCreature.getEffects(actor)
-                if isinstance(effect, CEffect)
-            )
+            charmed = hasCityCharm(actor)
             row = self.state["actors"][identity]
             return {
                 "resource": row["resource"],
@@ -1473,8 +1465,10 @@ def load(self, context):
                 return alive < args[0]
             if op == "RandomNum":
                 return roll == args[1]
-            if op == "StateCheck":
-                return self.custodyCall(binding, actor, "getBoolProperty", "plugin_cityCharmed")
+            if op == "StateCheck" and args == [{"symbol": "Myself"}, {"symbol": "STATE_CHARMED"}]:
+                charmed = hasCityCharm(actor)
+                self.requireCustodyBinding(binding)
+                return charmed
             raise ValueError("Unaudited custody condition: " + op)
 
         def spawnActor(self, native_id, binding=None):
