@@ -66,6 +66,58 @@ class CharacterCreationFlowTest(unittest.TestCase):
             self.assertEqual(255, sdl.SDL_GetWindowFromID.call_count)
             sdl.SDL_GetWindowFromID.assert_called_with(255)
 
+    def testOffscreenResizeTargetsOnlyTheSingleVerifiedGameWindow(self):
+        import ctypes
+        import test as harness
+
+        windows = (ctypes.c_void_p * 2)(123, 456)
+        count = 1
+
+        def findWindows(size):
+            size._obj.value = count
+            return windows
+
+        def fillSize(window, width, height):
+            width._obj.value, height._obj.value = 800, 600
+            return True
+
+        def fillMinimum(window, width, height):
+            width._obj.value, height._obj.value = harness.SDL_WINDOW_MIN_WIDTH, harness.SDL_WINDOW_MIN_HEIGHT
+            return True
+
+        sdl = Mock()
+        sdl.SDL_GetWindows.side_effect = findWindows
+        sdl.SDL_GetWindowFlags.return_value = harness.SDL_WINDOW_RESIZABLE
+        sdl.SDL_GetWindowMinimumSize.side_effect = fillMinimum
+        sdl.SDL_GetWindowSize.side_effect = fillSize
+        sdl.SDL_GetWindowID.return_value = 7
+        sdl.SDL_PushEvent.return_value = 1
+
+        with (
+            patch.object(harness, "load_sdl_library", return_value=sdl),
+            patch.object(harness, "focused_sdl_window", return_value=None),
+            patch.object(harness, "isOffscreenGameplayChild", return_value=True),
+            patch.dict(os.environ, {"SDL_VIDEO_DRIVER": "dummy"}),
+        ):
+            sdl.SDL_GetCurrentVideoDriver.return_value = b"dummy"
+            try:
+                harness.assertGameplayWindowResizable(self)
+                self.assertEqual((800, 600), harness.push_sdl_window_size_changed_event(800, 600))
+            except unittest.SkipTest as error:
+                self.fail(f"The isolated window supports resize checks: {error}")
+            sdl.SDL_GetWindowFlags.assert_called_once_with(123)
+            sdl.SDL_SetWindowSize.assert_called_once_with(123, 800, 600)
+            self.assertEqual(2, sdl.SDL_free.call_count)
+            for count in (0, 2):
+                with self.subTest(count=count), self.assertRaisesRegex(AssertionError, "one SDL window"):
+                    harness.push_sdl_window_size_changed_event(800, 600)
+            self.assertEqual(4, sdl.SDL_free.call_count)
+            sdl.SDL_GetCurrentVideoDriver.return_value = b"windows"
+            with self.assertRaisesRegex(AssertionError, "driver"):
+                harness.push_sdl_window_size_changed_event(800, 600)
+            self.assertEqual(4, sdl.SDL_GetWindows.call_count)
+            sdl.SDL_SetWindowSize.assert_called_once()
+
     def choices(self):
         return (
             [{"id": value, "label": value} for value in CLASSES],
