@@ -890,9 +890,6 @@ class ScriptInfo:
     property_writes: list[ScriptPropertyAccess] = field(default_factory=list)
     trigger_targets: list[ScriptCall] = field(default_factory=list)
     named_objects: set[str] = field(default_factory=set)
-    names_city_actors: bool = False
-    defines_city_outcomes: bool = False
-    reads_city_outcomes: bool = False
     spawned_creatures: list[SpawnedCreature] = field(default_factory=list)
     class_checks: list[ScriptClassCheck] = field(default_factory=list)
     # None = the script declares no CAMPAIGN_OUTCOMES constant at all.
@@ -960,10 +957,6 @@ class ScriptAnalyzer(ast.NodeVisitor):
         if body and isinstance(body[0], ast.Expr) and isinstance(body[0].value, ast.Constant):
             body = body[1:]
         if not self._class_stack and len(body) == 1 and isinstance(body[0], ast.Return):
-            if node.name == "questOutcomeProperty":
-                self.info.defines_city_outcomes = matchesExpression(
-                    body[0].value, '"plugin_cityOutcome_" + key + "_" + outcome_key'
-                )
             owner = self._receiver_kind(body[0].value)
             if owner != "unknown":
                 self._receiver_helpers_stack[-1][node.name] = owner
@@ -971,8 +964,6 @@ class ScriptAnalyzer(ast.NodeVisitor):
         if self._class_stack:
             self.info.methods_by_class.setdefault(self._class_stack[-1], set()).add(node.name)
         self._function_stack.append(node.name)
-        if self._context == "BaldursGateClock.spawnActors":
-            self.info.names_city_actors = any(bindsCityActors(child) for child in body if isinstance(child, ast.For))
         self._state_alias_stack.append({})
         self._string_values_stack.append({})
         self._spawn_vars_stack.append({})
@@ -1412,13 +1403,6 @@ class ScriptAnalyzer(ast.NodeVisitor):
     def _record_property_accesses(
         self, access: str, method: str, owner: str, property_expr: ast.AST, node: ast.Call
     ) -> None:
-        if (
-            owner == "map"
-            and method == "getBoolProperty"
-            and self._context == "BaldursGateDialog.canQuestOutcome"
-            and matchesExpression(property_expr, "questOutcomeProperty(key, outcome_key)")
-        ):
-            self.info.reads_city_outcomes = True
         target = self.info.property_reads if access == "read" else self.info.property_writes
         for property_name in self._literal_string_values(property_expr):
             target.append(
@@ -1518,24 +1502,6 @@ class ScriptAnalyzer(ast.NodeVisitor):
         if self._class_stack and function_stack and function_stack[0] == "load":
             function_stack = function_stack[1:]
         return ".".join([*self._class_stack, *function_stack])
-
-
-def matchesExpression(node: ast.AST | None, expression: str) -> bool:
-    return node is not None and ast.dump(node) == ast.dump(ast.parse(expression, mode="eval").body)
-
-
-def bindsCityActors(loop: ast.For) -> bool:
-    """Only resolve table ids when the clock creates, names and places those actors in order."""
-    if not isinstance(loop.target, ast.Name) or not matchesExpression(loop.iter, 'read(self, "actorDefinitions", [])'):
-        return False
-    row = loop.target.id
-    expected = (
-        f'actor = self.getGame().createObject({row}["id"])',
-        f'actor.setStringProperty("name", {row}["id"])',
-        "self.getMap().addObject(actor)",
-    )
-    statements = iter(ast.dump(statement) for statement in loop.body)
-    return all(ast.dump(ast.parse(source).body[0]) in statements for source in expected)
 
 
 def call_name(func: ast.AST) -> str | None:
@@ -3795,52 +3761,6 @@ class ContentValidator:
                 f'dialog {method_kind} "{method}" is not defined on {dialog_class} in {self._rel(script_path)}',
             )
 
-    def _cityClockRows(self, context: MapContext, key: str) -> list[dict[str, Any]]:
-        if context.name != "baldursGate" or "cityClock" not in context.placed_names:
-            return []
-        clock = context.config_entries.get("cityClock")
-        if not clock or not isinstance(clock.data, dict) or clock.data.get("class") != "BaldursGateClock":
-            return []
-        if not any(
-            obj.get("name") == "cityClock" and obj.get("type") == "cityClock"
-            for obj in iter_map_objects(context.map_data)
-        ):
-            return []
-        encoded = self._entry_properties(clock.data).get(key)
-        if not isinstance(encoded, str):
-            return []
-        try:
-            rows = json.loads(encoded.removeprefix("city-json:"))
-        except (ValueError, RecursionError):
-            return []
-        if key == "questDefinitions" and isinstance(rows, dict):
-            rows = rows.get("quests")
-        return [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
-
-    def _cityActorNames(self, context: MapContext) -> set[str]:
-        names = set()
-        for row in self._cityClockRows(context, "actorDefinitions"):
-            name = row.get("id")
-            if not isinstance(name, str) or not name or row.get("custodyRole"):
-                continue
-            actor = context.config_entries.get(name)
-            if actor and isinstance(actor.data, dict) and actor.data.get("class") == "CCreature":
-                if self._entry_properties(actor.data).get("sourceActor") == name:
-                    names.add(name)
-        return names
-
-    def _cityOutcomeFlags(self, context: MapContext) -> set[str]:
-        flags = set()
-        for row in self._cityClockRows(context, "questDefinitions"):
-            key, outcomes = row.get("id"), row.get("outcomes")
-            if not isinstance(key, str) or not key or not isinstance(outcomes, list):
-                continue
-            for outcome in outcomes:
-                outcome_key = outcome.get("id") if isinstance(outcome, dict) else None
-                if isinstance(outcome_key, str) and outcome_key:
-                    flags.add(f"plugin_cityOutcome_{key}_{outcome_key}")
-        return flags
-
     def _validate_script_refs(
         self,
         context: MapContext,
@@ -3852,8 +3772,6 @@ class ContentValidator:
             return
         map_names = {map_context.name for map_context in self.map_contexts}
         object_names = context.placed_names | context.script_info.named_objects | {"player"}
-        if context.script_info.names_city_actors:
-            object_names.update(self._cityActorNames(context))
         for call in context.script_info.calls:
             if call.name in SCRIPT_REF_CALLS:
                 if self._reject_archetype_spawn_target(
@@ -4111,9 +4029,6 @@ class ContentValidator:
                 info.path, location, f'bool property "{property_name}" is used on multiple owners: {owner_list}'
             )
 
-        outcome_reads = (
-            self._cityOutcomeFlags(context) if info.defines_city_outcomes and info.reads_city_outcomes else set()
-        )
         for (owner, property_name), accesses in sorted(accesses_by_key.items()):
             if owner == "map" and property_name in valid_legacy_flags:
                 continue
@@ -4130,8 +4045,6 @@ class ContentValidator:
                     "or allowlist",
                 )
             elif writes and not reads:
-                if owner == "map" and property_name in outcome_reads:
-                    continue
                 self._issue(
                     info.path,
                     writes[0].location,
