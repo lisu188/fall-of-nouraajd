@@ -2300,6 +2300,12 @@ class BaldursGateCityRoutesTest(unittest.TestCase):
                 "baldurs-gate-nadine-stolen-reward",
                 "baldurs-gate-voleta-maze-warning",
                 "baldurs-gate-charm-person-scroll",
+                "baldurs-gate-scar-audience-denied",
+                "baldurs-gate-scar-audience-declined",
+                "baldurs-gate-scar-audience-nothing",
+                "baldurs-gate-scar-audience-report",
+                "baldurs-gate-scar-audience-sewerOffer",
+                "baldurs-gate-scar-audience-killed",
             }
             | {"baldurs-gate-tick-" + outcome for outcome in routes.TICK_REPLIES}
             | {case.id for case in routes.sevenSunsWarningCases()}

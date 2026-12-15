@@ -491,6 +491,26 @@ def poisonSourceContentFacts(config, source, document, dialogue, followup):
     voleta = "cityAr0146Actor8Dialog"
     require(voleta in legacy, "Voleta's dialogue owner is missing")
     legacy[voleta] = beforeVoletaMazeChoices(legacy[voleta])
+    scar = "cityAr0607ScriptActorScarDialog"
+    require(scar in legacy, "Scar's dialogue owner is missing")
+    legacy[scar] = copy.deepcopy(legacy[scar])
+    options = legacy[scar]["properties"]["states"][0]["properties"]["options"]
+    require(
+        len(options) == 14
+        and options[-1]
+        == {
+            "class": "CDialogOption",
+            "properties": {
+                "text": "Accept Scar's introduction to Duke Eltan.",
+                "action": "acceptScarAudience",
+                "condition": "canAcceptScarAudience",
+                "nextStateId": "EXIT",
+                "number": 13,
+            },
+        },
+        "Scar's audience option changed",
+    )
+    options.pop()
     legacy_sha = hashlib.sha256(json.dumps(legacy, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     require(
         len(legacy) == 1323 and legacy_sha == "621bc6f055fe8c143a6ebe3480fdc6093ec8734d737ae3c4e248dff5b09c430a",
@@ -1502,6 +1522,7 @@ class DialogueContentTest(unittest.TestCase):
             "inventedContext",
             "legacyCondition",
             "sourceCondition",
+            "scarAudienceCondition",
         ):
             with self.subTest(mutation=mutation):
                 changed = copy.deepcopy(config)
@@ -1514,6 +1535,9 @@ class DialogueContentTest(unittest.TestCase):
                     alias["speaker"] = "Marek"
                 elif mutation == "wrongContext":
                     alias["questIds"] = "cityMarekPoisonQuest"
+                elif mutation == "scarAudienceCondition":
+                    scar = changed["cityAr0607ScriptActorScarDialog"]["properties"]["states"][0]
+                    scar["properties"]["options"][-1]["properties"]["condition"] = "always"
                 elif mutation == "inventedContext":
                     changed["cityPoisonMarek1Dialog"]["properties"]["questIds"] = "cityMarekPoisonQuest"
                 else:

@@ -23,10 +23,15 @@ from scripts.build_baldurs_gate_poison_followup_ledger import FOLLOWUP_PATH
 WARNING_PATH = "tests/fixtures/baldurs_gate_seven_suns_warning.json"
 DOPMER_PATH = "tests/fixtures/baldurs_gate_seven_suns_merchants.json"
 STOCK_PATH = "tests/fixtures/baldurs_gate_seven_suns_stock.json"
+SCAR_AUDIENCE_IDS = {
+    "SCAR.DLG:audience:" + name for name in ("bridge", "withdraw", "report", "failedClearance", "sewerOffer", "outside", "death")
+}
 FENTEN_STATE_IDS = {f"FENTEN.DLG:classicState{state}" for state in range(6)}
 NADINE_STATE_IDS = {f"NADIN.DLG:classicState{state}" for state in range(7)}
 VOLETA_EDGE_IDS = {f"VOLETA.DLG:classicTransition{edge}" for edge in range(14)}
-LATER_QUEST_IDS = FENTEN_STATE_IDS | NADINE_STATE_IDS | VOLETA_EDGE_IDS | {"quest:eltanIronThrone:invitation"}
+LATER_QUEST_IDS = (
+    FENTEN_STATE_IDS | NADINE_STATE_IDS | VOLETA_EDGE_IDS | SCAR_AUDIENCE_IDS | {"quest:eltanIronThrone:invitation"}
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -50,6 +55,8 @@ def expectedIds(
 ):
     """Enumerate audited records independently from implementation/config mapping."""
     result = set()
+    if "SCAR.DLG" in source.get("references", {}):
+        result.update(SCAR_AUDIENCE_IDS)
     for area_id, area in source["areas"].items():
         if area.get("rest_interruptions"):
             result.add(area_id + ":restInterruptions")
