@@ -21,6 +21,21 @@ POISON_FOLLOWUP = ROOT / "tests/fixtures/baldurs_gate_city_poison_followup.json"
 POISON_TEXT = ROOT / "tests/fixtures/baldurs_gate_city_poison_semantic.json"
 MERCHANT_STOCK_SOURCE = ROOT / "tests/fixtures/baldurs_gate_seven_suns_stock.json"
 CHEST_SOURCE = ROOT / "tests/fixtures/baldurs_gate_city_chests.json"
+CONTAINER_TYPES = ROOT / "tests/fixtures/baldurs_gate_city_container_types.json"
+CONTAINER_ART_INDEX = "data/containerArtwork.json"
+INTERACTION_ART = "maps/baldursGate/images/interactions/"
+CONTAINER_ANIMATIONS = {
+    1: INTERACTION_ART + "clothBag",
+    3: INTERACTION_ART + "woodenDrawers",
+    4: INTERACTION_ART + "gearPile",
+    5: INTERACTION_ART + "woodenTable",
+    6: INTERACTION_ART + "woodenShelves",
+    8: INTERACTION_ART + "nonvisible",
+    9: INTERACTION_ART + "openSpellbook",
+    10: "maps/baldursGate/images/npc/corpse",
+    11: INTERACTION_ART + "woodenBarrel",
+    12: INTERACTION_ART + "shippingCrate",
+}
 try:
     from scripts.build_baldurs_gate_city_dialogs import prepareStores, questDialogRows, storeDialogRows
     from scripts.build_baldurs_gate_city_relocations import buildRelocations
@@ -298,7 +313,11 @@ def applyCityEnvironmentAppearances(source, config):
         config[name]["properties"]["animation"] = animation
     return [
         {"path": "images/" + directory + "/" + appearance + ".png", "kind": "file"}
-        for directory, appearances in (("buildings", CITY_BUILDING_ASSETS), ("tiles", CITY_TILE_ASSETS))
+        for directory, appearances in (
+            ("buildings", CITY_BUILDING_ASSETS),
+            ("tiles", CITY_TILE_ASSETS),
+            ("interactions", ("openDoor",)),
+        )
         for appearance in appearances
     ]
 
@@ -336,7 +355,7 @@ def applyCityItemAppearances(source, config):
                 raise ValueError("City chest appearance target differs from its source: " + key)
             row["properties"]["animation"] = prefix + "interactions/woodenChest"
 
-    # Open and closed doors share one recipe until the runtime supports state-specific artwork.
+    # Retain the audited closed-door asset alongside the open-door frame.
     paths = {"interactions/woodenChest", "interactions/closedDoor"} | {"items/" + name for name in item_art.values()}
     return [{"kind": "file", "path": "images/" + path + ".png"} for path in sorted(paths)]
 
@@ -714,7 +733,7 @@ def nativeItem(source_id, item):
     elif item_type == 9:
         animation = "images/items/potions/life"
     props = {
-        "label": item.get("displayName") or source_id,
+        "label": item.get("displayName") or item.get("unidentifiedName") or source_id,
         "animation": animation,
         "description": "A city possession converted to native item rules. Its source identity and ownership persist.",
         "plugin_citySourceItem": source_id,
@@ -915,6 +934,9 @@ def compileCity(source, quests=None):
     ):
         raise ValueError("Unrecognized first palace basement container")
     chest["lock_difficulty"] = chest_lock["originalDifficulty"]
+    container_types = json.loads(CONTAINER_TYPES.read_text(encoding="utf-8"))["areas"]
+    if source["areas"].keys() != container_types.keys():
+        raise ValueError("City areas differ from the audited container records")
     custody_source = json.loads(CUSTODY_SOURCE.read_text(encoding="utf-8"))
     prepareCustodyActors(source, custody_source)
     departure_rule = source.get("scriptSourceRules", {}).get("LEAVECH7.BCS", {})
@@ -1466,12 +1488,15 @@ def compileCity(source, quests=None):
                 del config[name + "Dialog"]["properties"]["questIds"]
             if classic_shop:
                 config[name + "Dialog"]["properties"]["talkText"] = classic_shop["greeting"]
-        for index, container in enumerate(area["containers"], 1):
+        area_types = container_types[area_id]
+        if area_types["sha256"] != area["sha256"] or len(area_types["types"]) != len(area["containers"]):
+            raise ValueError("City container records differ from the artwork audit in " + area_id)
+        for index, (container, kind) in enumerate(zip(area["containers"], area_types["types"]), 1):
             name = identity(area_id + " Container " + str(index))
             difficulty = container["lock_difficulty"]
             props = {
                 "label": container["name"] or "Container",
-                "animation": "images/misc/chest",
+                "animation": "images/misc/chest" if kind == 2 else CONTAINER_ANIMATIONS[kind],
                 "canStep": True,
                 "sourceArea": area_id,
                 "sourceContainer": container.get("sourceId", ""),
@@ -1518,7 +1543,7 @@ def compileCity(source, quests=None):
             config[name] = definition(
                 "BaldursGateDoor",
                 label="Door",
-                animation="images/misc/closed_door",
+                animation="maps/baldursGate/images/interactions/" + ("openDoor" if door["flags"] & 1 else "closedDoor"),
                 canStep=True,
                 sourceArea=area_id,
                 simulationRegion=area_id,
@@ -1576,6 +1601,9 @@ def compileCity(source, quests=None):
     )
     place("cityCustody", usablePosition("AR0800", [3560, 1380], reserve=True))
     config["cityCustodyQuest"] = definition("BaldursGateCustodyQuest", description="The Flaming Fist pursuit")
+    config["cityCharmEffect"] = definition(
+        "CEffect", label="Charmed", plugin_cityCharmArea="", plugin_cityCharmExpiresAt=0
+    )
     for source_id, qid, description in (
         (27461, "cityTamokoWarningJournalQuest", "Tamoko's warning"),
         (27462, "cityTamokoRefusalJournalQuest", "Tamoko's rejected request"),
@@ -1613,6 +1641,7 @@ def compileCity(source, quests=None):
         canStep=True,
         animation="images/ambient/street_lantern",
         alwaysSimulate=True,
+        plugin_cityItemNamesCurrent=True,
         sevenSunsMerchantDefinition=json.dumps(
             {
                 "version": 1,
@@ -1733,10 +1762,14 @@ def compileCity(source, quests=None):
             "z": "0",
             "label": "Baldur's Gate",
             "guardNativeEncounterSaves": True,
+            "plugin_cityNadineQuestRestored": True,
+            "plugin_cityFlag_euricAmuletGiven": False,
         },
         "propertytypes": {
             **{key: "string" for key in ("x", "y", "z", "label")},
             "guardNativeEncounterSaves": "bool",
+            "plugin_cityNadineQuestRestored": "bool",
+            "plugin_cityFlag_euricAmuletGiven": "bool",
         },
         "layers": layers,
         "tilesets": tile_set,
@@ -1770,7 +1803,13 @@ def compileCity(source, quests=None):
     document["assets"] = sorted(
         applyCityAppearances(source, config)
         + applyCityEnvironmentAppearances(source, config)
-        + applyCityItemAppearances(source, config),
+        + applyCityItemAppearances(source, config)
+        + [
+            {"path": animation.removeprefix("maps/baldursGate/") + ".png", "kind": "file"}
+            for animation in CONTAINER_ANIMATIONS.values()
+            if animation.startswith(INTERACTION_ART)
+        ]
+        + [{"path": CONTAINER_ART_INDEX, "kind": "file"}],
         key=lambda row: row["path"],
     )
     applyCityFloorMaterials(source, document, config, geometry)
@@ -1842,6 +1881,21 @@ def compileDialogs(config, quests):
                 )
             )
         options.append(definition("CDialogOption", text="Return to exploration.", nextStateId="EXIT"))
+        if class_id == "BaldursGateStart":
+            # Keep the existing reply numbers stable for saved games and native input recordings.
+            for text, action in (
+                ("Earlier history: I paid the mine leader to free the workers.", "historyCloakwoodWorkersFreed"),
+                ("Earlier history: I did not pay to free the mine workers.", "historyCloakwoodWorkersHeld"),
+            ):
+                options.append(
+                    definition(
+                        "CDialogOption",
+                        text=text,
+                        action=action,
+                        condition="canChooseCloakwoodWorkersHistory",
+                        nextStateId="ENTRY",
+                    )
+                )
         for number, option in enumerate(options):
             option["properties"]["number"] = number
         dialogs[name + "Dialog"] = definition(
@@ -1866,7 +1920,16 @@ def main(argv=None):
     args = parser.parse_args(argv)
     source = json.loads(SOURCE.read_text(encoding="utf-8"))
     document, config, geometry = compileCity(source)
+    # Saved objects contain the previous recipe's animation. Group exact source slots for a bounded upgrade.
+    container_art = {}
+    for row in config.values():
+        props = row.get("properties", {})
+        source_id = props.get("sourceContainer")
+        if source_id and props["animation"] in CONTAINER_ANIMATIONS.values():
+            area_id, index = source_id.split("#container")
+            container_art.setdefault(props["animation"], {}).setdefault(area_id, []).append(int(index))
     output = {
+        DESTINATION / CONTAINER_ART_INDEX: container_art,
         DESTINATION / "map.json": document,
         DESTINATION / "config.json": config,
         DESTINATION / "dialog.json": compileDialogs(config, json.loads(QUESTS.read_text(encoding="utf-8"))),
