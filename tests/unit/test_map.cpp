@@ -1767,7 +1767,11 @@ void test_map_navigation_edges_update_revision() {
                 "adding a navigation edge should bump navigation revision");
 
     const auto revision_after_add = map->getNavigationRevision();
-    const auto &edges = map->getNavigationEdges();
+    const auto edges = map->navigationEdgesSnapshot();
+    expect_true(map->hasEnabledNavigationEdges() && map->hasNavigationEdge(bridge.source, bridge.target, "ropeBridge"),
+                "locked edge queries must normalize wrapped coordinates and match the source");
+    expect_true(!map->hasNavigationEdge(bridge.source, bridge.target, std::nullopt),
+                "an unnamed edge query must not match a named source");
     expect_true(edges.size() == 1, "added navigation edge should be stored by the map");
     expect_true(edges.front().source == Coords(4, 2, 0), "navigation edge source should be normalized");
     expect_true(edges.front().target == Coords(1, 2, 0), "navigation edge target should be normalized");
@@ -1786,6 +1790,8 @@ void test_map_navigation_edges_update_revision() {
     expect_true(map->removeNavigationEdge(Coords(-1, 2, 0), Coords(1, 2, 0), bridge_name),
                 "removing an existing navigation edge should report true");
     expect_true(map->getNavigationEdges().empty(), "removed navigation edge should leave map storage");
+    expect_true(!map->hasEnabledNavigationEdges() && edges.size() == 1 && edges.front().sourceObjectName == bridge_name,
+                "a snapshot must retain the old edge after live removal");
     expect_true(map->getNavigationRevision() > revision_after_add,
                 "removing an existing navigation edge should bump navigation revision");
 }
