@@ -2072,6 +2072,93 @@ class ContentValidatorTest(unittest.TestCase):
             'levelling key "0" must be a positive-integer string',
         )
 
+    def testClassUnlockLevelMustFitTheNativeSignedInteger(self):
+        root = self.make_fixture()
+        self._register_creature_class_type(root)
+        levels = {key: {"class": "CInteraction"} for key in ("1", "2147483647", "2147483648")}
+        self._write_creature_class(root, {"levelling": levels})
+
+        issues = validate_repo(root)
+
+        self.assertEqual(1, len(issues), [str(issue) for issue in issues])
+        self.assertIssueContains(
+            issues,
+            "res/config/creature_classes.json",
+            'warriorClass.properties.levelling["2147483648"]',
+            "positive-integer string",
+            "2147483647",
+        )
+
+    def testCreatureUnlockLevelsAreCheckedOnTemplatesAndRefOverrides(self):
+        root = self.make_fixture()
+        write_json(
+            root / "res/config/monsters.json",
+            {
+                "scout": {
+                    "class": "CCreature",
+                    "properties": {"levelling": {"1": {"ref": "Attack"}, "2147483648": {"ref": "Attack"}}},
+                },
+                "scoutVariant": {"ref": "scout", "properties": {"levelling": {"02": {"ref": "Attack"}}}},
+                "scoutLeader": {"ref": "scoutVariant", "properties": {"levelling": {"2147483647": {"ref": "Attack"}}}},
+            },
+        )
+
+        issues = validate_repo(root)
+
+        self.assertEqual(2, len(issues), [str(issue) for issue in issues])
+        self.assertIssueContains(
+            issues,
+            'scout.properties.levelling["2147483648"]',
+            'scoutVariant.properties.levelling["02"]',
+            "positive-integer string",
+        )
+
+    def testUnlockLevelChecksFollowPluginBasesAndIgnoreUnrelatedTables(self):
+        root = self.make_fixture()
+        (root / "res/plugins/training.py").write_text(
+            textwrap.dedent("""
+                def load(context):
+                    from game import CCreature, CEvent, register
+
+                    @register(context)
+                    class Scout(CCreature):
+                        pass
+
+                    @register(context)
+                    class Schedule(CEvent):
+                        pass
+            """),
+            encoding="utf-8",
+        )
+        write_json(
+            root / "res/config/training.json",
+            {
+                "scout": {"class": "Scout", "properties": {"levelling": {"2147483648": {"ref": "Attack"}}}},
+                "schedule": {"class": "Schedule", "properties": {"levelling": {"onStart": "Attack"}}},
+            },
+        )
+
+        issues = validate_repo(root)
+
+        self.assertEqual(1, len(issues), [str(issue) for issue in issues])
+        self.assertIssueContains(issues, 'scout.properties.levelling["2147483648"]', "positive-integer string")
+
+    def testInvalidUnlockLevelStillReportsTheInteractionError(self):
+        root = self.make_fixture()
+        self._register_creature_class_type(root)
+        for key in ("\u00b2", "\u0661", "9" * 5000, "", "01", "-1", "+1", "1_0", "1\n"):
+            with self.subTest(key=key[:24]):
+                self._write_creature_class(root, {"levelling": {key: {"ref": "LifePotion"}}})
+
+                issues = validate_repo(root)
+
+                self.assertIssueContains(
+                    issues,
+                    f"warriorClass.properties.levelling[{json.dumps(key)}]",
+                    f"levelling key {json.dumps(key)} must be a positive-integer string",
+                    'expected object resolving to "CInteraction"; got "CPotion"',
+                )
+
     def test_creature_class_duplicate_action_id_is_reported(self):
         root = self.make_fixture()
         self._register_creature_class_type(root)
