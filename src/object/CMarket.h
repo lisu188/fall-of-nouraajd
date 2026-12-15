@@ -1,6 +1,6 @@
 /*
 fall-of-nouraajd c++ dark fantasy game
-Copyright (C) 2025  Andrzej Lis
+Copyright (C) 2025-2026  Andrzej Lis
 
 This program is free software: you can redistribute it and/or modify
         it under the terms of the GNU General Public License as published by
@@ -32,7 +32,7 @@ class CMarket : public CGameObject {
   public:
     CMarket();
 
-    ~CMarket();
+    ~CMarket() override;
 
     void add(std::shared_ptr<CItem> item);
 

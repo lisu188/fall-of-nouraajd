@@ -20,9 +20,9 @@ class AndroidPortScaffoldTest(unittest.TestCase):
         self.assertIn('std::getenv("TMPDIR")', source)
         self.assertIn('::setenv("TMPDIR", tempRoot.string().c_str(), 0)', source)
         self.assertIn("PyConfig_SetBytesString(&config, &config.home, pythonRoot.string().c_str())", source)
-        self.assertIn("PyList_Insert(sysPath, 0, runtimePath)", source)
+        self.assertIn("PyList_Insert(sysPath, 0, runtimePath.ptr())", source)
         self.assertIn('PyImport_ImportModule("game")', source)
-        self.assertIn('PyObject_CallMethod(gameModule, "new", nullptr)', source)
+        self.assertIn('PyObject_CallMethod(gameModule.ptr(), "new", nullptr)', source)
         self.assertIn('filesRoot / "runtime"', source)
         self.assertIn('filesRoot / "user"', source)
         self.assertIn('filesRoot / "python"', source)
@@ -95,7 +95,13 @@ class AndroidPortScaffoldTest(unittest.TestCase):
                 f'set(GAME_ANDROID_PYTHON_INCLUDE_DIR "{python_include.as_posix()}" CACHE PATH "Fixture headers")\n'
                 f'set(GAME_ANDROID_PYTHON_LIBRARY "{python_library.as_posix()}" CACHE FILEPATH "Fixture library")\n'
                 + discovery
-                + '\nfile(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/python-$<CONFIG>.txt" '
+                + "\nget_target_property(imports game_android_python IMPORTED_CONFIGURATIONS)\n"
+                'if (NOT "RELEASE" IN_LIST imports)\n'
+                'message(FATAL_ERROR "The Python runtime must declare its Release import")\nendif ()\n'
+                "get_target_property(release_path game_android_python IMPORTED_LOCATION_RELEASE)\n"
+                "if (NOT release_path STREQUAL GAME_ANDROID_PYTHON_LIBRARY)\n"
+                'message(FATAL_ERROR "Release does not use the selected Python library")\nendif ()\n'
+                'file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/python-$<CONFIG>.txt" '
                 'CONTENT "$<TARGET_FILE:game_android_python>")\n'
                 + "".join(
                     f'if (NOT TARGET {target})\nmessage(FATAL_ERROR "Missing target package: {target}")\nendif ()\n'
@@ -242,6 +248,7 @@ class AndroidPortScaffoldTest(unittest.TestCase):
         self.assertIn('"-DANDROID_STL=c++_shared"', gradle)
         self.assertIn('from(File(dependencyPrefix, "lib"))', gradle)
         self.assertIn('include("*.so")', gradle)
+        self.assertIn('exclude("libb2.so", "libmpdec.so", "libpng.so")', gradle)
         self.assertIn('ignoreAssetsPattern = "fall-of-nouraajd-dont-ignore-anything"', gradle)
         self.assertIn('File(repositoryRoot, "android/CMakeLists.txt")', gradle)
         self.assertIn('abiFilters += "arm64-v8a"', gradle)
@@ -292,6 +299,8 @@ class AndroidPortScaffoldTest(unittest.TestCase):
             (dependency_libs / "libpython3.15.so").touch()
             (dependency_libs / "libcrypto_python.so").write_text("vcpkg Python support", encoding="utf-8")
             (dependency_libs / "libc++_shared.so").touch()
+            for name in ("libb2.so", "libmpdec.so", "libpng.so"):
+                (dependency_libs / name).touch()
             for name in ("libSDL3.so", "libSDL3_image.so", "libSDL3_ttf.so"):
                 (dependency_libs / name).write_text(f"release {name}", encoding="utf-8")
             preserved_libraries = {
@@ -316,7 +325,7 @@ class AndroidPortScaffoldTest(unittest.TestCase):
                 + generated_directories
                 + 'val repositoryRoot = file("repository")\n'
                 'val pythonPrefix = file("official")\n'
-                'val pythonLibrary = selectPythonLibrary(pythonPrefix)\n'
+                "val pythonLibrary = selectPythonLibrary(pythonPrefix)\n"
                 'val dependencyPrefix = file("dependencies")\n'
                 'val pythonStdlibDir = file("official/lib/python3.14")\n'
                 + staging_tasks
@@ -347,6 +356,9 @@ class AndroidPortScaffoldTest(unittest.TestCase):
                 '        val staged = File(nativeSource, "arm64-v8a")\n'
                 '        for (name in listOf("libSDL3.so", "libSDL3_image.so", "libSDL3_ttf.so", "libc++_shared.so", "libpython3.14.so", "libpython3.13.so", "libpython3.15.so")) {\n'
                 '            check(!File(staged, name).exists()) { "Unexpected staged library $name" }\n'
+                "        }\n"
+                '        for (name in listOf("libb2.so", "libmpdec.so", "libpng.so")) {\n'
+                '            check(!File(staged, name).exists()) { "Unexpected unused library or alias $name" }\n'
                 "        }\n"
                 '        for (name in listOf("libpng16.so", "libfreetype.so", "libSDL3_mixer.so")) {\n'
                 '            check(File(staged, name).readBytes().contentEquals(File(dependencyPrefix, "lib/$name").readBytes()))\n'

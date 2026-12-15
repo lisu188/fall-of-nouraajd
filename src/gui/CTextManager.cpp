@@ -52,8 +52,10 @@ SDL_Texture *CTextManager::getTexture(const std::string &text, int width, const 
         return nullptr;
     if (gui->isHighContrast())
         color = {255, 255, 255, 255};
-    const auto normalizedRole =
-        role == "title" || role == "heading" || role == "dialogue" || role == "small" ? role : "body";
+    const auto normalizedRole = role == "title" || role == "heading" || role == "masthead" || role == "plate" ||
+                                        role == "dialogue" || role == "small"
+                                    ? role
+                                    : "body";
     const int size = getFontSize(normalizedRole);
     const Uint32 packedColor = (Uint32(color.r) << 24) | (Uint32(color.g) << 16) | (Uint32(color.b) << 8) | color.a;
     auto key = std::make_tuple(boundedText(text), boundedWidth(width), normalizedRole, size, packedColor);
@@ -63,8 +65,7 @@ SDL_Texture *CTextManager::getTexture(const std::string &text, int width, const 
             _textures.clear();
         }
         auto loaded = loadTexture(std::get<0>(key), std::get<1>(key), normalizedRole, size, color);
-        auto [inserted, _] =
-            _textures.emplace(key, fn::sdl::GuiTexturePtr(loaded.release(), fn::sdl::GuiTextureDeleter{_gui}));
+        auto [inserted, _] = _textures.emplace(std::move(key), fn::sdl::adoptGuiTexture(std::move(loaded), _gui));
         return inserted->second.get();
     }
     return texture->second.get();
@@ -75,6 +76,18 @@ fn::sdl::TexturePtr CTextManager::loadTexture(const std::string &text, int width
     ++textureLoads;
     auto gui = _gui.lock();
     auto font = getFont(role, size);
+    // The original lettering has no typographic quotes, multiplication sign or accented glyphs.
+    // Choose one face for the complete string so measurement and rendering always agree.
+    if (font && (role == "title" || role == "heading" || role == "masthead" || role == "plate")) {
+        const char *cursor = text.c_str();
+        while (*cursor) {
+            const auto codepoint = SDL_StepUTF8(&cursor, nullptr);
+            if (codepoint > 32 && !TTF_FontHasGlyph(font, codepoint)) {
+                font = getFont("dialogue", size);
+                break;
+            }
+        }
+    }
     if (!font || !gui || !gui->getRenderer()) {
         return nullptr;
     }
@@ -84,14 +97,13 @@ fn::sdl::TexturePtr CTextManager::loadTexture(const std::string &text, int width
     return texture;
 }
 
-CTextManager::CTextManager(const std::shared_ptr<CGui> &_gui) {
-    SDL_SAFE(fn::sdl::ensureFontInitialized());
-    this->_gui = _gui;
-}
+CTextManager::CTextManager(const std::shared_ptr<CGui> &gui) : _gui(gui) { SDL_SAFE(fn::sdl::ensureFontInitialized()); }
 
 TTF_Font *CTextManager::getFont(const std::string &role, int size) {
-    const std::string family =
-        role == "title" || role == "heading" ? "SourceSerif4-Semibold.ttf" : "SourceSans3-Regular.ttf";
+    const std::string family = role == "title" || role == "heading" || role == "masthead" || role == "plate"
+                                   ? "ampersand.ttf"
+                               : role == "dialogue" ? "SourceSerif4-Semibold.ttf"
+                                                    : "SourceSans3-Regular.ttf";
     auto key = std::make_pair(family, size);
     if (auto it = fonts.find(key); it != fonts.end())
         return it->second.get();
@@ -111,9 +123,11 @@ TTF_Font *CTextManager::getFont(const std::string &role, int size) {
 }
 
 int CTextManager::getFontSize(const std::string &role) const {
-    const int base = role == "title"      ? 36
+    const int base = role == "masthead"   ? 76
+                     : role == "title"    ? 40
                      : role == "heading"  ? 32
-                     : role == "dialogue" ? 28
+                     : role == "dialogue" ? 25
+                     : role == "plate"    ? 26
                      : role == "small"    ? 22
                                           : 24;
     auto gui = _gui.lock();
@@ -180,32 +194,28 @@ int CTextManager::countLines(const std::string &text, int w) {
 }
 
 void CTextManager::drawText(const std::string &text, int x, int y, int w) {
-    if (text.length() != 0) {
-        SDL_Rect actual;
-        actual.x = x;
-        actual.y = y;
-        SDL_Texture *pTexture = getTexture(text, w);
-        if (!pTexture || !_gui.lock()) {
-            return;
-        }
-        if (!SDL_SAFE(fn::sdl::queryTextureSize(pTexture, actual.w, actual.h)))
-            return;
-        _gui.lock()->getRenderContext().copy(pTexture, nullptr, &actual);
+    if (text.empty()) {
+        return;
+    }
+    const auto gui = _gui.lock();
+    auto *texture = getTexture(text, w);
+    SDL_Rect actual{x, y, 0, 0};
+    if (gui && texture && SDL_SAFE(fn::sdl::queryTextureSize(texture, actual.w, actual.h))) {
+        gui->getRenderContext().copy(texture, nullptr, actual);
     }
 }
 
 void CTextManager::drawTextCentered(const std::string &text, int x, int y, int w, int h) {
-    if (text.length() != 0) {
-        SDL_Rect actual;
-        SDL_Texture *pTexture = getTexture(text, w);
-        if (!pTexture || !_gui.lock()) {
-            return;
-        }
-        if (!SDL_SAFE(fn::sdl::queryTextureSize(pTexture, actual.w, actual.h)))
-            return;
-        auto centered = CUtil::boxInBox(CUtil::rect(x, y, w, h), CUtil::rect(0, 0, actual.w, actual.h));
-        SDL_Rect clip = {x, y, std::max(0, w), std::max(0, h)};
-        _gui.lock()->getRenderContext().copy(pTexture, nullptr, centered.get(), &clip);
+    if (text.empty()) {
+        return;
+    }
+    const auto gui = _gui.lock();
+    auto *texture = getTexture(text, w);
+    int width = 0, height = 0;
+    if (gui && texture && SDL_SAFE(fn::sdl::queryTextureSize(texture, width, height))) {
+        auto centered = CUtil::boxInBox(CUtil::rect(x, y, w, h), CUtil::rect(0, 0, width, height));
+        const SDL_Rect clip{x, y, std::max(0, w), std::max(0, h)};
+        gui->getRenderContext().copy(texture, nullptr, centered.get(), &clip);
     }
 }
 
@@ -218,21 +228,15 @@ void CTextManager::drawText(const std::string &text, const std::shared_ptr<SDL_R
 }
 
 void CTextManager::drawTextScrolled(const std::string &text, const std::shared_ptr<SDL_Rect> &rect, int offsetY) {
-    if (!rect || !_gui.lock()) {
+    const auto gui = _gui.lock();
+    if (!gui || !rect || text.empty()) {
         return;
     }
-    SDL_Rect clip = {rect->x, rect->y, std::max(0, rect->w), std::max(0, rect->h)};
-    if (text.length() != 0) {
-        SDL_Rect actual;
-        actual.x = rect->x;
-        actual.y = rect->y + offsetY;
-        SDL_Texture *pTexture = getTexture(text, rect->w);
-        if (!pTexture) {
-            return;
-        }
-        if (!SDL_SAFE(fn::sdl::queryTextureSize(pTexture, actual.w, actual.h)))
-            return;
-        _gui.lock()->getRenderContext().copy(pTexture, nullptr, &actual, &clip);
+    auto *texture = getTexture(text, rect->w);
+    SDL_Rect actual{rect->x, rect->y + offsetY, 0, 0};
+    if (texture && SDL_SAFE(fn::sdl::queryTextureSize(texture, actual.w, actual.h))) {
+        const SDL_Rect clip{rect->x, rect->y, std::max(0, rect->w), std::max(0, rect->h)};
+        gui->getRenderContext().copy(texture, nullptr, actual, &clip);
     }
 }
 

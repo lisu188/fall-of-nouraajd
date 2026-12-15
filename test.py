@@ -1934,11 +1934,10 @@ SDL_PIXELFORMAT_RGBA32 = 376840196
 GUI_WIDTH = 1920
 GUI_HEIGHT = 1080
 GUI_TILE_SIZE = 50
-MINIMAP_RECT = (1700, 820, 220, 220)
+MINIMAP_RECT = (1700, 860, 220, 220)
 MINIMAP_PLAYER_RGB = (255, 255, 0)
 MINIMAP_VIEWPORT_RGB = (255, 255, 255)
 ROOT_800_600 = (58, 33, 1804, 1015)
-ROOT_400_300 = (269, 141, 1382, 799)
 ROOT_SELECTION_BASE = ROOT_800_600
 ROOT_FULL_WINDOW = (0, 0, GUI_WIDTH, GUI_HEIGHT)
 PANEL_LAYOUT_CASES = {
@@ -1969,7 +1968,7 @@ PANEL_LAYOUT_CASES = {
     "questionPanel": {
         "kind": "panel",
         "class": "CGameQuestionPanel",
-        "root": ROOT_400_300,
+        "root": {"sheetWidth": 880},
         "tests": ("test_choice_panel_layouts_and_hitboxes",),
     },
     "fightPanel": {
@@ -1987,7 +1986,7 @@ PANEL_LAYOUT_CASES = {
     "infoPanel": {
         "kind": "panel",
         "class": "CGameTextPanel",
-        "root": ROOT_400_300,
+        "root": {"sheetWidth": 1060},
         "tests": ("test_text_centric_panel_layouts", "test_panel_harness_info_artifacts"),
     },
     "inventoryPanel": {
@@ -2011,13 +2010,13 @@ PANEL_LAYOUT_CASES = {
     "lootPanel": {
         "kind": "panel",
         "class": "CGameLootPanel",
-        "root": ROOT_400_300,
+        "root": {"sheetWidth": 820},
         "tests": ("test_inventory_loot_trade_list_layouts", "test_all_list_views_capacity_paging_and_shrink"),
     },
     "textPanel": {
         "kind": "panel",
         "class": "CGameTextPanel",
-        "root": ROOT_800_600,
+        "root": {"sheetWidth": 1060},
         "tests": ("test_text_centric_panel_layouts",),
     },
     "tradePanel": {
@@ -2029,7 +2028,7 @@ PANEL_LAYOUT_CASES = {
     "dialogPanel": {
         "kind": "panel",
         "class": "CGameDialogPanel",
-        "root": ROOT_800_600,
+        "root": {"sheetWidth": 1120},
         "tests": ("test_choice_panel_layouts_and_hitboxes",),
     },
 }
@@ -2684,6 +2683,11 @@ def assert_no_overlap(test_case, left_label, left_rect, right_label, right_rect)
 
 def assert_runtime_rect(test_case, label, obj, expected):
     actual = resolved_rect(obj)
+    if isinstance(expected, dict):
+        width, height = expected["sheetWidth"], actual[3]
+        test_case.assertGreaterEqual(height, 180, label)
+        test_case.assertLessEqual(height, int(GUI_HEIGHT * 0.94), label)
+        expected = (GUI_WIDTH // 2 - width // 2, GUI_HEIGHT // 2 - height // 2, width, height)
     test_case.assertEqual(expected, actual, f"{label} resolved rectangle mismatch.")
     return actual
 
@@ -2731,6 +2735,21 @@ def find_list_view(root, collection):
 def list_runtime_grid(list_view, gui):
     columns, rows = list_view.getRuntimeGridSize(gui)
     return int(columns), int(rows)
+
+
+def assertManagementGrid(test_case, view, gui):
+    columns, rows = list_runtime_grid(view, gui)
+    cell = view.getCellSize(gui)
+    _, _, width, height = resolved_rect(view)
+    test_case.assertGreater(cell, 0)
+    if view.getCollection() == "equippedCollection":
+        test_case.assertTrue(view.getRows())
+        test_case.assertEqual(1, columns)
+    else:
+        test_case.assertFalse(view.getRows())
+        test_case.assertGreater(columns, 1)
+        test_case.assertEqual(width // cell, columns)
+    test_case.assertEqual(max(1, height // cell), rows)
 
 
 def list_cell_rect(list_view, column, row):
@@ -3101,6 +3120,9 @@ def assert_minimap_has_rendered_pixels(test_case, g, name):
         data, width, height = capture_sdl_screenshot(screenshot_path, g.getGui())
     except RuntimeError as exc:
         test_case.skipTest(f"SDL renderer is not available for screenshot readback: {exc}")
+    minimap = find_top_level_panel(g, "CMinimapGraphicsObject")
+    test_case.assertIsNotNone(minimap)
+    test_case.assertEqual(MINIMAP_RECT, resolved_rect(minimap))
     summary = screenshot_rect_summary(data, width, MINIMAP_RECT)
 
     test_case.assertEqual(gui_logical_size(g), (width, height))
@@ -14707,7 +14729,7 @@ class GameTest(unittest.TestCase):
                 view = find_list_view(panel, collection)
                 if view.isVisible():
                     assert_child_inside(self, "inventoryPanel", expected, collection, resolved_rect(view))
-                    self.assertEqual(1, list_runtime_grid(view, gui)[0])
+                    assertManagementGrid(self, view, gui)
             rectangles.append(expected)
             panel.close()
             pump_event_loop(3)
@@ -23090,6 +23112,27 @@ class PanelLayoutManifestTest(unittest.TestCase):
                     "the refresh subscription needs a script resolving the observed model object",
                 )
 
+    def testWideTradeLedgerSitsBetweenTheTwoTrays(self):
+        panels = json.loads((REPO_ROOT / "res" / "config" / "panels.json").read_text())
+        controls = {}
+        for child in panels["tradePanel"]["properties"]["children"]:
+            props = child["properties"]
+            key = props.get("collection") or props.get("render") or props.get("click") or props["text"]
+            layout = props["layout"]["properties"]
+            controls[key] = (int(layout["x"].removesuffix("%")), int(layout["w"].removesuffix("%")))
+        player = controls["inventoryCollection"]
+        ledger = controls["renderTradeSummary"]
+        merchant = controls["marketCollection"]
+        self.assertLess(player[0] + player[1], ledger[0])
+        self.assertLess(ledger[0] + ledger[1], merchant[0])
+        for column, labels in (
+            (player, ["Your inventory", "addSelectedForSale", "finalizeSell"]),
+            (ledger, ["Transaction", "clearSelection"]),
+            (merchant, ["Merchant stock", "addSelectedForPurchase", "finalizeBuy"]),
+        ):
+            for label in labels:
+                self.assertEqual(column, controls[label], label)
+
     def test_panel_layout_manifest_matches_panels_json(self):
         panel_defs = json.loads((REPO_ROOT / "res" / "config" / "panels.json").read_text())
         self.assertEqual(set(panel_defs), set(PANEL_LAYOUT_CASES))
@@ -23200,7 +23243,7 @@ class XvfbGameplayProcessTest(unittest.TestCase):
                     view = find_list_view(panel, collection)
                     if view.isVisible():
                         assert_child_inside(self, "inventoryPanel", panel_rect, collection, resolved_rect(view))
-                        self.assertEqual(1, list_runtime_grid(view, gui)[0])
+                        assertManagementGrid(self, view, gui)
         finally:
             panel.close()
             pump_event_loop(3)
@@ -23260,10 +23303,15 @@ class XvfbGameplayProcessTest(unittest.TestCase):
             )
             player.addItem("LesserLifePotion")
             pump_event_loop(5)
-            self.assertEqual(1, list_runtime_grid(inventory, gui)[0])
-            for row in (0, min(3, list_runtime_grid(inventory, gui)[1] - 1)):
-                self.assertTrue(list_cell_objects(inventory, gui, 0, row))
-                click_list_cell(inventory, 0, row)
+            assertManagementGrid(self, inventory, gui)
+            columns, rows = list_runtime_grid(inventory, gui)
+            self.assertGreater(rows, 1)
+            for item in make_unique_scroll_items(g, columns, "resizedBag"):
+                player.addItem(item)
+            pump_event_loop(5)
+            for column, row in ((0, 0), (columns - 1, 0), (1, 1)):
+                self.assertTrue(list_cell_objects(inventory, gui, column, row))
+                click_list_cell(inventory, column, row)
                 pump_event_loop(5)
                 self.assertEqual(1, get_panel_selection_box_counts_by_collection(panel).get("inventoryCollection", 0))
             assert_child_inside(self, "panel", maximum, "bag", resolved_rect(inventory))
@@ -23432,7 +23480,21 @@ class XvfbGameplayProcessTest(unittest.TestCase):
             self, find_list_view(panel, "inventoryCollection"), g.getGui(), lambda item: item.getTypeId() == "Sword"
         )
         self.assertEqual(1, get_panel_selection_box_counts_by_collection(panel).get("inventoryCollection", 0))
-        assert_screenshot_has_rendered_pixels(self, g, "xvfb_inventory_item_selection_screenshot")
+        pump_event_loop(3)
+        name = "xvfb_inventory_item_selection_screenshot"
+        assert_screenshot_has_rendered_pixels(self, g, name)
+        bag = find_list_view(panel, "inventoryCollection")
+        column, row, _ = find_visible_list_cell_by_type(bag, g.getGui(), "Sword")
+        x, y, w, h = list_cell_rect(bag, column, row)
+        from PIL import Image
+
+        with Image.open(TEST_OUTPUT_DIR / f"{name}.png") as frame:
+            cell = frame.convert("RGB").crop((x, y, x + w, y + h))
+            for corner_x in (0, w - 12):
+                for corner_y in (0, h - 12):
+                    corner = cell.crop((corner_x, corner_y, corner_x + 12, corner_y + 12))
+                    bright = sum(n for n, (r, green, b) in corner.getcolors() if r > 240 and green > 185 and b > 90)
+                    self.assertGreaterEqual(bright, 48, "the selected wooden slot needs four visible corner marks")
 
     def test_screenshot_inventory_equipped_selection_has_rendered_pixels(self):
         _, g, _, player = create_xvfb_gameplay_session(self)
@@ -24084,6 +24146,7 @@ class XvfbGameplayProcessTest(unittest.TestCase):
 
         try:
             with isolated_gui_panel(g, panel):
+                root = assert_runtime_rect(self, "infoPanel", panel, PANEL_LAYOUT_CASES["infoPanel"]["root"])
                 summary = capture_panel_layout(self, g, "layout_harness_info_panel", panel)
             sibling = open_layout_panel(self, g, "inventoryPanel")
             self.assertTrue(gui_has_child_object(g, sibling))
@@ -24100,7 +24163,7 @@ class XvfbGameplayProcessTest(unittest.TestCase):
             panel.close()
             pump_event_loop(3)
 
-        self.assertEqual(list(ROOT_400_300), summary["panel"]["rect"])
+        self.assertEqual(list(root), summary["panel"]["rect"])
         self.assertFalse(any("0x" in json.dumps(obj) for obj in summary["objects"]))
         assert_rendered_map_proxy_cells(self, g)
 
@@ -24114,6 +24177,8 @@ class XvfbGameplayProcessTest(unittest.TestCase):
                 panel = open_layout_panel(self, g, resource_id)
                 try:
                     rect = assert_runtime_rect(self, resource_id, panel, case["root"])
+                    if isinstance(case["root"], dict):
+                        self.assertLess(rect[3], GUI_HEIGHT // 2, "short passages should fit a small sheet")
                     assert_rect_on_screen(self, resource_id, rect)
                     self.assertTrue(gui_has_child_object(g, panel))
                     with isolated_gui_panel(g, panel):
@@ -24124,7 +24189,7 @@ class XvfbGameplayProcessTest(unittest.TestCase):
                 self.assertEqual(0, sum(1 for child in g.getGui().getChildren() if child.getType() == case["class"]))
                 reopened = open_layout_panel(self, g, resource_id)
                 try:
-                    assert_runtime_rect(self, f"{resource_id} reopened", reopened, case["root"])
+                    assert_runtime_rect(self, f"{resource_id} reopened", reopened, rect)
                     self.assertEqual(
                         1, sum(1 for child in g.getGui().getChildren() if child.getType() == case["class"])
                     )
@@ -24162,6 +24227,15 @@ class XvfbGameplayProcessTest(unittest.TestCase):
                     panel.close()
                     pump_event_loop(3)
 
+    def assertShortFrontendSheet(self, panel, width):
+        self.assertTrue(pump_event_loop_until(lambda: resolved_rect(panel)[2] == width, timeout=5.0))
+        x, y, actual_width, height = resolved_rect(panel)
+        self.assertEqual(width, actual_width)
+        self.assertEqual((GUI_WIDTH // 2 - width // 2, GUI_HEIGHT // 2 - height // 2), (x, y))
+        self.assertGreaterEqual(height, 260)
+        self.assertLess(height, GUI_HEIGHT // 2)
+        return x, y, actual_width, height
+
     def test_campaign_browser_layout_selection_and_cancel(self):
         game, g, _, _ = create_xvfb_gameplay_session(self)
 
@@ -24180,9 +24254,7 @@ class XvfbGameplayProcessTest(unittest.TestCase):
         }
 
         def inspect_select(panel):
-            root = assert_runtime_rect(
-                self, "campaignBrowserPanel", panel, PANEL_LAYOUT_CASES["campaignBrowserPanel"]["root"]
-            )
+            root = self.assertShortFrontendSheet(panel, 1200)
             assert_rect_on_screen(self, "campaign browser", root)
             self.assertEqual("alpha", panel.getSelectedId(), "initial preview uses the first stable id")
             self.assertFalse(panel.hasChoice(), "initial preview must not start the campaign")
@@ -24193,6 +24265,7 @@ class XvfbGameplayProcessTest(unittest.TestCase):
             self.assertIn("Chapters: 5", panel.getDetailText())
             self.assertFalse(panel.hasChoice(), "moving the highlight must not confirm")
             pump_event_loop(3)
+            self.assertEqual(root, resolved_rect(panel), "highlighting a campaign keeps both actions stationary")
             with isolated_gui_panel(g, panel):
                 capture_panel_layout(self, g, "layout_campaign_browser", panel)
             panel.keyboardEvent(g.getGui(), SDL_KEYDOWN, SDLK_RETURN)
@@ -24241,7 +24314,7 @@ class XvfbGameplayProcessTest(unittest.TestCase):
 
         def inspect(panel):
             pump_event_loop(3)
-            root = assert_runtime_rect(self, "campaignPanel", panel, PANEL_LAYOUT_CASES["campaignPanel"]["root"])
+            root = self.assertShortFrontendSheet(panel, 920)
             assert_rect_on_screen(self, "campaignPanel", root)
             self.assertEqual("Chapter Screen", panel.getTitle())
             self.assertEqual("BEGIN", panel.getActionLabel())
@@ -24327,7 +24400,7 @@ class XvfbGameplayProcessTest(unittest.TestCase):
         def reader_viewport(root):
             scale = gui.getUiScale()
             scaled = lambda value: int(value * scale + 0.5)
-            return (root[0] + scaled(24), root[1] + scaled(72), root[2] - scaled(48), root[3] - scaled(72) - scaled(76))
+            return (root[0] + scaled(24), root[1] + scaled(80), root[2] - scaled(48), root[3] - scaled(80) - scaled(92))
 
         player.setNumericProperty("gold", 999999)
         player.setNumericProperty("level", 42)
@@ -24364,28 +24437,33 @@ class XvfbGameplayProcessTest(unittest.TestCase):
 
         info = open_layout_panel(self, g, "infoPanel")
         try:
-            info_root = assert_runtime_rect(self, "infoPanel", info, PANEL_LAYOUT_CASES["infoPanel"]["root"])
-            info_viewport = reader_viewport(info_root)
+            info_heights = []
             for centered, text in (
                 (True, "Short centered info."),
                 (
                     False,
-                    "Wrapped info panel text that should occupy the top-left content area without leaving the panel.",
+                    "Wrapped info panel text that should occupy the top-left content area\nwithout leaving the panel.",
                 ),
             ):
                 with isolated_gui_panel(g, info):
-                    info.setText("")
+                    # Preserve the line count so the fitted parchment and footer stay pixel-identical.
+                    info.setCentered(centered)
+                    info.setText("\n".join(" " for _ in text.splitlines()))
                     pump_event_loop(3)
+                    reference = resolved_rect(info)
                     empty_data, width, _ = capture_sdl_screenshot(
                         TEST_OUTPUT_DIR / f"layout_info_panel_{centered}_empty.png", g.getGui()
                     )
-                    info.setCentered(centered)
                     info.setText(text)
                     pump_event_loop(3)
+                    info_root = assert_runtime_rect(self, "infoPanel", info, PANEL_LAYOUT_CASES["infoPanel"]["root"])
+                    self.assertEqual(reference, info_root)
+                    info_heights.append(info_root[3])
+                    info_viewport = reader_viewport(info_root)
                     text_data, _, _ = capture_sdl_screenshot(
                         TEST_OUTPUT_DIR / f"layout_info_panel_{centered}_text.png", g.getGui()
                     )
-                    text_bounds, changed = pixel_diff_bounds(empty_data, text_data, width, info_viewport)
+                    text_bounds, changed = pixel_diff_bounds(empty_data, text_data, width, info_root)
                     self.assertGreater(changed, 0)
                     assert_child_inside(self, "info content", info_viewport, "info text", text_bounds)
                     if centered:
@@ -24397,27 +24475,31 @@ class XvfbGameplayProcessTest(unittest.TestCase):
                         self.assertLessEqual(text_bounds[0], info_viewport[0] + 8)
                         self.assertLessEqual(text_bounds[1], info_viewport[1] + 16)
                     capture_panel_layout(self, g, f"layout_info_panel_{centered}", info)
+            self.assertGreater(info_heights[1], info_heights[0], "the second line needs a taller information sheet")
         finally:
             info.close()
             pump_event_loop(3)
 
         text_panel = open_layout_panel(self, g, "textPanel")
         try:
-            text_root = assert_runtime_rect(self, "textPanel", text_panel, PANEL_LAYOUT_CASES["textPanel"]["root"])
-            text_viewport = reader_viewport(text_root)
             with isolated_gui_panel(g, text_panel):
-                text_panel.setText("")
+                text_panel.setText(" ")
                 pump_event_loop(3)
+                reference = resolved_rect(text_panel)
                 empty_data, width, _ = capture_sdl_screenshot(
                     TEST_OUTPUT_DIR / "layout_text_panel_empty.png", g.getGui()
                 )
                 text_panel.setText("Short message.")
                 pump_event_loop(3)
+                short_root = assert_runtime_rect(self, "textPanel", text_panel, PANEL_LAYOUT_CASES["textPanel"]["root"])
+                self.assertEqual(reference, short_root)
+                text_viewport = reader_viewport(short_root)
                 short_data, _, _ = capture_sdl_screenshot(
                     TEST_OUTPUT_DIR / "layout_text_panel_short_text.png", g.getGui()
                 )
-                short_bounds, changed = pixel_diff_bounds(empty_data, short_data, width, text_viewport)
+                short_bounds, changed = pixel_diff_bounds(empty_data, short_data, width, short_root)
                 self.assertGreater(changed, 0)
+                assert_child_inside(self, "short reader", text_viewport, "short message", short_bounds)
                 short_summary = capture_panel_layout(self, g, "layout_text_panel_short", text_panel)
             long_text = "\n".join(
                 [
@@ -24426,16 +24508,27 @@ class XvfbGameplayProcessTest(unittest.TestCase):
                 ]
             )
             with isolated_gui_panel(g, text_panel):
+                text_panel.setText("\n".join(" " for _ in long_text.splitlines()))
+                pump_event_loop(3)
+                reference = resolved_rect(text_panel)
+                blank_page, _, _ = gui.read_pixels()
                 text_panel.setText(long_text)
                 pump_event_loop(3)
+                text_root = assert_runtime_rect(self, "textPanel", text_panel, PANEL_LAYOUT_CASES["textPanel"]["root"])
+                self.assertEqual(reference, text_root)
+                self.assertGreater(text_root[3], short_root[3])
+                self.assertEqual(gui_logical_size(g)[1] * 94 // 100, text_root[3])
+                text_viewport = reader_viewport(text_root)
                 long_data, _, _ = capture_sdl_screenshot(
                     TEST_OUTPUT_DIR / "layout_text_panel_long_text.png", g.getGui()
                 )
-                long_bounds, changed = pixel_diff_bounds(empty_data, long_data, width, text_viewport)
+                long_bounds, changed = pixel_diff_bounds(bytes(blank_page), long_data, width, text_root)
                 self.assertGreater(changed, 0)
+                assert_child_inside(self, "long reader", text_viewport, "long message", long_bounds)
                 long_summary = capture_panel_layout(self, g, "layout_text_panel_long", text_panel)
                 text_panel.keyboardEvent(gui, SDL_KEYDOWN, 1073741902)  # Page Down
                 pump_event_loop(3)
+                self.assertEqual(text_root, resolved_rect(text_panel))
                 scrolled_data, _, _ = capture_sdl_screenshot(TEST_OUTPUT_DIR / "layout_text_panel_scrolled.png", gui)
                 self.assertGreater(
                     pixel_diff_bounds(long_data, scrolled_data, width, text_viewport)[1],
@@ -24445,6 +24538,7 @@ class XvfbGameplayProcessTest(unittest.TestCase):
                 self.assertTrue(gui_contains_class(g, "CGameTextPanel"), "scrolling must not dismiss the reader")
                 text_panel.keyboardEvent(gui, SDL_KEYDOWN, 1073741898)  # Home
                 pump_event_loop(3)
+                self.assertEqual(text_root, resolved_rect(text_panel))
                 restored_data, _, _ = capture_sdl_screenshot(TEST_OUTPUT_DIR / "layout_text_panel_restored.png", gui)
                 self.assertEqual(
                     0,
@@ -24458,6 +24552,7 @@ class XvfbGameplayProcessTest(unittest.TestCase):
             self.assertLess(len(near_limit_text), 4096)
             text_panel.setText(near_limit_text)
             pump_event_loop(3)
+            self.assertEqual(text_root, resolved_rect(text_panel))
             with isolated_gui_panel(g, text_panel):
                 capture_panel_layout(self, g, "layout_text_panel_near_limit", text_panel)
             push_space_key()
@@ -24546,22 +24641,28 @@ class XvfbGameplayProcessTest(unittest.TestCase):
                 assert_no_overlap(self, "question", question_rect, "cancel", cancel_rect)
                 with isolated_gui_panel(g, panel):
                     question_text = panel.question
-                    panel.question = ""
+                    # Preserve both the short prompt and the long, scrollable confirmation geometry.
+                    panel.question = "\n".join("\u00a0" * 8 for _ in question_text.splitlines())
                     pump_event_loop(3)
+                    self.assertEqual(root, resolved_rect(panel))
+                    self.assertEqual(question_rect, resolved_rect(question))
                     empty_data, width, _ = capture_sdl_screenshot(
                         TEST_OUTPUT_DIR / f"layout_question_{answer_name}_empty.png", gui
                     )
                     panel.question = question_text
                     pump_event_loop(3)
+                    self.assertEqual(root, resolved_rect(panel))
+                    self.assertEqual(question_rect, resolved_rect(question))
                     text_data, _, _ = capture_sdl_screenshot(
                         TEST_OUTPUT_DIR / f"layout_question_{answer_name}_text.png", gui
                     )
-                    text_bounds, changed = pixel_diff_bounds(empty_data, text_data, width, question_rect)
+                    text_bounds, changed = pixel_diff_bounds(empty_data, text_data, width, root)
                     self.assertGreater(changed, 0)
                     assert_child_inside(self, "question text", question_rect, "rendered question", text_bounds)
                     if answer_name == "clickNo":
                         panel.keyboardEvent(gui, SDL_KEYDOWN, page_down)
                         pump_event_loop(3)
+                        self.assertEqual(root, resolved_rect(panel))
                         scrolled, _, _ = capture_sdl_screenshot(TEST_OUTPUT_DIR / "layout_question_scrolled.png", gui)
                         self.assertGreater(pixel_diff_bounds(text_data, scrolled, width, question_rect)[1], 0)
                         for name, rect in (("confirm", confirm_rect), ("cancel", cancel_rect)):
@@ -24573,11 +24674,11 @@ class XvfbGameplayProcessTest(unittest.TestCase):
                         self.assertTrue(gui_contains_class(g, "CGameQuestionPanel"))
                     capture_panel_layout(self, g, f"layout_question_{answer_name}", panel)
                 activate_widget(buttons[answer_name], gui)
-                return {"confirm": confirm_rect, "cancel": cancel_rect}
+                return {"root": root, "confirm": confirm_rect, "cancel": cancel_rect}
 
             return inspect
 
-        answer, _ = run_blocking_panel_inspection(
+        answer, short_question = run_blocking_panel_inspection(
             self,
             game,
             g,
@@ -24589,7 +24690,7 @@ class XvfbGameplayProcessTest(unittest.TestCase):
             lambda panel: None,
         )
         self.assertTrue(answer)
-        answer, _ = run_blocking_panel_inspection(
+        answer, long_question = run_blocking_panel_inspection(
             self,
             game,
             g,
@@ -24601,6 +24702,8 @@ class XvfbGameplayProcessTest(unittest.TestCase):
             lambda panel: None,
         )
         self.assertFalse(answer)
+        self.assertGreater(long_question["root"][3], short_question["root"][3])
+        self.assertEqual(gui_logical_size(g)[1] * 94 // 100, long_question["root"][3])
 
         empty_selection = g.createObject("CListString")
         self.assertEqual("", g.getGuiHandler().showSelection(empty_selection))
@@ -24613,9 +24716,12 @@ class XvfbGameplayProcessTest(unittest.TestCase):
                     selection.addValue(option)
 
                 def inspect_selection(panel, selected_index=selected_index):
-                    root = assert_runtime_rect(
-                        self, f"selection {count}", panel, PANEL_LAYOUT_CASES["campaignBrowserPanel"]["root"]
-                    )
+                    if count <= 3:
+                        root = self.assertShortFrontendSheet(panel, 1200)
+                    else:
+                        root = assert_runtime_rect(
+                            self, f"selection {count}", panel, PANEL_LAYOUT_CASES["campaignBrowserPanel"]["root"]
+                        )
                     assert_rect_on_screen(self, "selection", root)
                     with isolated_gui_panel(g, panel):
                         capture_panel_layout(self, g, f"layout_selection_{count}_initial", panel)
@@ -24709,10 +24815,14 @@ class XvfbGameplayProcessTest(unittest.TestCase):
             root = resolved_rect(panel)
             scale = gui.getUiScale()
             scaled = lambda value: int(value * scale + 0.5)
-            body_height = max(1, (root[3] - scaled(72) - scaled(56)) * 42 // 100)
-            body = (root[0] + scaled(24), root[1] + scaled(72), root[2] - scaled(48), body_height)
-            footer = (root[0], root[1] + root[3] - scaled(56), root[2], scaled(56))
             buttons = sorted(find_descendants_by_type(panel, "CButton"), key=lambda child: resolved_rect(child)[1])
+            self.assertTrue(buttons)
+            body_top = root[1] + scaled(80)
+            body_height = resolved_rect(buttons[0])[1] - scaled(16) - body_top
+            body = (root[0] + scaled(24), body_top, root[2] - scaled(48), body_height)
+            footer = (root[0], root[1] + root[3] - scaled(64), root[2], scaled(64))
+            self.assertGreaterEqual(body_height, scaled(32), "at least one full line of speech must fit above replies")
+            assert_child_inside(self, "dialogue", root, "speech", body)
             previous = None
             for button in buttons:
                 rect = resolved_rect(button)
@@ -24759,9 +24869,9 @@ class XvfbGameplayProcessTest(unittest.TestCase):
                 "the newly entered state's speech must visibly replace the old speech",
             )
             activate_widget(next_buttons[0], gui)
-            return {"entry_widgets": len(entry_buttons), "next_widgets": len(next_buttons)}
+            return {"root": root, "entry_widgets": len(entry_buttons), "next_widgets": len(next_buttons)}
 
-        run_blocking_panel_inspection(
+        _, short_dialog = run_blocking_panel_inspection(
             self,
             game,
             g,
@@ -24789,7 +24899,8 @@ class XvfbGameplayProcessTest(unittest.TestCase):
         )
 
         def inspect_dense_dialog(panel):
-            assert_runtime_rect(self, "dialogPanel dense", panel, PANEL_LAYOUT_CASES["dialogPanel"]["root"])
+            root = assert_runtime_rect(self, "dialogPanel dense", panel, PANEL_LAYOUT_CASES["dialogPanel"]["root"])
+            self.assertGreater(root[3], short_dialog["root"][3], "wrapped replies must enlarge the conversation")
             first_buttons, _ = dialogue_buttons(panel)
             self.assertGreater(len(first_buttons), 0)
             self.assertLess(len(first_buttons), len(dense_options), "overflowing replies must page within the panel")
@@ -24823,6 +24934,8 @@ class XvfbGameplayProcessTest(unittest.TestCase):
         empty_dialog = make_dialog(g, [make_dialog_state(g, "ENTRY", "There is nothing more to say.", [])])
 
         def inspect_empty_dialog(panel):
+            root = assert_runtime_rect(self, "dialogPanel empty", panel, PANEL_LAYOUT_CASES["dialogPanel"]["root"])
+            self.assertLess(root[3], short_dialog["root"][3], "no reply controls should reserve empty space")
             self.assertEqual([], find_descendants_by_type(panel, "CButton"))
             with isolated_gui_panel(g, panel):
                 capture_panel_layout(self, g, "layout_dialog_empty_options", panel)
@@ -24857,8 +24970,8 @@ class XvfbGameplayProcessTest(unittest.TestCase):
             for label, rect in (("bag", inventory_rect), ("equipment", equipped_rect)):
                 assert_child_inside(self, "inventoryPanel", root, label, rect)
             assert_no_overlap(self, "bag", inventory_rect, "equipment", equipped_rect)
-            self.assertEqual(1, list_runtime_grid(inventory_list, g.getGui())[0])
-            self.assertEqual(1, list_runtime_grid(equipped_list, g.getGui())[0])
+            assertManagementGrid(self, inventory_list, g.getGui())
+            assertManagementGrid(self, equipped_list, g.getGui())
             click_first_list_object(self, inventory_list, g.getGui(), lambda item: item.getTypeId() == "Sword")
             sword_count = player.countItems("Sword")
             activate_list_cell(equipped_list, g.getGui(), 0, 0)
@@ -24889,7 +25002,12 @@ class XvfbGameplayProcessTest(unittest.TestCase):
             before_turn = g.getMap().getTurn()
 
             def inspect_loot(panel):
-                root = resolved_rect(panel)
+                self.assertTrue(pump_event_loop_until(lambda: resolved_rect(panel)[2] == 820, timeout=5.0))
+                root = assert_runtime_rect(self, "lootPanel", panel, PANEL_LAYOUT_CASES["lootPanel"]["root"])
+                if overflow:
+                    self.assertEqual(root[3], int(GUI_HEIGHT * 0.94))
+                elif len(items) <= 3:
+                    self.assertLess(root[3], GUI_HEIGHT // 2)
                 self.assertFalse(find_descendants_by_type(panel, "CListView"))
                 receipt = next(
                     child
@@ -25022,7 +25140,10 @@ class XvfbGameplayProcessTest(unittest.TestCase):
             }
             for name, rect in regions.items():
                 assert_child_inside(self, "tradePanel", root, name, rect)
-            assert_no_overlap(self, "player list", regions["player"], "market list", regions["market"])
+            self.assertLess(regions["player"][0] + regions["player"][2], regions["summary"][0])
+            self.assertLess(regions["summary"][0] + regions["summary"][2], regions["market"][0])
+            assertManagementGrid(self, player_list, g.getGui())
+            assertManagementGrid(self, market_list, g.getGui())
             click_first_list_object(self, player_list, g.getGui(), lambda item: not item.hasTag(game.CTag.QUEST))
             self.assertEqual(0, trade.getTotalSellCost(), "inspection must not add an item to sale")
             self.activateManagementAction(trade, g, "addSelectedForSale")
@@ -25161,7 +25282,7 @@ class XvfbGameplayProcessTest(unittest.TestCase):
         try:
             view = find_list_view(inventory, "inventoryCollection")
             columns, rows = list_runtime_grid(view, g.getGui())
-            self.assertEqual(1, columns)
+            assertManagementGrid(self, view, g.getGui())
             capacity = columns * rows
             items = make_unique_scroll_items(g, capacity + 3, "capacity")
             player.setItems(set(items))
@@ -25171,7 +25292,8 @@ class XvfbGameplayProcessTest(unittest.TestCase):
             self.assertEqual(capacity, len(first_page))
             self.activateManagementAction(view, g, "pageNext")
             final_page = list_visible_object_names(view, g.getGui())
-            self.assertNotEqual(first_page, final_page)
+            self.assertEqual(3, len(final_page))
+            self.assertTrue(set(first_page).isdisjoint(final_page))
             self.assertEqual({item.getName() for item in items}, set(first_page + final_page))
             self.activateManagementAction(view, g, "pagePrevious")
             self.assertEqual(first_page, list_visible_object_names(view, g.getGui()))
