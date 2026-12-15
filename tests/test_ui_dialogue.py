@@ -323,6 +323,15 @@ def beforeEltanReports(duke_dialog, rescue_dialog):
     return duke, rescue
 
 
+def beforeMaltzShop(dialog):
+    from tests.test_baldurs_gate_city_appearances import previousMaltzDialog
+
+    canonical = json.dumps(dialog, sort_keys=True, separators=(",", ":")).encode()
+    if hashlib.sha256(canonical).hexdigest() != "054a668bb3b527c493025d4115d45aba3392de04998bd07fee8bd56d6f6ac1f1":
+        raise ValueError("Maltz's reviewed STO1112 dialogue changed")
+    return copy.deepcopy(previousMaltzDialog())
+
+
 def poisonSourceContentFacts(config, source, document, dialogue, followup):
     """Validate the finite source-owned poison additions before deriving structural audit counts."""
 
@@ -439,10 +448,10 @@ def poisonSourceContentFacts(config, source, document, dialogue, followup):
         and name not in new_dialogues
     }
     # The original AR0111 placement has its own dialogue, separate from the poison quest's frozen set.
-    from tests.test_baldurs_gate_city_appearances import previousMaltzDialog, verifiedMaltzDefinitions
+    from tests.test_baldurs_gate_city_appearances import verifiedMaltzDefinitions
 
     verifiedMaltzDefinitions(config)
-    legacy["cityAr0803Actor1Dialog"] = previousMaltzDialog()
+    legacy["cityAr0803Actor1Dialog"] = beforeMaltzShop(legacy["cityAr0803Actor1Dialog"])
     captive = legacy.pop("cityAr0111Actor4Dialog", None)
     require(
         hashlib.sha256(json.dumps(captive, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
@@ -1342,6 +1351,19 @@ class DialogueContentTest(unittest.TestCase):
             changed["properties"]["states"][0]["properties"]["options"][index]["properties"][field] = value
             with self.subTest(index=index, field=field), self.assertRaises(ValueError):
                 beforeTamokoMeetingChoices(changed)
+
+    def testMaltzProjectionRequiresTheReviewedShopAndPreservesTheHistoricalDialogue(self):
+        dialog = readJson("res/maps/baldursGate/config.json")["cityAr0803Actor1Dialog"]
+        original = beforeMaltzShop(dialog)
+        canonical = json.dumps(original, sort_keys=True, separators=(",", ":")).encode()
+        self.assertEqual(
+            "0ce21d986992afdc6fa8cc2ae309b48a03588a8732d58fb9bdf55ed48f9dbc6a", hashlib.sha256(canonical).hexdigest()
+        )
+        self.assertEqual("STO1112", dialog["properties"]["sourceStore"])
+        changed = copy.deepcopy(dialog)
+        changed["properties"]["states"][0]["properties"]["options"][0]["properties"]["nextStateId"] = "ENTRY"
+        with self.assertRaisesRegex(ValueError, "STO1112"):
+            beforeMaltzShop(changed)
 
     def testEltanReportProjectionRetainsBothOriginalDialogues(self):
         config = readJson("res/maps/baldursGate/config.json")

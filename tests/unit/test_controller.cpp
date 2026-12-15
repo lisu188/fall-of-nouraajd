@@ -53,6 +53,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include <filesystem>
 #include <fstream>
 #include <future>
+#include <iostream>
 #include <iterator>
 #include <memory>
 #include <mutex>
@@ -2564,9 +2565,17 @@ int main() {
         std::cerr << "Cannot register the real embedded _game module\n";
         return 1;
     }
+    // Identify the active group in CTest even when a timeout prevents stdout from flushing.
+    const auto progress = [start = std::chrono::steady_clock::now()](const char *phase) {
+        const auto elapsed = std::chrono::steady_clock::now() - start;
+        std::cerr << "[controller-test] " << std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count()
+                  << " ms " << phase << '\n';
+    };
+    progress("initialize embedded Python");
     pybind11::scoped_interpreter guard{};
     initializeControllerPythonContent();
 
+    progress("movement and controller fixtures");
     testControllerFixtureResolvesReflectedProperties();
     test_movement_controller_null_and_no_map_paths();
     test_npc_random_controller_clears_current_tile_path();
@@ -2577,12 +2586,17 @@ int main() {
     testPlayerControllerMovementSuspensionRoundTripsWithLegacyDefault();
     test_player_controller_prefers_longer_lower_cost_route();
     test_player_controller_stops_and_clears_path_when_obstacle_appears();
+    progress("weighted route selection");
     test_npc_random_controller_prefers_longer_lower_cost_route();
     test_target_controller_flow_field_prefers_longer_lower_cost_route();
+    progress("relocation during tile lookup");
     testPursuitRechecksOriginAfterBlockedTileLookup();
+    progress("concurrent flow requests");
     test_target_controller_concurrent_requests_extend_and_reuse_shared_flow();
+    progress("batched map turns");
     testNativePursuitBatchesMapTurnsWithoutReplacingCustomControllers();
     testNavigationReadersObserveCompletedEdgeEdits();
+    progress("connector invalidation");
     test_controller_connector_costs_agree_and_invalidate_flow();
     test_player_controller_prefers_cheap_navigation_edge_over_expensive_band();
     test_player_controller_approaches_portal_away_from_goal_for_shortest_route();
@@ -2591,6 +2605,7 @@ int main() {
     test_player_controller_respects_disabled_and_one_way_cross_level_edges();
     test_player_controller_uses_bidirectional_cross_level_edge_both_ways();
     test_target_controller_flow_field_invalidates_when_cross_level_edge_is_added();
+    progress("combat and item selection");
     test_fight_controller_guard_paths_and_fallbacks();
     test_player_fight_controller_start_is_idempotent_and_guards_invalid_encounters();
     test_player_fight_controller_end_is_idempotent_and_guards_invalid_encounters();
@@ -2612,6 +2627,7 @@ int main() {
     test_monster_fight_controller_applies_missing_self_buff();
     test_monster_fight_controller_skips_duplicate_self_buff();
     test_monster_fight_controller_heals_self_only_when_hurt();
+    progress("monster roles and limits");
     testMonsterRolesUseEligibleSignatureOnceAndKeepFallback();
     testMonsterRitualMinimumManaGatesEligibilityWithoutSpending();
     testCriticalHealthUsesExactQuarterInsteadOfTruncatedPercentage();
@@ -2621,8 +2637,10 @@ int main() {
     testMonsterSignatureNeverReplacesAnOrdinaryDefensiveCast();
     testOpponentRoleEffectDuplicateRetainsUnusedSignatureAndOrdinaryAttack();
 
+    progress("healing item ties");
     testHealingItemTiesUseConfiguredIdentityAcrossCreationAndInsertionOrders();
     testEqualResourceHealingTiesUseUniqueNamesInsteadOfContainerOrder();
 
+    progress("finish tests and shut down");
     return finish_tests();
 }

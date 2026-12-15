@@ -111,6 +111,8 @@ def verifiedMaltzDefinitions(config):
         raise ValueError("Noncanonical city quest encoding")
     actor = config["cityAr0803Actor1"]["properties"]
     reviewed = [definitions.pop("classicStoreDialogs"), actor["sourceStore"], config["cityAr0803Actor1Dialog"]]
+    if digest(reviewed[0]) != "d52f44df86d272628647a5794e4c62212db70dab62524eaeb0c3a885fe586c6e":
+        raise ValueError("The reviewed Maltz store source changed")
     if digest(reviewed) != "12a8444b3b2c3fd68047637ebadd575622de67e01d4632b6dd71d5ea430f6183":
         raise ValueError("Unreviewed change to Maltz's store or dialogue")
     return definitions

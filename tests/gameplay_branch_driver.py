@@ -208,6 +208,7 @@ class GameplayBranchDriver:
         self._recorded_actions = 0
         self._coordinate_point = None
         self._ephemeral_handles = set()
+        self._map_scan_handles = set()
         self._coordinate_values = {}
 
     def record(self, action, *, replay=False):
@@ -459,6 +460,10 @@ class GameplayBranchDriver:
             },
         )
         result = self._rawCall(handle, method, *args)
+        if method == "getObjects" and handle == self.game_map:
+            self._map_scan_handles.update(actor["__handle__"] for actor in result)
+            if self.player is not None:
+                self._map_scan_handles.discard(self.player["__handle__"])
         if method == "getCoords" and isinstance(result, dict) and "__handle__" in result:
             self._ephemeral_handles.add(result["__handle__"])
         consumed = {
@@ -1454,6 +1459,10 @@ class GameplayBranchDriver:
             self.test.assertEqual(
                 canonicalNativeState(initial.get(key), key), canonicalNativeState(before.get(key), key), key
             )
+        # Release the retired roster before the replacement game needs a handle, even at capacity.
+        if self._map_scan_handles:
+            self.harness._mcp_tool(self.session, "engine_release_handles", {"handles": sorted(self._map_scan_handles)})
+            self._map_scan_handles.clear()
         self.game_map = self.player = None
         self.game = self.engine("CGameLoader.loadGame")
         self.engine("CGameLoader.loadSavedGame", self.game, slot)
