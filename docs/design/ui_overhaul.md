@@ -217,6 +217,11 @@ Text cache keys include text, wrapping width, role, effective pixel size and col
 paragraph chunks and draw only visible chunks, so the individual texture limit cannot discard the end of a letter,
 item comparison, transaction, or journal entry. Changing scale invalidates obsolete text metrics and font/text caches.
 
+When a journal entry overflows, the details pane fits whole lines above the scroll hint whenever one line can fit.
+The arrow keys move one measured line. Page Up and Page Down keep one line in view when the pane fits two or more.
+The mouse wheel also lands on a line boundary. At double scale the journal guard checks that 25 redraws of the
+last page of an 80-entry history load no new textures and make at most 100 successful copies.
+
 The deterministic performance guard warms 200 distinct strings and draws 2,000 cached copies. It requires zero new
 texture loads for the warm draws, successful render copies, bounded entries and correct invalidation. Run it with:
 

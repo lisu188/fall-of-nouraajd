@@ -1015,6 +1015,52 @@ void testJournalHistoryNavigationUsesTheVisibleDetailPane() {
                 "detail navigation must leave the legacy viewport and game turn unchanged");
 }
 
+void testEnlargedJournalScrollsByWholeLines() {
+    ManagementHarness h;
+    h.gui->applyUiPreferences(R"({"uiScale":200,"textScale":200})");
+    auto journal = std::make_shared<CGameQuestPanel>();
+    journal->setGame(h.game);
+    auto quest = std::make_shared<CQuest>();
+    quest->setGame(h.game);
+    quest->setName("journalRoute");
+    quest->setDescription("The lost road");
+    quest->setObjective("Follow the old road past the tower and read the writing above the northern gate. "
+                        "Look for the carved steps and return to the village before nightfall.");
+    h.player->setQuests({quest});
+    journal->questCallback(h.gui, 0, quest);
+    const auto text = h.gui->getTextManager();
+    const int width = 660;
+    const int line = text->measureText("Ag", width).second;
+    const int hint = text->measureText("Scroll: wheel / PgUp / PgDn - 100%", width, "small").second;
+    const auto rect = CUtil::rect(30, 40, width, 2 * line + line / 2 + hint + UiTheme::scaled(h.gui, 4));
+    const SDL_Rect strip{rect->x, rect->y + 2 * line, rect->w, line / 2};
+    auto readStrip = [&] {
+        std::vector<Uint32> pixels(strip.w * strip.h);
+        expect_true(readTestPixels(h.gui->getRenderer(), &strip, SDL_PIXELFORMAT_RGBA32, pixels.data(),
+                                   strip.w * sizeof(Uint32)),
+                    "the gap above the journal controls must be readable");
+        return pixels;
+    };
+    SDL_SetRenderDrawColor(h.gui->getRenderer(), 255, 255, 255, 255);
+    SDL_RenderClear(h.gui->getRenderer());
+    const auto paper = readStrip();
+    journal->renderSelectedQuest(h.gui, rect, 0);
+    expect_true(readStrip() == paper, "the next wrapped objective line must not peek through above the scroll hint");
+    journal->keyboardEvent(h.gui, SDL_EVENT_KEY_DOWN, SDLK_PAGEDOWN);
+    expect_true(journal->getDetailsScrollOffset() == line, "two visible lines page by one complete line");
+    journal->renderSelectedQuest(h.gui, rect, 0);
+    expect_true(readStrip() == paper, "a later page must keep the same gap above the scroll hint");
+    journal->keyboardEvent(h.gui, SDL_EVENT_KEY_DOWN, SDLK_PAGEUP);
+    expect_true(journal->getDetailsScrollOffset() == 0, "Page Up returns to the first journal line");
+    journal->mouseWheelEvent(h.gui, SDL_EVENT_MOUSE_WHEEL, rect->x + 5, rect->y + 5, 0, -1);
+    expect_true(journal->getDetailsScrollOffset() == line, "the wheel advances to a complete enlarged line");
+    journal->keyboardEvent(h.gui, SDL_EVENT_KEY_DOWN, SDLK_END);
+    const auto end = journal->getDetailsScrollOffset();
+    expect_true(end > line && end % line == 0, "the final objective page also begins on a line boundary");
+    journal->keyboardEvent(h.gui, SDL_EVENT_KEY_DOWN, SDLK_UP);
+    expect_true(journal->getDetailsScrollOffset() == end - line, "Up moves back one complete enlarged line");
+}
+
 void testJournalTabsPreserveTheirOwnSelectionSearchAndScroll() {
     ManagementHarness h;
     auto journal = std::make_shared<CGameQuestPanel>();
@@ -1703,6 +1749,7 @@ int main() {
     testCompactCombatantCardsReserveReadableResourceBars();
     testLegacyJournalReflowsWhenOnlyTextScaleChanges();
     testJournalHistoryNavigationUsesTheVisibleDetailPane();
+    testEnlargedJournalScrollsByWholeLines();
     testJournalTabsPreserveTheirOwnSelectionSearchAndScroll();
     testCharacterModifierInspectionUsesTheActualCompositionSources();
     testWideInventoryPagingStaysAboveTheActionFooter();

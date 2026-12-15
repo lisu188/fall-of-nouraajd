@@ -39,6 +39,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "gui/panel/CGameCampaignBrowserPanel.h"
 #include "gui/panel/CGameCharacterPanel.h"
 #include "gui/panel/CGameLootPanel.h"
+#include "gui/panel/CGameQuestPanel.h"
 #include "gui/panel/CGameTextPanel.h"
 #include "gui/object/CMapGraphicsObject.h"
 #include "gui/object/CMinimapGraphicsObject.h"
@@ -660,6 +661,31 @@ void testCharacterPreviewReusesPortraitAndText() {
     const auto newArt = art->getTextureLoadCountForTesting() - artLoads;
     expect_true(newText == 0 && newArt == 0, "redrawing a character preview must reuse warm text and artwork");
     std::cout << "[character preview] redraws=25 text loads=" << newText << " art loads=" << newArt << " budget=0\n";
+}
+
+void testJournalReusesVisibleLinesAndScrollHint() {
+    auto gui = make_headless_gui();
+    auto journal = std::make_shared<CGameQuestPanel>();
+    gui->applyUiPreferences(R"({"uiScale":200,"textScale":200})");
+    for (int i = 0; i < 80; ++i)
+        gui->notify("Entry " + std::to_string(i) + " on the long road to the ruined tower.");
+    journal->showHistory(gui);
+    const auto viewport = CUtil::rect(0, 0, 660, 240);
+    journal->renderSelectedQuest(gui, viewport, 0);
+    journal->keyboardEvent(gui, SDL_EVENT_KEY_DOWN, SDLK_END);
+    journal->renderSelectedQuest(gui, viewport, 0);
+    expect_true(journal->getDetailsScrollOffset() > 0, "the performance fixture must reach an overflowing page");
+    const auto warm = gui->getTextManager()->getTextureLoadCount();
+    gui->getRenderContext().resetStats();
+    for (int frame = 0; frame < 25; ++frame)
+        journal->renderSelectedQuest(gui, viewport, 0);
+    const auto loads = gui->getTextManager()->getTextureLoadCount() - warm;
+    const auto copies = gui->getRenderContext().getStats();
+    expect_true(loads == 0, "the warm journal must reuse the visible entry and its scroll hint");
+    expect_true(copies.successfulCopies >= 50 && copies.successfulCopies <= 100 && copies.failedCopies == 0,
+                "each enlarged journal redraw must copy a visible entry and hint without drawing offscreen history");
+    std::cout << "[journal details] redraws=25 texture loads=" << loads
+              << " budget=0 copies=" << copies.successfulCopies << " budget=100\n";
 }
 
 void test_detail_layout_draws_only_visible_cached_paragraphs() {
@@ -1303,6 +1329,7 @@ void run_render_context_performance_tests() {
     test_styled_text_reuses_bounded_cache();
     test_choice_layout_does_not_rasterize_hidden_rows_on_redraw();
     testCharacterPreviewReusesPortraitAndText();
+    testJournalReusesVisibleLinesAndScrollHint();
     test_detail_layout_draws_only_visible_cached_paragraphs();
     test_reward_receipt_draws_only_visible_cached_rows();
     testCharacterAbilityDetailsReuseTexturesAndRefreshAvailability();
