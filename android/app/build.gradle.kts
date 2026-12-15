@@ -77,6 +77,8 @@ val prepareNativeLibraries by
       // CMake owns the linked interpreter, SDL3 libraries and the NDK C++ runtime.
       exclude("libpython*.so", "lib*_python.so")
       exclude("libSDL3.so", "libSDL3_image.so", "libSDL3_ttf.so", "libc++_shared.so")
+      // CPython supplies its own extensions. SDL_image and FreeType link to libpng16.so.
+      exclude("libb2.so", "libmpdec.so", "libpng.so")
     }
   }
 
