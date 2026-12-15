@@ -68,6 +68,25 @@ def propertyValues(document):
 
 
 class BaldursGateCityGeometryTest(unittest.TestCase):
+    def testInteriorLabelMigrationLooksUpOnlyTheConfiguredPortals(self):
+        from tests.test_baldurs_gate_city_content import CityModel
+
+        model = CityModel()
+        model.resources = self.config
+        templates = decodeCityData(self.config["cityInteriorLabels"]["properties"]["plugin_cityInteriorNames"])
+        portals = [name for row in templates.values() for name in row["portals"]]
+        self.assertEqual(331, len(portals))
+        with (
+            patch.object(model.game_map, "getObjectByName", wraps=model.game_map.getObjectByName) as find,
+            patch.object(model.game_map, "getObjects", side_effect=AssertionError("full-map scan")),
+        ):
+            model.clock.restoreInteriorLabels()
+            self.assertCountEqual(portals, [call.args[0] for call in find.call_args_list])
+            find.reset_mock()
+            with patch.object(model, "createObject", side_effect=AssertionError("repeated template load")):
+                model.clock.restoreInteriorLabels()
+            find.assert_not_called()
+
     def testVerifiedSaveRestoreUpdatesOnlyLegacyRoomAndPortalLabels(self):
         from tests.test_baldurs_gate_city_content import CityModel
 
@@ -77,7 +96,7 @@ class BaldursGateCityGeometryTest(unittest.TestCase):
         atlas = {
             "AR0004": {"label": "AR0004", "bounds": [10, 20, 1, 8, 8], "classification": "interior"},
             "AR0005": {"label": "My recorded room name", "bounds": [30, 20, 1, 8, 8], "classification": "interior"},
-            "CUSTOM": {"label": "CUSTOM", "bounds": [50, 20, 1, 8, 8]},
+            "CUSTOM": {"label": "CUSTOM", "bounds": [50, 20, 1, 8, 8], "classification": "interior"},
         }
         clock.setStringProperty("areaAtlas", json.dumps(atlas))
         clock.setNumericProperty("plugin_cityTicks", 19)
@@ -94,18 +113,19 @@ class BaldursGateCityGeometryTest(unittest.TestCase):
             portal.setBoolProperty("locked", True)
             model.game_map.addObject(portal)
 
-        templates = decodeCityData(self.config["cityInteriorLabels"]["properties"]["plugin_cityInteriorNames"])
-        lookups = sum(len(row["portals"]) for row in templates.values())
-        self.assertEqual(331, lookups)
-        with (
-            patch.object(type(clock), "ensureCitySourceKillXp", return_value=True),
-            patch.object(model.game_map, "getObjectByName", wraps=model.game_map.getObjectByName) as find,
-            patch.object(model.game_map, "getObjects", side_effect=AssertionError("full-map scan")),
-        ):
+        # A legacy save can require both the targeted portal lookups and a separate inventory migration.
+        ring = model.createObject("cityItemMage04")
+        ring.setStringProperty("label", "MAGE04")
+        model.player.items.append(ring)
+        with patch.object(type(clock), "ensureCitySourceKillXp", return_value=True):
             list(clock.resumeAfterVerifiedLoadFlow())
-        self.assertEqual(lookups, find.call_count)
+        self.assertEqual("Ring", ring.getStringProperty("label"))
         atlas["AR0004"]["label"] = "Bheren's house: ground floor"
         self.assertEqual(atlas, decodeCityData(clock.getStringProperty("areaAtlas")))
+        self.assertCountEqual(
+            ["Bheren's house: ground floor", "My recorded room name", "Interior CUSTOM"],
+            [label for label, _ in model.game_map.viewAreas],
+        )
         for name, title in (
             (valid, "Passage to Bheren's house: ground floor"),
             (customized, "My custom passage"),
@@ -116,8 +136,6 @@ class BaldursGateCityGeometryTest(unittest.TestCase):
             self.assertTrue(portal.getBoolProperty("locked"))
         self.assertEqual(19, clock.getNumericProperty("plugin_cityTicks"))
         self.assertTrue(clock.getBoolProperty("plugin_cityInteriorLabelsCurrent"))
-        with patch.object(model, "createObject", side_effect=AssertionError("repeated template load")):
-            clock.restoreInteriorLabels()
 
     def testInteriorAreaAndPortalNamesIdentifyTheDocumentedFloor(self):
         atlas = self.geometry["atlas"]
