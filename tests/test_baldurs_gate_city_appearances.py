@@ -211,9 +211,21 @@ def projectPalaceAndMaze(config, standalone):
     clock["questDefinitions"] = "city-json:" + json.dumps(document, separators=(",", ":"))
 
 
+def projectCharmScroll(config):
+    """Check the complete scroll introduced by #1753 before reconstructing its former inventory entry."""
+    scroll = config["cityItemScrl69"]
+    if digest(scroll) != "0b776ddd7a4fd722eb4ab6ead842b0460bf8d316f290f42c8eb6becc68f02b22":
+        raise ValueError("Unreviewed Charm Person scroll or saving throw profiles")
+    scroll["class"] = "CItem"
+    props = scroll["properties"]
+    del props["plugin_cityCharmProfiles"], props["plugin_cityCharmProtection"]
+    props["description"] = "A city possession converted to native item rules. Its source identity and ownership persist."
+
+
 def withoutAppearance(document, config, geometry, dialogs, *, standalone=None):
     document, config = deepcopy(document), deepcopy(config)
     projectReviewedCityChanges(config)
+    projectCharmScroll(config)
     projectPalaceAndMaze(config, standalone)
     projectMaltzShop(config)
     geometry, dialogs = deepcopy(geometry), deepcopy(dialogs)
@@ -508,6 +520,12 @@ class BaldursGateCityAppearanceTest(unittest.TestCase):
                 props[field] = props[field].replace(before, after)
                 with self.assertRaises(ValueError):
                     projectReviewedCityChanges(config)
+    def testCharmScrollProjectionRejectsChangedProfiles(self):
+        scroll = deepcopy(self.config["cityItemScrl69"])
+        scroll["properties"]["plugin_cityCharmProfiles"] = "{}"
+        with self.assertRaisesRegex(ValueError, "Charm Person"):
+            projectCharmScroll({"cityItemScrl69": scroll})
+
     def testFrozenGameplayRejectsUnreviewedLiiaStats(self):
         stats = self.config["cityAr0108ScriptActorLiia"]["properties"]["baseStats"]["properties"]
         with patch.dict(stats, stamina=7), self.assertRaisesRegex(ValueError, "Liia"):

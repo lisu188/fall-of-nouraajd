@@ -2299,6 +2299,7 @@ class BaldursGateCityRoutesTest(unittest.TestCase):
                 "baldurs-gate-nadine-favorable",
                 "baldurs-gate-nadine-stolen-reward",
                 "baldurs-gate-voleta-maze-warning",
+                "baldurs-gate-charm-person-scroll",
             }
             | {"baldurs-gate-tick-" + outcome for outcome in routes.TICK_REPLIES}
             | {case.id for case in routes.sevenSunsWarningCases()}

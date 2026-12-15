@@ -805,6 +805,19 @@ def nativeItem(source_id, item):
         )
     if source_id == "BOOK08":
         class_id = "BaldursGateUnderstandingTome"
+    if source_id == "SCRL69":
+        class_id = "BaldursGateCharmPersonScroll"
+        facts = json.loads((SOURCE.parent / "baldurs_gate_city_charm_person.json").read_text(encoding="utf-8"))
+        profiles = {
+            code: [group["saveVsSpell"], group["magicResistance"], group["innateCharmImmunity"]]
+            for group in facts["groups"]
+            for code in group["creatures"]
+        }
+        props.update(
+            description="A sorcerer can cast this scroll on one humanoid in sight. A successful spell lasts 17 rounds.",
+            plugin_cityCharmProfiles=json.dumps(profiles, sort_keys=True, separators=(",", ":")),
+            plugin_cityCharmProtection=json.dumps(sorted(facts["protectionWhileEquipped"])),
+        )
     if bonus:
         props["bonus"] = definition("CStats", **bonus)
     if item.get("flags", 0) & 2 and class_id in {"CWeapon", "CSmallWeapon"}:
