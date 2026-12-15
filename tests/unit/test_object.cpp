@@ -45,6 +45,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "object/CPlayer.h"
 #include "object/CQuest.h"
 #include "object/CTile.h"
+#include "core/CPythonOverrides.h"
 #include "test_harness.h"
 #include "stat_composition_fixture.h"
 #include "vutil.h"
@@ -3148,6 +3149,44 @@ void test_typed_engine_signal_still_fires_directly() {
                 "directly emitted typed engine signals must still reach their slots");
 }
 
+void testOverrideLookupPropagatesMappingErrors() {
+    pybind11::dict scope;
+    pybind11::exec(R"(
+class BrokenNamespace:
+    def __getitem__(self, key):
+        raise LookupError("broken override namespace")
+
+    def __contains__(self, key):
+        raise LookupError("broken override namespace")
+
+class Meta(type):
+    @property
+    def __dict__(cls):
+        return BrokenNamespace()
+
+class Broken(metaclass=Meta):
+    pass
+
+class Valid:
+    def handle(self):
+        return 17
+)",
+                   scope);
+    auto owner = std::make_shared<CGameObject>();
+    CPythonOverrides::retain(owner, scope["Broken"]());
+    bool propagated = false;
+    try {
+        (void)CPythonOverrides::find_override(owner.get(), "handle");
+    } catch (const pybind11::error_already_set &error) {
+        propagated = error.matches(PyExc_LookupError);
+    }
+    expect_true(propagated && !PyErr_Occurred(), "override lookup must propagate the original mapping error");
+    CPythonOverrides::retain(owner, scope["Valid"]());
+    auto method = CPythonOverrides::find_override(owner.get(), "handle");
+    expect_true(method().cast<int>() == 17, "a later valid override must remain callable");
+    CPythonOverrides::release(owner.get());
+}
+
 void test_signal_slots_fail_closed_on_bad_config() {
     CTypes::register_type_metadata<PropertyChangeProbe, CGameObject>();
 
@@ -4325,6 +4364,7 @@ int main() {
     testEquipmentWrapperTemplatesPreserveConcreteMetadata();
     testConfiguredAliasChainsReportTheConstructibleClassAndCurrentSubtypes();
     testConfiguredAliasInspectionRejectsCyclesMissingAndMalformedDefinitions();
+    testOverrideLookupPropagatesMappingErrors();
     test_signal_slots_fail_closed_on_bad_config();
     test_dynamic_property_cannot_spoof_typed_engine_signal();
     test_typed_engine_signal_still_fires_directly();
