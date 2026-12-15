@@ -783,7 +783,10 @@ walkthrough does.
 --repo-root .`) already checks that:
 
 - every `CCreatureClass` `actions` / `levelling` entry resolves to a
-  `CInteraction`, and `levelling` keys are positive-integer strings;
+  `CInteraction`. Use decimal strings from `"1"` through `"2147483647"` as
+  `levelling` keys, with ASCII digits and no leading zeros. Larger values
+  overflow the engine's `std::stoi` conversion and leave the action available
+  at every level.
 - map `script.py` player class checks reference a **known** class id
   (`getPlayerClassId()` against config-derived ids);
 - only races whose `playerSelectable` property is true participate in player race

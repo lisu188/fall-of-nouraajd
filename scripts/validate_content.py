@@ -237,14 +237,14 @@ MAIN_STAT_NUMERIC_TYPE_TOKEN = "int"
 # A CCreatureClass definition grants interactions through two property blocks that
 # the runtime loader resolves late: "actions" is a list of object nodes (each a
 # ref or inline class) that must each resolve to a CInteraction, and "levelling" is
-# a map keyed by the level at which an interaction is unlocked -- the keys must be
-# positive-integer strings and the values must each resolve to a CInteraction. The
-# same effective action id must not be granted twice within one class definition
+# a map from positive decimal levels in the engine's signed int range to
+# CInteraction entries. A class must not grant the same effective action id twice
 # (whether through "actions" or "levelling"), since a duplicate silently shadows the
 # earlier grant at load time instead of being reported.
 CREATURE_CLASS_CONSTRUCTOR_CLASS = "CCreatureClass"
 CREATURE_CLASS_ACTIONS_PROPERTY = "actions"
 CREATURE_CLASS_LEVELLING_PROPERTY = "levelling"
+MAX_UNLOCK_LEVEL = 2**31 - 1
 INTERACTION_BASE_CLASS = "CInteraction"
 # Explicit effect target routing (EPIC_06/STORY_01/SUBSTORY_03).  CInteraction routes
 # its effect to the caster when "selfTarget" is true; a legacy compatibility fallback
@@ -4729,11 +4729,12 @@ class ContentValidator:
             return
         for level_key, action in levelling.items():
             entry_location = append_field(location, level_key)
-            if not is_positive_integer_string(level_key):
+            if not isValidUnlockLevel(level_key):
                 self._issue(
                     path,
                     entry_location,
-                    f'levelling key "{level_key}" must be a positive-integer string',
+                    f"levelling key {json.dumps(level_key)} must be a positive-integer string "
+                    f"from 1 to {MAX_UNLOCK_LEVEL}",
                 )
             self._validate_creature_class_interaction_entry(path, entry_location, action, visible)
             self._record_effective_action_id(path, entry_location, action, seen_action_ids)
@@ -5355,16 +5356,12 @@ def json_value_kind(value: Any) -> str:
     return type(value).__name__
 
 
-def is_positive_integer_string(value: Any) -> bool:
-    """Return True when ``value`` is a canonical positive-integer string (1, 2, ...).
-
-    Rejects non-strings, non-digit strings, "0", and any leading-zero / signed /
-    whitespace-padded form so a levelling key always denotes a single unambiguous
-    positive level.
-    """
-    if not isinstance(value, str) or not value.isdigit():
+def isValidUnlockLevel(value: Any) -> bool:
+    # CCreature uses std::stoi and treats conversion failures as level zero.
+    # Check the canonical decimal spelling and limit its length before parsing.
+    if not isinstance(value, str) or re.fullmatch(r"[1-9][0-9]{0,9}", value) is None:
         return False
-    return value == str(int(value)) and int(value) > 0
+    return int(value) <= MAX_UNLOCK_LEVEL
 
 
 def normalize_cpp_type(raw: str) -> str:
