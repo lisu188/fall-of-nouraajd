@@ -1420,10 +1420,14 @@ def load(self, context):
                 ),
                 name,
             )
-            registered = self.custodyCall(binding, binding["map"], "getObjectByName", native_id)
-            if registered:
-                return registered
-            retained = optionalObjectProperty(self, "plugin_cityActor_" + native_id)
+            active = self.custodyCall(binding, binding["map"], "getObjectByName", native_id)
+            if active:
+                return active
+            retained = optionalObjectProperty(
+                self,
+                "plugin_cityActor_" + native_id,
+                lambda owner, key: self.custodyCall(binding, owner, "getObjectProperty", key),
+            )
             self.requireCustodyBinding(binding)
             return retained
 
@@ -2514,7 +2518,7 @@ def load(self, context):
             staged = {
                 "id": row["id"],
                 "name": native.getName(actor),
-                "awaitingInitialHealth": not CCreature.isAlive(actor),
+                "awaitingInitialHealth": CCreature.getHp(actor) == 0 and CCreature.getLevel(actor) == 0,
                 "row": dict(row),
                 "source": {
                     key: native.getStringProperty(actor, key)

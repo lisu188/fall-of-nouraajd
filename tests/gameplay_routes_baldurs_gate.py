@@ -1687,6 +1687,13 @@ def tamokoEarlyNativeChoice(d, name, meeting, choices, terminal_state, *, checkp
         d.test.assertEqual(after, tamokoEarlySnapshot(d, name), "The settled source meeting changed across save/reload")
         d.test.assertFalse(d.condition(name + "Dialog", condition))
         d.test.assertEqual(after, tamokoEarlySnapshot(d, name))
+    if meeting == "first" or not checkpoint:
+        # Inspecting the actual journal after reload reattaches the GUI. Resume travel on
+        # a fresh game so NPC dialogs cannot block a synchronous movement turn.
+        d.saveAndReload((checkpoint or "city-tamoko-" + meeting) + "-travel")
+        d.test.assertIsNone(d.call(d.game, "getGui"))
+        d.test.assertEqual(after["journal"], read(d, d.game_map, "plugin_cityCustodyJournal", []))
+        d.test.assertEqual(after["globals"], read(d, d.game_map, "plugin_cityCustodyGlobals", {}))
     return {
         "meeting": meeting,
         "choices": list(choices),
@@ -4992,7 +4999,18 @@ def merchantPrerequisiteTalk(d, lineage, *, reveal=False):
     count = d.call(actor, "getNumericProperty", "plugin_cityDopmerTalkCount")
     d.test.assertTrue(0 <= count <= 2, "A natural prerequisite cannot manufacture another source conversation entry")
     path = ((1, 5, 11, 12), (14, 17), (18, 21))[count] if reveal else ((0, 3), (13, 16), (18, 21))[count]
-    return merchantConversation(d, lineage, path)
+    witness = merchantConversation(d, lineage, path)
+    if not d.case.collect_combat_loot:
+        # Closing the conversation leaves the GUI attached. The next synchronous map turn
+        # would block inside any NPC's onEnter dialog. Resume the quest from a real checkpoint.
+        row = merchantRow(d, lineage)
+        talked = read(d, d.game_map, "plugin_cityTalked", {})
+        d.test.assertIn(lineage, talked)
+        d.saveAndReload("city-merchant-prerequisite-" + lineage)
+        d.test.assertIsNone(d.call(d.game, "getGui"))
+        d.test.assertEqual(row, merchantRow(d, lineage))
+        d.test.assertEqual(talked, read(d, d.game_map, "plugin_cityTalked", {}))
+    return witness
 
 
 def merchantRevealForFloor(d, area):
