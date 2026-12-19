@@ -26,6 +26,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "core/CController.h"
 #include "core/CLoader.h"
 #include "core/CTypes.h"
+#include "object/CBuilding.h"
 #include "object/CCreature.h"
 #include "object/CEffect.h"
 #include "object/CTile.h"
@@ -567,6 +568,58 @@ std::shared_ptr<json> make_map_json() {
     return map_config;
 }
 
+void testPublishedWaypointsRestoreInOneBatch() {
+    constexpr int count = 64;
+    auto map = std::make_shared<CMap>();
+    map->setXBounds({{0, count - 1}});
+    map->setWrapX({{0, 1}});
+    std::set<std::shared_ptr<CMapObject>> objects;
+    auto waypoint = [&](const std::string &name, int x) {
+        auto building = std::make_shared<CBuilding>();
+        building->setName(name);
+        building->setCoords(Coords(x + count, 3, 0));
+        building->setBoolProperty("waypoint", true);
+        building->setNumericProperty("x", x - count);
+        building->setNumericProperty("y", 7);
+        building->setNumericProperty("z", 0);
+        objects.insert(building);
+        return building;
+    };
+    for (int i = 0; i < count; ++i)
+        waypoint("gate" + std::to_string(i), i);
+    waypoint("unpublished", 0)->setBoolProperty("waypoint", false);
+    waypoint("disabled", 1)->setEnabled(false);
+    waypoint("missingExit", 2)->setStringProperty("exit", "missing");
+    waypoint("movedExit", 3)->setStringProperty("exit", "gate3");
+    auto incomplete = std::make_shared<CBuilding>();
+    incomplete->setName("incomplete");
+    incomplete->setBoolProperty("waypoint", true);
+    incomplete->setStringProperty("x", "0");
+    objects.insert(incomplete);
+    map->setObjectsChecked(std::move(objects));
+    const CNavigationEdge existing{Coords(0, 0, 0), Coords(0, 5, 0), true, true, 8, "bridge"};
+    map->registerNavigationEdge(existing);
+    const auto revision = map->getNavigationRevision();
+    const auto epoch = map->getRoutingEpoch();
+
+    map->restorePublishedWaypoints();
+    const auto edges = map->navigationEdgesSnapshot();
+    expect_true(edges.size() == count + 1 && edges.front() == existing,
+                "load must retain existing links and only restore complete published destinations");
+    for (int i = 0; i < count; ++i) {
+        const CNavigationEdge expected{Coords(i, 3, 0), Coords(i, 7, 0), true, false, 1, "gate" + std::to_string(i)};
+        expect_true(std::ranges::count(edges, expected) == 1,
+                    "every directed waypoint must be normalized exactly once");
+    }
+    map->restorePublishedWaypoints();
+    const auto revisions = map->getNavigationRevision() - revision;
+    const auto invalidations = map->getRoutingEpoch() - epoch;
+    std::cout << "[performance] published waypoints=" << count << " revisions=" << revisions
+              << " routingInvalidations=" << invalidations << " budget=1\n";
+    expect_true(map->navigationEdgesSnapshot() == edges && revisions == 1 && invalidations == 1,
+                "restoring a batch twice must invalidate routing once without appending duplicate edges");
+}
+
 void test_map_load_property_notifications_are_bounded_per_object() {
     CTypes::register_type_metadata<MapLoadNotificationProbe, CMapObject, CGameObject>();
 
@@ -1035,6 +1088,7 @@ void run_serialization_performance_tests() {
     testTypedCodecWorkIsBoundedPerOperation();
     testOwnedPropertyAndCollectionValuesHaveZeroCopies();
     test_map_load_property_notifications_are_bounded_per_object();
+    testPublishedWaypointsRestoreInOneBatch();
     testMutualEffectGraphSerializationHasBoundedActorDefinitions();
     testScalarPropertyMetadataWorkIsBounded();
     testRejectedSaveAdmissionHasZeroSnapshotWork();

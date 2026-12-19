@@ -1114,7 +1114,10 @@ bool rehydrate_loaded_map(const std::shared_ptr<CGame> &game, const std::shared_
 
     apply_authored_map_metadata(game, map, mapName);
 
-    return map->restorePlayerAfterLoad(error);
+    if (!map->restorePlayerAfterLoad(error))
+        return false;
+    map->restorePublishedWaypoints();
+    return true;
 }
 
 std::expected<std::shared_ptr<CMap>, std::string>
