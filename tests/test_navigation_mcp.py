@@ -166,6 +166,29 @@ class NavigationMcpWalkthroughTest(unittest.TestCase):
             self.advance()
         self.fail(f"Real player did not reach the authored destination: {self.playerState()}")
 
+    def testPresentedTurnCompletesOnTheEngineEventLoop(self):
+        before = self.playerState()
+        self.engine("CGameLoader.loadGui", self.game)
+        gui = self.call(self.game, "getGui")
+        self.assertIsNotNone(gui)
+        self.target("stairsUp")
+        loop = self.engine("event_loop.instance")
+        turn = self.call(gui, "startMapTurn")
+        try:
+            for _ in range(600):
+                self.call(loop, "run")
+                if self.call(turn, "poll"):
+                    break
+            else:
+                self.fail("Pumping the engine event loop did not finish the presented turn")
+        finally:
+            self.harness._mcp_tool(self.session, "engine_release_handles", {"handles": [turn["__handle__"]]})
+
+        after = self.playerState()
+        self.assertEqual(before["turn"] + 1, after["turn"])
+        self.assertEqual([2, 1, 0], after["coords"])
+        self.assertFalse(self.call(self.world, "isMoving"))
+
     def testRepeatedPlanningIsReadOnlyAndAuthoredStairsRemainTraversable(self):
         before = self.playerState()
         for _ in range(4):
