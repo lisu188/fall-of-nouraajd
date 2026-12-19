@@ -8094,6 +8094,46 @@ class GameTest(unittest.TestCase):
         )
 
     @game_test
+    def test_saved_waypoints_are_routable_before_the_first_turn(self):
+        game = load_game_module()
+        _game, game_map, _player = load_game_map_with_player("test", "Warrior")
+        exit_coords = coords_tuple(game_map.getObjectByName("teleporter2").getCoords())
+        x, y, z = coords_tuple(game_map.getObjectByName("groundHole").getCoords())
+        lower_level = (x, y, z - 1)
+
+        def checkWaypoint(world, name, target, published):
+            obj = world.getObjectByName(name)
+            self.assertIs(obj.getBoolProperty("waypoint"), published, name)
+            neighbors = [coords_tuple(coord) for coord in world.getNavigationNeighbors(obj.getCoords())]
+            self.assertEqual(int(published), neighbors.count(target), name)
+
+        def checkInitialRoutes(world):
+            self.assertEqual(0, world.getTurn())
+            checkWaypoint(world, "teleporter3", exit_coords, True)
+            checkWaypoint(world, "groundHole", lower_level, True)
+            # teleporter1 was created before its exit and has not published a route yet.
+            checkWaypoint(world, "teleporter1", exit_coords, False)
+            checkWaypoint(world, "teleporter2", coords_tuple(world.getObjectByName("teleporter3").getCoords()), False)
+
+        checkInitialRoutes(game_map)
+        slot = unique_save_name("waypoint-restore")
+        try:
+            game.CMapLoader.save(game_map, slot)
+            loaded_game = game.CGameLoader.loadGame()
+            game.CGameLoader.loadSavedGame(loaded_game, slot)
+            loaded_map = loaded_game.getMap()
+            checkInitialRoutes(loaded_map)
+            revision = loaded_map.getNavigationRevision()
+            for name in ("teleporter3", "groundHole"):
+                loaded_map.getObjectByName(name).onTurn(None)
+            self.assertEqual(revision, loaded_map.getNavigationRevision())
+            advance_map_only(loaded_map, 1)
+            checkWaypoint(loaded_map, "teleporter1", exit_coords, True)
+            return True, json.dumps({"turn": loaded_map.getTurn(), "restored": ["teleporter3", "groundHole"]})
+        finally:
+            cleanup_save_slot(slot)
+
+    @game_test
     def test_teleporter_clears_navigation_edge_when_target_is_removed(self):
         _g, game_map, _player = load_game_map_with_player("test", "Warrior")
         active_teleporter = find_runtime_object(game_map, "teleporter1")

@@ -26,6 +26,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "core/CSceneManager.h"
 #include "core/CSerialization.h"
 #include "object/CItem.h"
+#include "object/CBuilding.h"
 #include "object/CCreature.h"
 #include "object/CTrigger.h"
 
@@ -899,6 +900,52 @@ bool CMap::hasNavigationEdge(Coords source, Coords target, const std::optional<s
     return std::ranges::any_of(navigationEdges, [&](const CNavigationEdge &edge) {
         return edge.source == source && edge.target == target && edge.sourceObjectName == sourceObjectName;
     });
+}
+
+void CMap::restorePublishedWaypoints() {
+    // The save retains the last published destination, but the routing graph is transient.
+    // Replaying onCreate here would publish forward references before their first turn.
+    std::lock_guard lock(navigationMutex);
+    std::set<std::string> registered;
+    for (const auto &edge : navigationEdges) {
+        if (edge.sourceObjectName)
+            registered.insert(*edge.sourceObjectName);
+    }
+
+    std::vector<CNavigationEdge> restored;
+    for (const auto &[name, object] : mapObjects) {
+        const auto &properties = static_cast<const CGameObject &>(*object).dynamic_props();
+        const auto hasField = [&](const std::string &key, const std::type_info &type) {
+            const auto field = properties.find(key);
+            return field != properties.end() && field->second->value_type() == type;
+        };
+        if (!hasField("waypoint", typeid(bool)) || !object->getBoolProperty("waypoint"))
+            continue;
+        auto *building = dynamic_cast<CBuilding *>(object.get());
+        if (!building || !building->isEnabled() || registered.contains(name) || !hasField("x", typeid(int)) ||
+            !hasField("y", typeid(int)) || !hasField("z", typeid(int)))
+            continue;
+
+        const auto target = normalizeCoords(
+            Coords(object->getNumericProperty("x"), object->getNumericProperty("y"), object->getNumericProperty("z")));
+        if (properties.contains("exit")) {
+            if (!hasField("exit", typeid(std::string)))
+                continue;
+            const auto exit = mapObjects.find(object->getStringProperty("exit"));
+            if (exit == mapObjects.end() || normalizeCoords(exit->second->getCoords()) != target)
+                continue;
+        }
+        restored.push_back({normalizeCoords(object->getCoords()), target, true, false, 1, name});
+    }
+    if (restored.empty())
+        return;
+
+    std::ranges::sort(restored, {}, &CNavigationEdge::sourceObjectName);
+    navigationEdges.reserve(navigationEdges.size() + restored.size());
+    for (auto &edge : restored)
+        navigationEdges.push_back(std::move(edge));
+    bumpNavigationRevision();
+    routingChanged();
 }
 
 std::vector<Coords> CMap::getNavigationNeighbors(Coords coords, bool includeSelf) const {

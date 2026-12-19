@@ -222,6 +222,8 @@ class CMap : public CGameObject {
 
     bool restorePlayerAfterLoad(std::string &error);
 
+    void restorePublishedWaypoints();
+
     void moveTile(std::shared_ptr<CTile> tile, int x, int y, int z);
 
     std::shared_ptr<CEventHandler> getEventHandler();
