@@ -27,6 +27,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include <unordered_map>
 
 #include "core/CGlobal.h"
+#include "core/CRuntimeBridge.h"
 #include "core/CUtil.h"
 
 class CGame;
@@ -159,7 +160,8 @@ class CGameContext {
 
     template <typename T> vstd::task_handle<T> spawnTask(vstd::task<T> task) {
         requireActiveService("task group");
-        return tasks->spawn(std::move(task), vstd::loopScheduler(vstd::event_loop<>::instance()));
+        // A separately linked Python extension can have its own event_loop singleton. Resume on the engine loop.
+        return tasks->spawn(std::move(task), vstd::loopScheduler(CRuntimeBridge::event_loop_instance()));
     }
 
     void shutdown();
