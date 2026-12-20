@@ -77,8 +77,10 @@ class ConfigureSupplyChainTest(unittest.TestCase):
         self.assertFalse((REPO_ROOT / ".github" / "multi-workbook-inspection.txt").exists())
 
     def testTemporaryCityConsolidationWorkflowIsRemoved(self):
-        workflow = REPO_ROOT / ".github/workflows/complete-city-consolidation-1737.yml"
-        self.assertFalse(workflow.exists(), "The one-time city integration branch has already merged.")
+        for name in ("complete-city-consolidation-1737.yml", "resolve-pr-1709.yml"):
+            with self.subTest(workflow=name):
+                workflow = REPO_ROOT / ".github" / "workflows" / name
+                self.assertFalse(workflow.exists(), "The one-time city integration branch has already merged.")
 
     def test_windows_job_installs_vcpkg_when_installed_cache_is_missing(self):
         workflow_text = (REPO_ROOT / ".github" / "workflows" / "build.yml").read_text()

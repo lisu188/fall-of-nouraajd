@@ -1,0 +1,202 @@
+name: Resolve PR 1709
+on:
+  push:
+    branches:
+      - codex/resolve-pr-1709-20261207
+permissions:
+  contents: write
+jobs:
+  reconcile:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405
+        with:
+          python-version: "3.12"
+      - name: Resolve exact pinned branches
+        shell: bash
+        run: |
+          set -euo pipefail
+          export BASE=f615a893d09f5bd3c90efcc27be074881dbac4cb
+          export MAIN=2a4e7f2b69d0c34544dd35af5ac18e0589f8fd5f
+          export PR=18587803671cc2dda438d6a3bdb6c88d1c66f0dc
+          git fetch origin main codex/city-successor-tamoko-20261126
+          test "$(git rev-parse origin/main)" = "$MAIN"
+          test "$(git rev-parse origin/codex/city-successor-tamoko-20261126)" = "$PR"
+          test "$(git merge-base "$PR" "$MAIN")" = "$BASE"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch --detach "$PR"
+          git merge --no-ff --no-commit "$MAIN" || test -f .git/MERGE_HEAD
+          git diff --name-only --diff-filter=U
+          python - <<'PY'
+          import os, re, subprocess, json
+          from pathlib import Path
+          B,M,P=(os.environ[k] for k in ('BASE','MAIN','PR'))
+          def git(*args):
+              return subprocess.check_output(['git',*args]).decode('utf-8')
+          def read(ref,path):
+              return git('show',f'{ref}:{path}')
+          def edits(ref,path):
+              patch=git('diff','--no-ext-diff','--no-renames','--no-color','--unified=3',B,ref,'--',path)
+              out=[]; pos=0; edit=None; active=False
+              def flush():
+                  nonlocal edit
+                  if edit is not None:
+                      out.append(tuple(edit))
+                      edit=None
+              for line in patch.split('\n'):
+                  if line.startswith('@@ '):
+                      flush()
+                      match=re.match(r'@@ -(\d+)(?:,(\d+))? ',line)
+                      assert match, line
+                      pos=int(match[1])-1
+                      if match[2]=='0': pos+=1
+                      active=True
+                  elif active and line.startswith(' '):
+                      flush(); pos+=1
+                  elif active and line[:1] in ('+','-'):
+                      if edit is None: edit=[pos,pos,[],[]]
+                      if line[0]=='-':
+                          edit[2].append(line[1:]); pos+=1; edit[1]=pos
+                      else: edit[3].append(line[1:])
+                  elif active and line.startswith('\\'):
+                      raise RuntimeError(f'Unexpected unterminated line: {path}')
+              flush()
+              return out
+          def apply(lines,changes):
+              out=[]; cursor=0
+              for s,e,old,new in sorted(changes,key=lambda x:(x[0],x[1])):
+                  assert s>=cursor and lines[s:e]==old, (s,e,cursor)
+                  out+=lines[cursor:s]+new
+                  cursor=e
+              return '\n'.join(out+lines[cursor:])
+          def conflict(a,b):
+              s,e=a[:2]; t,u=b[:2]
+              if s==e and t==u: return s==t
+              if s==e: return t<s<u
+              if t==u: return s<t<e
+              return max(s,t)<min(e,u)
+          changed=lambda ref:set(git('diff','--name-only',B,ref).splitlines())
+          overlap=changed(M)&changed(P)
+          generated={'res/maps/baldursGate/config.json','tests/fixtures/baldurs_gate_city_ledger.json'}
+          appearance='tests/test_baldurs_gate_city_appearances.py'
+          for path in sorted(overlap):
+              if path in generated or path==appearance:
+                  Path(path).write_text(read(M,path),encoding='utf-8')
+                  continue
+              original=read(B,path).split('\n')
+              main,pr=edits(M,path),edits(P,path)
+              assert apply(original,main)==read(M,path),path
+              assert apply(original,pr)==read(P,path),path
+              merged=list(main)
+              for b in pr:
+                  clashes=[a for a in merged if conflict(a,b)]
+                  if not clashes:
+                      merged.append(b)
+                  elif clashes==[b]:
+                      continue
+                  elif path=='tests/gameplay_branch_catalog.py' and len(clashes)==1 and b[2] and b[2][0].startswith('REVIEWED_GAMEPLAY_DIGEST ='):
+                      continue
+                  elif path=='tests/gameplay_routes_baldurs_gate.py' and len(clashes)==1 and b[0]==b[1]==clashes[0][0]==clashes[0][1]:
+                      a=clashes[0]; merged.remove(a); merged.append((a[0],a[1],[],a[3]+b[3]))
+                  else:
+                      raise RuntimeError(f'Unexpected conflict: {path} {b[:2]}')
+              Path(path).write_text(apply(original,merged),encoding='utf-8')
+              print('Merged source',path)
+          for path in sorted(overlap):
+              subprocess.check_call(['git','add','--',path])
+          assert not git('diff','--name-only','--diff-filter=U').strip()
+          PY
+          python scripts/build_baldurs_gate_city.py
+          python scripts/build_baldurs_gate_city_ledger.py
+          python - <<'PY'
+          import os,json,subprocess,re
+          from pathlib import Path
+          from copy import deepcopy
+          B,M,P=(os.environ[k] for k in ('BASE','MAIN','PR'))
+          def read(ref,path):
+              return json.loads(subprocess.check_output(['git','show',f'{ref}:{path}']))
+          def load(path): return json.loads(Path(path).read_text(encoding='utf-8'))
+          qpath='tests/fixtures/baldurs_gate_city_quests.json'
+          cpath='res/maps/baldursGate/config.json'
+          b,m,p=(read(ref,cpath) for ref in (B,M,P))
+          expected=deepcopy(m)
+          changed={k for k in set(b)|set(p) if b.get(k)!=p.get(k)}
+          assert changed=={'cityAr0800ScriptActorTamokoDialog','cityClock','cityTamokoWarningJournalQuest','cityTamokoRefusalJournalQuest','cityTamokoInformedJournalQuest'},changed
+          for k in changed-{'cityClock'}:
+              assert m.get(k)==b.get(k),k
+              expected[k]=p[k]
+          assert {k for k in b['cityClock']['properties'] if b['cityClock']['properties'][k]!=p['cityClock']['properties'][k]}=={'questDefinitions'}
+          expected['cityClock']['properties']['questDefinitions']='city-json:'+json.dumps(load(qpath),separators=(',',':'))
+          assert load(cpath)==expected,'Generated city configuration is not the independent union'
+          for path in ('res/maps/baldursGate/map.json','res/maps/baldursGate/dialog.json','tests/fixtures/baldurs_gate_city_geometry.json'):
+              assert load(path)==read(M,path),f'Unexpected merged generator delta: {path}'
+          lpath='tests/fixtures/baldurs_gate_city_ledger.json'
+          def rows(data): return {r['id']:r for r in data['entries']}
+          b,m,p=(rows(read(ref,lpath)) for ref in (B,M,P))
+          delta={k for k in set(b)|set(p) if b.get(k)!=p.get(k)}
+          assert all(m.get(k)==b.get(k) for k in delta)
+          expected=deepcopy(m)
+          for k in delta:
+              if k in p: expected[k]=p[k]
+              else: expected.pop(k,None)
+          actual=load(lpath)
+          assert rows(actual)==expected,'Generated obligation ledger does not preserve the independent union'
+          assert len(expected)==7896 and actual['counts']['entries']==7896
+          assert actual['acceptanceReady'] is False
+          print('Validated all 7,896 ledger entries and exact semantic city configuration union')
+          from tests import gameplay_branch_catalog as catalog
+          path=Path('tests/gameplay_branch_catalog.py')
+          s=path.read_text(encoding='utf-8')
+          s,n=re.subn(r'(?m)^REVIEWED_GAMEPLAY_DIGEST = "[0-9a-f]{64}"$',f'REVIEWED_GAMEPLAY_DIGEST = "{catalog.sourceReviewDigest()}"',s)
+          assert n==1
+          path.write_text(s,encoding='utf-8')
+          from tests import test_baldurs_gate_city_appearances as app
+          cls=app.BaldursGateCityAppearanceTest
+          cls.setUpClass()
+          baseline=app.withoutAppearance(cls.document,cls.config,cls.geometry,cls.dialogs)
+          new_hash=app.digest(baseline)
+          props=baseline['config']['cityClock']['properties']
+          quests=json.loads(props['questDefinitions'].removeprefix('city-json:'))
+          delivery=next(q for q in quests['quests'] if q['id']=='rescueEltan')
+          complete=next(o for o in delivery['outcomes'] if o['id']=='complete')
+          assert complete['effects']['takeItems']==[{'anyOf':['MISC55'],'count':1,'consume':True}]
+          del complete['effects']['takeItems'][0]['consume']
+          assert delivery['acceptanceGaps'].pop()=='Delivery consumes the portable body; source journals, EltanMove/BroughtEltan and the returned Duke remain pending.'
+          props['questDefinitions']='city-json:'+json.dumps(quests,separators=(',',':'))
+          harbor_hash=app.digest(baseline)
+          path=Path('tests/test_baldurs_gate_city_appearances.py')
+          s=path.read_text(encoding='utf-8')
+          s=s.replace('# Reviewed Fenten dialogue and starting possessions include Harbor delivery consumption.','# Reviewed Fenten dialogue, Harbor delivery consumption and the independent Tamoko source dialogue union.')
+          s,n=re.subn(r'(?m)^GAMEPLAY_SHA256_WITH_SEVEN_SUNS = "[0-9a-f]{64}"$',f'GAMEPLAY_SHA256_WITH_SEVEN_SUNS = "{new_hash}"',s)
+          assert n==1
+          assert s.count('e5563b390dacd524302e71dfd66b165944179935626e9d52dbef89d293f1aa03')==1
+          s=s.replace('e5563b390dacd524302e71dfd66b165944179935626e9d52dbef89d293f1aa03',harbor_hash)
+          path.write_text(s,encoding='utf-8')
+          print('Updated integrity fingerprints after structural union verification')
+          PY
+          python scripts/build_baldurs_gate_city.py --check
+          python scripts/build_baldurs_gate_city_ledger.py --check
+          python -m pip install -q pillow
+          python -m unittest \
+            tests.test_baldurs_gate_tamoko_early_meetings \
+            tests.test_baldurs_gate_tamoko_final_meeting \
+            tests.test_baldurs_gate_tamoko_early_routes \
+            tests.test_baldurs_gate_tamoko_final_routes \
+            tests.test_baldurs_gate_city_content \
+            tests.test_baldurs_gate_city_ledger \
+            tests.test_baldurs_gate_city_routes \
+            tests.test_baldurs_gate_city_appearances \
+            tests.test_baldurs_gate_poison_followup \
+            tests.test_quest_journal \
+            tests.test_ui_dialogue
+          git add -u
+          git diff --cached --check
+          git diff --name-only --diff-filter=U | grep -q . && exit 1 || true
+          git commit -m "Reconcile Tamoko conversations with current city and SDL3 main"
+          git push --force-with-lease=refs/heads/codex/resolve-pr-1709-20261207:$GITHUB_SHA origin HEAD:refs/heads/codex/resolve-pr-1709-20261207
+          git rev-parse HEAD
