@@ -117,7 +117,9 @@ cmake_args=(
     -DCMAKE_C_COMPILER="${CC}"
     -DCMAKE_CXX_COMPILER="${CXX}"
     "${cmake_launcher_args[@]}"
-    -DCMAKE_CXX_FLAGS=--coverage
+    # Keep debug data beside the objects so the BOOK08 fixture can copy the
+    # instrumented runtime within its 512 MiB limit.
+    "-DCMAKE_CXX_FLAGS=--coverage -gsplit-dwarf"
     -DCMAKE_EXE_LINKER_FLAGS=--coverage
     -DCMAKE_SHARED_LINKER_FLAGS=--coverage
 )

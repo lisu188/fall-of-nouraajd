@@ -199,6 +199,31 @@ class ConfigureShellTest(unittest.TestCase):
         self.assertIn("-DCMAKE_CXX_COMPILER=g++-15", arguments)
         self.assertFalse((self.root / "cmake-build-release").exists())
 
+    def testCoverageSeparatesDebugDataFromTheInstrumentedRuntime(self):
+        self.makeTool("gcov-15", "echo 'gcov (GCC) 15.2.0'\n")
+        # Capture the configure command before the coverage script starts a real build.
+        self.makeTool(
+            "python3",
+            'if [[ "$1" == "scripts/build_metrics.py" ]]; then\n'
+            '    printf "%s\\n" "$@" > "$GAME_ARGUMENT_CAPTURE"\n'
+            "    exit 42\n"
+            "fi\n",
+        )
+        result = subprocess.run(
+            ["bash", "scripts/run_coverage.sh"],
+            cwd=self.root,
+            env=self.environment,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertEqual(42, result.returncode, result.stdout + result.stderr)
+        arguments = (self.root / "arguments").read_text().splitlines()
+        self.assertIn("-DCMAKE_BUILD_TYPE=Debug", arguments)
+        (flags,) = [arg.removeprefix("-DCMAKE_CXX_FLAGS=") for arg in arguments if arg.startswith("-DCMAKE_CXX_FLAGS=")]
+        self.assertIn("--coverage", flags.split())
+        self.assertIn("-gsplit-dwarf", flags.split())
+
     def testCoverageRejectsGcovMismatchBeforeConfiguration(self):
         self.makeTool("gcov-15", "echo 'gcov (GCC) 14.3.0'\n")
         result = subprocess.run(
