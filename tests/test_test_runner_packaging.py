@@ -19,7 +19,7 @@ class TestRunnerPackagingTest(unittest.TestCase):
         temporary = tempfile.TemporaryDirectory(prefix="nouraajd-test-runner-")
         self.addCleanup(temporary.cleanup)
         self.package = Path(temporary.name)
-        for name in ("test.py", "game_simulation.py", "mcp.py", "play.py", "game_diagnostics.py", "quest_state.py"):
+        for name in ("test.py", "sdl_runtime.py", "game_simulation.py", "mcp.py", "play.py", "game_diagnostics.py", "quest_state.py"):
             shutil.copy2(ROOT / name, self.package / name)
 
     def runPackaged(self, *arguments, build_dir=None):
@@ -29,8 +29,8 @@ class TestRunnerPackagingTest(unittest.TestCase):
             GAME_BUILD_DIR=str(build_dir or self.package / "no-native-build"),
             GAME_TEST_JOBS="1",
             GAME_TEST_OUTPUT_DIR=str(self.package / "test-output"),
-            SDL_VIDEODRIVER="dummy",
-            SDL_AUDIODRIVER="dummy",
+            SDL_VIDEO_DRIVER="dummy",
+            SDL_AUDIO_DRIVER="dummy",
             SDL_RENDER_DRIVER="software",
         )
         return subprocess.run(

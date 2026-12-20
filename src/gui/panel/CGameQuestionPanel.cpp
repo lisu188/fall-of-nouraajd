@@ -86,6 +86,21 @@ void CGameQuestionPanel::clickYes(std::shared_ptr<CGui>) {
     close();
 }
 
+void CGameQuestionPanel::fitContent(const std::shared_ptr<CGui> &gui) {
+    const int width = std::min(gui->getWidth() * 94 / 100, UiTheme::scaled(gui, 880));
+    auto layout = getLayout();
+    layout->setRuntimeW(width);
+    auto manager = gui->getTextManager();
+    const int maxHeight = gui->getHeight() * 94 / 100;
+    const int inset = UiTheme::scaled(gui, 80);
+    const int body =
+        question.size() > 1024 ? maxHeight : manager->measureText(question, std::max(1, width - inset)).second;
+    const int buttonWidth = std::max(1, (width - UiTheme::scaled(gui, 96)) / 2);
+    const int button = std::max(manager->measureText(confirmLabel, buttonWidth).second,
+                                manager->measureText(cancelLabel, buttonWidth).second);
+    layout->setRuntimeH(std::min(maxHeight, getShellHeaderHeight(gui) + body + button + UiTheme::scaled(gui, 150)));
+}
+
 void CGameQuestionPanel::renderObject(std::shared_ptr<CGui> gui, std::shared_ptr<SDL_Rect> rect, int) {
     if (!gui || !rect)
         return;
@@ -165,19 +180,19 @@ void CGameQuestionPanel::renderQuestion(std::shared_ptr<CGui> gui, std::shared_p
 }
 
 bool CGameQuestionPanel::event(std::shared_ptr<CGui> gui, SDL_Event *event) {
-    if (event && event->type == SDL_KEYDOWN && event->key.repeat &&
-        (event->key.keysym.sym == SDLK_RETURN || event->key.keysym.sym == SDLK_SPACE ||
-         event->key.keysym.sym == SDLK_y || event->key.keysym.sym == SDLK_n)) {
+    if (event && event->type == SDL_EVENT_KEY_DOWN && event->key.repeat &&
+        (fn::sdl::keyCode(event->key) == SDLK_RETURN || fn::sdl::keyCode(event->key) == SDLK_SPACE ||
+         fn::sdl::keyCode(event->key) == SDLK_Y || fn::sdl::keyCode(event->key) == SDLK_N)) {
         return true;
     }
     return CGamePanel::event(gui, event);
 }
 
 bool CGameQuestionPanel::keyboardEvent(std::shared_ptr<CGui> gui, SDL_EventType type, SDL_Keycode key) {
-    if (type != SDL_KEYDOWN) {
+    if (type != SDL_EVENT_KEY_DOWN) {
         return true;
     }
-    if (key == SDLK_ESCAPE || key == SDLK_n) {
+    if (key == SDLK_ESCAPE || key == SDLK_N) {
         clickNo(gui);
     } else if (key == SDLK_PAGEUP || key == SDLK_PAGEDOWN || key == SDLK_HOME || key == SDLK_END) {
         const int step = std::max(1, bodyHeight - UiTheme::scaled(gui, 24));
@@ -201,7 +216,7 @@ bool CGameQuestionPanel::keyboardEvent(std::shared_ptr<CGui> gui, SDL_EventType 
         refreshButtons();
     } else if (key == SDLK_RETURN || key == SDLK_SPACE) {
         focusedAnswer ? clickYes(gui) : clickNo(gui);
-    } else if (key == SDLK_y) {
+    } else if (key == SDLK_Y) {
         clickYes(gui);
     }
     return true;

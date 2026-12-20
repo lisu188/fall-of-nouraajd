@@ -18,11 +18,13 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "CGameCampaignBrowserPanel.h"
 #include "gui/CGui.h"
 #include "gui/CGuiTasks.h"
+#include "gui/CLayout.h"
 #include "gui/CTextManager.h"
 #include "gui/CUiTheme.h"
 #include "gui/CUiArtwork.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <sstream>
 #include <stdexcept>
 
@@ -85,6 +87,13 @@ void CGameCampaignBrowserPanel::configureChoices(std::string titleValue, std::ve
     title = std::move(titleValue);
     setTitle(title);
     options = std::move(values);
+    frontispiece = title == "Fall of Nouraajd" && !options.empty() && options.front().id == "continue" &&
+                   options.back().id == "quit";
+    setBoolProperty("uiFrontispiece", frontispiece);
+    if (auto centered = vstd::cast<CCenteredLayout>(getLayout())) {
+        centered->clearRuntimeW();
+        centered->clearRuntimeH();
+    }
     actionLabel = std::move(action);
     backLabel = std::move(back);
     managedChoices = true;
@@ -177,14 +186,14 @@ void CGameCampaignBrowserPanel::appendInput(const std::string &text) {
 }
 
 bool CGameCampaignBrowserPanel::event(std::shared_ptr<CGui> gui, SDL_Event *inputEvent) {
-    if (managedChoices && inputEvent && inputEvent->type == SDL_KEYDOWN && inputEvent->key.keysym.sym == SDLK_TAB &&
+    if (managedChoices && inputEvent && inputEvent->type == SDL_EVENT_KEY_DOWN && fn::sdl::keyCode(inputEvent->key) == SDLK_TAB &&
         isAttachedToGui(gui) && isVisible()) {
-        moveFocus((inputEvent->key.keysym.mod & KMOD_SHIFT) != 0);
+        moveFocus((fn::sdl::keyModifiers(inputEvent->key) & SDL_KMOD_SHIFT) != 0);
         return true;
     }
-    if (textInputMode && inputEvent && inputEvent->type == SDL_TEXTINPUT && isAttachedToGui(gui) && isVisible()) {
+    if (textInputMode && inputEvent && inputEvent->type == SDL_EVENT_TEXT_INPUT && isAttachedToGui(gui) && isVisible()) {
         if (focusRegion == FocusRegion::Choices)
-            appendInput(inputEvent->text.text);
+            appendInput(fn::sdl::inputText(inputEvent->text));
         return true;
     }
     return CGamePanel::event(gui, inputEvent);
@@ -292,18 +301,26 @@ void CGameCampaignBrowserPanel::updateDetail() {
 SDL_Rect CGameCampaignBrowserPanel::listRect(int column) const {
     const int margin = std::max(16, panelWidth / 40);
     const int top = headerHeight;
-    const int bottom = footerHeight;
+    const int bottom = frontispiece && !compactLayout ? margin : footerHeight;
     int available = std::max(rowHeight, panelHeight - top - bottom);
     const auto &values = column == 1 ? races : options;
     if (static_cast<int>(values.size()) > std::max(1, available / rowHeight))
         available = std::max(rowHeight, available - hintHeight - 8);
     if (compactLayout)
         return {margin, top, panelWidth - margin * 2, available};
+    if (frontispiece)
+        return {panelWidth / 20, top, panelWidth * 34 / 100, available};
     const int width = characterChoices ? panelWidth * 22 / 100 : panelWidth * 38 / 100;
     return {margin + column * (width + margin / 2), top, width, available};
 }
 
 SDL_Rect CGameCampaignBrowserPanel::detailRect() const {
+    if (frontispiece && !compactLayout) {
+        const int bottom = panelHeight - footerHeight;
+        const int height =
+            std::min(std::max(rowHeight, bottom - headerHeight), std::max(panelHeight / 6, 5 * measuredLabelLine + 16));
+        return {panelWidth * 55 / 100, bottom - height, panelWidth * 40 / 100, height};
+    }
     auto list = listRect(characterChoices ? 1 : 0);
     list.h = std::max(rowHeight, panelHeight - headerHeight - footerHeight);
     if (compactLayout)
@@ -322,10 +339,18 @@ SDL_Rect CGameCampaignBrowserPanel::getConfirmationBounds() const { return actio
 int CGameCampaignBrowserPanel::getDetailScrollOffset() const { return detailOffset; }
 
 SDL_Rect CGameCampaignBrowserPanel::actionRect() const {
+    if (frontispiece && !compactLayout) {
+        const auto detail = detailRect();
+        return {detail.x + detail.w / 2 + 8, detail.y + detail.h + 16, detail.w / 2 - 8, buttonHeight};
+    }
     return {panelWidth * 59 / 100, panelHeight - buttonHeight - hintHeight - 24, panelWidth * 37 / 100, buttonHeight};
 }
 
 SDL_Rect CGameCampaignBrowserPanel::backRect() const {
+    if (frontispiece && !compactLayout) {
+        const auto detail = detailRect();
+        return {detail.x, detail.y + detail.h + 16, detail.w / 2 - 8, buttonHeight};
+    }
     return {panelWidth * 4 / 100, panelHeight - buttonHeight - hintHeight - 24, panelWidth * 25 / 100, buttonHeight};
 }
 
@@ -338,6 +363,56 @@ SDL_Rect CGameCampaignBrowserPanel::pageRect(int page) const {
     const int count = characterChoices ? 3 : 2;
     const int width = (panelWidth - margin * 2) / count;
     return {margin + page * width, headerHeight - hintHeight - 16, width - 8, hintHeight + 8};
+}
+
+SDL_Rect CGameCampaignBrowserPanel::hintRect() const {
+    if (frontispiece && !compactLayout) {
+        const auto detail = detailRect();
+        return {detail.x, panelHeight - hintHeight - 10, detail.w, hintHeight};
+    }
+    return {20, panelHeight - hintHeight - 10, panelWidth - 40, hintHeight};
+}
+
+void CGameCampaignBrowserPanel::renderFrontispiece(const std::shared_ptr<CGui> &gui, const SDL_Rect &bounds,
+                                                   int titleHeight, const std::string &titleRole) {
+    UiTheme::chart(gui, {0, 0, gui->getWidth(), gui->getHeight()});
+    const int closeWidth = getCloseable() ? getShellCloseWidth(gui) + UiTheme::scaled(gui, 24) : 0;
+    if (getCloseable()) {
+        const auto close =
+            CUtil::rect(bounds.x + bounds.w - closeWidth, bounds.y, closeWidth, getShellHeaderHeight(gui));
+        UiTheme::plate(gui, *close, false, true, false);
+        gui->getTextManager()->drawTextStyled("Close  ×", close, "body", UiTheme::Ink, true);
+    }
+
+    const auto list = listRect(0);
+    const int width = compactLayout ? bounds.w - closeWidth : bounds.w * 43 / 100;
+    const int left = compactLayout ? 0 : list.x + (list.w - width) / 2;
+    const int top = compactLayout ? 0 : list.y - titleHeight - bounds.h / 24;
+    auto label = CUtil::rect(bounds.x + left, bounds.y + top, width, titleHeight);
+    if (gui->isHighContrast()) {
+        UiTheme::fill(gui->getRenderer(), *label, UiTheme::Ink);
+    } else {
+        const int edge = std::max(2, bounds.h / 480);
+        for (const int dx : {-edge, edge})
+            for (const int dy : {-edge, edge})
+                gui->getTextManager()->drawTextStyled(title,
+                                                      CUtil::rect(label->x + dx, label->y + dy, width, titleHeight),
+                                                      titleRole, UiTheme::Ink, true);
+    }
+    gui->getTextManager()->drawTextStyled(title, label, titleRole, UiTheme::Ivory, true);
+
+    const auto detail = detailRect();
+    const int pad = std::max(12, bounds.w / 80);
+    if (!compactLayout) {
+        UiTheme::paper(gui, {bounds.x + detail.x - pad, bounds.y + detail.y - pad, detail.w + pad * 2,
+                             bounds.h - detail.y + pad * 2});
+    } else {
+        const auto hint = hintRect();
+        UiTheme::paper(gui, {bounds.x, bounds.y + hint.y - 6, bounds.w, hint.h + 12});
+        if (activePage == 1)
+            UiTheme::paper(gui,
+                           {bounds.x + detail.x - pad, bounds.y + detail.y - 6, detail.w + pad * 2, detail.h + 12});
+    }
 }
 
 int CGameCampaignBrowserPanel::hitTarget(int x, int y) const {
@@ -363,7 +438,7 @@ int CGameCampaignBrowserPanel::hitTarget(int x, int y) const {
         const auto rect = listRect(column);
         if (containsPoint(rect, x, y)) {
             const int row = (y - rect.y) / rowHeight;
-            if (row >= std::max(1, rect.h / rowHeight)) {
+            if (row >= std::max(1, rect.h / rowHeight) || (y - rect.y) % rowHeight >= rowHeight - 6) {
                 return -1;
             }
             const int index = (column == 1 ? raceOffset : listOffset) + row;
@@ -377,7 +452,77 @@ int CGameCampaignBrowserPanel::hitTarget(int x, int y) const {
 }
 
 void CGameCampaignBrowserPanel::scrollDetail(int delta) {
-    detailOffset = std::clamp(detailOffset + delta, 0, std::max(0, detailHeight - detailRect().h));
+    if (delta == 0)
+        return;
+    const int limit = std::max(0, detailHeight - detailRect().h);
+    int next = std::clamp(detailOffset + delta, 0, limit);
+    if (characterChoices && std::abs(delta) < detailHeight) {
+        // A page must not jump over a wrapped row that did not fit on the previous page.
+        const int height = textBounds.h;
+        for (const auto &row : detailParagraphs) {
+            if (row.height > height)
+                continue;
+            const int bottom = row.y + row.height;
+            if (row.y < next && next < bottom)
+                next = delta > 0 && row.y <= detailOffset ? std::min(limit, bottom) : row.y;
+            if (delta > 0 && bottom > detailOffset + height) {
+                next = std::min(next, row.y);
+                break;
+            }
+            if (delta < 0 && row.y < detailOffset && bottom > next + height)
+                next = bottom - height;
+        }
+    }
+    detailOffset = next;
+}
+
+void CGameCampaignBrowserPanel::fitContent(const std::shared_ptr<CGui> &gui) {
+    if (!managedChoices || frontispiece || options.size() > 8)
+        return;
+    const auto layout = getLayout();
+    layout->clearRuntimeW();
+    layout->clearRuntimeH();
+    const double scale = gui->getTextScale();
+    const int available = gui->getWidth() * 94 / 100;
+    if (available < static_cast<int>(1200 * scale) ||
+        std::any_of(
+            options.begin(), options.end(),
+            [](const auto &row) {
+                return row.detail.size() > 1024 || std::count(row.detail.begin(), row.detail.end(), '\n') > 20;
+            }))
+        return;
+    const bool illustrated = characterChoices || std::any_of(options.begin(), options.end(),
+                                                             [](const auto &row) { return !row.image.empty(); });
+    const int width = std::min(available, static_cast<int>((textInputMode ? 900 : illustrated ? 1520 : 1200) * scale));
+    layout->setRuntimeW(width);
+    const auto text = gui->getTextManager();
+    const int line = text->measureText("Ag", width).second;
+    int content = 0;
+    if (characterChoices) {
+        // Reserve one sheet for the heading, six stats, both starter lists and a wrapped confirmation prompt.
+        // Longer kits scroll without moving the plates when the selected class or race changes.
+        content = 17 * line;
+    } else if (textInputMode) {
+        const int prompt = text->measureText(inputPrompt, width * 23 / 25).second;
+        content = line + 64 + prompt;
+    } else {
+        // The largest preview sets the page size so the controls stay still while browsing.
+        const int listWidth = width * 38 / 100;
+        const int previewWidth = width - listWidth - 3 * (width / 40);
+        const int artGap = std::max(16, gui->getHeight() * 16 / 1080);
+        int tallest = line;
+        content = illustrated ? static_cast<int>(300 * scale) : line * 5;
+        for (const auto &row : options) {
+            const int column = row.image.empty() ? previewWidth : previewWidth - previewWidth / 3 - artGap;
+            const int heading = text->measureText(row.label, column, "heading").second;
+            const int description = text->measureText(row.detail, column).second;
+            content = std::max(content, heading + (row.enabled ? 1 : 3) * line + description);
+            tallest = std::max(tallest, text->measureText("> " + row.label, listWidth - 20).second);
+        }
+        content = std::max(content, static_cast<int>(options.size()) * std::max(44, tallest + 16));
+    }
+    const int height = getShellHeaderHeight(gui) + content + static_cast<int>(176 * scale);
+    layout->setRuntimeH(std::min(gui->getHeight() * 94 / 100, height));
 }
 
 void CGameCampaignBrowserPanel::renderObject(std::shared_ptr<CGui> gui, std::shared_ptr<SDL_Rect> rect, int frameTime) {
@@ -387,50 +532,61 @@ void CGameCampaignBrowserPanel::renderObject(std::shared_ptr<CGui> gui, std::sha
     }
     panelWidth = rect->w;
     panelHeight = rect->h;
-    const std::string navigationHint = textInputMode
-                                           ? "Tab / Shift+Tab: focus  |  Enter: activate  |  Esc: back"
-                                           : "Tab / Shift+Tab: focus  |  Enter / Space: activate  |  Esc: back";
-    const int bodyLine = gui->getTextManager()->measureText("Ag", panelWidth, "body").second;
-    hintHeight = gui->getTextManager()->measureText(navigationHint, std::max(1, panelWidth - 40), "small").second + 4;
-    const int actionTextHeight =
-        gui->getTextManager()->measureText(actionLabel, panelWidth * 37 / 100 - 24, "body").second;
-    const int backTextHeight = gui->getTextManager()->measureText(backLabel, panelWidth * 25 / 100 - 24, "body").second;
-    buttonHeight = std::max(48, std::max(actionTextHeight, backTextHeight) + 24);
     compactLayout = !textInputMode && panelWidth < static_cast<int>(1200 * gui->getTextScale());
+    const bool wideMenu = frontispiece && !compactLayout;
+    std::string navigationHint = textInputMode ? "Tab / Shift+Tab: focus  |  Enter: activate  |  Esc: back"
+                                               : "Tab / Shift+Tab: focus  |  Enter / Space: activate  |  Esc: back";
+    const int bodyLine = gui->getTextManager()->measureText("Ag", panelWidth, "body").second;
+    hintHeight = gui->getTextManager()->measureText(navigationHint, std::max(1, hintRect().w), "small").second + 4;
+    const int actionTextHeight = gui->getTextManager()->measureText(actionLabel, actionRect().w - 24, "plate").second;
+    const int backTextHeight = gui->getTextManager()->measureText(backLabel, backRect().w - 24, "plate").second;
+    buttonHeight = std::max(48, std::max(actionTextHeight, backTextHeight) + 24);
     setFocusRegion(focusRegion);
     headerHeight = getShellHeaderHeight(gui) + (characterChoices && !compactLayout ? hintHeight : 0) + 16;
     footerHeight = buttonHeight + hintHeight + 40;
-    const int labelWidth = compactLayout      ? panelWidth - std::max(16, panelWidth / 40) * 2
-                           : characterChoices ? panelWidth * 22 / 100
-                                              : panelWidth * 38 / 100;
+    const int labelWidth = listRect(0).w;
+    const std::string labelRole = wideMenu ? "heading" : "body";
     if (measuredLabelWidth != labelWidth || measuredLabelLine != bodyLine) {
         int labelHeight = bodyLine;
         for (const auto *values : {&options, &races})
-            for (const auto &option : *values)
-                labelHeight =
-                    std::max(labelHeight,
-                             gui->getTextManager()->measureText("> " + option.label, labelWidth - 20, "body").second);
-        rowHeight = std::max(44, labelHeight + 16);
+            for (const auto &option : *values) {
+                const auto label = frontispiece ? option.label : "> " + option.label;
+                const auto measured = gui->getTextManager()->measureText(label, labelWidth - 20, labelRole);
+                labelHeight = std::max(labelHeight, measured.second);
+            }
+        rowHeight = wideMenu ? labelHeight + 32 : std::max(44, labelHeight + 16);
         measuredLabelWidth = labelWidth;
         measuredLabelLine = bodyLine;
     }
     if (compactLayout)
         headerHeight += hintHeight + 12;
+    if (frontispiece) {
+        const int close = getCloseable() ? getShellCloseWidth(gui) + UiTheme::scaled(gui, 24) : 0;
+        const int titleWidth = wideMenu ? panelWidth * 43 / 100 : panelWidth - close;
+        const auto masthead = gui->getTextManager()->measureText(title, 0, "masthead");
+        const std::string role =
+            masthead.first + 12 <= titleWidth && masthead.second <= panelHeight / 5 ? "masthead" : "title";
+        const int height = gui->getTextManager()->measureText(title, std::max(1, titleWidth), role).second;
+        if (wideMenu) {
+            const int gap = panelHeight / 24;
+            const int rows = std::min(static_cast<int>(options.size()), panelHeight / rowHeight);
+            headerHeight = std::max(height + gap + 8, (panelHeight + height + gap - rows * rowHeight) / 2);
+        } else {
+            headerHeight = std::max(headerHeight, height + hintHeight + 24);
+        }
+        renderFrontispiece(gui, *rect, height, role);
+    }
     auto absolute = [&](SDL_Rect value) {
         value.x += rect->x;
         value.y += rect->y;
         return std::make_shared<SDL_Rect>(value);
     };
-    auto fill = [&](const SDL_Rect &local, SDL_Color color) {
-        auto target = absolute(local);
-        UiTheme::fill(gui->getRenderer(), *target, color);
-    };
+    const auto focusInk = gui->isHighContrast() ? UiTheme::Ivory : UiTheme::Accent;
     if (compactLayout) {
         for (int page = 0; page <= (characterChoices ? 2 : 1); ++page) {
             auto target = pageRect(page);
-            fill(target, page == activePage ? UiTheme::Selection : UiTheme::Background);
-            UiTheme::stroke(gui->getRenderer(), *absolute(target),
-                            page == activePage ? UiTheme::Accent : UiTheme::Border);
+            UiTheme::plate(gui, *absolute(target), pressedTarget == PAGE_TARGET + page, true, page == activePage,
+                           hoveredTarget == PAGE_TARGET + page);
             const auto label = characterChoices ? (page == 0   ? "Class"
                                                    : page == 1 ? "Race"
                                                                : "Preview")
@@ -450,7 +606,7 @@ void CGameCampaignBrowserPanel::renderObject(std::shared_ptr<CGui> gui, std::sha
             offset = std::clamp(offset, std::max(0, selected - visibleRows + 1), selected);
         offset = std::clamp(offset, 0, std::max(0, static_cast<int>(values.size()) - visibleRows));
         if (characterChoices && !compactLayout) {
-            gui->getTextManager()->drawTextStyled(column == 0 ? "CLASS" : "RACE",
+            gui->getTextManager()->drawTextStyled(column == 0 ? "Class" : "Race",
                                                   absolute({bounds.x, bounds.y - hintHeight - 4, bounds.w, hintHeight}),
                                                   "small", activeColumn == column ? UiTheme::Accent : UiTheme::Muted);
         }
@@ -459,33 +615,54 @@ void CGameCampaignBrowserPanel::renderObject(std::shared_ptr<CGui> gui, std::sha
             const auto &option = values[index];
             SDL_Rect rowRect{bounds.x, bounds.y + row * rowHeight, bounds.w, rowHeight - 6};
             const int target = index + (column == 1 ? RACE_TARGET : 0);
-            fill(rowRect, !option.enabled                                ? UiTheme::Background
-                          : index == selected || target == hoveredTarget ? UiTheme::Selection
-                                                                         : UiTheme::Panel);
-            if (index == selected) {
-                UiTheme::stroke(gui->getRenderer(), *absolute(rowRect),
-                                focusRegion == (column == 0 ? FocusRegion::Choices : FocusRegion::Race)
-                                    ? UiTheme::Accent
-                                    : UiTheme::Border);
+            const bool focused = focusRegion == (column == 0 ? FocusRegion::Choices : FocusRegion::Race);
+            const bool current = index == selected;
+            if (frontispiece || characterChoices || current || target == hoveredTarget || target == pressedTarget) {
+                UiTheme::plate(gui, *absolute(rowRect), target == pressedTarget, option.enabled, current && focused,
+                               target == hoveredTarget || current);
+            } else {
+                UiTheme::fill(gui->getRenderer(), *absolute({rowRect.x, rowRect.y + rowRect.h, rowRect.w, 1}),
+                              UiTheme::Border);
             }
-            const std::string marker = index == selected ? "> " : "  ";
-            gui->getTextManager()->drawTextStyled(
-                marker + option.label, absolute({rowRect.x + 10, rowRect.y + 7, rowRect.w - 20, rowRect.h - 14}),
-                "body", option.enabled ? UiTheme::Text : UiTheme::Muted);
+            const auto ink = option.enabled ? UiTheme::Text : UiTheme::Muted;
+            if (frontispiece) {
+                if (current) {
+                    const int textWidth = gui->getTextManager()->measureText(option.label, 0, labelRole).first;
+                    const int space = (rowRect.w - textWidth) / 2;
+                    const int width = space - rowRect.h;
+                    if (width > rowRect.h / 2) {
+                        const int middle = rowRect.y + rowRect.h / 2;
+                        for (const int x : {rowRect.x + rowRect.h / 2, rowRect.x + rowRect.w - space + rowRect.h / 2})
+                            UiTheme::rule(gui, *absolute({x, middle, width, 1}));
+                    }
+                }
+                gui->getTextManager()->drawTextStyled(option.label,
+                                                      absolute({rowRect.x + 10, rowRect.y, rowRect.w - 20, rowRect.h}),
+                                                      labelRole, ink, true);
+            } else {
+                const std::string marker = current ? "> " : "  ";
+                gui->getTextManager()->drawTextStyled(
+                    marker + option.label, absolute({rowRect.x + 10, rowRect.y + 5, rowRect.w - 20, rowRect.h - 10}),
+                    labelRole, ink);
+            }
         }
         if (static_cast<int>(values.size()) > visibleRows) {
             const auto range = std::to_string(offset + 1) + "-" +
                                std::to_string(std::min(offset + visibleRows, static_cast<int>(values.size()))) + " / " +
                                std::to_string(values.size());
-            gui->getTextManager()->drawTextStyled(
-                range, absolute({bounds.x, bounds.y + bounds.h + 4, bounds.w, hintHeight}), "small", UiTheme::Muted);
+            const auto count = absolute({bounds.x, bounds.y + bounds.h + 4, bounds.w, hintHeight});
+            if (frontispiece)
+                UiTheme::paper(gui, *count);
+            gui->getTextManager()->drawTextStyled(range, count, "small", UiTheme::Muted, frontispiece);
         }
     }
     if (textInputMode) {
         const auto inputRect = this->inputRect();
-        fill(inputRect, inputSelectAll ? UiTheme::Selection : UiTheme::Background);
-        UiTheme::stroke(gui->getRenderer(), *absolute(inputRect),
-                        focusRegion == FocusRegion::Choices ? UiTheme::Accent : UiTheme::Border);
+        const auto field = absolute(inputRect);
+        const auto selected = gui->isHighContrast() ? SDL_Color{62, 51, 35, 255} : UiTheme::Selection;
+        const auto background = gui->isHighContrast() ? UiTheme::Ink : UiTheme::Background;
+        UiTheme::fill(gui->getRenderer(), *field, inputSelectAll ? selected : background);
+        UiTheme::stroke(gui->getRenderer(), *field, focusRegion == FocusRegion::Choices ? focusInk : UiTheme::Border);
         std::string visibleInput = inputText + (focusRegion == FocusRegion::Choices ? "|" : "");
         while (visibleInput.size() > 1 &&
                gui->getTextManager()->measureText(visibleInput, 0, "body").first > inputRect.w - 32) {
@@ -506,30 +683,26 @@ void CGameCampaignBrowserPanel::renderObject(std::shared_ptr<CGui> gui, std::sha
         const auto detail = absolute(detailRect());
         renderDetail(gui, detail, frameTime);
         if (focusRegion == FocusRegion::Details)
-            UiTheme::stroke(gui->getRenderer(), *detail, UiTheme::Accent);
+            UiTheme::stroke(gui->getRenderer(), *detail, focusInk);
         if (detailHeight > detail->h) {
+            if (characterChoices && focusRegion == FocusRegion::Details)
+                navigationHint = "PgUp/PgDn: scroll | Tab: focus | Enter: begin | Esc: back";
             SDL_Rect track{detail->x + detail->w - 4, detail->y, 4, detail->h};
             UiTheme::fill(gui->getRenderer(), track, UiTheme::Border);
             const int thumbHeight = std::max(16, detail->h * detail->h / detailHeight);
             track.y += detailOffset * (detail->h - thumbHeight) / std::max(1, detailHeight - detail->h);
             track.h = thumbHeight;
-            UiTheme::fill(gui->getRenderer(), track, UiTheme::Accent);
+            UiTheme::fill(gui->getRenderer(), track, focusInk);
         }
     }
-    fill(backRect(), UiTheme::Panel);
-    fill(actionRect(), canConfirm() ? UiTheme::Selection : UiTheme::Background);
-    UiTheme::stroke(gui->getRenderer(), *absolute(backRect()),
-                    focusRegion == FocusRegion::Back || hoveredTarget == BACK_TARGET ? UiTheme::Accent
-                                                                                     : UiTheme::Border);
-    UiTheme::stroke(gui->getRenderer(), *absolute(actionRect()),
-                    focusRegion == FocusRegion::Confirm || hoveredTarget == CONFIRM_TARGET ? UiTheme::Accent
-                                                                                           : UiTheme::Border);
-    gui->getTextManager()->drawTextStyled(backLabel, absolute(backRect()), "body", UiTheme::Text, true);
-    gui->getTextManager()->drawTextStyled(actionLabel, absolute(actionRect()), "body",
+    UiTheme::plate(gui, *absolute(backRect()), pressedTarget == BACK_TARGET, true, focusRegion == FocusRegion::Back,
+                   hoveredTarget == BACK_TARGET);
+    UiTheme::plate(gui, *absolute(actionRect()), pressedTarget == CONFIRM_TARGET, canConfirm(),
+                   focusRegion == FocusRegion::Confirm, hoveredTarget == CONFIRM_TARGET);
+    gui->getTextManager()->drawTextStyled(backLabel, absolute(backRect()), "plate", UiTheme::Text, true);
+    gui->getTextManager()->drawTextStyled(actionLabel, absolute(actionRect()), "plate",
                                           canConfirm() ? UiTheme::Text : UiTheme::Muted, true);
-    gui->getTextManager()->drawTextStyled(navigationHint,
-                                          absolute({20, panelHeight - hintHeight - 10, panelWidth - 40, hintHeight}),
-                                          "small", UiTheme::Muted, true);
+    gui->getTextManager()->drawTextStyled(navigationHint, absolute(hintRect()), "small", UiTheme::Muted, true);
 }
 
 std::string CGameCampaignBrowserPanel::awaitChoice() {
@@ -550,10 +723,19 @@ void CGameCampaignBrowserPanel::setSelectedId(std::string value) { selectedId = 
 
 std::string CGameCampaignBrowserPanel::getDetailText() { return detailText; }
 
+bool CGameCampaignBrowserPanel::showsParagraph(const DetailParagraph &paragraph) const {
+    const int top = paragraph.y - detailOffset;
+    const int bottom = top + paragraph.height;
+    // A description taller than the viewport must still be readable by scrolling within it.
+    if (characterChoices && paragraph.height <= textBounds.h)
+        return top >= 0 && bottom <= textBounds.h;
+    return bottom > 0 && top < textBounds.h;
+}
+
 std::string CGameCampaignBrowserPanel::getVisibleDetailText() const {
     std::string visible;
     for (const auto &paragraph : detailParagraphs)
-        if (paragraph.y + paragraph.height > detailOffset && paragraph.y < detailOffset + detailRect().h)
+        if (showsParagraph(paragraph))
             visible += paragraph.text + "\n";
     return visible;
 }
@@ -568,42 +750,61 @@ void CGameCampaignBrowserPanel::renderDetail(std::shared_ptr<CGui> gui, std::sha
     if (!gui || !rect || rect->w <= 0 || rect->h <= 0)
         return;
     auto image = UiArtwork::texture(gui, detailImage);
-    const auto artwork = UiArtwork::layout(gui, image, *rect, compactLayout);
+    const int pad = characterChoices ? std::min({UiTheme::scaled(gui, 12), rect->w / 12, rect->h / 8}) : 0;
+    const bool tight = characterChoices && rect->h < 8 * measuredLabelLine;
+    const int verticalPad = tight ? std::min(pad, 2) : pad;
+    const int sectionGap = characterChoices && !tight ? measuredLabelLine / 2 : 0;
+    const SDL_Rect inner{rect->x + pad, rect->y + verticalPad, rect->w - 2 * pad, rect->h - 2 * verticalPad};
+    // On the preview tab the entire parchment is available, even when the choice lists need separate tabs.
+    const bool stacked = compactLayout && (!characterChoices || inner.w < 480 * gui->getTextScale());
+    const auto artwork = UiArtwork::layout(gui, image, inner, stacked);
     artworkBounds = artwork.image;
     textBounds = artwork.text;
     auto textRect = std::make_shared<SDL_Rect>(textBounds);
     if (detailMeasuredWidth != textRect->w || detailMeasuredTextScale != gui->getTextScale() ||
-        detailMeasuredInset != artwork.inset) {
+        detailMeasuredInset != artwork.inset || detailMeasuredGap != sectionGap) {
         detailParagraphs.clear();
-        detailHeight = artwork.inset;
+        int y = artwork.inset;
         const int lineHeight = gui->getTextManager()->measureText("Ag", textRect->w, "body").second;
         std::istringstream lines(detailText);
         std::string line;
         while (std::getline(lines, line)) {
-            if (compactLayout && line.empty())
+            if ((compactLayout || characterChoices) && line.empty()) {
+                y += sectionGap;
                 continue;
+            }
             std::size_t offset = 0;
             do {
                 auto end = std::min(offset + 1024, line.size());
                 while (end < line.size() && end > offset && (static_cast<unsigned char>(line[end]) & 0xc0) == 0x80)
                     --end;
                 const auto part = line.substr(offset, end - offset);
+                const bool heading =
+                    selectedIndex >= 0 && detailParagraphs.empty() && part.starts_with(options[selectedIndex].label);
+                const auto role = heading ? "heading" : "body";
                 const int height =
-                    std::max(lineHeight, gui->getTextManager()->measureText(part, textRect->w, "body").second);
-                detailParagraphs.push_back({part, detailHeight, height});
-                detailHeight += height;
+                    std::max(lineHeight, gui->getTextManager()->measureText(part, textRect->w, role).second);
+                detailParagraphs.push_back({part, y, height, heading});
+                y += height;
                 offset = end;
             } while (offset < line.size());
         }
         detailMeasuredWidth = textRect->w;
         detailMeasuredTextScale = gui->getTextScale();
         detailMeasuredInset = artwork.inset;
+        detailMeasuredGap = sectionGap;
     }
+    detailHeight =
+        detailParagraphs.empty() ? artwork.inset : detailParagraphs.back().y + detailParagraphs.back().height;
+    detailHeight += 2 * verticalPad;
     detailOffset = std::clamp(detailOffset, 0, std::max(0, detailHeight - rect->h));
-    UiArtwork::draw(gui, image, artwork.image, *rect, compactLayout ? detailOffset : 0);
+    if (!stacked && artworkBounds.w > 0)
+        artworkBounds.y = inner.y;
+    UiArtwork::draw(gui, image, artworkBounds, inner, stacked ? detailOffset : 0);
     for (const auto &paragraph : detailParagraphs)
-        if (paragraph.y + paragraph.height > detailOffset && paragraph.y < detailOffset + rect->h)
-            gui->getTextManager()->drawTextStyled(paragraph.text, textRect, "body", UiTheme::Text, false,
+        if (showsParagraph(paragraph))
+            gui->getTextManager()->drawTextStyled(paragraph.text, textRect, paragraph.heading ? "heading" : "body",
+                                                  paragraph.heading ? UiTheme::Accent : UiTheme::Text, false,
                                                   paragraph.y - detailOffset);
 }
 
@@ -623,12 +824,12 @@ void CGameCampaignBrowserPanel::clickCancel(std::shared_ptr<CGui> gui) {
 }
 
 bool CGameCampaignBrowserPanel::keyboardEvent(std::shared_ptr<CGui> gui, SDL_EventType type, SDL_Keycode key) {
-    if (type == SDL_KEYDOWN && key == SDLK_ESCAPE) {
+    if (type == SDL_EVENT_KEY_DOWN && key == SDLK_ESCAPE) {
         // Escape is a cancel path: it resolves the browser to an empty stable id.
         clickCancel(gui);
-    } else if (managedChoices && type == SDL_KEYDOWN) {
+    } else if (managedChoices && type == SDL_EVENT_KEY_DOWN) {
         if (key == SDLK_TAB) {
-            moveFocus((SDL_GetModState() & KMOD_SHIFT) != 0);
+            moveFocus((SDL_GetModState() & SDL_KMOD_SHIFT) != 0);
         } else if (key == SDLK_RETURN || key == SDLK_KP_ENTER ||
                    (key == SDLK_SPACE && (!textInputMode || focusRegion != FocusRegion::Choices))) {
             focusRegion == FocusRegion::Back ? clickCancel(gui) : clickSelect(gui);
@@ -645,7 +846,7 @@ bool CGameCampaignBrowserPanel::keyboardEvent(std::shared_ptr<CGui> gui, SDL_Eve
                     } while (!inputText.empty());
                 }
                 inputSelectAll = false;
-            } else if (key == SDLK_a && (SDL_GetModState() & KMOD_CTRL)) {
+            } else if (key == SDLK_A && (SDL_GetModState() & SDL_KMOD_CTRL)) {
                 inputSelectAll = true;
             } else if (key == SDLK_DELETE && inputSelectAll) {
                 inputText.clear();
@@ -684,9 +885,9 @@ bool CGameCampaignBrowserPanel::mouseEvent(std::shared_ptr<CGui> gui, SDL_EventT
     }
     if (button == SDL_BUTTON_LEFT) {
         const int target = hitTarget(x, y);
-        if (type == SDL_MOUSEBUTTONDOWN) {
+        if (type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
             pressedTarget = target;
-        } else if (type == SDL_MOUSEBUTTONUP) {
+        } else if (type == SDL_EVENT_MOUSE_BUTTON_UP) {
             const bool activate = target >= 0 && target == pressedTarget;
             pressedTarget = -1;
             if (activate) {

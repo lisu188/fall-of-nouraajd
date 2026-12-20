@@ -69,11 +69,14 @@ def callbackCode(source, filename):
         "quantity",
         "hasItems",
         "findItems",
+        "cityFlag",
         "applyCondition",
         "recordMatches",
         "setStanding",
         "applyEffects",
         "custody",
+        "charmEffects",
+        "endCharm",
         "canInteract",
         "attack",
         "canQuestOutcome",
@@ -225,6 +228,7 @@ class SourceCreature(SourceObject):
     def __init__(self, game, name, **properties):
         super().__init__(game, name, hp=70, phaseMin=7, phaseMax=7, **properties)
         self.items, self.equipped = [], {}
+        self.effects = set()
 
     def isPlayer(self):
         return self.name == "player"
@@ -240,6 +244,12 @@ class SourceCreature(SourceObject):
 
     def getEquipped(self):
         return dict(self.equipped)
+
+    def getEffects(self):
+        return self.effects.copy()
+
+    def setEffects(self, effects):
+        self.effects = set(effects)
 
     def setController(self, controller):
         self.properties["controller"] = controller
@@ -1175,6 +1185,15 @@ class BaldursGateTamokoFinalMeetingTest(unittest.TestCase):
                     else:
                         self.assertFalse(f.settle([])[0])
                     self.assertEqual(before, f.snapshot())
+
+    def testAuthoredAttackEndsOnlyCharmEffectsAtTheFinalMeeting(self):
+        f = TamokoFixture()
+        other = SourceObject(f.game, "unrelatedEffect")
+        f.actor.setEffects({other, SourceObject(f.game, "cityCharmEffect"), SourceObject(f.game, "cityCharmEffect")})
+        with self.assertRaises(StopIteration) as attack:
+            next(f.dialog.attack())
+        self.assertTrue(attack.exception.value)
+        self.assertEqual({other}, f.actor.getEffects())
 
     def testAuthoredAttackInvalidatesThePendingFriendlyFinalChoice(self):
         f = TamokoFixture()

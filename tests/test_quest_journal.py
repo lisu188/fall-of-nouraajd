@@ -87,6 +87,9 @@ class JournalObject:
     def getTurn(self):
         return 12
 
+    def getItems(self):
+        return list(self.items)
+
     def hasItem(self, predicate):
         return any(predicate(item) for item in self.items)
 
@@ -513,6 +516,34 @@ class MapQuestJournalTest(unittest.TestCase):
                 quest.properties.update(name="citySevenSunsWarningLead", typeId="citySevenSunsWarningLead")
                 player.quests.append(quest)
                 self.assertOpenWarningLeadRoundTrip(game, source, destination, player, quest)
+
+    def testPetrineCapturedHintReflectsTheRingAtDeparture(self):
+        classes = loadQuestClasses(REPO_ROOT / "res/maps/baldursGate/script.py")
+        game, source, destination, player = self.createSession("baldursGate")
+        self.prepareSource("baldursGate", source, player, classes)
+        quest = classes["BaldursGateQuest"](game)
+        quest.properties.update(name="cityPetrineRingQuest", typeId="cityPetrineRingQuest", questKey="petrineRing")
+        player.quests.append(quest)
+        self.assertIn("upstairs", quest.getHint())
+        ring = JournalObject(game)
+        ring.setStringProperty("plugin_citySourceItem", "RING16")
+        player.items.append(ring)
+        quest.captureJournal(False)
+        saved = json.loads(json.dumps(quest.properties))
+        expected = self.journalText(quest)
+        self.assertIn("Return", expected[0])
+        self.assertIn("North ward", expected[2])
+        self.assertEqual([ring], player.items)
+
+        player.items.remove(ring)
+        self.assertIn("upstairs", quest.getHint())
+        game.map = destination
+        restored = classes["BaldursGateQuest"](game)
+        restored.properties = saved
+        player.quests[:] = [restored]
+        with patch.object(player, "getItems", side_effect=AssertionError("Read inventory on another map")):
+            self.assertEqual(expected, self.journalText(restored))
+        self.assertEqual([], player.items)
 
     def test_authored_quest_matrix_keeps_all_33_journals_and_destination_state(self):
         roster = set()

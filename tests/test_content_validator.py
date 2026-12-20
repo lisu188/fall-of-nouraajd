@@ -19,6 +19,7 @@ import tempfile
 import textwrap
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 if str(REPO_ROOT) not in sys.path:
@@ -95,6 +96,114 @@ class ContentValidatorTest(unittest.TestCase):
             issues,
             "res/maps/broken/map.json",
             'duplicate JSON object key "width"',
+        )
+
+    def testNullDocumentsCannotSilentlySkipResourceValidation(self):
+        root = self.make_fixture()
+        paths = (
+            "res/campaigns/empty/campaign.json",
+            "res/config/extra.json",
+            "res/maps/broken/extra.json",
+            "res/maps/empty/map.json",
+            "res/plugins/manifest.json",
+            "scripts/type_registration_exclusions.json",
+        )
+        for name in paths:
+            path = root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("null\n", encoding="utf-8")
+
+        self.assertEqual(
+            [f"{name}: $: expected top-level JSON object" for name in paths],
+            [str(issue) for issue in validate_repo(root)],
+        )
+
+    def testInvalidUtf8DoesNotHideOtherResourceErrors(self):
+        root = self.make_fixture()
+        (root / "res/config/badEncoding.json").write_bytes(b'{"label":"\xff"}')
+        (root / "res/config/badSyntax.json").write_text('{\n"items": ]}', encoding="utf-8")
+
+        issues = validate_repo(root)
+
+        self.assertEqual(["res/config/badEncoding.json", "res/config/badSyntax.json"], [i.path for i in issues])
+        self.assertIn("invalid UTF-8", issues[0].message)
+        self.assertEqual("line 2 column 10", issues[1].location)
+
+    def testUnreadableJsonReportsTheAffectedFile(self):
+        root = self.make_fixture()
+        (root / "res/config/unreadable.json").mkdir()
+
+        self.assertIssueContains(validate_repo(root), "res/config/unreadable.json", "cannot read JSON file")
+
+    def testExcessiveJsonNestingReportsTheAffectedFile(self):
+        root = self.make_fixture()
+        depth = 1024
+        text = '{"values":' + "[" * depth + "0" + "]" * depth + "}"
+        (root / "res/config/deep.json").write_text(text, encoding="utf-8")
+
+        self.assertIssueContains(validate_repo(root), "res/config/deep.json", "JSON nesting")
+
+    def testDeepObjectDiagnosticsLeaveRoomForFieldAndPathFormatting(self):
+        root = self.make_fixture()
+        path = root / "res/config/deep.json"
+        depth = min(1024, sys.getrecursionlimit() - 20)
+        text = '{"nested":' + '{"class":"CItem","properties":' * depth + "0" + "}" * (depth + 1)
+        path.write_text(text, encoding="utf-8")
+
+        self.assertIssueContains(validate_repo(root), "res/config/deep.json", "JSON nesting")
+
+    def testWideArraysAndQuotedBracketsAreNotDeepNesting(self):
+        root = self.make_fixture()
+        write_json(root / "res/config/wide.json", {"rows": [[i] for i in range(1024)], "label": "[{" * 1024})
+
+        self.assertEqual([], validate_repo(root))
+
+    def testOrdinaryTileIdsUseTheBuiltInIntegerParser(self):
+        root = self.make_fixture()
+        with patch("scripts.validate_content.parseJsonInteger", wraps=int) as check_integer:
+            self.assertEqual([], validate_repo(root))
+            check_integer.assert_not_called()
+
+    def testRejectsNumbersOutsideTheNativeJsonRange(self):
+        root = self.make_fixture()
+        path = root / "res/config/numbers.json"
+        cases = (
+            ("NaN", "non-finite JSON number"),
+            ("Infinity", "non-finite JSON number"),
+            ("-Infinity", "non-finite JSON number"),
+            ("1e309", "non-finite JSON number"),
+            ("-1e309", "non-finite JSON number"),
+            ("18446744073709551616", "JSON integer out of range"),
+            ("-9223372036854775809", "JSON integer out of range"),
+            ("9" * 5000, "JSON integer out of range"),
+        )
+        for token, message in cases:
+            with self.subTest(token=token[:24]):
+                path.write_text('{"numbers": [0, ' + token + "]}", encoding="utf-8")
+                self.assertIssueContains(validate_repo(root), "res/config/numbers.json", message)
+
+    def testRejectsUnpairedUnicodeSurrogatesInJsonKeysAndValues(self):
+        root = self.make_fixture()
+        path = root / "res/config/unicode.json"
+        for text in (r'{"\udc00": 1}', r'{"label": ["\uD800"]}', r'{"label": "\ud800\u0041"}'):
+            with self.subTest(text=text):
+                path.write_text(text, encoding="utf-8")
+                self.assertIssueContains(validate_repo(root), "res/config/unicode.json", "unpaired Unicode surrogate")
+
+    def testValidJsonBoundariesAndLiteralEscapesArePreserved(self):
+        root = self.make_fixture()
+        path = root / "res/config/values.json"
+        path.write_text(
+            r'{"values": [null, "NaN", "Infinity", "\\uD800", "\ud83d\ude00", '
+            r"-9223372036854775808, 18446744073709551615, 1e308, 1e-9999]}",
+            encoding="utf-8",
+        )
+
+        validator = ContentValidator(root)
+        self.assertEqual([], validator.validate())
+        self.assertEqual(
+            [None, "NaN", "Infinity", r"\uD800", "\U0001f600", -(2**63), 2**64 - 1, 1e308, 0.0],
+            validator.global_files[path.resolve()]["values"],
         )
 
     def _declare_map_assets(self, root, assets):
@@ -1196,6 +1305,72 @@ class ContentValidatorTest(unittest.TestCase):
         gooby_issues = [str(issue) for issue in issues if "gooby" in str(issue).lower()]
         self.assertEqual([], gooby_issues)
 
+    def testCityClockResolvesOnlySpawnedCreatureNamesAndAuthoredOutcomeReads(self):
+        import ast
+
+        from scripts.validate_content import ConfigEntry, MapContext, ScriptAnalyzer
+
+        directory = REPO_ROOT / "res/maps/baldursGate"
+        registry = {
+            "actorDefinitions": 'city-json:[{"id":"captain","sourceCreature":"SCAR","sourceArea":"AR0607"}]',
+            "questDefinitions": 'city-json:{"quests":[{"id":"report","outcomes":[{"id":"complete"}]}]}',
+        }
+        actor = {"class": "CCreature", "properties": {"sourceCreature": "SCAR", "sourceArea": "AR0607"}}
+        clock = {"class": "BaldursGateClock", "properties": registry}
+        config = {"cityClock": clock, "captain": actor, "unusedCaptain": actor}
+        entries = {key: ConfigEntry(key, value, directory / "config.json") for key, value in config.items()}
+        script = """
+            class BaldursGateClock:
+                def spawnActors(self):
+                    for row in read(self, "actorDefinitions", []):
+                        actor = self.getGame().createObject(row["id"])
+                        actor.setStringProperty("name", row["id"])
+                        self.getMap().addObject(actor)
+            class BaldursGateDialog:
+                def canQuestOutcome(self, key, outcome_key):
+                    return not self.getMap().getBoolProperty(questOutcomeProperty(key, outcome_key))
+                def report(self):
+                    game_map = self.getMap()
+                    game_map.getObjectByName("captain")
+                    game_map.getObjectByName("unusedCaptain")
+                    game_map.setBoolProperty("plugin_cityOutcome_report_complete", True)
+                    game_map.setBoolProperty("plugin_cityOutcome_report_typo", True)
+        """
+
+        def validate(source=script, name="baldursGate"):
+            analyzer = ScriptAnalyzer(directory / "script.py")
+            analyzer.visit(ast.parse(textwrap.dedent(source)))
+            context = MapContext(name, directory, directory / "map.json", {}, entries, {}, analyzer.info, {"cityClock"})
+            validator = ContentValidator(REPO_ROOT)
+            validator._validate_script_refs(context, entries, set(), set())
+            validator._validate_script_property_hygiene(context)
+            return sorted(issue.message for issue in validator.issues)
+
+        issues = validate()
+        self.assertEqual(2, len(issues), issues)
+        self.assertIn('unknown map object name "unusedCaptain"', issues)
+        self.assertTrue(any("write-only map" in issue and "report_typo" in issue for issue in issues))
+        self.assertEqual(4, len(validate(name="elsewhere")))
+        for before, after in (
+            ('setStringProperty("name"', 'setStringProperty("label"'),
+            ('"actorDefinitions"', '"otherDefinitions"'),
+            ('createObject(row["id"])', 'createObject(row["alias"])'),
+            ("self.getMap().addObject(actor)", "self.getGame().addObject(actor)"),
+        ):
+            with self.subTest(missing=before):
+                self.assertIn('unknown map object name "captain"', validate(script.replace(before, after)))
+        for before, after in (
+            ("questOutcomeProperty", "otherProperty"),
+            ("questOutcomeProperty(key, outcome_key)", "questOutcomeProperty(outcome_key, key)"),
+            ("self.getMap().getBoolProperty", "self.getMap().getPlayer().getBoolProperty"),
+        ):
+            with self.subTest(missing=before):
+                self.assertTrue(any("report_complete" in issue for issue in validate(script.replace(before, after))))
+        actor["properties"]["sourceCreature"] = "OTHER"
+        self.assertIn('unknown map object name "captain"', validate())
+        registry["questDefinitions"] = "city-json:invalid"
+        self.assertEqual(4, len(validate()))
+
     def testCityPropertyAllowancesHaveExactDataAndNativeConsumers(self):
         from scripts.validate_content import SCRIPT_PROPERTY_HYGIENE_ALLOWLIST
 
@@ -1896,6 +2071,93 @@ class ContentValidatorTest(unittest.TestCase):
             'warriorClass.properties.levelling["0"]',
             'levelling key "0" must be a positive-integer string',
         )
+
+    def testClassUnlockLevelMustFitTheNativeSignedInteger(self):
+        root = self.make_fixture()
+        self._register_creature_class_type(root)
+        levels = {key: {"class": "CInteraction"} for key in ("1", "2147483647", "2147483648")}
+        self._write_creature_class(root, {"levelling": levels})
+
+        issues = validate_repo(root)
+
+        self.assertEqual(1, len(issues), [str(issue) for issue in issues])
+        self.assertIssueContains(
+            issues,
+            "res/config/creature_classes.json",
+            'warriorClass.properties.levelling["2147483648"]',
+            "positive-integer string",
+            "2147483647",
+        )
+
+    def testCreatureUnlockLevelsAreCheckedOnTemplatesAndRefOverrides(self):
+        root = self.make_fixture()
+        write_json(
+            root / "res/config/monsters.json",
+            {
+                "scout": {
+                    "class": "CCreature",
+                    "properties": {"levelling": {"1": {"ref": "Attack"}, "2147483648": {"ref": "Attack"}}},
+                },
+                "scoutVariant": {"ref": "scout", "properties": {"levelling": {"02": {"ref": "Attack"}}}},
+                "scoutLeader": {"ref": "scoutVariant", "properties": {"levelling": {"2147483647": {"ref": "Attack"}}}},
+            },
+        )
+
+        issues = validate_repo(root)
+
+        self.assertEqual(2, len(issues), [str(issue) for issue in issues])
+        self.assertIssueContains(
+            issues,
+            'scout.properties.levelling["2147483648"]',
+            'scoutVariant.properties.levelling["02"]',
+            "positive-integer string",
+        )
+
+    def testUnlockLevelChecksFollowPluginBasesAndIgnoreUnrelatedTables(self):
+        root = self.make_fixture()
+        (root / "res/plugins/training.py").write_text(
+            textwrap.dedent("""
+                def load(context):
+                    from game import CCreature, CEvent, register
+
+                    @register(context)
+                    class Scout(CCreature):
+                        pass
+
+                    @register(context)
+                    class Schedule(CEvent):
+                        pass
+            """),
+            encoding="utf-8",
+        )
+        write_json(
+            root / "res/config/training.json",
+            {
+                "scout": {"class": "Scout", "properties": {"levelling": {"2147483648": {"ref": "Attack"}}}},
+                "schedule": {"class": "Schedule", "properties": {"levelling": {"onStart": "Attack"}}},
+            },
+        )
+
+        issues = validate_repo(root)
+
+        self.assertEqual(1, len(issues), [str(issue) for issue in issues])
+        self.assertIssueContains(issues, 'scout.properties.levelling["2147483648"]', "positive-integer string")
+
+    def testInvalidUnlockLevelStillReportsTheInteractionError(self):
+        root = self.make_fixture()
+        self._register_creature_class_type(root)
+        for key in ("\u00b2", "\u0661", "9" * 5000, "", "01", "-1", "+1", "1_0", "1\n"):
+            with self.subTest(key=key[:24]):
+                self._write_creature_class(root, {"levelling": {key: {"ref": "LifePotion"}}})
+
+                issues = validate_repo(root)
+
+                self.assertIssueContains(
+                    issues,
+                    f"warriorClass.properties.levelling[{json.dumps(key)}]",
+                    f"levelling key {json.dumps(key)} must be a positive-integer string",
+                    'expected object resolving to "CInteraction"; got "CPotion"',
+                )
 
     def test_creature_class_duplicate_action_id_is_reported(self):
         root = self.make_fixture()
@@ -3045,15 +3307,26 @@ class ContentValidatorTest(unittest.TestCase):
         self.assertEqual([], [str(issue) for issue in issues])
 
     def test_builtin_gameplay_type_registration_makes_class_constructible(self):
-        root = self.make_fixture()
-        self.write_builtin_registration_fixture(root, "CBuiltinGameplay")
-        config_path = root / "res/maps/broken/config.json"
-        config = read_json(config_path)
-        config["builtinGameplay"] = {"class": "CBuiltinGameplay"}
-        write_json(config_path, config)
+        for row in (
+            "FN_TYPE(CBuiltinGameplay)",
+            "FN_WRAPPED(CBuiltinGameplay)",
+            "FN_TYPE(CBuiltinGameplay, CGameObject)",
+            "FN_WRAPPED(CBuiltinGameplay, CGameObject)",
+        ):
+            with self.subTest(row=row):
+                root = self.make_fixture()
+                self.write_builtin_registration_fixture(root, "CBuiltinGameplay")
+                table = root / "src/core/CGameplayTypeTable.h"
+                table.write_text(
+                    table.read_text(encoding="utf-8").replace("FN_TYPE(CBuiltinGameplay)", row), encoding="utf-8"
+                )
+                config_path = root / "res/maps/broken/config.json"
+                config = read_json(config_path)
+                config["builtinGameplay"] = {"class": "CBuiltinGameplay"}
+                write_json(config_path, config)
 
-        issues = validate_repo(root)
-        self.assertEqual([], [str(issue) for issue in issues])
+                issues = validate_repo(root)
+                self.assertEqual([], [str(issue) for issue in issues])
 
     def test_unwired_gameplay_type_table_does_not_register_classes(self):
         root = self.make_fixture()
@@ -3158,7 +3431,7 @@ class ContentValidatorTest(unittest.TestCase):
         type_table.write_text(
             textwrap.dedent(f"""
                 #define FN_GAMEPLAY_TYPES(FN_TYPE, FN_WRAPPED)                 \\
-                    FN_TYPE({class_name}, CGameObject)
+                    FN_TYPE({class_name})
             """).lstrip(),
             encoding="utf-8",
         )

@@ -17,10 +17,17 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 #pragma once
 
+#if defined(GAME_NATIVE_SDL3_RENDER_CONTEXT)
+#include <SDL3/SDL.h>
+#include <cstddef>
+#else
 #include "core/CGlobal.h"
+#endif
 
 class CRenderContext {
   public:
+    using RenderFlip = SDL_FlipMode;
+
     struct RenderStats {
         std::size_t attemptedCopies = 0;
         std::size_t successfulCopies = 0;
@@ -41,10 +48,10 @@ class CRenderContext {
               const SDL_Rect *clipRect = nullptr);
 
     bool copyEx(SDL_Texture *texture, const SDL_Rect *sourceRect, const SDL_Rect *targetRect, double angle,
-                const SDL_Point *center, SDL_RendererFlip flip, const SDL_Rect *clipRect = nullptr);
+                const SDL_Point *center, RenderFlip flip, const SDL_Rect *clipRect = nullptr);
 
     bool copyEx(SDL_Texture *texture, const SDL_Rect *sourceRect, const SDL_Rect &targetRect, double angle,
-                const SDL_Point *center, SDL_RendererFlip flip, const SDL_Rect *clipRect = nullptr);
+                const SDL_Point *center, RenderFlip flip, const SDL_Rect *clipRect = nullptr);
 
     const RenderStats &getStats() const;
 
@@ -56,7 +63,7 @@ class CRenderContext {
     bool prepareCopy(SDL_Texture *texture, const SDL_Rect *targetRect, SDL_Rect &normalizedTarget,
                      const char *operation);
 
-    bool finishCopy(int result, const char *operation);
+    bool finishCopy(bool success, const char *operation);
 
     SDL_Renderer *renderer = nullptr;
     RenderStats stats;

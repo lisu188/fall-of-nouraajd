@@ -34,12 +34,12 @@ CListView::collection_pointer CGameLootPanel::itemsCollection(const std::shared_
 std::set<std::shared_ptr<CItem>> CGameLootPanel::getItems() { return items; }
 
 bool CGameLootPanel::keyboardEvent(std::shared_ptr<CGui> gui, SDL_EventType type, SDL_Keycode i) {
-    if (type == SDL_KEYDOWN && (i == SDLK_PAGEUP || i == SDLK_PAGEDOWN)) {
+    if (type == SDL_EVENT_KEY_DOWN && (i == SDLK_PAGEUP || i == SDLK_PAGEDOWN)) {
         detailsOffset = std::clamp(detailsOffset + (i == SDLK_PAGEUP ? -1 : 1) * std::max(1, detailsViewport.h - 24), 0,
                                    detailsMaximum);
         return true;
     }
-    if (type == SDL_KEYDOWN) {
+    if (type == SDL_EVENT_KEY_DOWN) {
         if (i == SDLK_RETURN || i == SDLK_KP_ENTER) {
             close();
             return true;
@@ -63,6 +63,18 @@ std::string CGameLootPanel::getRewardsText() const {
         text += std::to_string(quantity) + " x " + label + "\n";
     }
     return text;
+}
+
+void CGameLootPanel::fitContent(const std::shared_ptr<CGui> &gui) {
+    const int padding = UiTheme::scaled(gui, 24);
+    const int width = std::min(gui->getWidth() * 94 / 100, UiTheme::scaled(gui, 820));
+    getLayout()->setRuntimeW(width);
+    detailLayout.update(gui, getRewardsText(), std::max(1, width - 2 * padding));
+    const int button =
+        std::max(UiTheme::scaled(gui, 40),
+                 gui->getTextManager()->measureText("Continue", 0, "plate").second + UiTheme::scaled(gui, 16));
+    const int height = getShellHeaderHeight(gui) + detailLayout.getContentHeight() + button + padding * 3;
+    getLayout()->setRuntimeH(std::min(gui->getHeight() * 94 / 100, height));
 }
 
 void CGameLootPanel::renderObject(std::shared_ptr<CGui> gui, std::shared_ptr<SDL_Rect> rect, int frameTime) {

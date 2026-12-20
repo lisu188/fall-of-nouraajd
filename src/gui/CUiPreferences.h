@@ -5,9 +5,27 @@ SPDX-License-Identifier: GPL-3.0-or-later
 */
 #pragma once
 #include "core/CGlobal.h"
+#include "gui/CSdlNativeResources.h"
+#include <filesystem>
+#include <memory>
 #include <set>
+#include <string>
+#include <string_view>
 
 namespace UiPreferences {
+using SdlDirectory = std::unique_ptr<char, fn::sdl::ResourceDeleter<char, SDL_free>>;
+
+inline std::filesystem::path fromSdlPath(std::string_view path) {
+    // SDL reports UTF-8 even when the native narrow filesystem encoding differs.
+    return std::filesystem::path(std::u8string(path.begin(), path.end()));
+}
+
+inline std::filesystem::path pathInDirectory(SdlDirectory directory) {
+    if (!directory)
+        return {};
+    return fromSdlPath(directory.get()) / "interface.json";
+}
+
 inline json defaults() {
     return {{"uiScale", 100},
             {"textScale", 100},
@@ -61,7 +79,7 @@ inline bool validate(const json &value) {
             return false;
         auto code = SDL_GetKeyFromName(key.get<std::string>().c_str());
         if (code == SDLK_UNKNOWN || code == SDLK_TAB || code == SDLK_RETURN || code == SDLK_KP_ENTER ||
-            code == SDLK_m || !keys.insert(code).second)
+            code == SDLK_M || !keys.insert(code).second)
             return false;
     }
     return true;

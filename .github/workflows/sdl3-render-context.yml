@@ -1,0 +1,93 @@
+name: SDL3 render context
+
+on:
+  pull_request:
+    paths:
+      - 'src/gui/CRenderContext.*'
+      - 'src/gui/CSdl*.h'
+      - 'src/gui/CUiTheme.h'
+      - 'src/gui/CAnimation.cpp'
+      - 'src/core/CPathFinder.cpp'
+      - 'src/core/CUtil.cpp'
+      - 'src/core/bindings/CModuleWorld.cpp'
+      - 'src/gui/CGui.*'
+      - 'src/gui/object/**'
+      - 'src/gui/panel/**'
+      - 'src/handler/CGuiHandler.cpp'
+      - 'src/core/CSdlInput.h'
+      - 'src/core/CMonotonicClock.h'
+      - 'src/core/CGlobal.h'
+      - 'src/gui/CTextureCache.*'
+      - 'src/gui/CTextureUtil.*'
+      - 'src/gui/CTextManager.*'
+      - 'src/gui/CUiArtwork.h'
+      - 'src/gui/panel/CCreatureView.cpp'
+      - 'res/fonts/**'
+      - 'src/core/CSdlStatus.h'
+      - 'src/core/CConcepts.h'
+      - 'src/core/CUtil.h'
+      - 'tests/sdl3/**'
+      - '.github/workflows/sdl3-render-context.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  sdl3-render-context:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - name: Build pinned SDL3
+        run: |
+          curl --fail --location --retry 3 https://github.com/libsdl-org/SDL/releases/download/release-3.4.22/SDL3-3.4.22.tar.gz -o "$RUNNER_TEMP/SDL3.tar.gz"
+          echo "60311d7eb782ba4db8dcf29c01c25e04071973a464a31dd96016dcdbe3ec9427  $RUNNER_TEMP/SDL3.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/SDL3.tar.gz" -C "$RUNNER_TEMP"
+          cmake -S "$RUNNER_TEMP/SDL3-3.4.22" -B "$RUNNER_TEMP/sdl3-build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/sdl3-install" \
+            -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TEST_LIBRARY=OFF -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF \
+            -DSDL_UNIX_CONSOLE_BUILD=ON
+          cmake --build "$RUNNER_TEMP/sdl3-build" --parallel 2
+          cmake --install "$RUNNER_TEMP/sdl3-build"
+      - name: Build pinned SDL3_image
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libpng-dev
+          curl --fail --location --retry 3 https://github.com/libsdl-org/SDL_image/releases/download/release-3.4.8/SDL3_image-3.4.8.tar.gz -o "$RUNNER_TEMP/SDL3_image.tar.gz"
+          echo "e8223b424bc7541cf84ffff5cf7e4f24ec3711c60462cb1bd6dc1d7bd7f25477  $RUNNER_TEMP/SDL3_image.tar.gz" | sha256sum --check
+          tar -xzf "$RUNNER_TEMP/SDL3_image.tar.gz" -C "$RUNNER_TEMP"
+          cmake -S "$RUNNER_TEMP/SDL3_image-3.4.8" -B "$RUNNER_TEMP/sdl3-image-build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/sdl3-install" \
+            -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/sdl3-install" -DBUILD_SHARED_LIBS=OFF \
+            -DSDLIMAGE_INSTALL=ON -DSDLIMAGE_VENDORED=OFF -DSDLIMAGE_SAMPLES=OFF -DSDLIMAGE_TESTS=OFF \
+            -DSDLIMAGE_AVIF=OFF -DSDLIMAGE_JXL=OFF -DSDLIMAGE_TIF=OFF -DSDLIMAGE_WEBP=OFF \
+            -DSDLIMAGE_PNG=ON
+          cmake --build "$RUNNER_TEMP/sdl3-image-build" --parallel 2
+          cmake --install "$RUNNER_TEMP/sdl3-image-build"
+      - name: Build pinned SDL3_ttf
+        run: |
+          sudo apt-get install -y libfreetype6-dev libharfbuzz-dev
+          git init "$RUNNER_TEMP/sdl3-ttf-src"
+          git -C "$RUNNER_TEMP/sdl3-ttf-src" fetch --depth 1 https://github.com/libsdl-org/SDL_ttf.git a1ce3670aec736ecbf0936c43f2f0cc53aa61e5b
+          git -C "$RUNNER_TEMP/sdl3-ttf-src" checkout --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/sdl3-ttf-src" rev-parse HEAD)" = "a1ce3670aec736ecbf0936c43f2f0cc53aa61e5b"
+          cmake -S "$RUNNER_TEMP/sdl3-ttf-src" -B "$RUNNER_TEMP/sdl3-ttf-build" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/sdl3-install" \
+            -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/sdl3-install" -DBUILD_SHARED_LIBS=OFF \
+            -DSDLTTF_INSTALL=ON -DSDLTTF_VENDORED=OFF -DSDLTTF_SAMPLES=OFF \
+            -DSDLTTF_HARFBUZZ=ON -DSDLTTF_PLUTOSVG=OFF -DSDLTTF_STRICT=ON
+          cmake --build "$RUNNER_TEMP/sdl3-ttf-build" --parallel 2
+          cmake --install "$RUNNER_TEMP/sdl3-ttf-build"
+      - name: Configure native SDL3 regression
+        run: cmake -S tests/sdl3 -B cmake-build-sdl3-render -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/sdl3-install"
+      - name: Build native SDL3 regression
+        run: cmake --build cmake-build-sdl3-render --parallel 2
+      - name: Test native SDL3 rendering
+        run: ctest --test-dir cmake-build-sdl3-render --output-on-failure

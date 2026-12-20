@@ -99,6 +99,7 @@ class EarlyRouteModel:
 
     def configure(self):
         self.game, self.game_map, self.player = self.fixture.game, self.fixture.game_map, self.fixture.player
+        self.gui = None
         # The native authored property is a document. The compact model preserves that shape.
         self.fixture.namespace["write"](
             self.fixture.registry, "questDefinitions", {"quests": [self.module.selectedQuest()], "excursions": []}
@@ -115,7 +116,8 @@ class EarlyRouteModel:
         return value
 
     def enableIsolatedGui(self):
-        return self.game
+        self.gui = self.game
+        return self.gui
 
     def journalPanelText(self):
         rows = []
@@ -130,6 +132,8 @@ class EarlyRouteModel:
         return "\n\n".join(rows)
 
     def call(self, owner, method, *args):
+        if owner is self.game and method == "getGui":
+            return self.gui
         if owner is self.game and method == "createObject" and args == ("questPanel",):
             return SimpleNamespace(tamoko_journal_panel=True)
         if getattr(owner, "tamoko_journal_panel", False):
@@ -287,9 +291,12 @@ class BaldursGateTamokoEarlyRoutesTest(unittest.TestCase):
                     driver = EarlyRouteModel(self, rescued=rescued)
                     first, first_terminal = FIRST[index % len(FIRST)]
                     first_result = helper(driver, ACTOR, "first", first, first_terminal, checkpoint="first")
+                    self.assertIsNone(driver.gui, "The next NPC entry would block the synchronous travel turn")
                     driver.game_map.setStringProperty("activeSimulationRegion", "AR1100")
                     second_result = helper(driver, ACTOR, "second", second, second_terminal, checkpoint="second")
-                    self.assertEqual(["first-before", "first-after", "second-before", "second-after"], driver.saves)
+                    self.assertEqual(
+                        ["first-before", "first-after", "first-travel", "second-before", "second-after"], driver.saves
+                    )
                     self.assertEqual(27461, first_result["sourceJournalId"])
                     self.assertEqual(27462 if second_terminal == 12 else 27463, second_result["sourceJournalId"])
                     self.assertEqual(second_terminal in (18, 19), second_result["informedLead"])
@@ -302,6 +309,7 @@ class BaldursGateTamokoEarlyRoutesTest(unittest.TestCase):
                 driver = EarlyRouteModel(self)
                 planner = driver.planner(namespace, refuse=refusal)
                 planner.tamokoMeetings()
+                self.assertIsNone(driver.gui, "The quest planner must resume ordinary movement after both meetings")
                 self.assertEqual(2, len(driver.ui_calls))
                 self.assertEqual("refuse" if refusal else "accept", driver.string("plugin_cityTamokoSecondChoice"))
                 self.assertEqual("notStarted" if refusal else "active", namespace["state"](driver, "cythandriaDiary"))

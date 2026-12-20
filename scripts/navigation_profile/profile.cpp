@@ -227,9 +227,9 @@ int main(int argc, char **argv) {
         std::cerr << "Usage: navigation_profile <resource directory> <isolated writable directory>\n";
         return 2;
     }
-    SDL_setenv("SDL_VIDEODRIVER", "dummy", 1);
-    SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
-    SDL_setenv("SDL_RENDER_DRIVER", "software", 1);
+    SDL_setenv_unsafe("SDL_VIDEO_DRIVER", "dummy", 1);
+    SDL_setenv_unsafe("SDL_AUDIO_DRIVER", "dummy", 1);
+    SDL_setenv_unsafe("SDL_RENDER_DRIVER", "software", 1);
     pybind11::scoped_interpreter interpreter;
     CRuntimeBridge::set_logger_sink(vstd::logger::sink::disabled, "");
     if (!CResourcesProvider::configurePlatformRoots(argv[1], argv[2]))

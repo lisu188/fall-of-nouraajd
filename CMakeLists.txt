@@ -20,6 +20,15 @@ endif ()
 
 project(fall-of-nouraajd)
 
+set(GAME_VSTD_SOURCE_DIR "${CMAKE_SOURCE_DIR}/vstd" CACHE PATH "Path to vstd headers")
+if (NOT EXISTS "${GAME_VSTD_SOURCE_DIR}/veventloop.h")
+    message(FATAL_ERROR "Initialize the vstd submodule before configuring.")
+endif ()
+file(STRINGS "${GAME_VSTD_SOURCE_DIR}/veventloop.h" GAME_VSTD_SDL3_SUPPORT REGEX "VSTD_USE_SDL3")
+if (NOT GAME_VSTD_SDL3_SUPPORT)
+    message(FATAL_ERROR "The vstd checkout must support the native SDL3 event loop.")
+endif ()
+
 include(cmake/ConfigureBuildPolicy.cmake)
 
 set(CMAKE_CXX_STANDARD 26)
@@ -69,18 +78,7 @@ list(REMOVE_DUPLICATES GAME_SRC)
 
 find_package(Python3 COMPONENTS Interpreter Development REQUIRED)
 find_package(pybind11 CONFIG REQUIRED)
-find_package(SDL2 CONFIG QUIET)
-if (NOT SDL2_FOUND AND NOT TARGET SDL2::SDL2)
-    find_package(SDL2 REQUIRED)
-endif ()
-find_package(SDL2_image CONFIG QUIET)
-if (NOT SDL2_image_FOUND AND NOT TARGET SDL2_image::SDL2_image)
-    find_package(SDL2_image REQUIRED)
-endif ()
-find_package(SDL2_ttf CONFIG QUIET)
-if (NOT SDL2_ttf_FOUND AND NOT TARGET SDL2_ttf::SDL2_ttf)
-    find_package(SDL2_ttf REQUIRED)
-endif ()
+include(cmake/ConfigureSDL.cmake)
 
 add_library(simdjson_vendor STATIC ${CMAKE_SOURCE_DIR}/third_party/simdjson/simdjson.cpp)
 target_compile_features(simdjson_vendor PUBLIC cxx_std_26)
@@ -96,20 +94,16 @@ function(configure_cpp_target target_name)
     )
     target_include_directories(${target_name} PRIVATE
         ${CMAKE_SOURCE_DIR}/src
-        ${CMAKE_SOURCE_DIR}/vstd
+        ${GAME_VSTD_SOURCE_DIR}
         ${CMAKE_SOURCE_DIR}/random-dungeon-generator
         ${Python3_INCLUDE_DIRS}
-        ${SDL2_INCLUDE_DIR}
-        ${SDL2_IMAGE_INCLUDE_DIR}
-        ${SDL2_TTF_INCLUDE_DIR}
     )
     target_compile_definitions(${target_name} PRIVATE
         BOOST_ALLOW_DEPRECATED_HEADERS
         BOOST_BIND_GLOBAL_PLACEHOLDERS
     )
-    if (WIN32)
-        target_compile_definitions(${target_name} PRIVATE SDL_MAIN_HANDLED)
-    endif ()
+    target_compile_definitions(${target_name} PRIVATE VSTD_USE_SDL3=1 SDL_MAIN_HANDLED)
+    target_link_libraries(${target_name} PRIVATE ${GAME_SDL_LIBS})
     if (CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
         target_compile_options(${target_name} PRIVATE /W3 /bigobj /permissive- /Zc:preprocessor /EHsc)
         if (CMAKE_CXX_COMPILER_ID STREQUAL "MSVC")
@@ -138,22 +132,6 @@ function(configure_cpp_target target_name)
     endif ()
 endfunction()
 
-set(SDL2_LIBS ${SDL2_LIBRARY})
-set(SDL2_EXECUTABLE_LIBS ${SDL2_LIBRARY})
-if (TARGET SDL2::SDL2)
-    set(SDL2_LIBS SDL2::SDL2)
-    set(SDL2_EXECUTABLE_LIBS SDL2::SDL2)
-endif ()
-
-set(SDL2_IMAGE_LIBS ${SDL2_IMAGE_LIBRARY})
-if (TARGET SDL2_image::SDL2_image)
-    set(SDL2_IMAGE_LIBS SDL2_image::SDL2_image)
-endif ()
-
-set(SDL2_TTF_LIBS ${SDL2_TTF_LIBRARY})
-if (TARGET SDL2_ttf::SDL2_ttf)
-    set(SDL2_TTF_LIBS SDL2_ttf::SDL2_ttf)
-endif ()
 
 set(GAME_CORE_SRC ${GAME_SRC})
 list(FILTER GAME_CORE_SRC EXCLUDE REGEX ".*/src/core/CModuleEntry\\.cpp$")
@@ -165,9 +143,7 @@ set(GAME_MODULE_SRC ${CMAKE_SOURCE_DIR}/src/core/CModuleEntry.cpp)
 set(GAME_CORE_LINK_LIBS
     Python3::Python
     pybind11::headers
-    ${SDL2_LIBS}
-    ${SDL2_IMAGE_LIBS}
-    ${SDL2_TTF_LIBS}
+    ${GAME_SDL_LIBS}
     simdjson_vendor
     ${CMAKE_DL_LIBS}
 )
@@ -262,7 +238,7 @@ if (CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang|AppleClang"
 endif ()
 
 configure_file(res/config/adventure.json config/adventure.json)
-configure_file(res/config/armors.json config/armors.json)
+configure_file(res/config/armors.json config/armors.json COPYONLY)
 configure_file(res/config/classes.json config/classes.json)
 configure_file(res/config/races.json config/races.json)
 configure_file(res/config/creature_races.json config/creature_races.json)
@@ -271,13 +247,13 @@ configure_file(res/config/creature_types.json config/creature_types.json)
 configure_file(res/config/creature_templates.json config/creature_templates.json)
 configure_file(res/config/panels.json config/panels.json)
 configure_file(res/config/buildings.json config/buildings.json)
-configure_file(res/config/crafting.json config/crafting.json)
+configure_file(res/config/crafting.json config/crafting.json COPYONLY)
 configure_file(res/config/effects.json config/effects.json)
-configure_file(res/config/interactions.json config/interactions.json)
-configure_file(res/config/items.json config/items.json)
+configure_file(res/config/interactions.json config/interactions.json COPYONLY)
+configure_file(res/config/items.json config/items.json COPYONLY)
 configure_file(res/config/misc.json config/misc.json)
-configure_file(res/config/monsters.json config/monsters.json)
-configure_file(res/config/potions.json config/potions.json)
+configure_file(res/config/monsters.json config/monsters.json COPYONLY)
+configure_file(res/config/potions.json config/potions.json COPYONLY)
 configure_file(res/config/slots.json config/slots.json)
 configure_file(res/config/tiles.json config/tiles.json)
 configure_file(res/config/weapons.json config/weapons.json)
@@ -351,65 +327,65 @@ function(stage_map_declared_assets map_name)
     endforeach ()
 endfunction()
 
-configure_file(res/maps/nouraajd/config.json maps/nouraajd/config.json)
-configure_file(res/maps/nouraajd/dialog.json maps/nouraajd/dialog.json)
-configure_file(res/maps/nouraajd/dialog2.json maps/nouraajd/dialog2.json)
-configure_file(res/maps/nouraajd/dialog3.json maps/nouraajd/dialog3.json)
-configure_file(res/maps/nouraajd/dialog4.json maps/nouraajd/dialog4.json)
-configure_file(res/maps/nouraajd/dialog5.json maps/nouraajd/dialog5.json)
-configure_file(res/maps/nouraajd/map.json maps/nouraajd/map.json)
-configure_file(res/maps/nouraajd/script.py maps/nouraajd/script.py)
+configure_file(res/maps/nouraajd/config.json maps/nouraajd/config.json COPYONLY)
+configure_file(res/maps/nouraajd/dialog.json maps/nouraajd/dialog.json COPYONLY)
+configure_file(res/maps/nouraajd/dialog2.json maps/nouraajd/dialog2.json COPYONLY)
+configure_file(res/maps/nouraajd/dialog3.json maps/nouraajd/dialog3.json COPYONLY)
+configure_file(res/maps/nouraajd/dialog4.json maps/nouraajd/dialog4.json COPYONLY)
+configure_file(res/maps/nouraajd/dialog5.json maps/nouraajd/dialog5.json COPYONLY)
+configure_file(res/maps/nouraajd/map.json maps/nouraajd/map.json COPYONLY)
+configure_file(res/maps/nouraajd/script.py maps/nouraajd/script.py COPYONLY)
 
-configure_file(res/maps/siege/config.json maps/siege/config.json)
-configure_file(res/maps/siege/map.json maps/siege/map.json)
-configure_file(res/maps/siege/script.py maps/siege/script.py)
+configure_file(res/maps/siege/config.json maps/siege/config.json COPYONLY)
+configure_file(res/maps/siege/map.json maps/siege/map.json COPYONLY)
+configure_file(res/maps/siege/script.py maps/siege/script.py COPYONLY)
 
-configure_file(res/maps/ritual/config.json maps/ritual/config.json)
-configure_file(res/maps/ritual/map.json maps/ritual/map.json)
-configure_file(res/maps/ritual/script.py maps/ritual/script.py)
+configure_file(res/maps/ritual/config.json maps/ritual/config.json COPYONLY)
+configure_file(res/maps/ritual/map.json maps/ritual/map.json COPYONLY)
+configure_file(res/maps/ritual/script.py maps/ritual/script.py COPYONLY)
 
-configure_file(res/maps/vhulmarn/config.json maps/vhulmarn/config.json)
+configure_file(res/maps/vhulmarn/config.json maps/vhulmarn/config.json COPYONLY)
 configure_file(res/maps/vhulmarn/dialog.json maps/vhulmarn/dialog.json)
 configure_file(res/maps/vhulmarn/map.json maps/vhulmarn/map.json COPYONLY)
-configure_file(res/maps/vhulmarn/script.py maps/vhulmarn/script.py)
+configure_file(res/maps/vhulmarn/script.py maps/vhulmarn/script.py COPYONLY)
 
-configure_file(res/maps/kadath/config.json maps/kadath/config.json)
+configure_file(res/maps/kadath/config.json maps/kadath/config.json COPYONLY)
 configure_file(res/maps/kadath/dialog.json maps/kadath/dialog.json)
 configure_file(res/maps/kadath/map.json maps/kadath/map.json COPYONLY)
-configure_file(res/maps/kadath/script.py maps/kadath/script.py)
+configure_file(res/maps/kadath/script.py maps/kadath/script.py COPYONLY)
 
-configure_file(res/maps/ninemarches/config.json maps/ninemarches/config.json)
-configure_file(res/maps/ninemarches/dialog.json maps/ninemarches/dialog.json)
+configure_file(res/maps/ninemarches/config.json maps/ninemarches/config.json COPYONLY)
+configure_file(res/maps/ninemarches/dialog.json maps/ninemarches/dialog.json COPYONLY)
 configure_file(res/maps/ninemarches/map.json maps/ninemarches/map.json COPYONLY)
-configure_file(res/maps/ninemarches/script.py maps/ninemarches/script.py)
+configure_file(res/maps/ninemarches/script.py maps/ninemarches/script.py COPYONLY)
 
-configure_file(res/maps/sunderedmarch/config.json maps/sunderedmarch/config.json)
+configure_file(res/maps/sunderedmarch/config.json maps/sunderedmarch/config.json COPYONLY)
 configure_file(res/maps/sunderedmarch/dialog.json maps/sunderedmarch/dialog.json)
 configure_file(res/maps/sunderedmarch/map.json maps/sunderedmarch/map.json COPYONLY)
-configure_file(res/maps/sunderedmarch/script.py maps/sunderedmarch/script.py)
+configure_file(res/maps/sunderedmarch/script.py maps/sunderedmarch/script.py COPYONLY)
 
-configure_file(res/maps/gravemoor/config.json maps/gravemoor/config.json)
+configure_file(res/maps/gravemoor/config.json maps/gravemoor/config.json COPYONLY)
 configure_file(res/maps/gravemoor/dialog.json maps/gravemoor/dialog.json)
-configure_file(res/maps/gravemoor/map.json maps/gravemoor/map.json)
-configure_file(res/maps/gravemoor/script.py maps/gravemoor/script.py)
+configure_file(res/maps/gravemoor/map.json maps/gravemoor/map.json COPYONLY)
+configure_file(res/maps/gravemoor/script.py maps/gravemoor/script.py COPYONLY)
 
-configure_file(res/maps/hearthfall/config.json maps/hearthfall/config.json)
+configure_file(res/maps/hearthfall/config.json maps/hearthfall/config.json COPYONLY)
 configure_file(res/maps/hearthfall/dialog.json maps/hearthfall/dialog.json)
-configure_file(res/maps/hearthfall/map.json maps/hearthfall/map.json)
-configure_file(res/maps/hearthfall/script.py maps/hearthfall/script.py)
+configure_file(res/maps/hearthfall/map.json maps/hearthfall/map.json COPYONLY)
+configure_file(res/maps/hearthfall/script.py maps/hearthfall/script.py COPYONLY)
 
-configure_file(res/maps/usurpergate/config.json maps/usurpergate/config.json)
+configure_file(res/maps/usurpergate/config.json maps/usurpergate/config.json COPYONLY)
 configure_file(res/maps/usurpergate/dialog.json maps/usurpergate/dialog.json)
-configure_file(res/maps/usurpergate/map.json maps/usurpergate/map.json)
-configure_file(res/maps/usurpergate/script.py maps/usurpergate/script.py)
+configure_file(res/maps/usurpergate/map.json maps/usurpergate/map.json COPYONLY)
+configure_file(res/maps/usurpergate/script.py maps/usurpergate/script.py COPYONLY)
 
 configure_file(res/maps/test/config.json maps/test/config.json COPYONLY)
-configure_file(res/maps/test/map.json maps/test/map.json)
-configure_file(res/maps/test/script.py maps/test/script.py)
+configure_file(res/maps/test/map.json maps/test/map.json COPYONLY)
+configure_file(res/maps/test/script.py maps/test/script.py COPYONLY)
 
-configure_file(res/maps/multilevel/config.json maps/multilevel/config.json)
-configure_file(res/maps/multilevel/map.json maps/multilevel/map.json)
-configure_file(res/maps/multilevel/script.py maps/multilevel/script.py)
+configure_file(res/maps/multilevel/config.json maps/multilevel/config.json COPYONLY)
+configure_file(res/maps/multilevel/map.json maps/multilevel/map.json COPYONLY)
+configure_file(res/maps/multilevel/script.py maps/multilevel/script.py COPYONLY)
 
 configure_file(res/maps/candlekeep/config.json maps/candlekeep/config.json COPYONLY)
 configure_file(res/maps/candlekeep/dialog.json maps/candlekeep/dialog.json COPYONLY)
@@ -419,25 +395,29 @@ configure_file(res/maps/baldursGate/config.json maps/baldursGate/config.json COP
 configure_file(res/maps/baldursGate/dialog.json maps/baldursGate/dialog.json COPYONLY)
 configure_file(res/maps/baldursGate/map.json maps/baldursGate/map.json COPYONLY)
 configure_file(res/maps/baldursGate/script.py maps/baldursGate/script.py COPYONLY)
+configure_file(res/maps/baldursGate/data/landmarkArtwork.json maps/baldursGate/data/landmarkArtwork.json COPYONLY)
+file(GLOB city_landmark_tiles CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}/res"
+        "${CMAKE_CURRENT_SOURCE_DIR}/res/maps/baldursGate/images/landmarks/sorcerousSundries/*.png")
+foreach (city_landmark_tile IN LISTS city_landmark_tiles)
+    configure_file("res/${city_landmark_tile}" "${city_landmark_tile}" COPYONLY)
+endforeach ()
 
-configure_file(res/maps/hearthfall/config.json maps/hearthfall/config.json)
+configure_file(res/maps/hearthfall/config.json maps/hearthfall/config.json COPYONLY)
 configure_file(res/maps/hearthfall/dialog.json maps/hearthfall/dialog.json)
-configure_file(res/maps/hearthfall/map.json maps/hearthfall/map.json)
-configure_file(res/maps/hearthfall/script.py maps/hearthfall/script.py)
+configure_file(res/maps/hearthfall/map.json maps/hearthfall/map.json COPYONLY)
+configure_file(res/maps/hearthfall/script.py maps/hearthfall/script.py COPYONLY)
 
-configure_file(res/maps/gravemoor/config.json maps/gravemoor/config.json)
+configure_file(res/maps/gravemoor/config.json maps/gravemoor/config.json COPYONLY)
 configure_file(res/maps/gravemoor/dialog.json maps/gravemoor/dialog.json)
-configure_file(res/maps/gravemoor/map.json maps/gravemoor/map.json)
-configure_file(res/maps/gravemoor/script.py maps/gravemoor/script.py)
+configure_file(res/maps/gravemoor/map.json maps/gravemoor/map.json COPYONLY)
+configure_file(res/maps/gravemoor/script.py maps/gravemoor/script.py COPYONLY)
 
-configure_file(res/maps/usurpergate/config.json maps/usurpergate/config.json)
+configure_file(res/maps/usurpergate/config.json maps/usurpergate/config.json COPYONLY)
 configure_file(res/maps/usurpergate/dialog.json maps/usurpergate/dialog.json)
-configure_file(res/maps/usurpergate/map.json maps/usurpergate/map.json)
-configure_file(res/maps/usurpergate/script.py maps/usurpergate/script.py)
+configure_file(res/maps/usurpergate/map.json maps/usurpergate/map.json COPYONLY)
+configure_file(res/maps/usurpergate/script.py maps/usurpergate/script.py COPYONLY)
 
-# Stage every map's declared map-local assets (see stage_map_declared_assets above). This is a
-# no-op for every map today because none declare an "assets" array; it activates automatically the
-# moment a map adds one.
+# Stage each map's declared assets, including city artwork and the legacy container and passage indexes.
 set(GAME_STAGED_MAPS
     nouraajd siege ritual vhulmarn kadath ninemarches sunderedmarch gravemoor
     hearthfall usurpergate test multilevel candlekeep baldursGate)
@@ -446,15 +426,15 @@ foreach (_staged_map ${GAME_STAGED_MAPS})
 endforeach ()
 
 configure_file(res/plugins/effect.py plugins/effect.py)
-configure_file(res/plugins/interaction.py plugins/interaction.py)
+configure_file(res/plugins/interaction.py plugins/interaction.py COPYONLY)
 configure_file(res/plugins/enemy_roles.py plugins/enemy_roles.py)
-configure_file(res/plugins/octobogz_hunt.py plugins/octobogz_hunt.py)
-configure_file(res/plugins/object.py plugins/object.py)
-configure_file(res/plugins/crafting.py plugins/crafting.py)
+configure_file(res/plugins/octobogz_hunt.py plugins/octobogz_hunt.py COPYONLY)
+configure_file(res/plugins/object.py plugins/object.py COPYONLY)
+configure_file(res/plugins/crafting.py plugins/crafting.py COPYONLY)
 configure_file(res/plugins/artifact_sets.py plugins/artifact_sets.py)
-configure_file(res/plugins/potion.py plugins/potion.py)
-configure_file(res/plugins/tile.py plugins/tile.py)
-configure_file(res/plugins/castle_campaign.py plugins/castle_campaign.py)
+configure_file(res/plugins/potion.py plugins/potion.py COPYONLY)
+configure_file(res/plugins/tile.py plugins/tile.py COPYONLY)
+configure_file(res/plugins/castle_campaign.py plugins/castle_campaign.py COPYONLY)
 configure_file(res/plugins/manifest.json plugins/manifest.json)
 
 configure_file(res/images/interactions/backstab.png images/interactions/backstab.png COPYONLY)
@@ -480,6 +460,7 @@ configure_file(res/images/interactions/stun.png images/interactions/stun.png COP
 configure_file(res/images/interactions/abyssalshadows.png images/interactions/abyssalshadows.png COPYONLY)
 
 configure_file(res/images/panel.png images/panel.png COPYONLY)
+configure_file(res/images/manuscript.png images/manuscript.png COPYONLY)
 configure_file(res/images/arrows/left.png images/arrows/left.png COPYONLY)
 configure_file(res/images/arrows/right.png images/arrows/right.png COPYONLY)
 configure_file(res/images/item.png images/item.png COPYONLY)
@@ -679,32 +660,33 @@ configure_file(res/fonts/SourceSerif4-Semibold.ttf fonts/SourceSerif4-Semibold.t
 configure_file(res/fonts/SourceSans-LICENSE.md fonts/SourceSans-LICENSE.md COPYONLY)
 configure_file(res/fonts/SourceSerif-LICENSE.md fonts/SourceSerif-LICENSE.md COPYONLY)
 
-configure_file(res/game.py game.py)
+configure_file(res/game.py game.py COPYONLY)
 configure_file(res/ui.py ui.py)
 configure_file(res/campaign.py campaign.py)
-configure_file(res/narrative.py narrative.py)
+configure_file(res/narrative.py narrative.py COPYONLY)
 
-configure_file(res/campaigns/fallOfNouraajd/campaign.json campaigns/fallOfNouraajd/campaign.json)
+configure_file(res/campaigns/fallOfNouraajd/campaign.json campaigns/fallOfNouraajd/campaign.json COPYONLY)
 configure_file(res/campaigns/wardensRoad/campaign.json campaigns/wardensRoad/campaign.json)
 
 configure_file(res/campaigns/longLiveTheQueen/campaign.json campaigns/longLiveTheQueen/campaign.json)
-configure_file(res/maps/castleHomecoming/config.json maps/castleHomecoming/config.json)
+configure_file(res/maps/castleHomecoming/config.json maps/castleHomecoming/config.json COPYONLY)
 configure_file(res/maps/castleHomecoming/dialog.json maps/castleHomecoming/dialog.json)
-configure_file(res/maps/castleHomecoming/map.json maps/castleHomecoming/map.json)
-configure_file(res/maps/castleHomecoming/script.py maps/castleHomecoming/script.py)
+configure_file(res/maps/castleHomecoming/map.json maps/castleHomecoming/map.json COPYONLY)
+configure_file(res/maps/castleHomecoming/script.py maps/castleHomecoming/script.py COPYONLY)
 configure_file(res/campaigns/longLiveTheQueen/sources/castleHomecoming.json campaigns/longLiveTheQueen/sources/castleHomecoming.json)
-configure_file(res/maps/castleGuardianAngels/config.json maps/castleGuardianAngels/config.json)
+configure_file(res/maps/castleGuardianAngels/config.json maps/castleGuardianAngels/config.json COPYONLY)
 configure_file(res/maps/castleGuardianAngels/dialog.json maps/castleGuardianAngels/dialog.json)
-configure_file(res/maps/castleGuardianAngels/map.json maps/castleGuardianAngels/map.json)
-configure_file(res/maps/castleGuardianAngels/script.py maps/castleGuardianAngels/script.py)
+configure_file(res/maps/castleGuardianAngels/map.json maps/castleGuardianAngels/map.json COPYONLY)
+configure_file(res/maps/castleGuardianAngels/script.py maps/castleGuardianAngels/script.py COPYONLY)
 configure_file(res/campaigns/longLiveTheQueen/sources/castleGuardianAngels.json campaigns/longLiveTheQueen/sources/castleGuardianAngels.json)
-configure_file(res/maps/castleGriffinCliff/config.json maps/castleGriffinCliff/config.json)
+configure_file(res/maps/castleGriffinCliff/config.json maps/castleGriffinCliff/config.json COPYONLY)
 configure_file(res/maps/castleGriffinCliff/dialog.json maps/castleGriffinCliff/dialog.json)
-configure_file(res/maps/castleGriffinCliff/map.json maps/castleGriffinCliff/map.json)
-configure_file(res/maps/castleGriffinCliff/script.py maps/castleGriffinCliff/script.py)
+configure_file(res/maps/castleGriffinCliff/map.json maps/castleGriffinCliff/map.json COPYONLY)
+configure_file(res/maps/castleGriffinCliff/script.py maps/castleGriffinCliff/script.py COPYONLY)
 configure_file(res/campaigns/longLiveTheQueen/sources/castleGriffinCliff.json campaigns/longLiveTheQueen/sources/castleGriffinCliff.json)
 
 configure_file(test.py test.py)
+configure_file(sdl_runtime.py sdl_runtime.py COPYONLY)
 configure_file(play.py play.py)
 configure_file(mcp.py mcp.py)
 configure_file(game_diagnostics.py game_diagnostics.py)
@@ -719,7 +701,7 @@ install(DIRECTORY res/images DESTINATION fall-of-nouraajd)
 install(DIRECTORY res/maps DESTINATION fall-of-nouraajd)
 install(DIRECTORY res/plugins DESTINATION fall-of-nouraajd)
 
-install(FILES res/game.py res/ui.py res/campaign.py res/narrative.py play.py mcp.py test.py game_diagnostics.py game_simulation.py quest_state.py DESTINATION fall-of-nouraajd)
+install(FILES res/game.py res/ui.py res/campaign.py res/narrative.py play.py mcp.py test.py sdl_runtime.py game_diagnostics.py game_simulation.py quest_state.py DESTINATION fall-of-nouraajd)
 
 if (WIN32)
     install(FILES play.bat DESTINATION fall-of-nouraajd)
@@ -795,7 +777,7 @@ function(add_game_unit_test target_name)
     configure_cpp_target(${target_name})
     target_link_libraries(${target_name} PRIVATE
         ${GAME_CORE_LINK_LIBS}
-        ${SDL2_EXECUTABLE_LIBS}
+        ${GAME_SDL_EXECUTABLE_LIBS}
     )
     if (NOT WIN32)
         target_link_libraries(${target_name} PRIVATE game_core)
@@ -937,7 +919,7 @@ add_library(random_map_test_objects OBJECT
     tests/unit/test_generated_names.cpp
 )
 configure_cpp_target(random_map_test_objects)
-target_link_libraries(random_map_test_objects PRIVATE ${GAME_CORE_LINK_LIBS} ${SDL2_EXECUTABLE_LIBS})
+target_link_libraries(random_map_test_objects PRIVATE ${GAME_CORE_LINK_LIBS} ${GAME_SDL_EXECUTABLE_LIBS})
 if (NOT WIN32)
     target_link_libraries(random_map_test_objects PRIVATE game_core)
 endif ()
@@ -957,7 +939,7 @@ endif ()
 configure_cpp_target(performance_guard_tests)
 target_link_libraries(performance_guard_tests PRIVATE
     ${GAME_CORE_LINK_LIBS}
-    ${SDL2_EXECUTABLE_LIBS}
+    ${GAME_SDL_EXECUTABLE_LIBS}
 )
 if (NOT WIN32)
     target_link_libraries(performance_guard_tests PRIVATE game_core)
@@ -1011,9 +993,36 @@ if (CMAKE_SYSTEM_NAME STREQUAL "Linux")
     add_game_unit_test(resource_unit_tests tests/unit/test_resource.cpp)
 endif ()
 
+# Isolate every registered engine test, including alternate invocations of the same executable.
+get_property(game_runtime_tests DIRECTORY PROPERTY TESTS)
+set_property(TEST ${game_runtime_tests} APPEND PROPERTY ENVIRONMENT
+    "SDL_VIDEO_DRIVER=dummy" "SDL_AUDIO_DRIVER=dummy" "SDL_RENDER_DRIVER=software")
+
 add_subdirectory(tests/json)
 list(APPEND GAME_UNIT_TEST_TARGETS json_parse_regression)
 add_dependencies(performance_guard_tests json_parse_regression)
+
+find_package(Boost REQUIRED)
+find_package(Threads REQUIRED)
+foreach(template_test IN ITEMS vmeta_tests vmeta_regressions vmeta_allocations vutil_regressions vfunctional_tests)
+    set(template_target "template_${template_test}")
+    add_executable(${template_target} "${GAME_VSTD_SOURCE_DIR}/tests/${template_test}.cpp")
+    configure_cpp_target(${template_target})
+    target_link_libraries(${template_target} PRIVATE Boost::headers Threads::Threads)
+    if (CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC")
+        target_compile_options(${template_target} PRIVATE /UNDEBUG)
+    else ()
+        target_compile_options(${template_target} PRIVATE -UNDEBUG)
+    endif ()
+    add_test(NAME "for_unit_tests.${template_target}" COMMAND ${template_target})
+    set_tests_properties("for_unit_tests.${template_target}" PROPERTIES
+        LABELS "for_unit_tests;unit;templates"
+        TIMEOUT 60
+    )
+    list(APPEND GAME_UNIT_TEST_TARGETS ${template_target})
+endforeach()
+set_property(TEST for_unit_tests.template_vmeta_allocations APPEND PROPERTY LABELS performance)
+add_dependencies(performance_guard_tests template_vmeta_allocations)
 
 add_custom_target(for_unit_tests DEPENDS ${GAME_UNIT_TEST_TARGETS})
 
@@ -1022,7 +1031,7 @@ if (GAME_ENABLE_PCH)
         CONTENT "// Generated precompiled-header anchor.\n")
     add_library(game_test_pch OBJECT "${CMAKE_CURRENT_BINARY_DIR}/game_test_pch.cpp")
     configure_cpp_target(game_test_pch)
-    target_link_libraries(game_test_pch PRIVATE ${GAME_CORE_LINK_LIBS} ${SDL2_EXECUTABLE_LIBS})
+    target_link_libraries(game_test_pch PRIVATE ${GAME_CORE_LINK_LIBS} ${GAME_SDL_EXECUTABLE_LIBS})
     if (NOT WIN32)
         target_link_libraries(game_test_pch PRIVATE game_core)
     endif ()

@@ -42,7 +42,7 @@ class CTile : public CGameObject {
   public:
     CTile();
 
-    virtual ~CTile();
+    ~CTile() override;
 
     virtual void onStep(std::shared_ptr<CCreature>);
 
@@ -75,6 +75,8 @@ class CTile : public CGameObject {
     const std::string &getTileType() const;
 
     void setTileType(const std::string &tileType);
+
+    int getTerrainRotation(const CMap &map, Coords worldCell) const;
 
   private:
     std::string tileType;

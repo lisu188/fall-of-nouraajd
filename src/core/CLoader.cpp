@@ -21,6 +21,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "core/CJsonUtil.h"
 #include "core/CSaveFormat.h"
 #include "core/CSceneManager.h"
+#include "core/CScopeExit.h"
 #include "core/CTypes.h"
 #include "gui/CGui.h"
 #include "gui/object/CMapGraphicsObject.h"
@@ -33,6 +34,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "core/CTypeRegistration.h"
 #include <pybind11/eval.h>
 #include <rdg.h>
+#include <vhex.h>
 
 #include <algorithm>
 #include <cctype>
@@ -166,7 +168,9 @@ pybind11::module_ initialized_proxy_module(const char *name) {
     auto moduleName = pybind11::str(name);
     auto module = PyImport_GetModule(moduleName.ptr());
     if (module == nullptr) {
-        PyErr_Format(PyExc_ImportError, "Allowed Python resource plugin module is not initialized: %s", name);
+        if (!PyErr_Occurred()) {
+            PyErr_Format(PyExc_ImportError, "Allowed Python resource plugin module is not initialized: %s", name);
+        }
         throw pybind11::error_already_set();
     }
     return pybind11::reinterpret_steal<pybind11::module_>(module);
@@ -211,18 +215,35 @@ PyObject *safe_json_dumps(PyObject *self, PyObject *args, PyObject *kwargs) {
     return safe_json_call(self, args, kwargs, "dumps");
 }
 
+template <typename T = pybind11::object> T takePythonReference(PyObject *reference) {
+    if (!reference) {
+        throw pybind11::error_already_set();
+    }
+    return pybind11::reinterpret_steal<T>(reference);
+}
+
+pybind11::object optionalPythonAttribute(pybind11::handle owner, const char *name) {
+    // Python 3.12's PyObject_HasAttrString suppresses exceptions from descriptors.
+    try {
+        return pybind11::getattr(owner, name);
+    } catch (const pybind11::error_already_set &error) {
+        if (!error.matches(PyExc_AttributeError)) {
+            throw;
+        }
+        return {};
+    }
+}
+
 PyObject *build_safe_json_proxy_module() {
-    pybind11::module_ proxy = pybind11::reinterpret_steal<pybind11::module_>(PyModule_New("json"));
+    pybind11::module_ proxy = takePythonReference<pybind11::module_>(PyModule_New("json"));
     proxy.attr("__name__") = "json";
     proxy.attr("__package__") = pybind11::none();
     proxy.attr("__builtins__") = build_restricted_plugin_builtins();
     auto jsonModule = initialized_proxy_module("json");
     constexpr auto exceptionCache = "_nouraajd_resource_decode_error";
-    const bool cachedError = pybind11::hasattr(jsonModule, exceptionCache);
-    auto decodeError = cachedError ? jsonModule.attr(exceptionCache).cast<pybind11::object>()
-                                   : pybind11::reinterpret_steal<pybind11::object>(
-                                         PyErr_NewException("json.JSONDecodeError", PyExc_ValueError, nullptr));
-    if (!cachedError) {
+    auto decodeError = optionalPythonAttribute(jsonModule, exceptionCache);
+    if (!decodeError) {
+        decodeError = takePythonReference(PyErr_NewException("json.JSONDecodeError", PyExc_ValueError, nullptr));
         decodeError.attr("__init__") = pybind11::cpp_function(
             [](pybind11::object self, pybind11::str msg, pybind11::str doc, pybind11::ssize_t pos) {
                 const auto line = doc.attr("count")("\n", 0, pos).cast<pybind11::ssize_t>() + 1;
@@ -243,10 +264,8 @@ PyObject *build_safe_json_proxy_module() {
                                       METH_VARARGS | METH_KEYWORDS, nullptr};
     static PyMethodDef dumpsMethod = {"dumps", reinterpret_cast<PyCFunction>(safe_json_dumps),
                                       METH_VARARGS | METH_KEYWORDS, nullptr};
-    proxy.attr("loads") =
-        pybind11::reinterpret_steal<pybind11::object>(PyCFunction_New(&loadsMethod, decodeError.ptr()));
-    proxy.attr("dumps") =
-        pybind11::reinterpret_steal<pybind11::object>(PyCFunction_New(&dumpsMethod, decodeError.ptr()));
+    proxy.attr("loads") = takePythonReference(PyCFunction_New(&loadsMethod, decodeError.ptr()));
+    proxy.attr("dumps") = takePythonReference(PyCFunction_New(&dumpsMethod, decodeError.ptr()));
     proxy.attr("JSONDecodeError") = decodeError;
     return proxy.release().ptr();
 }
@@ -304,8 +323,7 @@ pybind11::object clone_python_function(pybind11::handle function, pybind11::dict
 pybind11::object clone_python_class(pybind11::handle type, pybind11::dict globals) {
     pybind11::dict classDict;
     auto mapping = pybind11::reinterpret_borrow<pybind11::object>(type).attr("__dict__");
-    auto originalDict = pybind11::reinterpret_steal<pybind11::dict>(
-        PyObject_CallFunctionObjArgs(reinterpret_cast<PyObject *>(&PyDict_Type), mapping.ptr(), nullptr));
+    const pybind11::dict originalDict{pybind11::object(mapping)};
     for (const auto &item : originalDict) {
         const auto attrName = pybind11::str(item.first).cast<std::string>();
         if (attrName == "__dict__" || attrName == "__weakref__") {
@@ -320,8 +338,8 @@ pybind11::object clone_python_class(pybind11::handle type, pybind11::dict global
 
     pybind11::object name = pybind11::reinterpret_borrow<pybind11::object>(type).attr("__name__");
     pybind11::object bases = pybind11::reinterpret_borrow<pybind11::object>(type).attr("__bases__");
-    return pybind11::reinterpret_steal<pybind11::object>(PyObject_CallFunctionObjArgs(
-        reinterpret_cast<PyObject *>(&PyType_Type), name.ptr(), bases.ptr(), classDict.ptr(), nullptr));
+    return takePythonReference(PyObject_CallFunctionObjArgs(reinterpret_cast<PyObject *>(&PyType_Type), name.ptr(),
+                                                            bases.ptr(), classDict.ptr(), nullptr));
 }
 
 bool is_trusted_helper_type(pybind11::handle value) {
@@ -390,17 +408,18 @@ bool has_trusted_function_builtins(pybind11::handle function) {
 void protect_helper_class(pybind11::handle type) {
     auto klass = pybind11::reinterpret_borrow<pybind11::object>(type);
     auto mapping = klass.attr("__dict__");
-    auto attributes = pybind11::reinterpret_steal<pybind11::dict>(
-        PyObject_CallFunctionObjArgs(reinterpret_cast<PyObject *>(&PyDict_Type), mapping.ptr(), nullptr));
+    const pybind11::dict attributes{pybind11::object(mapping)};
     for (const auto &item : attributes) {
         const auto name = pybind11::str(item.first).cast<std::string>();
         if (name == "__dataclass_fields__" || name == "__dataclass_params__" || name == "__wrapped__") {
-            PyObject_DelAttrString(klass.ptr(), name.c_str());
+            pybind11::delattr(klass, name.c_str());
         } else if (has_trusted_function_builtins(item.second)) {
             klass.attr(name.c_str()) =
                 wrap_helper_function(pybind11::reinterpret_borrow<pybind11::object>(item.second), klass);
-        } else if (PyObject_IsInstance(item.second.ptr(), reinterpret_cast<PyObject *>(&PyStaticMethod_Type)) == 1 ||
-                   PyObject_IsInstance(item.second.ptr(), reinterpret_cast<PyObject *>(&PyClassMethod_Type)) == 1) {
+        } else if (pybind11::isinstance(item.second,
+                                        pybind11::handle(reinterpret_cast<PyObject *>(&PyStaticMethod_Type))) ||
+                   pybind11::isinstance(item.second,
+                                        pybind11::handle(reinterpret_cast<PyObject *>(&PyClassMethod_Type)))) {
             auto descriptor = pybind11::reinterpret_borrow<pybind11::object>(item.second);
             auto function = descriptor.attr("__func__");
             if (has_trusted_function_builtins(function)) {
@@ -408,7 +427,8 @@ void protect_helper_class(pybind11::handle type) {
                 klass.attr(name.c_str()) =
                     pybind11::reinterpret_borrow<pybind11::object>(descriptorType)(wrap_helper_function(function));
             }
-        } else if (PyObject_IsInstance(item.second.ptr(), reinterpret_cast<PyObject *>(&PyProperty_Type)) == 1) {
+        } else if (pybind11::isinstance(item.second,
+                                        pybind11::handle(reinterpret_cast<PyObject *>(&PyProperty_Type)))) {
             auto property = pybind11::reinterpret_borrow<pybind11::object>(item.second);
             auto protectAccessor = [](pybind11::object accessor) {
                 return has_trusted_function_builtins(accessor) ? wrap_helper_function(accessor) : accessor;
@@ -467,11 +487,8 @@ bool should_clone_game_type(pybind11::handle value) {
     if (!PyType_Check(value.ptr())) {
         return false;
     }
-    if (!PyObject_HasAttrString(value.ptr(), "__module__")) {
-        return false;
-    }
-    return pybind11::str(pybind11::reinterpret_borrow<pybind11::object>(value).attr("__module__"))
-               .cast<std::string>() == "game";
+    const auto module = optionalPythonAttribute(value, "__module__");
+    return module && pybind11::str(module).cast<std::string>() == "game";
 }
 
 bool is_unsafe_proxy_value(const std::string &moduleName, const pybind11::handle &value) {
@@ -489,15 +506,8 @@ PyObject *build_safe_proxy_module(const std::string &name) {
         return build_safe_json_proxy_module();
     }
 
-    pybind11::object moduleName = pybind11::str(name);
-    PyObject *modulePtr = PyImport_GetModule(moduleName.ptr());
-    if (modulePtr == nullptr) {
-        PyErr_Format(PyExc_ImportError, "Allowed Python resource plugin module is not initialized: %s", name.c_str());
-        return nullptr;
-    }
-
-    pybind11::module_ realModule = pybind11::reinterpret_steal<pybind11::module_>(modulePtr);
-    pybind11::module_ proxy = pybind11::reinterpret_steal<pybind11::module_>(PyModule_New(name.c_str()));
+    auto realModule = initialized_proxy_module(name.c_str());
+    pybind11::module_ proxy = takePythonReference<pybind11::module_>(PyModule_New(name.c_str()));
     pybind11::dict realDict = realModule.attr("__dict__");
 
     if (name == "game") {
@@ -629,7 +639,7 @@ pybind11::dict build_restricted_plugin_builtins() {
     static PyMethodDef importMethod = {"__import__", reinterpret_cast<PyCFunction>(restricted_plugin_import),
                                        METH_VARARGS | METH_KEYWORDS,
                                        "Import allow-listed modules for Python resource plugins."};
-    safeBuiltins["__import__"] = pybind11::reinterpret_steal<pybind11::object>(PyCFunction_New(&importMethod, nullptr));
+    safeBuiltins["__import__"] = takePythonReference(PyCFunction_New(&importMethod, nullptr));
     return safeBuiltins;
 }
 
@@ -1054,6 +1064,7 @@ void apply_authored_map_metadata(const std::shared_ptr<CGame> &game, const std::
         throw std::invalid_argument("Saved static terrain differs from its authored descriptor");
     map->setStaticTerrainData(terrain);
     map->validateStaticTerrainBounds();
+    map->setTerrainRotationVariation(read_bool_property(properties, "terrainRotationVariation"));
     map->setBoolProperty("guardNativeEncounterSaves", nativeEncounterPolicy);
     map->setStringProperty("verifiedLoadResumeReceiver", verifiedLoadReceiver);
 }
@@ -1103,7 +1114,10 @@ bool rehydrate_loaded_map(const std::shared_ptr<CGame> &game, const std::shared_
 
     apply_authored_map_metadata(game, map, mapName);
 
-    return map->restorePlayerAfterLoad(error);
+    if (!map->restorePlayerAfterLoad(error))
+        return false;
+    map->restorePublishedWaypoints();
+    return true;
 }
 
 std::expected<std::shared_ptr<CMap>, std::string>
@@ -1434,6 +1448,7 @@ void CMapLoader::loadFromTmx(const std::shared_ptr<CMap> &map, const std::shared
         const json emptyArray = json::array();
         const json &mapProperties =
             mapc->contains("properties") && (*mapc)["properties"].is_object() ? (*mapc)["properties"] : emptyObject;
+        map->setTerrainRotationVariation(read_bool_property(mapProperties, "terrainRotationVariation"));
         map->setBoolProperty("guardNativeEncounterSaves", readNativeEncounterSavePolicy(mapProperties));
         map->setStringProperty("verifiedLoadResumeReceiver", readVerifiedLoadResumeReceiver(mapProperties));
         const json &mapLayers =
@@ -2337,24 +2352,15 @@ bool CPluginLoader::loadMapPlugins(const std::shared_ptr<CGame> &game, const std
     // a transition destination's classes override an earlier map's identically named classes without
     // clobbering core types or explicit overrides. The guard restores the flag even if a plugin
     // throws mid-load.
-    struct MapScriptScopeGuard {
-        std::shared_ptr<CObjectHandler> handler;
-        explicit MapScriptScopeGuard(std::shared_ptr<CObjectHandler> handler) : handler(std::move(handler)) {
-            if (this->handler) {
-                this->handler->beginMapScriptScope();
-            }
+    const auto handler = game->getObjectHandler();
+    if (handler) {
+        handler->beginMapScriptScope();
+    }
+    const CScopeExit endMapScriptScope([&handler] {
+        if (handler) {
+            handler->endMapScriptScope();
         }
-        ~MapScriptScopeGuard() {
-            if (handler) {
-                handler->endMapScriptScope();
-            }
-        }
-
-        MapScriptScopeGuard(const MapScriptScopeGuard &) = delete;
-        MapScriptScopeGuard &operator=(const MapScriptScopeGuard &) = delete;
-        MapScriptScopeGuard(MapScriptScopeGuard &&) = delete;
-        MapScriptScopeGuard &operator=(MapScriptScopeGuard &&) = delete;
-    } mapScriptScopeGuard(game->getObjectHandler());
+    });
 
     bool loadedAll = true;
     std::set<std::string> loadedPluginIds;

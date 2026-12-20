@@ -21,6 +21,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "core/CNavigation.h"
 #include "core/CNavigationSearch.h"
 #include "gui/CSdlResources.h"
+#include "gui/CSdlSurface.h"
 
 #include <algorithm>
 #include <cmath>
@@ -123,8 +124,7 @@ void fillValues(Values &values, const CanStep &canStep, const Coords &goal, cons
 } // namespace
 
 CPathFinder::Distance CPathFinder::mapHeuristic(const std::shared_ptr<CMap> &map) {
-    if (!map || std::any_of(map->getNavigationEdges().begin(), map->getNavigationEdges().end(),
-                            [](const CNavigationEdge &edge) { return edge.enabled; })) {
+    if (!map || map->hasEnabledNavigationEdges()) {
         return [](const Coords &, const Coords &) { return 0.0; };
     }
     return [map](const Coords &from, const Coords &to) { return map->getDistance(from, to); };
@@ -214,7 +214,7 @@ void CPathFinder::saveMap(Coords start, const CanStep &canStep, const std::strin
         std::size_t bytes;
         ~SurfaceReservation() { budget->release(bytes); }
     } reservation{budget, surfaceBytes};
-    auto surface = fn::sdl::SurfacePtr(SDL_SAFE(SDL_CreateRGBSurface(0, width, height, 32, 0, 0, 0, 0)));
+    auto surface = fn::sdl::createRgbSurface(width, height);
     if (!surface) {
         return;
     }
@@ -229,7 +229,8 @@ void CPathFinder::saveMap(Coords start, const CanStep &canStep, const std::strin
         rect.w = factor;
         rect.h = factor;
         const float r = 256.0f - scale * static_cast<float>(val);
-        SDL_FillRect(surface.get(), &rect, SDL_MapRGB(surface->format, r, r, r));
+        const auto gray = static_cast<Uint8>(std::clamp(r, 0.0f, 255.0f));
+        fn::sdl::fillSurface(surface.get(), &rect, SDL_Color{gray, gray, gray, 255});
     }
     IMG_SavePNG(surface.get(), path.c_str());
 }

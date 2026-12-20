@@ -12,12 +12,16 @@ from __future__ import annotations
 import argparse
 import ast
 import json
+import math
 import re
 import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+JSON_DEPTH_LIMIT = 1024  # simdjson's default for CJson.
+JSON_SCHEMA_STACK_RESERVE = 64
+JSON_DIGIT_TABLE = bytes.maketrans(b"0123456789", b"0" * 10)
 OBJECT_SCHEMA_KEYS = {"class", "ref", "properties"}
 # Registered primitive-collection wrapper classes (see src/core/CCoreTypeRegistration.cpp). A property
 # whose declared engine type is one of these may be authored either in the legacy schema-1 object-shape
@@ -158,6 +162,8 @@ REVIEWED_DYNAMIC_PROPERTY_TYPES = {
         "phaseMin": "int",
         "phaseMax": "int",
         "sourceSpawnFact": "std::string",
+        "sourceDisguise": "std::string",
+        "pendingTreasure": "std::string",
         "sourceStore": "std::string",
         "custodyRole": "std::string",
         "patrolArea": "std::string",
@@ -231,14 +237,14 @@ MAIN_STAT_NUMERIC_TYPE_TOKEN = "int"
 # A CCreatureClass definition grants interactions through two property blocks that
 # the runtime loader resolves late: "actions" is a list of object nodes (each a
 # ref or inline class) that must each resolve to a CInteraction, and "levelling" is
-# a map keyed by the level at which an interaction is unlocked -- the keys must be
-# positive-integer strings and the values must each resolve to a CInteraction. The
-# same effective action id must not be granted twice within one class definition
+# a map from positive decimal levels in the engine's signed int range to
+# CInteraction entries. A class must not grant the same effective action id twice
 # (whether through "actions" or "levelling"), since a duplicate silently shadows the
 # earlier grant at load time instead of being reported.
 CREATURE_CLASS_CONSTRUCTOR_CLASS = "CCreatureClass"
 CREATURE_CLASS_ACTIONS_PROPERTY = "actions"
-CREATURE_CLASS_LEVELLING_PROPERTY = "levelling"
+CREATURE_LEVELLING_PROPERTY = "levelling"
+MAX_UNLOCK_LEVEL = 2**31 - 1
 INTERACTION_BASE_CLASS = "CInteraction"
 # Explicit effect target routing (EPIC_06/STORY_01/SUBSTORY_03).  CInteraction routes
 # its effect to the caster when "selfTarget" is true; a legacy compatibility fallback
@@ -884,6 +890,8 @@ class ScriptInfo:
     property_writes: list[ScriptPropertyAccess] = field(default_factory=list)
     trigger_targets: list[ScriptCall] = field(default_factory=list)
     named_objects: set[str] = field(default_factory=set)
+    spawns_city_actors: bool = False
+    reads_city_outcomes: bool = False
     spawned_creatures: list[SpawnedCreature] = field(default_factory=list)
     class_checks: list[ScriptClassCheck] = field(default_factory=list)
     # None = the script declares no CAMPAIGN_OUTCOMES constant at all.
@@ -900,7 +908,7 @@ class MapContext:
     name: str
     directory: Path
     map_path: Path
-    map_data: Any
+    map_data: dict[str, Any]
     config_entries: dict[str, ConfigEntry]
     config_files: dict[Path, Any]
     script_info: ScriptInfo | None
@@ -912,7 +920,7 @@ class CampaignContext:
     name: str
     directory: Path
     manifest_path: Path
-    data: Any
+    data: dict[str, Any]
 
 
 class ScriptAnalyzer(ast.NodeVisitor):
@@ -973,6 +981,67 @@ class ScriptAnalyzer(ast.NodeVisitor):
 
     def visit_AsyncFunctionDef(self, node: ast.AsyncFunctionDef) -> Any:
         self.visit_FunctionDef(node)
+
+    def visit_For(self, node: ast.For) -> None:
+        if self._context == "BaldursGateClock.spawnActors" and self._spawnsCityActors(node):
+            self.info.spawns_city_actors = True
+        self.generic_visit(node)
+
+    def _spawnsCityActors(self, loop: ast.For) -> bool:
+        """Recognize the clock's create, name and add sequence for one registry row."""
+        source = loop.iter
+        if (
+            not isinstance(source, ast.Call)
+            or call_name(source.func) != "read"
+            or not isinstance(loop.target, ast.Name)
+        ):
+            return False
+        if (
+            len(source.args) < 2
+            or not isinstance(source.args[0], ast.Name)
+            or source.args[0].id != "self"
+            or string_literal(source.args[1]) != "actorDefinitions"
+        ):
+            return False
+
+        def rowId(value: ast.AST) -> bool:
+            return (
+                isinstance(value, ast.Subscript)
+                and isinstance(value.value, ast.Name)
+                and value.value.id == loop.target.id
+                and string_literal(value.slice) == "id"
+            )
+
+        created = set()
+        named = set()
+        for statement in loop.body:
+            if isinstance(statement, ast.Assign):
+                call = statement.value
+                targets = {target.id for target in statement.targets if isinstance(target, ast.Name)}
+                created -= targets
+                named -= targets
+                if (
+                    isinstance(call, ast.Call)
+                    and call_name(call.func) == "createObject"
+                    and call.args
+                    and rowId(call.args[0])
+                ):
+                    created.update(targets)
+            if not isinstance(statement, ast.Expr) or not isinstance(statement.value, ast.Call):
+                continue
+            call = statement.value
+            if not isinstance(call.func, ast.Attribute):
+                continue
+            receiver = call.func.value
+            if call.func.attr == "setStringProperty" and isinstance(receiver, ast.Name) and receiver.id in created:
+                if len(call.args) == 2 and string_literal(call.args[0]) == "name":
+                    named.discard(receiver.id)
+                    if rowId(call.args[1]):
+                        named.add(receiver.id)
+            if call.func.attr == "addObject" and call.args and isinstance(call.args[0], ast.Name):
+                if call.args[0].id in named and self._receiver_kind(receiver) == "map":
+                    return True
+        return False
 
     def visit_If(self, node: ast.If) -> Any:
         self.visit(node.test)
@@ -1398,6 +1467,17 @@ class ScriptAnalyzer(ast.NodeVisitor):
         self, access: str, method: str, owner: str, property_expr: ast.AST, node: ast.Call
     ) -> None:
         target = self.info.property_reads if access == "read" else self.info.property_writes
+        if (
+            method == "getBoolProperty"
+            and owner == "map"
+            and self._context == "BaldursGateDialog.canQuestOutcome"
+            and isinstance(property_expr, ast.Call)
+            and isinstance(property_expr.func, ast.Name)
+            and property_expr.func.id == "questOutcomeProperty"
+            and len(property_expr.args) == 2
+            and [arg.id for arg in property_expr.args if isinstance(arg, ast.Name)] == ["key", "outcome_key"]
+        ):
+            self.info.reads_city_outcomes = True
         for property_name in self._literal_string_values(property_expr):
             target.append(
                 ScriptPropertyAccess(
@@ -1633,6 +1713,45 @@ def is_safe_map_relative_path(path: str) -> bool:
     return all(segment not in ("", ".", "..") for segment in path.split("/"))
 
 
+def parseJsonInteger(token: str) -> int:
+    # CJson stores int64 or uint64. Bound the text before invoking Python's arbitrary-precision parser.
+    if len(token) <= 20:
+        value = int(token)
+        if -(2**63) <= value < 2**64:
+            return value
+    raise ValueError(f"JSON integer out of range for int64 or uint64: {token[:24]}")
+
+
+def parseJsonFloat(token: str) -> float:
+    value = float(token)
+    if not math.isfinite(value):
+        raise ValueError(f"non-finite JSON number: {token[:24]}")
+    return value
+
+
+def checkJsonTree(root: dict[str, Any], max_depth: int, check_strings: bool) -> None:
+    # Valid surrogate pairs have already been combined by the decoder. Any halves left in
+    # strings, including object keys, cannot be encoded as UTF-8.
+    pending: list[tuple[dict[str, Any] | list[Any], int]] = [(root, 1)]
+    while pending:
+        container, depth = pending.pop()
+        if depth > max_depth:
+            raise ValueError(f"JSON nesting exceeds the validation limit of {max_depth} nonempty containers")
+        if isinstance(container, dict):
+            if check_strings:
+                for key in container:
+                    key.encode("utf-8")
+            children = container.values()
+        else:
+            children = container
+        for child in children:
+            kind = type(child)
+            if (kind is dict or kind is list) and child:
+                pending.append((child, depth + 1))
+            elif check_strings and kind is str:
+                child.encode("utf-8")
+
+
 class ContentValidator:
     def __init__(
         self,
@@ -1699,9 +1818,6 @@ class ContentValidator:
             return
         data = self._load_json(path)
         if data is None:
-            return
-        if not isinstance(data, dict):
-            self._issue(path, "$", "expected top-level JSON object")
             return
         if data.get("version") != 2:
             self._issue(path, "version", "plugin manifest must declare version 2")
@@ -1976,7 +2092,7 @@ class ContentValidator:
                     table,
                     f"line {line_number}",
                     "unparseable gameplay type table row; rows must be one per line as "
-                    "FN_TYPE(Class, Bases...) or FN_WRAPPED(Class, Bases...)",
+                    "FN_TYPE(Class) or FN_WRAPPED(Class)",
                 )
                 continue
             if registered:
@@ -1998,13 +2114,10 @@ class ContentValidator:
             if data is None:
                 continue
             self.global_files[path] = data
-            if isinstance(data, dict):
-                for key, value in data.items():
-                    self.global_entries[key] = ConfigEntry(key=key, data=value, path=path)
-                    if not is_runtime_registered_config(value):
-                        self.data_only_config_ids.add(key)
-            else:
-                self._issue(path, "$", "expected top-level JSON object")
+            for key, value in data.items():
+                self.global_entries[key] = ConfigEntry(key=key, data=value, path=path)
+                if not is_runtime_registered_config(value):
+                    self.data_only_config_ids.add(key)
 
     def _load_maps(self) -> None:
         maps_dir = self.repo_root / "res" / "maps"
@@ -2022,13 +2135,10 @@ class ContentValidator:
                 if data is None:
                     continue
                 config_files[path] = data
-                if isinstance(data, dict):
-                    for key, value in data.items():
-                        config_entries[key] = ConfigEntry(key=key, data=value, path=path)
-                        if not is_runtime_registered_config(value):
-                            self.data_only_config_ids.add(key)
-                else:
-                    self._issue(path, "$", "expected top-level JSON object")
+                for key, value in data.items():
+                    config_entries[key] = ConfigEntry(key=key, data=value, path=path)
+                    if not is_runtime_registered_config(value):
+                        self.data_only_config_ids.add(key)
             script_info = self._parse_script(directory / "script.py")
             if script_info:
                 self._merge_python_class_bases(script_info)
@@ -2061,30 +2171,54 @@ class ContentValidator:
         for class_name, base_names in info.class_bases.items():
             self.python_class_bases.setdefault(class_name, set()).update(base_names)
 
-    def _load_json(self, path: Path) -> Any:
-        if not path.exists():
-            self._issue(path, "$", "missing required JSON file")
-            return None
+    def _load_json(self, path: Path) -> dict[str, Any] | None:
         try:
-            # Reject duplicate object keys. Python's json (and simdjson, which the
-            # content tools and the game's Python layer use) silently keep the last
-            # value for a duplicated key, but the engine's strict C++ JSON parser
-            # rejects the whole document ("duplicate JSON object key"), so a file
-            # with duplicate keys passes every repo-reading check yet fails to load
-            # at runtime. Catch it here where it is cheap and unambiguous.
-            return json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=self._reject_duplicate_keys(path))
+            raw = path.read_bytes()
+            # Even the smallest overflowing integer needs 19 digits. Fold all digits to zero for a
+            # cheap precheck so large tile layers don't call a Python function for every cell.
+            integer_parser = parseJsonInteger if b"0" * 19 in raw.translate(JSON_DIGIT_TABLE) else int
+            data = json.loads(
+                raw.decode("utf-8"),
+                object_pairs_hook=self._reject_duplicate_keys(path),
+                parse_constant=parseJsonFloat,
+                parse_float=parseJsonFloat,
+                parse_int=integer_parser,
+            )
+            if not isinstance(data, dict):
+                self._issue(path, "$", "expected top-level JSON object")
+                return None
+
+            # Python's decoder may accept deeper trees than the recursive schema checks can
+            # visit. Leave stack space for the caller, field formatting and diagnostic paths.
+            max_depth = min(JSON_DEPTH_LIMIT - 1, sys.getrecursionlimit() - JSON_SCHEMA_STACK_RESERVE)
+            check_strings = b"\\ud" in raw or b"\\uD" in raw
+            if check_strings or raw.count(b"{") + raw.count(b"[") > max_depth:
+                checkJsonTree(data, max_depth, check_strings)
+            return data
+        except FileNotFoundError:
+            self._issue(path, "$", "missing required JSON file")
+        except OSError as exc:
+            self._issue(path, "$", f"cannot read JSON file: {exc.strerror}")
         except json.JSONDecodeError as exc:
             self._issue(path, f"line {exc.lineno} column {exc.colno}", exc.msg)
-            return None
+        except UnicodeDecodeError as exc:
+            self._issue(path, f"byte {exc.start}", f"invalid UTF-8: {exc.reason}")
+        except UnicodeEncodeError as exc:
+            self._issue(path, "$", f"unpaired Unicode surrogate U+{ord(exc.object[exc.start]):04X}")
+        except RecursionError:
+            self._issue(path, "$", "JSON nesting exceeds the validator limit")
+        except ValueError as exc:
+            self._issue(path, "$", str(exc))
+        return None
 
     def _reject_duplicate_keys(self, path: Path):
         def hook(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-            seen: set[str] = set()
-            for key, _ in pairs:
-                if key in seen:
-                    self._issue(path, "$", f'duplicate JSON object key "{key}"')
-                seen.add(key)
-            return dict(pairs)
+            result = {}
+            for key, value in pairs:
+                if key in result:
+                    self._issue(path, "$", f"duplicate JSON object key {json.dumps(key)}")
+                result[key] = value
+            return result
 
         return hook
 
@@ -2094,9 +2228,6 @@ class ContentValidator:
             return
         data = self._load_json(path)
         if data is None:
-            return
-        if not isinstance(data, dict):
-            self._issue(path, "$", "expected top-level JSON object")
             return
         exclusions = data.get("exclusions")
         if not isinstance(exclusions, list):
@@ -2204,11 +2335,7 @@ class ContentValidator:
         legitimately be both registered for serialization and excluded from content
         instantiation, and either fact is enough to make it "accounted for".
         """
-        registered = (
-            self.fallback_registered_classes
-            | self.static_registered_classes
-            | self.python_registered_classes
-        )
+        registered = self.fallback_registered_classes | self.static_registered_classes | self.python_registered_classes
         manifest_path = self.repo_root / TYPE_REGISTRATION_EXCLUSIONS_PATH
         for class_name in sorted(self.metadata_declared_classes):
             if class_name in registered or class_name in self.registration_exclusions:
@@ -2324,9 +2451,6 @@ class ContentValidator:
     ) -> None:
         path = context.manifest_path
         data = context.data
-        if not isinstance(data, dict):
-            self._issue(path, "$", "expected top-level JSON object")
-            return
         for key in sorted(CAMPAIGN_MANIFEST_REQUIRED_KEYS - set(data)):
             self._issue(path, "$", f'missing required key "{key}"')
         for key in sorted(set(data) - CAMPAIGN_MANIFEST_KEYS):
@@ -2676,7 +2800,17 @@ class ContentValidator:
         if not isinstance(properties, dict):
             return
         class_name = self._effective_object_class(value, visible)
-        if not class_name or class_name in self.python_registered_classes:
+        if not class_name:
+            return
+
+        levels = properties.get(CREATURE_LEVELLING_PROPERTY)
+        if isinstance(levels, dict) and (
+            self._class_inherits_from(class_name, CREATURE_BASE_CLASS)
+            or self._class_inherits_from(class_name, CREATURE_CLASS_CONSTRUCTOR_CLASS)
+        ):
+            self._validateUnlockLevels(path, location, levels)
+
+        if class_name in self.python_registered_classes:
             return
         property_schema = self._metadata_property_schema(class_name)
         if property_schema is None:
@@ -3074,9 +3208,6 @@ class ContentValidator:
         archetype_ids: set[str],
     ) -> None:
         data = context.map_data
-        if not isinstance(data, dict):
-            self._issue(context.map_path, "$", "expected top-level JSON object")
-            return
         layers = data.get("layers")
         if not isinstance(layers, list):
             self._issue(context.map_path, "layers", "expected array")
@@ -3714,6 +3845,49 @@ class ContentValidator:
                 f'dialog {method_kind} "{method}" is not defined on {dialog_class} in {self._rel(script_path)}',
             )
 
+    def _cityClockRows(self, context: MapContext, key: str) -> list[dict[str, Any]]:
+        clock = context.config_entries.get("cityClock")
+        if context.name != "baldursGate" or "cityClock" not in context.placed_names or not clock:
+            return []
+        if not isinstance(clock.data, dict) or clock.data.get("class") != "BaldursGateClock":
+            return []
+        raw = self._entry_properties(clock.data).get(key)
+        if not isinstance(raw, str):
+            return []
+        try:
+            rows = json.loads(raw.removeprefix("city-json:"))
+        except (ValueError, RecursionError):
+            return []
+        if key == "questDefinitions":
+            rows = rows.get("quests") if isinstance(rows, dict) else None
+        return [row for row in rows if isinstance(row, dict)] if isinstance(rows, list) else []
+
+    def _cityActorNames(self, context: MapContext) -> set[str]:
+        names = set()
+        for row in self._cityClockRows(context, "actorDefinitions"):
+            actor_id = row.get("id")
+            if not isinstance(actor_id, str) or not actor_id:
+                continue
+            entry = context.config_entries.get(actor_id)
+            if not entry or not isinstance(entry.data, dict) or entry.data.get("class") != "CCreature":
+                continue
+            props = self._entry_properties(entry.data)
+            if all(
+                isinstance(row.get(field), str) and row[field] and row[field] == props.get(field)
+                for field in ("sourceCreature", "sourceArea")
+            ):
+                names.add(actor_id)
+        return names
+
+    def _cityOutcomeProperties(self, context: MapContext) -> set[str]:
+        return {
+            f"plugin_cityOutcome_{quest['id']}_{outcome['id']}"
+            for quest in self._cityClockRows(context, "questDefinitions")
+            if isinstance(quest.get("id"), str) and quest["id"] and isinstance(quest.get("outcomes"), list)
+            for outcome in quest["outcomes"]
+            if isinstance(outcome, dict) and isinstance(outcome.get("id"), str) and outcome["id"]
+        }
+
     def _validate_script_refs(
         self,
         context: MapContext,
@@ -3725,6 +3899,8 @@ class ContentValidator:
             return
         map_names = {map_context.name for map_context in self.map_contexts}
         object_names = context.placed_names | context.script_info.named_objects | {"player"}
+        if context.script_info.spawns_city_actors:
+            object_names.update(self._cityActorNames(context))
         for call in context.script_info.calls:
             if call.name in SCRIPT_REF_CALLS:
                 if self._reject_archetype_spawn_target(
@@ -3982,6 +4158,7 @@ class ContentValidator:
                 info.path, location, f'bool property "{property_name}" is used on multiple owners: {owner_list}'
             )
 
+        city_reads = self._cityOutcomeProperties(context) if info.reads_city_outcomes else set()
         for (owner, property_name), accesses in sorted(accesses_by_key.items()):
             if owner == "map" and property_name in valid_legacy_flags:
                 continue
@@ -3997,7 +4174,7 @@ class ContentValidator:
                     f'{owner} bool property "{property_name}" is read without a write/default, legacy sync, '
                     "or allowlist",
                 )
-            elif writes and not reads:
+            elif writes and not reads and not (owner == "map" and property_name in city_reads):
                 self._issue(
                     info.path,
                     writes[0].location,
@@ -4612,9 +4789,8 @@ class ContentValidator:
 
         Recurses through the config tree so a CCreatureClass node nested under a ref
         chain or another object is still checked.  For every node whose effective
-        class is ``CCreatureClass`` it verifies that each ``actions`` entry resolves
-        to a ``CInteraction``, that each ``levelling`` key is a positive-integer
-        string whose value resolves to a ``CInteraction``, and that no effective
+        class is ``CCreatureClass`` it verifies that both ``actions`` entries and
+        ``levelling`` values resolve to ``CInteraction`` objects and that no effective
         action id (the ref target id) is granted more than once across both blocks.
         """
         if isinstance(value, dict):
@@ -4643,8 +4819,8 @@ class ContentValidator:
         )
         self._validate_creature_class_levelling(
             path,
-            append_field(properties_location, CREATURE_CLASS_LEVELLING_PROPERTY),
-            properties.get(CREATURE_CLASS_LEVELLING_PROPERTY),
+            append_field(properties_location, CREATURE_LEVELLING_PROPERTY),
+            properties.get(CREATURE_LEVELLING_PROPERTY),
             visible,
             seen_action_ids,
         )
@@ -4667,6 +4843,16 @@ class ContentValidator:
             self._validate_creature_class_interaction_entry(path, entry_location, action, visible)
             self._record_effective_action_id(path, entry_location, action, seen_action_ids)
 
+    def _validateUnlockLevels(self, path: Path, location: str, levels: dict[str, Any]) -> None:
+        levels_location = append_field(append_field(location, "properties"), CREATURE_LEVELLING_PROPERTY)
+        for key in levels:
+            if not isValidUnlockLevel(key):
+                self._issue(
+                    path,
+                    append_field(levels_location, key),
+                    f"levelling key {json.dumps(key)} must be a positive-integer string from 1 to {MAX_UNLOCK_LEVEL}",
+                )
+
     def _validate_creature_class_levelling(
         self,
         path: Path,
@@ -4682,12 +4868,6 @@ class ContentValidator:
             return
         for level_key, action in levelling.items():
             entry_location = append_field(location, level_key)
-            if not is_positive_integer_string(level_key):
-                self._issue(
-                    path,
-                    entry_location,
-                    f'levelling key "{level_key}" must be a positive-integer string',
-                )
             self._validate_creature_class_interaction_entry(path, entry_location, action, visible)
             self._record_effective_action_id(path, entry_location, action, seen_action_ids)
 
@@ -5308,16 +5488,12 @@ def json_value_kind(value: Any) -> str:
     return type(value).__name__
 
 
-def is_positive_integer_string(value: Any) -> bool:
-    """Return True when ``value`` is a canonical positive-integer string (1, 2, ...).
-
-    Rejects non-strings, non-digit strings, "0", and any leading-zero / signed /
-    whitespace-padded form so a levelling key always denotes a single unambiguous
-    positive level.
-    """
-    if not isinstance(value, str) or not value.isdigit():
+def isValidUnlockLevel(value: Any) -> bool:
+    # CCreature uses std::stoi and treats conversion failures as level zero.
+    # Check the canonical decimal spelling and limit its length before parsing.
+    if not isinstance(value, str) or re.fullmatch(r"[1-9][0-9]{0,9}", value) is None:
         return False
-    return value == str(int(value)) and int(value) > 0
+    return int(value) <= MAX_UNLOCK_LEVEL
 
 
 def normalize_cpp_type(raw: str) -> str:

@@ -34,7 +34,7 @@ class BuiltinGameplayRegistrationTest(unittest.TestCase):
     def testActualGameplayTableRowsHaveBuiltinSourceOwnership(self):
         categories = self.runnerFunctions()["load_registered_class_categories"]()
         table = (ROOT / "src/core/CGameplayTypeTable.h").read_text(encoding="utf-8")
-        rows = re.findall(r"(?m)^\s+FN_(?:TYPE|WRAPPED)\((C[A-Za-z0-9_]+),", table)
+        rows = re.findall(r"(?m)^\s+FN_(?:TYPE|WRAPPED)\(\s*(C[A-Za-z0-9_]+)\s*(?:,|\))", table)
         self.assertGreaterEqual(len(rows), 30)
         self.assertIn("CItem", rows)
         self.assertIn("CEffect", rows)
@@ -96,8 +96,8 @@ class BuiltinGameplayRegistrationTest(unittest.TestCase):
             table = root / "src/core/CGameplayTypeTable.h"
             table.write_text(
                 "#define FN_GAMEPLAY_TYPES(FN_TYPE, FN_WRAPPED)\n"
-                "    FN_TYPE(CItem, CGameObject)\n"
-                "    FN_WRAPPED(CEffect, CGameObject)\n"
+                "    FN_TYPE(CItem)\n"
+                "    FN_WRAPPED(CEffect)\n"
                 "    FN_TYPE(CGame, CGameObject)\n"
                 "    FN_TYPE(T, CGameObject)\n"
                 "    FN_WRAPPED(CWrapper<CEffect>, CGameObject)\n"

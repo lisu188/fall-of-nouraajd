@@ -20,60 +20,20 @@ import tempfile
 import time
 
 
-class SdlKeysym(ctypes.Structure):
-    _fields_ = [
-        ("scancode", ctypes.c_int),
-        ("sym", ctypes.c_int),
-        ("mod", ctypes.c_uint16),
-        ("unused", ctypes.c_uint32),
-    ]
+def loadSdlEventType():
+    from sdl_runtime import Event
 
-
-class SdlKeyboardEvent(ctypes.Structure):
-    _fields_ = [
-        ("type", ctypes.c_uint32),
-        ("timestamp", ctypes.c_uint32),
-        ("windowID", ctypes.c_uint32),
-        ("state", ctypes.c_uint8),
-        ("repeat", ctypes.c_uint8),
-        ("padding2", ctypes.c_uint8),
-        ("padding3", ctypes.c_uint8),
-        ("keysym", SdlKeysym),
-    ]
-
-
-class SdlMouseButtonEvent(ctypes.Structure):
-    _fields_ = [
-        ("type", ctypes.c_uint32),
-        ("timestamp", ctypes.c_uint32),
-        ("windowID", ctypes.c_uint32),
-        ("which", ctypes.c_uint32),
-        ("button", ctypes.c_uint8),
-        ("state", ctypes.c_uint8),
-        ("clicks", ctypes.c_uint8),
-        ("padding1", ctypes.c_uint8),
-        ("x", ctypes.c_int32),
-        ("y", ctypes.c_int32),
-    ]
-
-
-class SdlEvent(ctypes.Union):
-    _fields_ = [
-        ("type", ctypes.c_uint32),
-        ("key", SdlKeyboardEvent),
-        ("button", SdlMouseButtonEvent),
-        ("padding", ctypes.c_uint8 * 56),
-    ]
+    return Event
 
 
 def loadSdl():
-    sdl = ctypes.CDLL(ctypes.util.find_library("SDL2-2.0") or "libSDL2-2.0.so.0")
+    sdl = ctypes.CDLL(ctypes.util.find_library("SDL3") or "libSDL3.so.0")
     sdl.SDL_GetKeyboardFocus.restype = ctypes.c_void_p
     sdl.SDL_GetMouseFocus.restype = ctypes.c_void_p
     sdl.SDL_GetWindowID.argtypes = [ctypes.c_void_p]
     sdl.SDL_GetWindowID.restype = ctypes.c_uint32
-    sdl.SDL_PushEvent.argtypes = [ctypes.POINTER(SdlEvent)]
-    sdl.SDL_PushEvent.restype = ctypes.c_int
+    sdl.SDL_PushEvent.argtypes = [ctypes.POINTER(loadSdlEventType())]
+    sdl.SDL_PushEvent.restype = ctypes.c_bool
     return sdl
 
 
@@ -81,18 +41,18 @@ def pushInput(sdl, kind, direction, width, height, tile_size):
     window = sdl.SDL_GetKeyboardFocus() or sdl.SDL_GetMouseFocus()
     window_id = sdl.SDL_GetWindowID(window) if window else 0
     for pressed in (True, False):
-        event = SdlEvent()
+        event = loadSdlEventType()()
         if kind == "keyboard":
             event.key.type = 0x300 if pressed else 0x301
             event.key.windowID = window_id
-            event.key.state = int(pressed)
-            event.key.keysym.scancode = 79 if direction > 0 else 80
-            event.key.keysym.sym = (1 << 30) | event.key.keysym.scancode
+            event.key.down = pressed
+            event.key.scancode = 79 if direction > 0 else 80
+            event.key.key = (1 << 30) | event.key.scancode
         else:
             event.button.type = 0x401 if pressed else 0x402
             event.button.windowID = window_id
             event.button.button = 1
-            event.button.state = int(pressed)
+            event.button.down = pressed
             event.button.clicks = 1
             event.button.x = ((width // tile_size + 1) // 2 + direction) * tile_size + tile_size // 2
             event.button.y = ((height // tile_size + 1) // 2) * tile_size + tile_size // 2
@@ -136,14 +96,14 @@ def ensureIsolatedDisplay():
     if os.name != "posix" or shutil.which("xvfb-run") is None or shutil.which("xauth") is None:
         raise RuntimeError("Movement profiling requires Linux/Unix with xvfb-run and xauth")
     if os.environ.get("GAME_MOVEMENT_PROFILE_CHILD") == "1":
-        if os.environ.get("SDL_VIDEODRIVER") != "x11" or not os.environ.get("DISPLAY"):
+        if os.environ.get("SDL_VIDEO_DRIVER") != "x11" or not os.environ.get("DISPLAY"):
             raise RuntimeError("The isolated profile child requires an Xvfb x11 display")
         return
     environment = os.environ.copy()
     environment.update(
         GAME_MOVEMENT_PROFILE_CHILD="1",
-        SDL_VIDEODRIVER="x11",
-        SDL_AUDIODRIVER="dummy",
+        SDL_VIDEO_DRIVER="x11",
+        SDL_AUDIO_DRIVER="dummy",
         SDL_RENDER_DRIVER="software",
         LIBGL_ALWAYS_SOFTWARE="1",
     )

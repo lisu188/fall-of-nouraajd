@@ -146,7 +146,7 @@ class DebugSession:
             },
             "environment": {
                 key: _boundedValue(os.environ[key])
-                for key in ("GAME_BUILD_CONFIG", "SDL_VIDEODRIVER", "SDL_AUDIODRIVER", "SDL_RENDER_DRIVER")
+                for key in ("GAME_BUILD_CONFIG", "SDL_VIDEO_DRIVER", "SDL_AUDIO_DRIVER", "SDL_RENDER_DRIVER")
                 if key in os.environ
             },
         }

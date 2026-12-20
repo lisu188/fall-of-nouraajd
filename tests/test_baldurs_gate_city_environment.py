@@ -5,11 +5,19 @@
 from copy import deepcopy
 import hashlib
 import json
+import math
 from pathlib import Path, PurePosixPath
 import re
 import unittest
+from unittest.mock import patch
 
 from scripts import build_baldurs_gate_city as builder
+from tests.city_material_review import (
+    REVIEWED_AREA_MATERIALS,
+    normalizeFloorMaterials,
+    reviewedMaterialCells,
+    reviewedRecipes,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 MAP_ROOT = ROOT / "res/maps/baldursGate"
@@ -109,6 +117,19 @@ def reviewedEnvironmentAnimations():
     return result
 
 
+def normalizeDoorAnimations(config):
+    for name, source in (("cityAr0111Door1", "AR0111#door1"), ("cityAr0200Door12", "AR0200#door12")):
+        row = config[name]
+        props = row["properties"]
+        if (
+            row["class"] != "BaldursGateDoor"
+            or props["sourceDoor"] != source
+            or props["open"]
+            or props["animation"] != "maps/baldursGate/images/interactions/closedDoor"
+        ):
+            raise ValueError("Unexpected reviewed City door: " + name)
+        props["animation"] = "images/misc/closed_door"
+
 def normalizeEnvironmentAnimations(config):
     for name, (current, original) in reviewedEnvironmentAnimations().items():
         if config[name]["properties"].get("animation") != current:
@@ -125,6 +146,57 @@ class BaldursGateCityEnvironmentTest(unittest.TestCase):
     def setUpClass(cls):
         cls.source = readJson(ROOT / "tests/fixtures/baldurs_gate_city_source.json")
         cls.document, cls.config, cls.geometry = builder.compileCity(deepcopy(cls.source))
+
+    def testOnlyTheTwoStandaloneDoorsUseStatefulArtAndTheirNativeCellsRemainAccessible(self):
+        from tests.test_baldurs_gate_city_content import CityModel
+
+        expected = {"cityAr0111Door1": ("AR0111", 1, True), "cityAr0200Door12": ("AR0200", 12, False)}
+        prefix = "maps/baldursGate/images/interactions/"
+        self.assertEqual(
+            set(expected), {name for name, row in self.config.items() if row.get("class") == "BaldursGateDoor"}
+        )
+        self.assertEqual(
+            {"images/interactions/closedDoor.png", "images/interactions/openDoor.png"},
+            {row["path"] for row in self.document["assets"] if row["path"] in {"images/interactions/closedDoor.png", "images/interactions/openDoor.png"}},
+        )
+        model = CityModel(agility=18)
+        model.resources.update(self.config)
+        for name, (area, index, one_way) in expected.items():
+            record = self.source["areas"][area]["doors"][index - 1]
+            self.assertFalse(record["travel_trigger"])
+            self.assertEqual(one_way, bool(record["flags"] & 32))
+            door = model.createObject(name)
+            model.game_map.addObject(door)
+            dialog = model.dialog(door)
+            self.assertEqual(prefix + "closedDoor", door.getStringProperty("animation"))
+            if record["flags"] & 2:
+                self.assertFalse(dialog.open())
+                self.assertEqual(prefix + "closedDoor", door.getStringProperty("animation"))
+                self.assertTrue(dialog.unlock())
+            self.assertTrue(dialog.open())
+            self.assertEqual(prefix + "openDoor", door.getStringProperty("animation"))
+            self.assertTrue(door.getBoolProperty("canStep"))
+            self.assertIs(dialog.close(), not one_way)
+            self.assertEqual(prefix + ("openDoor" if one_way else "closedDoor"), door.getStringProperty("animation"))
+            self.assertTrue(door.getBoolProperty("canStep"))
+            old_state = dict(door.properties)
+            door.setStringProperty("animation", "images/misc/closed_door")
+            with patch.object(model.clock, "ensureCitySourceKillXp", return_value=True):
+                list(model.clock.resumeAfterVerifiedLoadFlow())
+            self.assertEqual(old_state, door.properties)
+
+            search = self.source["areas"][area]["searchMap"]
+            terrain = builder.rowsFromRuns(search)
+            for state in ("open", "closed"):
+                blocked = set(map(tuple, record[state + "_impeded"]))
+                for column, row in {(x // 4, y * 12 // 64) for x, y in blocked}:
+                    native_cell = {
+                        (x, y)
+                        for x in range(column * 4, min((column + 1) * 4, search["width"]))
+                        for y in range(row * 64 // 12, min(math.ceil((row + 1) * 64 / 12), search["height"]))
+                        if terrain[y][x] not in builder.BLOCKED_TERRAINS
+                    }
+                    self.assertEqual(bool(native_cell), bool(native_cell - blocked), (area, state, column, row))
 
     def testOnlyReviewedOutdoorLandmarksReceiveBuildingSprites(self):
         expected = reviewedEnvironmentAnimations()
@@ -180,7 +252,9 @@ class BaldursGateCityEnvironmentTest(unittest.TestCase):
         self.assertEqual("GroundTile", types["9"]["type"])
         self.assertEqual("cityWallTile", types["11"]["type"])
         self.assertNotIn("staticTerrainData", self.document["properties"])
-        for layer in self.document["layers"]:
+        normalized_document, normalized_config = deepcopy(self.document), deepcopy(self.config)
+        normalizeFloorMaterials(normalized_document, normalized_config, self.geometry)
+        for layer in normalized_document["layers"]:
             if layer["type"] == "tilelayer":
                 self.assertEqual({6, 12} if layer["properties"]["level"] == "0" else {10, 12}, set(layer["data"]))
 
@@ -219,7 +293,7 @@ class BaldursGateCityEnvironmentTest(unittest.TestCase):
             self.assertEqual(before, config)
 
     def testFrozenGameplayGuardStillDetectsNonVisualMutations(self):
-        from tests.test_baldurs_gate_city_appearances import digest, withoutAppearance, GAMEPLAY_SHA256_WITH_SEVEN_SUNS
+        from tests.test_baldurs_gate_city_appearances import digest, withoutAppearance, GAMEPLAY_SHA256
 
         dialogs = builder.compileDialogs(self.config, readJson(ROOT / "tests/fixtures/baldurs_gate_city_quests.json"))
         for name, field, value in (
@@ -235,7 +309,7 @@ class BaldursGateCityEnvironmentTest(unittest.TestCase):
             config[name]["properties"][field] = value
             with self.subTest(name=name, field=field):
                 self.assertNotEqual(
-                    GAMEPLAY_SHA256_WITH_SEVEN_SUNS,
+                    GAMEPLAY_SHA256,
                     digest(withoutAppearance(self.document, config, self.geometry, dialogs)),
                 )
         config = deepcopy(self.config)
@@ -244,20 +318,18 @@ class BaldursGateCityEnvironmentTest(unittest.TestCase):
             normalizeEnvironmentAnimations(config)
         document = deepcopy(self.document)
         document["layers"][0]["data"][0] = 6
-        self.assertNotEqual(
-            GAMEPLAY_SHA256_WITH_SEVEN_SUNS,
-            digest(withoutAppearance(document, self.config, self.geometry, dialogs)),
-        )
+        with self.assertRaisesRegex(ValueError, "Unreviewed city material cell assignment"):
+            withoutAppearance(document, self.config, self.geometry, dialogs)
 
-    def testDeclarationsIncludeAllTwentyFourEnvironmentAssetsAndOnlyTwoActiveTileTextures(self):
+    def testDeclarationsIncludeAllTwentyFourEnvironmentAssetsAndAllTwelveTileTextures(self):
         expected = {
             "images/buildings/" + appearance + ".png" for appearance in (*REVIEWED_BUILDING_TARGETS, "ruinedTemple")
         } | {"images/tiles/" + appearance + ".png" for appearance in REVIEWED_TILE_ASSETS}
         assets = self.document["assets"]
-        self.assertEqual(65, len(assets))
+        self.assertEqual(87, len(assets))
         self.assertEqual(assets, sorted(assets, key=lambda row: row["path"]))
         self.assertEqual(len(assets), len({row["path"] for row in assets}))
-        environment = [row for row in assets if not row["path"].startswith("images/npc/")]
+        environment = [row for row in assets if row["path"].startswith(("images/buildings/", "images/tiles/"))]
         self.assertEqual(expected, {row["path"] for row in environment})
         for row in environment:
             self.assertEqual({"path", "kind"}, set(row))
@@ -272,11 +344,177 @@ class BaldursGateCityEnvironmentTest(unittest.TestCase):
             if row.get("properties", {}).get("animation", "").startswith("maps/baldursGate/images/tiles/")
         }
         self.assertEqual(
-            {"maps/baldursGate/images/tiles/streetCobble", "maps/baldursGate/images/tiles/stoneWall"}, active_tiles
+            {"maps/baldursGate/images/tiles/" + material for material in REVIEWED_TILE_ASSETS}, active_tiles
         )
+
+    def testEveryDeclaredAreaHasAnExplicitMaterialDecisionAndEveryCellKeepsItsNativeSemantics(self):
+        manifest = readJson(ROOT / "docs/art/baldurs_gate_city_floor_materials.json")
+        assignments = {area: material for material, areas in REVIEWED_AREA_MATERIALS.items() for area in areas}
+        self.assertEqual(212, len(assignments))
+        self.assertEqual(set(self.source["areas"]), set(assignments))
+        self.assertEqual(set(assignments), set(manifest["areas"]))
+        self.assertFalse(manifest["originalArtworkParityEstablished"])
+        self.assertEqual(
+            hashlib.sha256((ROOT / manifest["sourceFixture"]).read_bytes()).hexdigest(), manifest["sourceFixtureSha256"]
+        )
+        for area, facts in self.source["areas"].items():
+            with self.subTest(area=area):
+                decision = manifest["areas"][area]
+                self.assertEqual(assignments[area], decision["floorMaterial"])
+                self.assertEqual(facts["sha256"], decision["areaSha256"])
+                self.assertEqual(facts["searchMap"]["sha256"], decision["searchMapSha256"])
+                self.assertEqual(facts["classification"], decision["classification"])
+                self.assertIn("visual adaptation", decision["materialEvidence"])
+        self.assertEqual(203, sum(row["classification"] != "exterior" for row in manifest["areas"].values()))
+        document, config = deepcopy(self.document), deepcopy(self.config)
+        normalizeFloorMaterials(document, config, self.geometry)
+        self.assertEqual(self.config.keys() - config.keys(), {name for _base, name, _row in reviewedRecipes().values()})
+        self.assertEqual(self.document["assets"], document["assets"])
+        self.assertEqual(self.document["properties"], document["properties"])
+        self.assertEqual(
+            [row for row in self.document["layers"] if row["type"] == "objectgroup"],
+            [row for row in document["layers"] if row["type"] == "objectgroup"],
+        )
+
+    def testMaterialConservationRejectsWrongAppearanceClassMovementAndAnyCellChange(self):
+        old, expected, _baseline = reviewedMaterialCells()
+        self.assertEqual(215040, sum(map(len, old.values())))
+        for mutation in (
+            "walkAppearance",
+            "blockedAppearance",
+            "outside",
+            "class",
+            "canStep",
+            "tileType",
+            "movementCost",
+            "image",
+        ):
+            document, config = deepcopy(self.document), deepcopy(self.config)
+            layer = next(
+                row for row in document["layers"] if row["type"] == "tilelayer" and row["properties"]["level"] == "1"
+            )
+            name = reviewedRecipes()[18][1]
+            if mutation == "walkAppearance":
+                index = expected[1].index(18)
+                layer["data"][index] = 20
+            elif mutation == "blockedAppearance":
+                index = next(index for index, gid in enumerate(expected[1]) if gid in (26, 27, 28))
+                layer["data"][index] = 12
+            elif mutation == "outside":
+                layer["data"][0] = 26
+            elif mutation == "class":
+                config[name]["class"] = "RoadTile"
+            elif mutation == "image":
+                document["tilesets"][0]["tiles"][-1]["image"] = "images/tiles/woodenFloor.png"
+            else:
+                config[name]["properties"][mutation] = {"canStep": False, "tileType": "road", "movementCost": 7}[
+                    mutation
+                ]
+            with self.subTest(mutation=mutation), self.assertRaisesRegex(ValueError, "Unreviewed city material"):
+                normalizeFloorMaterials(document, config, self.geometry)
+
+    def testMaterialPassIsDeterministicAndUsesEveryExistingMaterialOnActualCells(self):
+        document, config = deepcopy(self.document), deepcopy(self.config)
+        builder.applyCityFloorMaterials(self.source, document, config, self.geometry)
+        self.assertTrue(self.document == document, "Reapplying materials must preserve the complete map")
+        self.assertTrue(self.config == config, "Reapplying materials must preserve every complete recipe")
+        types = document["tilesets"][0]["tileproperties"]
+        materials = {
+            config[types[str(gid - 1)]["type"]]["properties"]["animation"].rsplit("/", 1)[1]
+            for layer in document["layers"]
+            if layer["type"] == "tilelayer"
+            for gid in set(layer["data"])
+        }
+        self.assertEqual(set(REVIEWED_TILE_ASSETS), materials)
+        self.assertEqual(0, document["tilesets"][0]["columns"])
+        self.assertEqual(len(document["tilesets"][0]["tiles"]), document["tilesets"][0]["tilecount"])
+        for row in document["tilesets"][0]["tiles"]:
+            self.assertTrue((MAP_ROOT / row["image"]).is_file(), row)
+
+    def testMaterialSourceAndRecipeRejectionsOccurBeforeAnyMutation(self):
+        for mutation in ("areaMissing", "areaFingerprint", "searchFingerprint", "recipe", "class"):
+            source, document, config = deepcopy(self.source), deepcopy(self.document), deepcopy(self.config)
+            if mutation == "areaMissing":
+                del source["areas"]["AR0125"]
+            elif mutation == "areaFingerprint":
+                source["areas"]["AR0125"]["sha256"] = "0" * 64
+            elif mutation == "searchFingerprint":
+                source["areas"]["AR0125"]["searchMap"]["sha256"] = "0" * 64
+            elif mutation == "class":
+                config["cityStreetTile"]["class"] = "RoadTile"
+            else:
+                config[reviewedRecipes()[18][1]]["properties"]["canStep"] = False
+            before = deepcopy((document, config))
+            with self.subTest(mutation=mutation), self.assertRaises(ValueError):
+                builder.applyCityFloorMaterials(source, document, config, self.geometry)
+            self.assertEqual(before, (document, config))
 
 
 class BaldursGateCityEnvironmentAssetTest(unittest.TestCase):
+    def testGeneratedDoorFramesMatchTheReviewedSprites(self):
+        for frame, expected in (
+            ("closedDoor", "bb8eba391a7b6c1b2e8c080d04af0f1abf4380c01f9b6147b66ee6d2498fd3b5"),
+            ("openDoor", "6630fea5943940d6857c12ff954eea626862f121be32a815780628e470d718fe"),
+        ):
+            data = (MAP_ROOT / "images" / "interactions" / (frame + ".png")).read_bytes()
+            self.assertEqual(expected, hashlib.sha256(data).hexdigest())
+
+    def testSundriesArtMatchesOneAuditedEntranceAndItsSourceFootprint(self):
+        source = readJson(ROOT / "tests/fixtures/baldurs_gate_city_source.json")["areas"]["AR0800"]
+        provenance = readJson(ROOT / "docs/art/baldurs_gate_sundries_landmark.json")
+        (landmark,) = readJson(ROOT / "res/maps/baldursGate/data/landmarkArtwork.json")
+        self.assertEqual(source["sha256"], provenance["eastAreSha256"])
+        self.assertEqual(source["wedSha256"], provenance["eastDayWedSha256"])
+        self.assertEqual(source["searchMap"]["sha256"], provenance["eastSearchMapSha256"])
+        region = source["regions"][5]
+        self.assertEqual(
+            ("Door0703", "AR0703", [997, 1896, 1048, 1995]),
+            (region["name"], region["destination"], region["bounding_box"]),
+        )
+        rows = builder.rowsFromRuns(source["searchMap"])
+        width, height = landmark["width"], landmark["height"]
+        left, top = landmark["origin"]
+        columns = range(left, left + width)
+        grid = []
+        for y in range(top, top + height):
+            grid.append(
+                "".join(
+                    (
+                        "#"
+                        if all(
+                            v in builder.BLOCKED_TERRAINS
+                            for row in rows[y * 64 // 12 : ((y + 1) * 64 + 11) // 12]
+                            for v in row[x * 4 : (x + 1) * 4]
+                        )
+                        else "."
+                    )
+                    for x in columns
+                )
+            )
+        self.assertEqual(
+            [
+                "...####...",
+                ".########.",
+                "##########",
+                "##########",
+                "##########",
+                "##########",
+                ".#########",
+                "...#####..",
+            ],
+            grid,
+        )
+        self.assertEqual([width] * height, [len(row) for row in landmark["rows"]])
+        expected = {
+            f"r{y}c{x}.png" for y, row in enumerate(landmark["rows"]) for x, bit in enumerate(row) if bit == "1"
+        }
+        folder = ROOT / "res" / landmark["folder"]
+        self.assertEqual(expected, {p.name for p in folder.iterdir()})
+        for filename in expected:
+            data = (folder / filename).read_bytes()
+            self.assertEqual(b"\x89PNG\r\n\x1a\n", data[:8])
+            self.assertEqual((64).to_bytes(4, "big") * 2, data[16:24], filename)
+
     def testPromptManifestMatchesEverySelectedPng(self):
         manifest = readJson(ROOT / "docs/art/baldurs_gate_city_environment_prompts.json")
         self.assertEqual(1, manifest["schemaVersion"])
@@ -284,7 +522,7 @@ class BaldursGateCityEnvironmentAssetTest(unittest.TestCase):
         expected = {
             "res/maps/baldursGate/" + row["path"]
             for row in readJson(MAP_ROOT / "map.json")["assets"]
-            if not row["path"].startswith("images/npc/")
+            if row["path"].startswith(("images/buildings/", "images/tiles/"))
         }
         self.assertEqual(expected, {row["path"] for row in manifest["assets"]})
         self.assertEqual(24, len({row["sha256"] for row in manifest["assets"]}))
@@ -307,11 +545,15 @@ class BaldursGateCityEnvironmentAssetTest(unittest.TestCase):
             from PIL import Image
         except ImportError as error:
             self.skipTest("Existing development Pillow dependency is unavailable: " + str(error))
-        native = (ROOT / "src/gui/CTextureCache.cpp").read_text(encoding="utf-8")
+        native = (ROOT / "src/gui/CTextureUtil.cpp").read_text(encoding="utf-8")
         limit = re.search(r"constexpr int MAX_ALPHA_MASK_PIXELS = ([\d']+);", native)
         self.assertIsNotNone(limit)
         pixel_budget = int(limit.group(1).replace("'", ""))
-        assets = [row for row in readJson(MAP_ROOT / "map.json")["assets"] if not row["path"].startswith("images/npc/")]
+        assets = [
+            row
+            for row in readJson(MAP_ROOT / "map.json")["assets"]
+            if row["path"].startswith(("images/buildings/", "images/tiles/"))
+        ]
         self.assertEqual(24, len(assets))
         hashes = set()
         for row in assets:

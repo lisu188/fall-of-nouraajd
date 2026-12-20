@@ -36,11 +36,21 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "object/CQuest.h"
 #include <cctype>
 #include <concepts>
+#include <vfunctional.h>
 #include <cstdlib>
 #include <exception>
 #include <utility>
 
 namespace {
+class StackCount : public CTextWidget {
+  public:
+    void renderObject(std::shared_ptr<CGui> gui, std::shared_ptr<SDL_Rect> rect, int frameTime) override {
+        UiTheme::fill(gui->getRenderer(), *rect, gui->isHighContrast() ? UiTheme::Ink : UiTheme::Panel);
+        UiTheme::stroke(gui->getRenderer(), *rect, gui->isHighContrast() ? UiTheme::Ivory : UiTheme::Border);
+        CTextWidget::renderObject(gui, rect, frameTime);
+    }
+};
+
 class CollectionScope {
   public:
     explicit CollectionScope(std::size_t &depth) : depth(depth) { ++depth; }
@@ -103,28 +113,81 @@ std::shared_ptr<CAnimation> createListItemAnimation(const std::shared_ptr<CGui> 
 bool dragMoved(const CGui::DragSession &session) { return CGui::isDragActive(session); }
 } // namespace
 
+SDL_Rect CListView::drawItemTray(const std::shared_ptr<CGui> &gui, SDL_Rect bounds, int itemCount) {
+    const int cell = getCellSize(gui);
+    const int columns = std::min(getSizeX(gui), bounds.w / cell);
+    const int rows = std::min(getSizeY(gui), bounds.h / cell);
+    if (columns <= 0 || rows <= 0)
+        return bounds;
+    const int occupied = std::clamp(itemCount - shift, 0, columns * rows);
+    const int visibleRows = std::min(rows, std::max(4, (occupied + columns - 1) / columns));
+    const int gap = cell / 32;
+    const int edge = cell - 2 * gap;
+    const bool contrast = gui->isHighContrast();
+    bounds.w = columns * cell;
+    bounds.h = visibleRows * cell;
+    auto renderer = gui->getRenderer();
+    UiTheme::fill(renderer, bounds, contrast ? UiTheme::Ink : UiTheme::Selection);
+
+    // Empty recesses are part of the tray, with no item proxies, focus stops or callbacks.
+    auto wood = gui->getTextureCache()->getTileTexture("images/item.png", {0, 0, edge, edge});
+    Uint8 opacity = 255;
+    if (wood)
+        SDL_GetTextureAlphaMod(wood, &opacity);
+    for (int i = 0; i < columns * visibleRows; ++i) {
+        const SDL_Rect slot{bounds.x + i % columns * cell + gap, bounds.y + i / columns * cell + gap, edge, edge};
+        if (wood) {
+            if (i == occupied)
+                SDL_SetTextureAlphaMod(wood, contrast ? 85 : 128);
+            gui->getRenderContext().copy(wood, nullptr, slot);
+        }
+        if (contrast || !wood)
+            UiTheme::stroke(renderer, slot, i < occupied ? UiTheme::Ivory : UiTheme::Border);
+    }
+    if (wood && occupied < columns * visibleRows)
+        SDL_SetTextureAlphaMod(wood, opacity);
+    UiTheme::stroke(renderer, bounds, UiTheme::Border);
+    return bounds;
+}
+
 void CListView::renderObject(std::shared_ptr<CGui> gui, std::shared_ptr<SDL_Rect> loc, int frameTime) {
-    if (gui->isFocused(this))
-        UiTheme::stroke(gui->getRenderer(), *loc, UiTheme::Accent);
+    const int itemCount = getItemTypesCount(gui);
+    const auto surface = itemGrid ? drawItemTray(gui, *loc, itemCount) : *loc;
+    if (gui->isFocused(this)) {
+        const auto color = gui->isHighContrast() ? UiTheme::Ivory : UiTheme::Accent;
+        UiTheme::stroke(gui->getRenderer(), surface, color);
+        if (itemGrid)
+            UiTheme::stroke(gui->getRenderer(), {surface.x + 1, surface.y + 1, surface.w - 2, surface.h - 2}, color);
+    }
     if (searchable) {
-        auto searchRect = CUtil::rect(loc->x, loc->y - UiTheme::scaled(gui, 30), loc->w, UiTheme::scaled(gui, 28));
+        const int space = std::max(UiTheme::scaled(gui, 30), static_cast<int>(std::lround(30 * gui->getTextScale())));
+        auto searchRect = CUtil::rect(loc->x, loc->y - space, loc->w, space);
         gui->getTextManager()->drawTextStyled(searching || !filterText.empty() ? "Search: " + filterText + "_"
                                                                                : "Search: focus here, press /",
                                               searchRect, "small", UiTheme::Muted);
     }
-    const int itemCount = getItemTypesCount(gui);
-    updateRowPaging(gui, itemCount);
-    if (!itemCount)
-        gui->getTextManager()->drawTextStyled(filterText.empty() ? "No items" : "No matching items", loc, "body",
-                                              UiTheme::Muted, true);
+    updatePaging(gui, itemCount);
+    if (!itemCount) {
+        const std::string message = filterText.empty() ? "No items" : "No matching items";
+        if (itemGrid) {
+            const int padding = UiTheme::scaled(gui, 12);
+            const auto [width, height] =
+                gui->getTextManager()->measureText(message, std::max(1, surface.w - padding * 2), "body");
+            const int w = std::min(surface.w, width + padding * 2);
+            const int h = std::min(surface.h, height + padding);
+            loc = CUtil::rect(surface.x + (surface.w - w) / 2, surface.y + (surface.h - h) / 2, w, h);
+            UiTheme::paper(gui, *loc);
+        }
+        gui->getTextManager()->drawTextStyled(message, loc, "body", UiTheme::Muted, true);
+    }
 }
 
 bool CListView::keyboardEvent(std::shared_ptr<CGui> gui, SDL_EventType type, SDL_Keycode key) {
-    if (!gui || !gui->isFocused(this) || type != SDL_KEYDOWN)
+    if (!gui || !gui->isFocused(this) || type != SDL_EVENT_KEY_DOWN)
         return false;
     if (searchable && key == SDLK_SLASH) {
         searching = true;
-        SDL_StartTextInput();
+        textInputLease = fn::sdl::TextInputLease::acquire(gui->getWindow());
         return true;
     }
     if (searching && key == SDLK_ESCAPE) {
@@ -132,7 +195,7 @@ bool CListView::keyboardEvent(std::shared_ptr<CGui> gui, SDL_EventType type, SDL
         filterText.clear();
         shift = 0;
         refreshAll();
-        SDL_StopTextInput();
+        textInputLease.reset();
         return true;
     }
     if (searching && key == SDLK_BACKSPACE) {
@@ -168,12 +231,14 @@ bool CListView::keyboardEvent(std::shared_ptr<CGui> gui, SDL_EventType type, SDL
     else if (key != SDLK_RETURN && key != SDLK_KP_ENTER && key != SDLK_SPACE)
         return false;
     focusedIndex = std::clamp(next, 0, count - 1);
+    const int stride = itemGrid ? getSizeX(gui) : 1;
+    const int visible = getVisibleItemSlots(gui, count);
     if (focusedIndex < shift)
-        shift = focusedIndex;
-    if (focusedIndex >= shift + getVisibleItemSlots(gui, count))
-        shift = focusedIndex - getVisibleItemSlots(gui, count) + 1;
+        shift = focusedIndex / stride * stride;
+    if (focusedIndex >= shift + visible)
+        shift = (focusedIndex / stride + 1) * stride - visible;
     clampShift(gui, count);
-    updateRowPaging(gui, count);
+    updatePaging(gui, count);
     if (auto found = items.find(focusedIndex); found != items.end())
         invokeCallback(gui, focusedIndex, found->second);
     refreshAll();
@@ -207,15 +272,17 @@ bool CListView::mouseWheelEvent(std::shared_ptr<CGui> gui, SDL_EventType type, i
 }
 
 bool CListView::mouseEvent(std::shared_ptr<CGui> gui, SDL_EventType type, int button, int x, int y) {
-    if (type == SDL_MOUSEBUTTONUP && button == SDL_BUTTON_LEFT && gui && gui->hasDragSession()) {
+    if (type == SDL_EVENT_MOUSE_BUTTON_UP && button == SDL_BUTTON_LEFT && gui && gui->hasDragSession()) {
         auto self = this->ptr<CListView>();
-        const auto *session = gui->getDragSession();
-        auto sourceList = vstd::cast<CListView>(session->sourceWidget.lock());
-        const bool sourceIsSelf = session->sourceWidget.lock() == self;
+        const auto generation = gui->dragSessionGeneration;
         int index = -1;
         std::shared_ptr<CGameObject> object;
         const bool hitObject = tryGetClickedObject(gui, x, y, index, object, hasTargetDragCallbacks());
-        if (sourceIsSelf) {
+        const auto *session = gui->getDragSession();
+        if (!session || generation != gui->dragSessionGeneration)
+            return true;
+        auto sourceList = vstd::cast<CListView>(session->sourceWidget.lock());
+        if (sourceList == self) {
             if (!session->canceled && dragMoved(*session) && hitObject && hasTargetDragCallbacks()) {
                 return runDropCallbacks(gui, index, object, sourceList, session->sourceIndex, session->payload);
             }
@@ -248,7 +315,7 @@ bool CListView::mouseEvent(std::shared_ptr<CGui> gui, SDL_EventType type, int bu
         // release was already consumed; preserve that.
         return true;
     }
-    if (type != SDL_MOUSEBUTTONDOWN || (button != SDL_BUTTON_LEFT && button != SDL_BUTTON_RIGHT)) {
+    if (type != SDL_EVENT_MOUSE_BUTTON_DOWN || (button != SDL_BUTTON_LEFT && button != SDL_BUTTON_RIGHT)) {
         return true;
     }
     int index = -1;
@@ -303,7 +370,7 @@ void CListView::doShift(const std::shared_ptr<CGui> &gui, int val) {
     clampShift(gui, itemTypeCount);
     shift += val;
     clampShift(gui, itemTypeCount);
-    updateRowPaging(gui, itemTypeCount);
+    updatePaging(gui, itemTypeCount);
     refreshAll();
 }
 
@@ -311,10 +378,10 @@ void CListView::pagePrevious(std::shared_ptr<CGui> gui) { doShift(gui, -getCellC
 
 void CListView::pageNext(std::shared_ptr<CGui> gui) { doShift(gui, getCellCount(gui)); }
 
-void CListView::updateRowPaging(const std::shared_ptr<CGui> &gui, int itemCount) {
+void CListView::updatePaging(const std::shared_ptr<CGui> &gui, int itemCount) {
     if (!gui || !gui->getGame() || !isAttachedToGui(gui))
         return;
-    const bool paging = rows && isOversizedForCount(gui, itemCount);
+    const bool paging = usesExternalPager() && isOversizedForCount(gui, itemCount);
     if (paging && !previousPageButton) {
         previousPageButton = gui->getGame()->createObject<CButton>();
         nextPageButton = gui->getGame()->createObject<CButton>();
@@ -351,7 +418,7 @@ int CListView::shiftIndex(const std::shared_ptr<CGui> &gui, int arg, int itemTyp
     if (!isOversizedForCount(gui, itemTypeCount)) {
         return arg;
     }
-    if (rows)
+    if (usesExternalPager())
         return arg + shift;
     return arg > getLeftArrowIndex(gui) ? arg + shift - 1 : arg + shift;
 }
@@ -367,8 +434,10 @@ void CListView::invalidateCollectionIndex() {
 
 bool CListView::collectionIndexIsCurrent(const std::shared_ptr<const CollectionIndex> &index,
                                          const std::shared_ptr<CGui> &gui) {
-    if (!index || !gui || index->revision != indexRevision || index->gui.lock() != gui ||
-        !canInvokeParentCallback(gui, index->parent.lock()) || index->parent.lock() != getParent())
+    if (!index || !gui || index->revision != indexRevision || index->gui.lock() != gui)
+        return false;
+    const auto indexedParent = index->parent.lock();
+    if (!canInvokeParentCallback(gui, indexedParent) || indexedParent != getParent())
         return false;
     const auto game = gui->getGame();
     const auto map = game ? game->getMap() : nullptr;
@@ -434,8 +503,9 @@ std::shared_ptr<const CListView::CollectionIndex> CListView::calculateIndices(co
 
 std::shared_ptr<SDL_Rect> CListView::calculateIndexPosition(const std::shared_ptr<CGui> &gui,
                                                             const std::shared_ptr<SDL_Rect> &loc, int index) {
-    return CUtil::rect(tileSize * (index % getSizeX(gui)) + loc->x, tileSize * (index / getSizeX(gui)) + loc->y,
-                       tileSize, tileSize);
+    const int cell = getCellSize(gui);
+    const int width = rows ? loc->w : cell;
+    return CUtil::rect(width * (index % getSizeX(gui)) + loc->x, cell * (index / getSizeX(gui)) + loc->y, width, cell);
 }
 
 bool CListView::isOversized(const std::shared_ptr<CGui> &gui) {
@@ -450,7 +520,7 @@ int CListView::getItemTypesCount(const std::shared_ptr<CGui> &gui) { return calc
 int CListView::getSizeX(std::shared_ptr<CGui> gui) {
     if (rows)
         return 1;
-    const int safeTileSize = std::max(1, tileSize);
+    const int safeTileSize = getCellSize(gui);
     return xPrefferedSize != -1 ? std::clamp(xPrefferedSize, 1, 128)
                                 : std::max(1, getLayout()->getRect(this->ptr<CListView>())->w / safeTileSize);
 }
@@ -471,7 +541,7 @@ bool CListView::isOversizedForCount(const std::shared_ptr<CGui> &gui, int itemTy
 }
 
 int CListView::getVisibleItemSlots(const std::shared_ptr<CGui> &gui, int itemTypeCount) {
-    if (rows || !isOversizedForCount(gui, itemTypeCount)) {
+    if (usesExternalPager() || !isOversizedForCount(gui, itemTypeCount)) {
         return getCellCount(gui);
     }
     return std::max(1, getCellCount(gui) - 2);
@@ -481,11 +551,16 @@ int CListView::getMaxShift(const std::shared_ptr<CGui> &gui, int itemTypeCount) 
     if (!isOversizedForCount(gui, itemTypeCount)) {
         return 0;
     }
-    return std::max(0, itemTypeCount - getVisibleItemSlots(gui, itemTypeCount));
+    const int visible = getVisibleItemSlots(gui, itemTypeCount);
+    if (itemGrid)
+        return (itemTypeCount - 1) / visible * visible;
+    return std::max(0, itemTypeCount - visible);
 }
 
 void CListView::clampShift(const std::shared_ptr<CGui> &gui, int itemTypeCount) {
     shift = std::clamp(shift, 0, getMaxShift(gui, itemTypeCount));
+    if (itemGrid && shift > 0)
+        shift -= shift % getSizeX(gui);
 }
 
 CListView::collection_pointer CListView::invokeCollection(std::shared_ptr<CGui> gui) {
@@ -534,7 +609,7 @@ auto CListView::getArrowCallback(bool left) {
     std::weak_ptr<CListView> weakSelf = this->ptr<CListView>();
     return [weakSelf, left](std::shared_ptr<CGui> gui, SDL_EventType type, int button, int, int) {
         auto self = weakSelf.lock();
-        if (self && self->isAttachedToGui(gui) && type == SDL_MOUSEBUTTONDOWN && button == SDL_BUTTON_LEFT) {
+        if (self && self->isAttachedToGui(gui) && type == SDL_EVENT_MOUSE_BUTTON_DOWN && button == SDL_BUTTON_LEFT) {
             self->doShift(gui, left ? -1 : 1);
         }
         return true;
@@ -597,7 +672,7 @@ bool CListView::tryGetClickedObject(std::shared_ptr<CGui> gui, int x, int y, int
     index = shiftIndex(gui, xIndex + (yIndex * getSizeX(gui)), itemTypeCount);
     const auto &indexedCollection = snapshot->items;
     if (!vstd::ctn(indexedCollection, index)) {
-        if (allowEmptyCell && showEmpty && !isOversizedForCount(gui, itemTypeCount)) {
+        if (allowEmptyCell && (showEmpty || itemGrid) && !isOversizedForCount(gui, itemTypeCount)) {
             object = nullptr;
             return true;
         }
@@ -614,14 +689,20 @@ bool CListView::hasTargetDragCallbacks() const { return !dragValidate.empty() ||
 bool CListView::runDropCallbacks(std::shared_ptr<CGui> gui, int i, std::shared_ptr<CGameObject> object,
                                  const std::shared_ptr<CListView> &sourceList, int sourceIndex,
                                  std::shared_ptr<CGameObject> sourceObject) {
-    if (!invokeDragValidate(gui, i, object)) {
+    const auto generation = gui->dragSessionGeneration;
+    const bool allowed = invokeDragValidate(gui, i, object);
+    const auto *session = gui->getDragSession();
+    if (!session || generation != gui->dragSessionGeneration)
+        return true;
+    if (!allowed || session->canceled) {
         if (sourceList) {
             sourceList->notifySourceDragCancel(gui, sourceIndex, sourceObject);
         }
         return false;
     }
     invokeDrop(gui, i, object);
-    if (gui) {
+    if (const auto *current = gui->getDragSession();
+        current && generation == gui->dragSessionGeneration && !current->canceled) {
         gui->acceptDragSession(this->ptr<CListView>());
     }
     return true;
@@ -644,11 +725,11 @@ std::list<std::shared_ptr<CGameGraphicsObject>> CListView::getProxiedObjects(std
     const int itemTypeCount = snapshot->typeCount;
     clampShift(gui, itemTypeCount);
     int i = getSizeX(gui) * y + x;
-    const bool oversized = isOversizedForCount(gui, itemTypeCount);
-    if (!rows && i == getLeftArrowIndex(gui) && oversized) {
+    const bool inlineArrows = !usesExternalPager() && isOversizedForCount(gui, itemTypeCount);
+    if (inlineArrows && i == getLeftArrowIndex(gui)) {
         return_val.push_back(CAnimationProvider::getAnimation(gui->getGame(), "images/arrows/left")
                                  ->withCallback(getArrowCallback(true)));
-    } else if (!rows && i == getRightArrowIndex(gui) && oversized) {
+    } else if (inlineArrows && i == getRightArrowIndex(gui)) {
         return_val.push_back(CAnimationProvider::getAnimation(gui->getGame(), "images/arrows/right")
                                  ->withCallback(getArrowCallback(false)));
     } else {
@@ -656,7 +737,7 @@ std::list<std::shared_ptr<CGameGraphicsObject>> CListView::getProxiedObjects(std
 
         bool isItemPresent = vstd::ctn(indexedCollection, itemIndex) && indexedCollection.find(itemIndex)->second;
 
-        if (isItemPresent || showEmpty) {
+        if (!itemGrid && (isItemPresent || showEmpty)) {
             addItemBox(gui, return_val);
         }
         if (isItemPresent) {
@@ -710,6 +791,24 @@ std::list<std::shared_ptr<CGameGraphicsObject>> CListView::getProxiedObjects(std
 
 void CListView::addCountBox(const std::shared_ptr<CGui> &gui, int count,
                             std::list<std::shared_ptr<CGameGraphicsObject>> &return_val) const {
+    if (itemGrid) {
+        auto badge = std::make_shared<StackCount>();
+        badge->setGame(gui->getGame());
+        badge->setText(vstd::str(count));
+        badge->setTextRole("small");
+        const auto [width, height] = gui->getTextManager()->measureText(badge->getText(), 0, "small");
+        const int edge = getCellSize(gui);
+        const int margin = std::min(edge / 8, UiTheme::scaled(gui, 6));
+        const int available = std::max(1, edge - margin * 2);
+        const int w = std::min(available, width + UiTheme::scaled(gui, 12));
+        const int h = std::min(available, height + UiTheme::scaled(gui, 2));
+        auto layout = std::make_shared<CLayout>();
+        layout->setRect(edge - margin - w, edge - margin - h, w, h);
+        badge->setLayout(layout);
+        badge->setPriority(4);
+        return_val.push_back(badge);
+        return;
+    }
     auto countBox = gui->getGame()->getObjectHandler()->createObject<CTextWidget>(gui->getGame());
     countBox->setText(vstd::str(count));
     auto layout = gui->getGame()->getObjectHandler()->createObject<CLayout>(gui->getGame());
@@ -725,6 +824,8 @@ void CListView::addCountBox(const std::shared_ptr<CGui> &gui, int count,
 void CListView::addSelectionBox(const std::shared_ptr<CGui> &gui,
                                 std::list<std::shared_ptr<CGameGraphicsObject>> &return_val) const {
     auto selectionBox = gui->getGame()->getObjectHandler()->createObject<CSelectionBox>(gui->getGame());
+    if (itemGrid)
+        selectionBox->setBoolProperty("gridSlot", true);
     selectionBox->setThickness(5);
     selectionBox->setPriority(3);
     return_val.push_back(selectionBox);
@@ -732,15 +833,15 @@ void CListView::addSelectionBox(const std::shared_ptr<CGui> &gui,
 
 void CListView::addItem(const std::shared_ptr<CGui> &gui, std::list<std::shared_ptr<CGameGraphicsObject>> &return_val,
                         const std::unordered_multimap<int, std::shared_ptr<CGameObject>> &indexedCollection,
-                        int itemIndex) const {
-    std::weak_ptr<CListView> weakSelf = const_cast<CListView *>(this)->ptr<CListView>();
+                        int itemIndex) {
+    std::weak_ptr<CListView> weakSelf = ptr<CListView>();
     auto object = indexedCollection.find(itemIndex)->second;
     auto itemAnimation = createListItemAnimation(gui, object);
     std::weak_ptr<CGameGraphicsObject> sourceGraphic = itemAnimation;
     std::shared_ptr<CGameGraphicsObject> objectGraphic =
         itemAnimation->withCallback([weakSelf, sourceGraphic, itemIndex,
                                      object](std::shared_ptr<CGui> gui, SDL_EventType type, int button, int x, int y) {
-            if (type != SDL_MOUSEBUTTONDOWN) {
+            if (type != SDL_EVENT_MOUSE_BUTTON_DOWN) {
                 return false;
             }
             auto self = weakSelf.lock();
@@ -748,6 +849,10 @@ void CListView::addItem(const std::shared_ptr<CGui> &gui, std::list<std::shared_
                 return true;
             }
             if (button == SDL_BUTTON_LEFT) {
+                // A visible grid icon and its wooden rim share the list's current hit test and payload.
+                // The icon callback can outlive a change of stack, page or panel.
+                if (auto source = sourceGraphic.lock(); self->itemGrid && source && source->getParent())
+                    return false;
                 gui->focusWidget(self);
                 self->focusedIndex = itemIndex;
                 const bool deferSourceCallback = self->invokeSelect(gui, itemIndex, object);
@@ -784,10 +889,12 @@ void CListView::addItem(const std::shared_ptr<CGui> &gui, std::list<std::shared_
             return false;
         });
     objectGraphic->setPriority(2);
-    if (rows) {
+    if (rows || itemGrid) {
         auto iconLayout = std::make_shared<CLayout>();
-        const int edge = std::max(1, getCellSize(gui) - 12);
-        iconLayout->setRect(6, 6, edge, edge);
+        const int cell = getCellSize(gui);
+        const int inset = rows ? 6 : cell / 7;
+        const int edge = std::max(1, cell - inset * 2);
+        iconLayout->setRect(inset, inset, edge, edge);
         objectGraphic->setLayout(iconLayout);
     }
     return_val.push_back(objectGraphic);
@@ -891,6 +998,10 @@ void CListView::initialize() {
 }
 
 void CListView::refresh() {
+    if (itemGrid && getLayout()) {
+        const auto bounds = getLayout()->getRect(ptr<CGameGraphicsObject>());
+        gridLimit = std::min(bounds->w, bounds->h);
+    }
     refreshSubscriptions();
     invalidateCollectionIndex();
     CollectionScope refreshing(collectionRefreshDepth);
@@ -899,7 +1010,7 @@ void CListView::refresh() {
     if (proxyRefreshCount == before)
         refreshAll();
     if (auto gui = getGui())
-        updateRowPaging(gui, getItemTypesCount(gui));
+        updatePaging(gui, getItemTypesCount(gui));
 }
 
 void CListView::refreshAll() {
@@ -915,7 +1026,7 @@ void CListView::restoreViewState(const ViewState &state) {
     focusedIndex = state.focusedIndex;
     filterText = state.query;
     if (searching) {
-        SDL_StopTextInput();
+        textInputLease.reset();
     }
     searching = false;
     refresh();
@@ -1105,9 +1216,13 @@ void CListView::setYPrefferedSize(int yPrefferedSize) { CListView::yPrefferedSiz
 int CListView::getTileSize() { return tileSize; }
 
 int CListView::getCellSize(const std::shared_ptr<CGui> &gui) const {
-    return rows && gui
-               ? std::max(UiTheme::scaled(gui, tileSize), static_cast<int>(std::lround(76 * gui->getTextScale())))
-               : std::max(1, tileSize);
+    if (rows && gui)
+        return std::max(UiTheme::scaled(gui, tileSize), static_cast<int>(std::lround(76 * gui->getTextScale())));
+    if (itemGrid && gui) {
+        const int edge = std::max(1, static_cast<int>(std::lround(tileSize * gui->getTextScale())));
+        return gridLimit > 0 ? std::min(edge, gridLimit) : edge;
+    }
+    return std::max(1, tileSize);
 }
 
 void CListView::setTileSize(int _tileSize) { tileSize = std::clamp(_tileSize, 1, 512); }

@@ -27,8 +27,13 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "object/CTile.h"
 
 #include <any>
+#include <array>
+#include <exception>
 #include <map>
+#include <set>
+#include <string>
 #include <typeindex>
+#include <typeinfo>
 #include <utility>
 
 void CGameObject::dispatchDeferred(vstd::move_only_function<void()> callback) {
@@ -57,108 +62,52 @@ namespace {
 thread_local bool numericIncrementProbeEnabled = false;
 thread_local std::size_t numericIncrementProbeCounter = 0;
 
-using ObjectPair = std::pair<const CGameObject *, const CGameObject *>;
+struct ComparableType {
+    const std::type_info &type;
+    bool (*equal)(const std::any &, const std::any &);
+};
 
-bool isEquivalentValueType(std::type_index type) {
-    return type == std::type_index(typeid(bool)) || type == std::type_index(typeid(int)) ||
-           type == std::type_index(typeid(std::string)) || type == std::type_index(typeid(CTags)) ||
-           type == std::type_index(typeid(std::set<int>)) || type == std::type_index(typeid(std::set<std::string>)) ||
-           type == std::type_index(typeid(std::map<int, int>)) ||
-           type == std::type_index(typeid(std::map<int, std::string>)) ||
-           type == std::type_index(typeid(std::map<std::string, int>)) ||
-           type == std::type_index(typeid(std::map<std::string, std::string>));
+template <typename T> bool equalProperty(const std::any &left, const std::any &right) {
+    const auto *a = std::any_cast<T>(&left);
+    const auto *b = std::any_cast<T>(&right);
+    return a && b && *a == *b;
 }
 
-template <typename T> bool sameAnyValue(const std::any &a, const std::any &b) {
-    return std::any_cast<T>(a) == std::any_cast<T>(b);
-}
+template <typename T> constexpr ComparableType comparableValue{typeid(T), equalProperty<T>};
 
-bool sameEquivalentValue(const std::any &a, const std::any &b, std::type_index type) {
-    try {
-        if (type == std::type_index(typeid(bool))) {
-            return sameAnyValue<bool>(a, b);
-        }
-        if (type == std::type_index(typeid(int))) {
-            return sameAnyValue<int>(a, b);
-        }
-        if (type == std::type_index(typeid(std::string))) {
-            return sameAnyValue<std::string>(a, b);
-        }
-        if (type == std::type_index(typeid(CTags))) {
-            return sameAnyValue<CTags>(a, b);
-        }
-        if (type == std::type_index(typeid(std::set<int>))) {
-            return sameAnyValue<std::set<int>>(a, b);
-        }
-        if (type == std::type_index(typeid(std::set<std::string>))) {
-            return sameAnyValue<std::set<std::string>>(a, b);
-        }
-        if (type == std::type_index(typeid(std::map<int, int>))) {
-            return sameAnyValue<std::map<int, int>>(a, b);
-        }
-        if (type == std::type_index(typeid(std::map<int, std::string>))) {
-            return sameAnyValue<std::map<int, std::string>>(a, b);
-        }
-        if (type == std::type_index(typeid(std::map<std::string, int>))) {
-            return sameAnyValue<std::map<std::string, int>>(a, b);
-        }
-        if (type == std::type_index(typeid(std::map<std::string, std::string>))) {
-            return sameAnyValue<std::map<std::string, std::string>>(a, b);
-        }
-    } catch (const std::bad_any_cast &) {
-        return false;
+const ComparableType *comparableType(std::type_index type) {
+    // Use one table for both the supported types and the operations permitted on them.
+    static constexpr std::array supported{
+        comparableValue<bool>,
+        comparableValue<int>,
+        comparableValue<std::string>,
+        comparableValue<CTags>,
+        comparableValue<std::set<int>>,
+        comparableValue<std::set<std::string>>,
+        comparableValue<std::map<int, int>>,
+        comparableValue<std::map<int, std::string>>,
+        comparableValue<std::map<std::string, int>>,
+        comparableValue<std::map<std::string, std::string>>,
+    };
+    for (const auto &candidate : supported) {
+        if (type == candidate.type)
+            return &candidate;
     }
-    return false;
+    return nullptr;
 }
 
-bool collectEquivalentValueProperties(const std::shared_ptr<CGameObject> &object,
-                                      std::map<std::string, std::type_index> &properties) {
+using ComparableProperties = std::map<std::string, const ComparableType *>;
+
+bool collectEquivalentValueProperties(const std::shared_ptr<CGameObject> &object, ComparableProperties &properties) {
     bool supported = true;
     object->meta()->for_all_properties(object, [&](auto property) {
-        const auto type = property->value_type();
-        if (!isEquivalentValueType(type)) {
+        if (const auto *kind = comparableType(property->value_type())) {
+            properties.emplace(property->name(), kind);
+        } else {
             supported = false;
-            return;
         }
-        properties.emplace(property->name(), type);
     });
     return supported;
-}
-
-bool equivalentValueInternal(const std::shared_ptr<CGameObject> &a, const std::shared_ptr<CGameObject> &b,
-                             std::set<ObjectPair> &visited) {
-    if (CGameObject::sameInstance(a, b)) {
-        return true;
-    }
-    if (!a || !b) {
-        return false;
-    }
-    if (!visited.insert({a.get(), b.get()}).second) {
-        return true;
-    }
-    if (a->meta()->name() != b->meta()->name()) {
-        return false;
-    }
-
-    std::map<std::string, std::type_index> aProperties;
-    std::map<std::string, std::type_index> bProperties;
-    if (!collectEquivalentValueProperties(a, aProperties) || !collectEquivalentValueProperties(b, bProperties) ||
-        aProperties != bProperties) {
-        return false;
-    }
-
-    for (const auto &[name, type] : aProperties) {
-        bool sameValue = false;
-        try {
-            sameValue = sameEquivalentValue(a->getProperty<std::any>(name), b->getProperty<std::any>(name), type);
-        } catch (const std::exception &) {
-            return false;
-        }
-        if (!sameValue) {
-            return false;
-        }
-    }
-    return true;
 }
 
 } // namespace
@@ -225,8 +174,27 @@ bool CGameObject::sameConfiguredType(const std::shared_ptr<CGameObject> &a, cons
 }
 
 bool CGameObject::equivalentValue(const std::shared_ptr<CGameObject> &a, const std::shared_ptr<CGameObject> &b) {
-    std::set<ObjectPair> visited;
-    return equivalentValueInternal(a, b, visited);
+    if (sameInstance(a, b))
+        return true;
+    if (!a || !b || a->meta()->name() != b->meta()->name())
+        return false;
+
+    ComparableProperties aProperties;
+    ComparableProperties bProperties;
+    if (!collectEquivalentValueProperties(a, aProperties) || !collectEquivalentValueProperties(b, bProperties) ||
+        aProperties != bProperties) {
+        return false;
+    }
+
+    try {
+        for (const auto &[name, kind] : aProperties) {
+            if (!kind->equal(a->getProperty<std::any>(name), b->getProperty<std::any>(name)))
+                return false;
+        }
+    } catch (const std::exception &) {
+        return false;
+    }
+    return true;
 }
 
 CGameObject::PropertyNotificationBatch::PropertyNotificationBatch(CGameObject &object) : object(object) {
@@ -243,7 +211,7 @@ std::shared_ptr<CMap> CGameObject::getMap() {
     return currentGame ? currentGame->getMap() : nullptr;
 }
 
-std::shared_ptr<CGame> CGameObject::getGame() { return game.lock(); }
+std::shared_ptr<CGame> CGameObject::getGame() { return lockGame(); }
 
 void CGameObject::setGame(std::shared_ptr<CGame> map) { this->game = map; }
 
@@ -383,22 +351,80 @@ std::shared_ptr<CAnimation> CGameObject::getGraphicsObject() {
     });
 }
 
+CGameObject::Connections::Connections(const Connections &other) {
+    const std::lock_guard lock(other.mutex);
+    entries = other.entries;
+}
+
+CGameObject::Connections &CGameObject::Connections::operator=(const Connections &other) {
+    if (this != &other) {
+        Connections copy(other);
+        const std::lock_guard lock(mutex);
+        for (auto &entry : entries) {
+            entry.target.reset();
+        }
+        pruneLocked();
+        entries.splice(entries.end(), copy.entries);
+    }
+    return *this;
+}
+
+CGameObject::Connections::Emission CGameObject::Connections::beginEmission() {
+    const std::lock_guard lock(mutex);
+    if (!entries.empty()) {
+        ++active;
+    }
+    return {entries.cbegin(), entries.size()};
+}
+
+CGameObject::Connections::Listener CGameObject::Connections::next(Emission &pending, const std::string &name) {
+    const std::lock_guard lock(mutex);
+    while (pending.remaining) {
+        --pending.remaining;
+        const auto &entry = *pending.position++;
+        if (entry.target.expired()) {
+            prunePending = true;
+        } else if (entry.signal == name) {
+            auto slot = entry.slot;
+            if (auto target = entry.target.lock()) {
+                return {std::move(target), std::move(slot)};
+            }
+            prunePending = true;
+        }
+    }
+    return {};
+}
+
+void CGameObject::Connections::endEmission() noexcept {
+    const std::lock_guard lock(mutex);
+    if (--active == 0 && prunePending) {
+        pruneLocked();
+    }
+}
+
+void CGameObject::Connections::pruneLocked() noexcept {
+    // Recursion and overlapping emissions can finish in any order. Keep the original
+    // nodes stable until every reader has finished scanning its initial prefix.
+    prunePending = active != 0;
+    if (!prunePending) {
+        entries.remove_if([](const Connection &entry) { return entry.target.expired(); });
+    }
+}
+
 void CGameObject::connect(std::string signal, std::shared_ptr<CGameObject> object, std::string slot) {
-    connections.emplace_back(signal, object, slot);
+    const std::lock_guard lock(connections.mutex);
+    connections.entries.push_back({std::move(signal), object, object.get(), std::move(slot)});
 }
 
 void CGameObject::disconnect(const std::string &signal, const std::shared_ptr<CGameObject> &object,
                              const std::string &slot) {
-    auto it = connections.begin();
-    while (it != connections.end()) {
-        auto &[connectedSignal, connectedObject, connectedSlot] = *it;
-        auto target = connectedObject.lock();
-        if (!target || (connectedSignal == signal && target == object && connectedSlot == slot)) {
-            it = connections.erase(it);
-            continue;
+    const std::lock_guard lock(connections.mutex);
+    for (auto &entry : connections.entries) {
+        if (entry.signal == signal && entry.slot == slot && !entry.target.expired() && entry.identity == object.get()) {
+            entry.target.reset();
         }
-        ++it;
     }
+    connections.pruneLocked();
 }
 
 void CGameObject::notifyPropertyChanged(const std::string &name) {

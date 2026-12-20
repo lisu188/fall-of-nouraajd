@@ -18,6 +18,8 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #pragma once
 
 #include "core/CGlobal.h"
+#include <pybind11/functional.h>
+#include <pybind11/stl.h>
 
 // Every binding translation unit must select the same opaque string-vector caster.
 PYBIND11_MAKE_OPAQUE(std::vector<std::string>);

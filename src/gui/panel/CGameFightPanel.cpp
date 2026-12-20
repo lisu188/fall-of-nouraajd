@@ -120,7 +120,7 @@ void CGameFightPanel::interactionsCallback(std::shared_ptr<CGui> gui, int index,
 }
 
 bool CGameFightPanel::interactionsSelect(std::shared_ptr<CGui> gui, int index, std::shared_ptr<CGameObject> object) {
-    return selected.lock() && CGameObject::sameInstance(selected.lock(), object);
+    return object && CGameObject::sameInstance(selected.lock(), object);
 }
 
 CListView::collection_pointer CGameFightPanel::itemsCollection(std::shared_ptr<CGui> gui) {
@@ -154,7 +154,7 @@ bool CGameFightPanel::itemsRightClickCallback(std::shared_ptr<CGui> gui, int ind
 }
 
 bool CGameFightPanel::itemsSelect(std::shared_ptr<CGui> gui, int index, std::shared_ptr<CGameObject> object) {
-    return object && selectedItem.lock() && CGameObject::sameInstance(selectedItem.lock(), object);
+    return object && CGameObject::sameInstance(selectedItem.lock(), object);
 }
 
 CGameFightPanel::CGameFightPanel() {}
@@ -243,7 +243,7 @@ vstd::task<std::shared_ptr<CInteraction>> CGameFightPanel::selectInteractionAsyn
                     self->cancel();
                     return true;
                 }
-                if (SDL_HasEvent(SDL_QUIT) || vstd::event_loop<>::instance()->quitRequested()) {
+                if (SDL_HasEvent(SDL_EVENT_QUIT) || vstd::event_loop<>::instance()->quitRequested()) {
                     self->cancel();
                     return true;
                 }
@@ -293,8 +293,9 @@ void CGameFightPanel::setEnemy(std::shared_ptr<CCreature> en) {
         enemies.push_back(en);
     }
     enemy = en && en->isAlive() ? en : nullptr;
-    clear_stale_combat_status(getGui(), enemies, enemy.lock());
-    if (enemy.lock()) {
+    const auto target = enemy.lock();
+    clear_stale_combat_status(getGui(), enemies, target);
+    if (target) {
         refreshEncounterViews();
     } else {
         refreshViews();
@@ -316,8 +317,9 @@ void CGameFightPanel::setEnemies(const std::vector<std::shared_ptr<CCreature>> &
     });
     enemy =
         current_it != enemies.end() ? *current_it : (enemies.empty() ? std::shared_ptr<CCreature>() : enemies.front());
-    clear_stale_combat_status(getGui(), enemies, enemy.lock());
-    if (enemy.lock()) {
+    const auto target = enemy.lock();
+    clear_stale_combat_status(getGui(), enemies, target);
+    if (target) {
         refreshEncounterViews();
     } else {
         refreshViews();
@@ -342,22 +344,23 @@ void CGameFightPanel::enemiesCallback(std::shared_ptr<CGui> gui, int index,
 }
 
 bool CGameFightPanel::enemiesSelect(std::shared_ptr<CGui> gui, int index, std::shared_ptr<CGameObject> object) {
-    return object && enemy.lock() && CGameObject::sameInstance(enemy.lock(), object);
+    return object && CGameObject::sameInstance(enemy.lock(), object);
 }
 
 std::string CGameFightPanel::getCombatStatus(std::shared_ptr<CGui> gui) {
-    if (!gui || !gui->getGame() || !gui->getGame()->getMap()) {
+    const auto game = gui ? gui->getGame() : nullptr;
+    const auto map = game ? game->getMap() : nullptr;
+    if (!map) {
         return "";
     }
-    const auto map = gui->getGame()->getMap();
     auto status = map->getStringProperty("combatStatus");
     const auto round = map->getNumericProperty("combatRound");
     const std::string roundLabel = round > 0 ? "Round " + std::to_string(round) + "\n" : "";
     if (!status.empty()) {
         return roundLabel + status;
     }
-    if (enemy.lock()) {
-        return roundLabel + "Choose an action.\nEnemy: " + enemy.lock()->getLabel();
+    if (const auto target = enemy.lock()) {
+        return roundLabel + "Choose an action.\nEnemy: " + target->getLabel();
     }
     return roundLabel + "Choose an action.";
 }
@@ -498,11 +501,11 @@ bool CGameFightPanel::mouseWheelEvent(std::shared_ptr<CGui> gui, SDL_EventType t
 }
 
 bool CGameFightPanel::keyboardEvent(std::shared_ptr<CGui> gui, SDL_EventType type, SDL_Keycode key) {
-    if (type == SDL_KEYDOWN && key == SDLK_l) {
+    if (type == SDL_EVENT_KEY_DOWN && key == SDLK_L) {
         showCombatLog(gui);
         return true;
     }
-    if (type == SDL_KEYDOWN && (key == SDLK_PAGEUP || key == SDLK_PAGEDOWN)) {
+    if (type == SDL_EVENT_KEY_DOWN && (key == SDLK_PAGEUP || key == SDLK_PAGEDOWN)) {
         detailsOffset = std::clamp(detailsOffset + (key == SDLK_PAGEUP ? -1 : 1) * std::max(1, detailsViewport.h - 24),
                                    0, detailsMaximum);
         return true;

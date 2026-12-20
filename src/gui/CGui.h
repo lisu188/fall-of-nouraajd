@@ -19,16 +19,19 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "core/CGame.h"
 #include "core/CGlobal.h"
+#include "core/CMonotonicClock.h"
 #include "gui/CRenderContext.h"
 #include "gui/CSdlResources.h"
 #include "gui/object/CGameGraphicsObject.h"
 #include "object/CGameObject.h"
 
 #include <atomic>
+#include <cstdint>
 #include <map>
 #include <optional>
 #include <string>
 #include <deque>
+#include <vlazy.h>
 
 class CTextureCache;
 
@@ -110,6 +113,8 @@ class CGui : public CGameGraphicsObject {
     using CGameGraphicsObject::render;
 
     SDL_Renderer *getRenderer() const;
+
+    SDL_Window *getWindow() const { return window.get(); }
 
     CRenderContext &getRenderContext();
 
@@ -222,6 +227,9 @@ class CGui : public CGameGraphicsObject {
     bool ownsGraphicsObject(const std::shared_ptr<CGameGraphicsObject> &root,
                             const std::shared_ptr<CGameGraphicsObject> &object) const;
 
+    // A callback can start a different drag in the same optional storage.
+    friend class CListView;
+    std::uint64_t dragSessionGeneration = 0;
     std::optional<DragSession> dragSession;
 
     std::map<std::string, PanelGeometry> sessionPanelGeometry;
@@ -233,7 +241,7 @@ class CGui : public CGameGraphicsObject {
     std::vector<std::pair<std::weak_ptr<CGameGraphicsObject>, std::weak_ptr<CGameGraphicsObject>>> focusHistory;
     json uiPreferences;
     std::deque<std::string> activityHistory;
-    Uint32 notificationTime = 0;
+    game_clock::Tick notificationTime = 0;
     std::weak_ptr<CMapObject> feedbackTarget;
     std::weak_ptr<CMap> feedbackMap;
     std::string actionFeedback;
@@ -241,7 +249,7 @@ class CGui : public CGameGraphicsObject {
     std::weak_ptr<CGameGraphicsObject> hoverSource;
     std::weak_ptr<CGameObject> hoverObject;
     SDL_Point hoverPosition{};
-    Uint32 hoverStarted = 0;
+    game_clock::Tick hoverStarted = 0;
     bool hoverSeen = false;
     void renderHoverPreview();
     void renderActionFeedback();

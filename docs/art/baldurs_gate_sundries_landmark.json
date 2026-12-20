@@ -1,0 +1,43 @@
+{
+  "area": "AR0800",
+  "region": "AR0800#region6",
+  "destination": "AR0703",
+  "sourceRegionBounds": [
+    997,
+    1896,
+    1048,
+    1995
+  ],
+  "eastAreSha256": "049cf18cf41bdfd99f18bd2fe0f9aaa3603a52dc0a3ac95f23fdddb7318ca40c",
+  "eastDayWedSha256": "79e072117eaaffec5c94576b68851e2a03d98fa7b4e971fc88ef51195ff53cf2",
+  "eastSearchMapSha256": "6eee013a74c52b641da6ddf1b10c7b074903fec0aa2340589051ea65d370c52d",
+  "sourceFormat": "https://gibberlings3.github.io/iesdp/file_formats/ie_formats/wed_v1.3.htm",
+  "guide": "https://www.forgottenwars.com/bg1/ar0800.htm",
+  "map": "https://www.forgottenwars.com/bg1/maps/x_0800.jpg",
+  "wallEvidence": "Zero-based wall records 332 through 336 border the curved north side; neighboring door and wall pieces are separate occlusion polygons.",
+  "eastOriginalWedAvailable": false,
+  "originalPatchCentralNightComparison": {
+    "source": "ar0700n.WED",
+    "classic": "ed183bbb388bdcb673093ce3be0e59dd6c3e955709717f072bd8b1f67406357c",
+    "eeNight": "3971d9aae600b385cdee5e9e88993cef47b09b8996b7b804b461952292a51384",
+    "eeDay": "2c05d4797770a19863a9d3e70036ac11d266964a8789fdf73e4f7aa58b9ee86f",
+    "matchesNight": true,
+    "matchesDay": false,
+    "counts": [
+      637,
+      637,
+      639
+    ]
+  },
+  "displayCellBoundsInclusive": [
+    7,
+    23,
+    16,
+    30
+  ],
+  "collisionIslandCells": 66,
+  "illustration": "Original AI-generated fantasy rotunda with hand-painted stained glass and aged copper; architectural detail and colors are an adaptation.",
+  "generator": "OpenAI imagegen",
+  "masterSha256": "04381b772be09d97bcb3546f211a9ad696c12d7cc6af17f115a6ae32a41d9729",
+  "packaging": "Crop transparent padding, scale to 640 by 512 pixels, composite nonempty 64-pixel pieces on the corresponding existing city material."
+}

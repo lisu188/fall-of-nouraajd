@@ -4,6 +4,7 @@ Copyright (C) 2026 Andrzej Lis
 SPDX-License-Identifier: GPL-3.0-or-later
 */
 #include "core/CAsync.h"
+#include "test_sdl_helpers.h"
 #include "core/CController.h"
 #include "core/CGame.h"
 #include "core/CGameContext.h"
@@ -66,11 +67,11 @@ class SolidMovementAnimation : public CStaticAnimation {
         }
         const auto renderer = gui->getRenderer();
         SDL_SetRenderDrawColor(renderer, actor ? 255 : 0, actor ? 0 : 200, 0, 255);
-        expect_true(SDL_RenderFillRect(renderer, rect.get()) == 0, "solid movement fixtures must render opaque cells");
+        expect_true(fn::sdl::fillRect(renderer, rect.get()), "solid movement fixtures must render opaque cells");
     }
 
     bool mouseEvent(std::shared_ptr<CGui> gui, SDL_EventType type, int button, int x, int y) override {
-        if (type == SDL_MOUSEBUTTONDOWN && button == SDL_BUTTON_RIGHT) {
+        if (type == SDL_EVENT_MOUSE_BUTTON_DOWN && button == SDL_BUTTON_RIGHT) {
             const auto object = getObject();
             rightClickTarget = object ? object->getName() : std::string();
             return true;
@@ -97,7 +98,7 @@ class FailingCleanupMapGraphicsObject : public CMapGraphicsObject {
 std::array<Uint8, 4> readPixel(const std::shared_ptr<CGui> &gui, int x, int y) {
     std::array<Uint8, 4> pixel{};
     SDL_Rect rect{x, y, 1, 1};
-    expect_true(SDL_RenderReadPixels(gui->getRenderer(), &rect, SDL_PIXELFORMAT_RGBA32, pixel.data(), 4) == 0,
+    expect_true(readTestPixels(gui->getRenderer(), &rect, SDL_PIXELFORMAT_RGBA32, pixel.data(), 4),
                 "rendered movement pixels must be readable from the software renderer");
     return pixel;
 }
@@ -195,8 +196,8 @@ struct PreviewFixture {
         expect_true(!graphics.empty(), "a destination click must target an actual tile animation");
         if (graphics.empty())
             return false;
-        const bool handled = graphics.front()->mouseEvent(gui, SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, 0, 0);
-        graphics.front()->mouseEvent(gui, SDL_MOUSEBUTTONUP, SDL_BUTTON_LEFT, 0, 0);
+        const bool handled = graphics.front()->mouseEvent(gui, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, 0, 0);
+        graphics.front()->mouseEvent(gui, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, 0, 0);
         return handled;
     }
 
@@ -208,10 +209,10 @@ struct PreviewFixture {
 
     void commit() {
         SDL_Event event{};
-        event.type = SDL_KEYDOWN;
-        event.key.keysym.sym = SDLK_RETURN;
+        event.type = SDL_EVENT_KEY_DOWN;
+        event.key.key = SDLK_RETURN;
         gui->event(&event);
-        event.type = SDL_KEYUP;
+        event.type = SDL_EVENT_KEY_UP;
         gui->event(&event);
         vstd::event_loop<>::instance()->runUntilIdle();
         finishMovement();
@@ -362,8 +363,8 @@ void testClickSearchStaysResponsiveToEscapeAndReplacement() {
             fixture.world->startTravel(fixture.gui, Coords(0, 1, 0));
         } else {
             SDL_Event escape{};
-            escape.type = SDL_KEYDOWN;
-            escape.key.keysym.sym = SDLK_ESCAPE;
+            escape.type = SDL_EVENT_KEY_DOWN;
+            escape.key.key = SDLK_ESCAPE;
             fixture.gui->event(&escape);
         }
         gate->release();
@@ -599,8 +600,8 @@ void testNewClickAndEscapeInterruptAtTheNextStepBoundary() {
     fixture.world->startTravel(fixture.gui, Coords(6, 1, 0));
     fixture.waitForCommittedPlayerStep();
     SDL_Event escape{};
-    escape.type = SDL_KEYDOWN;
-    escape.key.keysym.sym = SDLK_ESCAPE;
+    escape.type = SDL_EVENT_KEY_DOWN;
+    escape.key.key = SDLK_ESCAPE;
     fixture.gui->event(&escape);
     fixture.finishMovement();
     expect_true(fixture.player->getCoords() == Coords(2, 1, 0) && fixture.map->getTurn() == turn + 3,
@@ -708,7 +709,7 @@ void testMovingActorRendersAboveAdjacentTerrainAndReceivesVisibleRightClicks() {
                             "the vacated half-cell must show terrain rather than a second stationary actor copy");
                 SolidMovementAnimation::rightClickTarget.clear();
                 SDL_Event click{};
-                click.type = SDL_MOUSEBUTTONDOWN;
+                click.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
                 click.button.button = SDL_BUTTON_RIGHT;
                 click.button.x = actorLeft + (direction > 0 ? tile / 4 : 3 * tile / 4);
                 click.button.y = middleY;
@@ -747,7 +748,7 @@ void testClippedOverscanCannotStartTravelOutsideTheMapViewport() {
     expect_true(clippedPixel[0] == 0 && clippedPixel[1] == 0 && clippedPixel[2] == 0,
                 "the opaque overscan tile outside the map viewport must actually be clipped from rendering");
     SDL_Event click{};
-    click.type = SDL_MOUSEBUTTONDOWN;
+    click.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
     click.button.button = SDL_BUTTON_LEFT;
     click.button.x = 100 - tile / 2;
     click.button.y = y;
@@ -843,7 +844,7 @@ void testWrappedMapKeepsEveryVisibleActorAliasDuringPresentation() {
         std::vector<SDL_Rect> visible;
         for (std::size_t index = 0; index < SolidMovementAnimation::actorRects.size(); ++index) {
             const auto &rect = SolidMovementAnimation::actorRects[index];
-            if (SDL_HasIntersection(&viewport, &rect)) {
+            if (SDL_HasRectIntersection(&viewport, &rect)) {
                 expect_true(SolidMovementAnimation::actorInstances[index] == actor.get(),
                             "every wrapped image must retain the identity of the same real actor");
                 visible.push_back(rect);
@@ -877,7 +878,7 @@ void testWrappedMapKeepsEveryVisibleActorAliasDuringPresentation() {
         if (elapsed == 75 && !visible.empty()) {
             SolidMovementAnimation::rightClickTarget.clear();
             SDL_Event click{};
-            click.type = SDL_MOUSEBUTTONDOWN;
+            click.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
             click.button.button = SDL_BUTTON_RIGHT;
             click.button.x = visible.front().x + tile / 4;
             click.button.y = visible.front().y + tile / 2;
@@ -1134,10 +1135,10 @@ void testNpcWorkerResultsRespectInterruptionAndActorLifetime() {
 } // namespace
 
 int main() {
-    SDL_setenv("SDL_VIDEODRIVER", "dummy", 1);
-    SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
-    SDL_setenv("SDL_RENDER_DRIVER", "software", 1);
-    SDL_setenv("GAME_UI_PREFERENCES_PATH", "navigation-preview-preferences.json", 1);
+    SDL_setenv_unsafe("SDL_VIDEO_DRIVER", "dummy", 1);
+    SDL_setenv_unsafe("SDL_AUDIO_DRIVER", "dummy", 1);
+    SDL_setenv_unsafe("SDL_RENDER_DRIVER", "software", 1);
+    SDL_setenv_unsafe("GAME_UI_PREFERENCES_PATH", "navigation-preview-preferences.json", 1);
     pybind11::scoped_interpreter interpreter;
     type_registration::registerCoreTypes();
     type_registration::registerObjectTypes();

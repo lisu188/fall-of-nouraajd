@@ -50,7 +50,7 @@ class ResourceAndGuiHardeningTest(unittest.TestCase):
 
     def test_gui_and_text_bounds_are_present(self):
         text_manager = self.read("src/gui/CTextManager.cpp")
-        texture_cache = self.read("src/gui/CTextureCache.cpp")
+        texture_cache = self.read("src/gui/CTextureUtil.cpp")
         proxy_target = self.read("src/gui/object/CProxyTargetGraphicsObject.cpp")
         console = self.read("src/gui/object/CConsoleGraphicsObject.cpp")
 

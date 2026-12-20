@@ -14,6 +14,7 @@
 # You should have received a copy of the GNU General Public License
 # along with this program.  If not, see <https://www.gnu.org/licenses/>.
 import ast
+import atexit
 import builtins
 import concurrent.futures
 import contextlib
@@ -44,6 +45,12 @@ import unittest
 if __name__ == "__main__":
     # Integration fixtures import this harness after the runner changes into the build directory.
     sys.modules["test"] = sys.modules[__name__]
+
+# SDL may cache the environment on first import. Keep persisted UI scaling out of layout tests.
+if os.environ.get("GAME_XVFB_GAMEPLAY_CHILD") == "1" or os.environ.get("GAME_OFFSCREEN_GAMEPLAY_CHILD") == "1":
+    _gui_preferences = tempfile.TemporaryDirectory(prefix="nouraajd-gui-")
+    atexit.register(_gui_preferences.cleanup)
+    os.environ["GAME_UI_PREFERENCES_PATH"] = str(Path(_gui_preferences.name).resolve() / "preferences.json")
 
 import game_simulation
 import mcp
@@ -83,8 +90,8 @@ if "XDG_RUNTIME_DIR" not in os.environ:
     XDG_RUNTIME_DIR.mkdir(mode=0o700, parents=True, exist_ok=True)
     os.environ["XDG_RUNTIME_DIR"] = str(XDG_RUNTIME_DIR)
 
-os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
-os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
+os.environ.setdefault("SDL_VIDEO_DRIVER", "dummy")
+os.environ.setdefault("SDL_AUDIO_DRIVER", "dummy")
 os.environ.setdefault("SDL_RENDER_DRIVER", "software")
 os.environ.setdefault("LIBGL_ALWAYS_SOFTWARE", "1")
 
@@ -159,6 +166,7 @@ FAST_TEST_PREFIXES = (
     "BaldursGateTamokoFinalMeetingTest.",
     "BaldursGateTamokoEarlyRoutesTest.",
     "BaldursGateTamokoFinalRoutesTest.",
+    "ScarAudienceTest.",
     "BaldursGateCityContentTest.",
     "SevenSunsWarningSourceTest.",
     "SevenSunsWarningPresentationTest.",
@@ -175,6 +183,7 @@ FAST_TEST_PREFIXES = (
     "BaldursGatePoisonSourceTest.",
     "BaldursGateCityRegionTest.",
     "BaldursGateCityGeometryTest.",
+    "BaldursGatePassageTest.",
     "MultilevelRuinsContentTest.",
     "CandlekeepContentTest.",
     "CandlekeepModelTest.",
@@ -331,6 +340,15 @@ COVERAGE_SAFE_EXCLUDED_TEST_NAMES = {
     "McpServerTest.test_stdio_map_walkthrough_sunderedmarch",
     "McpServerTest.test_stdio_map_walkthrough_ninemarches",
     "McpServerTest.test_stdio_scene_manager_map_transition_walkthrough",
+}
+# Overlapping full city loads and save round trips in Windows workers consumed the 30-second
+# child deadline. Run just the affected cases in the existing serial worker, with the same limits.
+WINDOWS_CITY_SAVE_ROUND_TRIPS = {
+    "CityNativeLoadingRuntimeTest.testBook08NativeHandInBeforeUsePreservesBookAndRewardAfterSave",
+    "CityNativeLoadingRuntimeTest.testBook08NativeUseBeforeHandInBlocksBookEntryAfterSave",
+    "CityNativeLoadingRuntimeTest.testBook08SpentStateSurvivesNativeSaveReload",
+    "CityNativeLoadingRuntimeTest.testBook08UnspentSubclassSurvivesNativeSaveReloadThenUses",
+    "CityNativeLoadingRuntimeTest.testCityStructuredMetadataAndOwnedItemsSurviveSaveReload",
 }
 SERIAL_TEST_NAMES = {
     "GameTest.test_load_saved_map_slot_name_does_not_override_object_type_configs",
@@ -1752,7 +1770,7 @@ def load_registered_class_categories():
             )
     gameplay_table = REPO_ROOT / "src" / "core" / "CGameplayTypeTable.h"
     if gameplay_table.exists():
-        row_pattern = re.compile(r"^\s+FN_(?:TYPE|WRAPPED)\(\s*(C[A-Za-z0-9_]+)\s*,", re.MULTILINE)
+        row_pattern = re.compile(r"^\s+FN_(?:TYPE|WRAPPED)\(\s*(C[A-Za-z0-9_]+)\s*(?:,|\))", re.MULTILINE)
         for class_name in row_pattern.findall(gameplay_table.read_text(encoding="utf-8")):
             categories.setdefault(
                 class_name,
@@ -1910,8 +1928,7 @@ def assert_transition_source_map_unchanged(test_case, game_map, snapshot):
 SDL_KEYDOWN = 0x300
 SDL_KEYUP = 0x301
 SDL_QUIT = 0x100
-SDL_WINDOWEVENT = 0x200
-SDL_WINDOWEVENT_SIZE_CHANGED = 0x06
+SDL_EVENT_WINDOW_RESIZED = 0x206
 SDL_WINDOW_RESIZABLE = 0x20
 SDL_WINDOW_MIN_WIDTH = 320
 SDL_WINDOW_MIN_HEIGHT = 240
@@ -1935,11 +1952,10 @@ SDL_PIXELFORMAT_RGBA32 = 376840196
 GUI_WIDTH = 1920
 GUI_HEIGHT = 1080
 GUI_TILE_SIZE = 50
-MINIMAP_RECT = (1700, 820, 220, 220)
+MINIMAP_RECT = (1700, 860, 220, 220)
 MINIMAP_PLAYER_RGB = (255, 255, 0)
 MINIMAP_VIEWPORT_RGB = (255, 255, 255)
 ROOT_800_600 = (58, 33, 1804, 1015)
-ROOT_400_300 = (269, 141, 1382, 799)
 ROOT_SELECTION_BASE = ROOT_800_600
 ROOT_FULL_WINDOW = (0, 0, GUI_WIDTH, GUI_HEIGHT)
 PANEL_LAYOUT_CASES = {
@@ -1970,7 +1986,7 @@ PANEL_LAYOUT_CASES = {
     "questionPanel": {
         "kind": "panel",
         "class": "CGameQuestionPanel",
-        "root": ROOT_400_300,
+        "root": {"sheetWidth": 880},
         "tests": ("test_choice_panel_layouts_and_hitboxes",),
     },
     "fightPanel": {
@@ -1988,7 +2004,7 @@ PANEL_LAYOUT_CASES = {
     "infoPanel": {
         "kind": "panel",
         "class": "CGameTextPanel",
-        "root": ROOT_400_300,
+        "root": {"sheetWidth": 1060},
         "tests": ("test_text_centric_panel_layouts", "test_panel_harness_info_artifacts"),
     },
     "inventoryPanel": {
@@ -2012,13 +2028,13 @@ PANEL_LAYOUT_CASES = {
     "lootPanel": {
         "kind": "panel",
         "class": "CGameLootPanel",
-        "root": ROOT_400_300,
+        "root": {"sheetWidth": 820},
         "tests": ("test_inventory_loot_trade_list_layouts", "test_all_list_views_capacity_paging_and_shrink"),
     },
     "textPanel": {
         "kind": "panel",
         "class": "CGameTextPanel",
-        "root": ROOT_800_600,
+        "root": {"sheetWidth": 1060},
         "tests": ("test_text_centric_panel_layouts",),
     },
     "tradePanel": {
@@ -2030,7 +2046,7 @@ PANEL_LAYOUT_CASES = {
     "dialogPanel": {
         "kind": "panel",
         "class": "CGameDialogPanel",
-        "root": ROOT_800_600,
+        "root": {"sheetWidth": 1120},
         "tests": ("test_choice_panel_layouts_and_hitboxes",),
     },
 }
@@ -2187,13 +2203,13 @@ def resolveSdlLibraryName(build_path, extension_paths):
     import ctypes
     import ctypes.util
 
-    library_names = [Path(extension_dir) / "SDL2.dll" for extension_dir in extension_paths]
+    library_names = [Path(extension_dir) / "SDL3.dll" for extension_dir in extension_paths]
     library_names.extend(
         [
-            Path(build_path) / "vcpkg_installed" / "x64-windows" / "bin" / "SDL2.dll",
-            "SDL2.dll",
-            "libSDL2-2.0.so.0",
-            "libSDL2.so",
+            Path(build_path) / "vcpkg_installed" / "x64-windows" / "bin" / "SDL3.dll",
+            "SDL3.dll",
+            "libSDL3.so.0",
+            "libSDL3.so",
         ]
     )
 
@@ -2203,20 +2219,20 @@ def resolveSdlLibraryName(build_path, extension_paths):
             return str(library_name)
         except OSError:
             continue
-    discovered_name = ctypes.util.find_library("SDL2")
+    discovered_name = ctypes.util.find_library("SDL3")
     if discovered_name:
         try:
             ctypes.CDLL(discovered_name)
             return discovered_name
         except OSError:
             pass
-    raise AssertionError("Could not load SDL2 for gameplay event injection.")
+    raise AssertionError("Could not load SDL3 for gameplay event injection.")
 
 
 def sdl_x11_video_driver_available():
     child_env = {
-        "SDL_VIDEODRIVER": "x11",
-        "SDL_AUDIODRIVER": "dummy",
+        "SDL_VIDEO_DRIVER": "x11",
+        "SDL_AUDIO_DRIVER": "dummy",
         "SDL_RENDER_DRIVER": "software",
         "LIBGL_ALWAYS_SOFTWARE": "1",
     }
@@ -2228,7 +2244,7 @@ import ctypes
 import ctypes.util
 import sys
 
-for library_name in (ctypes.util.find_library("SDL2"), "libSDL2-2.0.so.0", "libSDL2.so"):
+for library_name in (ctypes.util.find_library("SDL3"), "libSDL3.so.0", "libSDL3.so"):
     if not library_name:
         continue
     try:
@@ -2237,13 +2253,13 @@ for library_name in (ctypes.util.find_library("SDL2"), "libSDL2-2.0.so.0", "libS
     except OSError:
         pass
 else:
-    sys.stderr.write("Could not load SDL2.")
+    sys.stderr.write("Could not load SDL3.")
     sys.exit(1)
 
 sdl.SDL_Init.argtypes = [ctypes.c_uint32]
-sdl.SDL_Init.restype = ctypes.c_int
+sdl.SDL_Init.restype = ctypes.c_bool
 sdl.SDL_GetError.restype = ctypes.c_char_p
-if sdl.SDL_Init(0x20) != 0:
+if not sdl.SDL_Init(0x20):
     error = sdl.SDL_GetError()
     sys.stderr.write(error.decode("utf-8", errors="replace") if error else "SDL_Init failed.")
     sys.exit(1)
@@ -2284,19 +2300,43 @@ def focused_sdl_window():
     return sdl.SDL_GetKeyboardFocus() or sdl.SDL_GetMouseFocus()
 
 
-def assert_focused_sdl_window_resizable(test_case):
-    if isOffscreenGameplayChild():
-        test_case.skipTest("SDL dummy/offscreen has no desktop focus; resize flag inspection requires isolated Xvfb.")
+def resizeTargetWindow(sdl):
+    """A dummy or offscreen game owns a real SDL window even when it has no desktop focus."""
+    if not isOffscreenGameplayChild():
+        return focused_sdl_window()
+
+    import ctypes
+
+    sdl.SDL_GetCurrentVideoDriver.restype = ctypes.c_char_p
+    if sdl.SDL_GetCurrentVideoDriver() != os.environ["SDL_VIDEO_DRIVER"].encode("ascii"):
+        raise AssertionError("The live SDL video driver does not match the isolated gameplay child.")
+    count = ctypes.c_int()
+    sdl.SDL_GetWindows.argtypes = [ctypes.POINTER(ctypes.c_int)]
+    sdl.SDL_GetWindows.restype = ctypes.POINTER(ctypes.c_void_p)
+    windows = sdl.SDL_GetWindows(ctypes.byref(count))
+    if not windows:
+        raise_sdl_error(sdl, "SDL_GetWindows")
+    try:
+        if count.value != 1 or not windows[0]:
+            raise AssertionError(f"Expected one SDL window in the isolated gameplay child, got {count.value}.")
+        return windows[0]
+    finally:
+        sdl.SDL_free.argtypes = [ctypes.c_void_p]
+        sdl.SDL_free.restype = None
+        sdl.SDL_free(windows)
+
+
+def assertGameplayWindowResizable(test_case):
     import ctypes
 
     sdl = load_sdl_library()
-    focused_window = focused_sdl_window()
-    if not focused_window:
+    window = resizeTargetWindow(sdl)
+    if not window:
         raise AssertionError("Expected a focused SDL window for resize flag inspection.")
 
     sdl.SDL_GetWindowFlags.argtypes = [ctypes.c_void_p]
-    sdl.SDL_GetWindowFlags.restype = ctypes.c_uint32
-    flags = sdl.SDL_GetWindowFlags(focused_window)
+    sdl.SDL_GetWindowFlags.restype = ctypes.c_uint64
+    flags = sdl.SDL_GetWindowFlags(window)
     test_case.assertTrue(
         flags & SDL_WINDOW_RESIZABLE,
         f"SDL window flags should include SDL_WINDOW_RESIZABLE, got 0x{flags:x}.",
@@ -2308,48 +2348,25 @@ def assert_focused_sdl_window_resizable(test_case):
         ctypes.POINTER(ctypes.c_int),
         ctypes.POINTER(ctypes.c_int),
     ]
-    sdl.SDL_GetWindowMinimumSize(focused_window, ctypes.byref(min_width), ctypes.byref(min_height))
+    sdl.SDL_GetWindowMinimumSize.restype = ctypes.c_bool
+    if not sdl.SDL_GetWindowMinimumSize(window, ctypes.byref(min_width), ctypes.byref(min_height)):
+        raise_sdl_error(sdl, "SDL_GetWindowMinimumSize")
     test_case.assertEqual((SDL_WINDOW_MIN_WIDTH, SDL_WINDOW_MIN_HEIGHT), (min_width.value, min_height.value))
 
 
 def push_sdl_key_event(keycode, scancode, event_type=SDL_KEYDOWN):
     import ctypes
 
-    class SDL_Keysym(ctypes.Structure):
-        _fields_ = [
-            ("scancode", ctypes.c_int),
-            ("sym", ctypes.c_int),
-            ("mod", ctypes.c_uint16),
-            ("unused", ctypes.c_uint32),
-        ]
-
-    class SDL_KeyboardEvent(ctypes.Structure):
-        _fields_ = [
-            ("type", ctypes.c_uint32),
-            ("timestamp", ctypes.c_uint32),
-            ("windowID", ctypes.c_uint32),
-            ("state", ctypes.c_uint8),
-            ("repeat", ctypes.c_uint8),
-            ("padding2", ctypes.c_uint8),
-            ("padding3", ctypes.c_uint8),
-            ("keysym", SDL_Keysym),
-        ]
-
-    class SDL_Event(ctypes.Union):
-        _fields_ = [
-            ("type", ctypes.c_uint32),
-            ("key", SDL_KeyboardEvent),
-            ("padding", ctypes.c_uint8 * 56),
-        ]
+    from sdl_runtime import Event as SDL_Event
 
     sdl = load_sdl_library()
     event = SDL_Event()
     event.type = event_type
     event.key.type = event_type
-    event.key.state = SDL_PRESSED if event_type == SDL_KEYDOWN else SDL_RELEASED
+    event.key.down = event_type == SDL_KEYDOWN
     event.key.repeat = 0
-    event.key.keysym.scancode = scancode
-    event.key.keysym.sym = keycode
+    event.key.scancode = scancode
+    event.key.key = keycode
 
     sdl.SDL_GetWindowID.argtypes = [ctypes.c_void_p]
     sdl.SDL_GetWindowID.restype = ctypes.c_uint32
@@ -2358,7 +2375,7 @@ def push_sdl_key_event(keycode, scancode, event_type=SDL_KEYDOWN):
         event.key.windowID = sdl.SDL_GetWindowID(focused_window)
 
     sdl.SDL_PushEvent.argtypes = [ctypes.POINTER(SDL_Event)]
-    sdl.SDL_PushEvent.restype = ctypes.c_int
+    sdl.SDL_PushEvent.restype = ctypes.c_bool
     pushed = sdl.SDL_PushEvent(ctypes.byref(event))
     if pushed != 1:
         raise AssertionError(f"SDL_PushEvent returned {pushed}.")
@@ -2367,33 +2384,14 @@ def push_sdl_key_event(keycode, scancode, event_type=SDL_KEYDOWN):
 def push_sdl_mouse_button_event(x, y, button=SDL_BUTTON_LEFT, event_type=SDL_MOUSEBUTTONDOWN):
     import ctypes
 
-    class SDL_MouseButtonEvent(ctypes.Structure):
-        _fields_ = [
-            ("type", ctypes.c_uint32),
-            ("timestamp", ctypes.c_uint32),
-            ("windowID", ctypes.c_uint32),
-            ("which", ctypes.c_uint32),
-            ("button", ctypes.c_uint8),
-            ("state", ctypes.c_uint8),
-            ("clicks", ctypes.c_uint8),
-            ("padding1", ctypes.c_uint8),
-            ("x", ctypes.c_int32),
-            ("y", ctypes.c_int32),
-        ]
-
-    class SDL_Event(ctypes.Union):
-        _fields_ = [
-            ("type", ctypes.c_uint32),
-            ("button", SDL_MouseButtonEvent),
-            ("padding", ctypes.c_uint8 * 56),
-        ]
+    from sdl_runtime import Event as SDL_Event
 
     sdl = load_sdl_library()
     event = SDL_Event()
     event.type = event_type
     event.button.type = event_type
     event.button.button = button
-    event.button.state = SDL_PRESSED if event_type == SDL_MOUSEBUTTONDOWN else SDL_RELEASED
+    event.button.down = event_type == SDL_MOUSEBUTTONDOWN
     event.button.clicks = 1
     event.button.x = x
     event.button.y = y
@@ -2405,7 +2403,7 @@ def push_sdl_mouse_button_event(x, y, button=SDL_BUTTON_LEFT, event_type=SDL_MOU
         event.button.windowID = sdl.SDL_GetWindowID(focused_window)
 
     sdl.SDL_PushEvent.argtypes = [ctypes.POINTER(SDL_Event)]
-    sdl.SDL_PushEvent.restype = ctypes.c_int
+    sdl.SDL_PushEvent.restype = ctypes.c_bool
     pushed = sdl.SDL_PushEvent(ctypes.byref(event))
     if pushed != 1:
         raise AssertionError(f"SDL_PushEvent returned {pushed}.")
@@ -2414,25 +2412,7 @@ def push_sdl_mouse_button_event(x, y, button=SDL_BUTTON_LEFT, event_type=SDL_MOU
 def push_sdl_mouse_motion_event(x, y, xrel=0, yrel=0):
     import ctypes
 
-    class SDL_MouseMotionEvent(ctypes.Structure):
-        _fields_ = [
-            ("type", ctypes.c_uint32),
-            ("timestamp", ctypes.c_uint32),
-            ("windowID", ctypes.c_uint32),
-            ("which", ctypes.c_uint32),
-            ("state", ctypes.c_uint32),
-            ("x", ctypes.c_int32),
-            ("y", ctypes.c_int32),
-            ("xrel", ctypes.c_int32),
-            ("yrel", ctypes.c_int32),
-        ]
-
-    class SDL_Event(ctypes.Union):
-        _fields_ = [
-            ("type", ctypes.c_uint32),
-            ("motion", SDL_MouseMotionEvent),
-            ("padding", ctypes.c_uint8 * 56),
-        ]
+    from sdl_runtime import Event as SDL_Event
 
     sdl = load_sdl_library()
     event = SDL_Event()
@@ -2451,7 +2431,7 @@ def push_sdl_mouse_motion_event(x, y, xrel=0, yrel=0):
         event.motion.windowID = sdl.SDL_GetWindowID(focused_window)
 
     sdl.SDL_PushEvent.argtypes = [ctypes.POINTER(SDL_Event)]
-    sdl.SDL_PushEvent.restype = ctypes.c_int
+    sdl.SDL_PushEvent.restype = ctypes.c_bool
     pushed = sdl.SDL_PushEvent(ctypes.byref(event))
     if pushed != 1:
         raise AssertionError(f"SDL_PushEvent returned {pushed}.")
@@ -2461,7 +2441,7 @@ def isolatedGameplaySdlWindow(sdl):
     """Find a window in this process, only inside the verified Xvfb gameplay child."""
     import ctypes
 
-    if os.environ.get("GAME_XVFB_GAMEPLAY_CHILD") != "1" or os.environ.get("SDL_VIDEODRIVER") != "x11":
+    if os.environ.get("GAME_XVFB_GAMEPLAY_CHILD") != "1" or os.environ.get("SDL_VIDEO_DRIVER") != "x11":
         return None
     sdl.SDL_GetCurrentVideoDriver.restype = ctypes.c_char_p
     if sdl.SDL_GetCurrentVideoDriver() != b"x11":
@@ -2476,42 +2456,30 @@ def isolatedGameplaySdlWindow(sdl):
 
 
 def push_sdl_window_size_changed_event(width, height):
-    if isOffscreenGameplayChild():
-        raise unittest.SkipTest("This resize injection requires window focus; SDL dummy/offscreen cannot provide it.")
     import ctypes
 
-    class SDL_WindowEvent(ctypes.Structure):
-        _fields_ = [
-            ("type", ctypes.c_uint32),
-            ("timestamp", ctypes.c_uint32),
-            ("windowID", ctypes.c_uint32),
-            ("event", ctypes.c_uint8),
-            ("padding1", ctypes.c_uint8),
-            ("padding2", ctypes.c_uint8),
-            ("padding3", ctypes.c_uint8),
-            ("data1", ctypes.c_int32),
-            ("data2", ctypes.c_int32),
-        ]
-
-    class SDL_Event(ctypes.Union):
-        _fields_ = [
-            ("type", ctypes.c_uint32),
-            ("window", SDL_WindowEvent),
-            ("padding", ctypes.c_uint8 * 56),
-        ]
+    from sdl_runtime import Event as SDL_Event
 
     sdl = load_sdl_library()
-    focused_window = focused_sdl_window() or isolatedGameplaySdlWindow(sdl)
-    if not focused_window:
+    window = resizeTargetWindow(sdl) or isolatedGameplaySdlWindow(sdl)
+    if not window:
         raise AssertionError("Expected a focused SDL window for resize event injection.")
 
     sdl.SDL_SetWindowSize.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
-    sdl.SDL_SetWindowSize(focused_window, width, height)
+    sdl.SDL_SetWindowSize.restype = ctypes.c_bool
+    if not sdl.SDL_SetWindowSize(window, width, height):
+        raise AssertionError("SDL_SetWindowSize failed.")
+    sdl.SDL_SyncWindow.argtypes = [ctypes.c_void_p]
+    sdl.SDL_SyncWindow.restype = ctypes.c_bool
+    if not sdl.SDL_SyncWindow(window):
+        raise AssertionError("SDL_SyncWindow failed.")
 
     actual_width = ctypes.c_int()
     actual_height = ctypes.c_int()
     sdl.SDL_GetWindowSize.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_int), ctypes.POINTER(ctypes.c_int)]
-    sdl.SDL_GetWindowSize(focused_window, ctypes.byref(actual_width), ctypes.byref(actual_height))
+    sdl.SDL_GetWindowSize.restype = ctypes.c_bool
+    if not sdl.SDL_GetWindowSize(window, ctypes.byref(actual_width), ctypes.byref(actual_height)):
+        raise AssertionError("SDL_GetWindowSize failed.")
     if actual_width.value <= 0 or actual_height.value <= 0:
         raise AssertionError(f"SDL_GetWindowSize returned {actual_width.value}x{actual_height.value}.")
 
@@ -2519,15 +2487,14 @@ def push_sdl_window_size_changed_event(width, height):
     sdl.SDL_GetWindowID.restype = ctypes.c_uint32
 
     event = SDL_Event()
-    event.type = SDL_WINDOWEVENT
-    event.window.type = SDL_WINDOWEVENT
-    event.window.windowID = sdl.SDL_GetWindowID(focused_window)
-    event.window.event = SDL_WINDOWEVENT_SIZE_CHANGED
+    event.type = SDL_EVENT_WINDOW_RESIZED
+    event.window.type = SDL_EVENT_WINDOW_RESIZED
+    event.window.windowID = sdl.SDL_GetWindowID(window)
     event.window.data1 = actual_width.value
     event.window.data2 = actual_height.value
 
     sdl.SDL_PushEvent.argtypes = [ctypes.POINTER(SDL_Event)]
-    sdl.SDL_PushEvent.restype = ctypes.c_int
+    sdl.SDL_PushEvent.restype = ctypes.c_bool
     pushed = sdl.SDL_PushEvent(ctypes.byref(event))
     if pushed != 1:
         raise AssertionError(f"SDL_PushEvent returned {pushed}.")
@@ -2542,16 +2509,12 @@ def push_sdl_mouse_click(x, y, button=SDL_BUTTON_LEFT):
 def push_sdl_quit_event():
     import ctypes
 
-    class SDL_Event(ctypes.Union):
-        _fields_ = [
-            ("type", ctypes.c_uint32),
-            ("padding", ctypes.c_uint8 * 56),
-        ]
+    from sdl_runtime import Event as SDL_Event
 
     sdl = load_sdl_library()
     sdl.SDL_InitSubSystem.argtypes = [ctypes.c_uint32]
-    sdl.SDL_InitSubSystem.restype = ctypes.c_int
-    if sdl.SDL_InitSubSystem(SDL_INIT_EVENTS) != 0:
+    sdl.SDL_InitSubSystem.restype = ctypes.c_bool
+    if not sdl.SDL_InitSubSystem(SDL_INIT_EVENTS):
         sdl.SDL_GetError.restype = ctypes.c_char_p
         error = sdl.SDL_GetError()
         message = error.decode("utf-8", errors="replace") if error else "SDL_InitSubSystem failed."
@@ -2560,7 +2523,7 @@ def push_sdl_quit_event():
     event = SDL_Event()
     event.type = SDL_QUIT
     sdl.SDL_PushEvent.argtypes = [ctypes.POINTER(SDL_Event)]
-    sdl.SDL_PushEvent.restype = ctypes.c_int
+    sdl.SDL_PushEvent.restype = ctypes.c_bool
     pushed = sdl.SDL_PushEvent(ctypes.byref(event))
     if pushed != 1:
         raise AssertionError(f"SDL_PushEvent returned {pushed}.")
@@ -2569,16 +2532,16 @@ def push_sdl_quit_event():
 def drain_sdl_events():
     import ctypes
 
-    class SDL_Event(ctypes.Union):
-        _fields_ = [("padding", ctypes.c_uint8 * 56)]
+    from sdl_runtime import Event as SDL_Event, release_consumed_text
 
     sdl = load_sdl_library()
     sdl.SDL_PollEvent.argtypes = [ctypes.POINTER(SDL_Event)]
-    sdl.SDL_PollEvent.restype = ctypes.c_int
+    sdl.SDL_PollEvent.restype = ctypes.c_bool
 
     event = SDL_Event()
-    while sdl.SDL_PollEvent(ctypes.byref(event)) == 1:
+    while sdl.SDL_PollEvent(ctypes.byref(event)):
         pass
+    release_consumed_text(sdl)
 
 
 def capture_sdl_screenshot(path, gui=None):
@@ -2616,32 +2579,9 @@ def capture_sdl_screenshot(path, gui=None):
         if not renderer:
             raise AssertionError("Could not find the SDL renderer for screenshot capture.")
 
-        width_value = ctypes.c_int()
-        height_value = ctypes.c_int()
-        sdl.SDL_GetRendererOutputSize.argtypes = [
-            ctypes.c_void_p,
-            ctypes.POINTER(ctypes.c_int),
-            ctypes.POINTER(ctypes.c_int),
-        ]
-        sdl.SDL_GetRendererOutputSize.restype = ctypes.c_int
-        if sdl.SDL_GetRendererOutputSize(renderer, ctypes.byref(width_value), ctypes.byref(height_value)) != 0:
-            raise_sdl_error(sdl, "SDL_GetRendererOutputSize")
+        from sdl_runtime import read_rgba
 
-        width = width_value.value
-        height = height_value.value
-        pitch = width * 4
-        pixels = (ctypes.c_uint8 * (pitch * height))()
-        sdl.SDL_RenderReadPixels.argtypes = [
-            ctypes.c_void_p,
-            ctypes.c_void_p,
-            ctypes.c_uint32,
-            ctypes.c_void_p,
-            ctypes.c_int,
-        ]
-        sdl.SDL_RenderReadPixels.restype = ctypes.c_int
-        if sdl.SDL_RenderReadPixels(renderer, None, SDL_PIXELFORMAT_RGBA32, pixels, pitch) != 0:
-            raise_sdl_error(sdl, "SDL_RenderReadPixels")
-        data = bytes(pixels)
+        data, width, height = read_rgba(sdl, renderer)
 
     path.parent.mkdir(parents=True, exist_ok=True)
     Image.frombytes("RGBA", (width, height), data).save(path)
@@ -2785,6 +2725,11 @@ def assert_no_overlap(test_case, left_label, left_rect, right_label, right_rect)
 
 def assert_runtime_rect(test_case, label, obj, expected):
     actual = resolved_rect(obj)
+    if isinstance(expected, dict):
+        width, height = expected["sheetWidth"], actual[3]
+        test_case.assertGreaterEqual(height, 180, label)
+        test_case.assertLessEqual(height, int(GUI_HEIGHT * 0.94), label)
+        expected = (GUI_WIDTH // 2 - width // 2, GUI_HEIGHT // 2 - height // 2, width, height)
     test_case.assertEqual(expected, actual, f"{label} resolved rectangle mismatch.")
     return actual
 
@@ -2832,6 +2777,21 @@ def find_list_view(root, collection):
 def list_runtime_grid(list_view, gui):
     columns, rows = list_view.getRuntimeGridSize(gui)
     return int(columns), int(rows)
+
+
+def assertManagementGrid(test_case, view, gui):
+    columns, rows = list_runtime_grid(view, gui)
+    cell = view.getCellSize(gui)
+    _, _, width, height = resolved_rect(view)
+    test_case.assertGreater(cell, 0)
+    if view.getCollection() == "equippedCollection":
+        test_case.assertTrue(view.getRows())
+        test_case.assertEqual(1, columns)
+    else:
+        test_case.assertFalse(view.getRows())
+        test_case.assertGreater(columns, 1)
+        test_case.assertEqual(width // cell, columns)
+    test_case.assertEqual(max(1, height // cell), rows)
 
 
 def list_cell_rect(list_view, column, row):
@@ -3202,6 +3162,9 @@ def assert_minimap_has_rendered_pixels(test_case, g, name):
         data, width, height = capture_sdl_screenshot(screenshot_path, g.getGui())
     except RuntimeError as exc:
         test_case.skipTest(f"SDL renderer is not available for screenshot readback: {exc}")
+    minimap = find_top_level_panel(g, "CMinimapGraphicsObject")
+    test_case.assertIsNotNone(minimap)
+    test_case.assertEqual(MINIMAP_RECT, resolved_rect(minimap))
     summary = screenshot_rect_summary(data, width, MINIMAP_RECT)
 
     test_case.assertEqual(gui_logical_size(g), (width, height))
@@ -3380,7 +3343,7 @@ def iter_tracked_cpp_source_files():
 def strip_cpp_comments_and_strings(text):
     # Raw string literals must go first: they are possibly multiline and may contain
     # quotes and comment markers, so the comment/string passes below would mis-handle
-    # their contents (e.g. a raw-string fixture quoting SDL_RenderCopy would survive
+    # their contents (e.g. a raw-string fixture quoting SDL_RenderTexture would survive
     # and be counted as a live call).
     text = re.sub(r'(?:u8|u|U|L)?R"([^"()\\\s]{0,16})\(.*?\)\1"', "", text, flags=re.DOTALL)
     # Strip comments next (mirrors strip_cpp_comments in scripts/validate_content.py)
@@ -3391,20 +3354,22 @@ def strip_cpp_comments_and_strings(text):
     return re.sub(r"\"(?:\\.|[^\"\\\n])*\"|'(?:\\.|[^'\\\n])*'", "", text)
 
 
-RENDER_COPY_TOKEN_PATTERN = re.compile(r"\bSDL_RenderCopy(?:Ex)?\b")
-# Sanctioned direct SDL_RenderCopy/SDL_RenderCopyEx call sites: the CRenderContext
-# copy/copyEx wrapper internals are the only code allowed to blit textures directly.
+RENDER_COPY_TOKEN_PATTERN = re.compile(r"\bSDL_RenderTexture(?:Rotated)?\b")
+# Sanctioned direct SDL_RenderTexture/SDL_RenderTextureRotated call sites: the CRenderContext
+# copy/copyEx wrapper internals are the only production code allowed to blit textures directly.
+# The isolated texture comparison test intentionally uses native rendering as its oracle.
 # Every other call site must route through the wrapper. If the wrapper internals
 # legitimately change, update these expected counts in the same commit so the drift
 # is a conscious decision in either direction (new direct call, or lost sanctioned
 # site).
 SANCTIONED_RENDER_COPY_SITES = {
-    "src/gui/CRenderContext.cpp": {"SDL_RenderCopy": 1, "SDL_RenderCopyEx": 1},
+    "src/gui/CRenderContext.cpp": {"SDL_RenderTexture": 1, "SDL_RenderTextureRotated": 1},
+    "tests/sdl3/test_texture.cpp": {"SDL_RenderTexture": 2},
 }
 
 
 def run_command(args):
-    proc = subprocess.run(args, cwd=REPO_ROOT, capture_output=True, text=True)
+    proc = subprocess.run(args, cwd=REPO_ROOT, env=os.environ.copy(), capture_output=True, text=True)
     output = proc.stdout.strip()
     errors = proc.stderr.strip()
     return proc.returncode, output, errors
@@ -6197,15 +6162,28 @@ class GameTest(unittest.TestCase):
         calls = []
 
         class Callback:
+
             def __call__(self):
                 calls.append("cancelled callback ran")
 
+        def abandonSession():
+            previous = game.CGameLoader.loadGame()
+            pending = Callback()
+            previous.post(pending)
+            cycle = [previous]
+            cycle.append(cycle)
+            return weakref.ref(pending)
+
+        abandoned = abandonSession()
+        # Finalizing an older game can pump shared work. Collect it before observing this session's queue.
+        gc.collect()
         callback = Callback()
         lifetime = weakref.ref(callback)
         owner.post(callback)
         del callback
         gc.collect()
         self.assertIsNotNone(lifetime(), "queued work must own its Python callback")
+        self.assertIsNone(abandoned(), "the previous session must release its cancelled callback")
         owner.getContext().shutdown()
         for _ in range(8):
             loop.run()
@@ -8114,6 +8092,46 @@ class GameTest(unittest.TestCase):
             },
             sort_keys=True,
         )
+
+    @game_test
+    def test_saved_waypoints_are_routable_before_the_first_turn(self):
+        game = load_game_module()
+        _game, game_map, _player = load_game_map_with_player("test", "Warrior")
+        exit_coords = coords_tuple(game_map.getObjectByName("teleporter2").getCoords())
+        x, y, z = coords_tuple(game_map.getObjectByName("groundHole").getCoords())
+        lower_level = (x, y, z - 1)
+
+        def checkWaypoint(world, name, target, published):
+            obj = world.getObjectByName(name)
+            self.assertIs(obj.getBoolProperty("waypoint"), published, name)
+            neighbors = [coords_tuple(coord) for coord in world.getNavigationNeighbors(obj.getCoords())]
+            self.assertEqual(int(published), neighbors.count(target), name)
+
+        def checkInitialRoutes(world):
+            self.assertEqual(0, world.getTurn())
+            checkWaypoint(world, "teleporter3", exit_coords, True)
+            checkWaypoint(world, "groundHole", lower_level, True)
+            # teleporter1 was created before its exit and has not published a route yet.
+            checkWaypoint(world, "teleporter1", exit_coords, False)
+            checkWaypoint(world, "teleporter2", coords_tuple(world.getObjectByName("teleporter3").getCoords()), False)
+
+        checkInitialRoutes(game_map)
+        slot = unique_save_name("waypoint-restore")
+        try:
+            game.CMapLoader.save(game_map, slot)
+            loaded_game = game.CGameLoader.loadGame()
+            game.CGameLoader.loadSavedGame(loaded_game, slot)
+            loaded_map = loaded_game.getMap()
+            checkInitialRoutes(loaded_map)
+            revision = loaded_map.getNavigationRevision()
+            for name in ("teleporter3", "groundHole"):
+                loaded_map.getObjectByName(name).onTurn(None)
+            self.assertEqual(revision, loaded_map.getNavigationRevision())
+            advance_map_only(loaded_map, 1)
+            checkWaypoint(loaded_map, "teleporter1", exit_coords, True)
+            return True, json.dumps({"turn": loaded_map.getTurn(), "restored": ["teleporter3", "groundHole"]})
+        finally:
+            cleanup_save_slot(slot)
 
     @game_test
     def test_teleporter_clears_navigation_edge_when_target_is_removed(self):
@@ -14806,7 +14824,7 @@ class GameTest(unittest.TestCase):
                 view = find_list_view(panel, collection)
                 if view.isVisible():
                     assert_child_inside(self, "inventoryPanel", expected, collection, resolved_rect(view))
-                    self.assertEqual(1, list_runtime_grid(view, gui)[0])
+                    assertManagementGrid(self, view, gui)
             rectangles.append(expected)
             panel.close()
             pump_event_loop(3)
@@ -19291,7 +19309,7 @@ class GameTest(unittest.TestCase):
             "observed": observed,
             "hint": (
                 "Route texture blits through CRenderContext::copy/copyEx instead of calling "
-                "SDL_RenderCopy/SDL_RenderCopyEx directly; if the wrapper internals legitimately "
+                "SDL_RenderTexture/SDL_RenderTextureRotated directly; if the wrapper internals legitimately "
                 "changed, update SANCTIONED_RENDER_COPY_SITES in the same commit."
             ),
         }
@@ -22223,8 +22241,8 @@ class ConsoleEventIsolationTest(unittest.TestCase):
                 "GAME_TEST_WORKER": "1",
                 "GAME_TEST_JOBS": "1",
                 "GAME_TEST_OUTPUT_DIR": str(TEST_OUTPUT_DIR / "console"),
-                "SDL_VIDEODRIVER": "dummy",
-                "SDL_AUDIODRIVER": "dummy",
+                "SDL_VIDEO_DRIVER": "dummy",
+                "SDL_AUDIO_DRIVER": "dummy",
                 "SDL_RENDER_DRIVER": "software",
                 "LIBGL_ALWAYS_SOFTWARE": "1",
                 "GAME_ENABLE_PYTHON_CONSOLE": "1",
@@ -22306,8 +22324,8 @@ class XvfbGameplayTest(unittest.TestCase):
             "GAME_XVFB_GAMEPLAY_CHILD": "1",
             "GAME_TEST_WORKER": "1",
             "GAME_TEST_JOBS": "1",
-            "SDL_VIDEODRIVER": "x11",
-            "SDL_AUDIODRIVER": "dummy",
+            "SDL_VIDEO_DRIVER": "x11",
+            "SDL_AUDIO_DRIVER": "dummy",
             "SDL_RENDER_DRIVER": "software",
             "LIBGL_ALWAYS_SOFTWARE": "1",
             "PYTHONUNBUFFERED": "1",
@@ -22516,14 +22534,14 @@ def isOffscreenGameplayChild():
     return (
         os.name == "nt"
         and os.environ.get("GAME_OFFSCREEN_GAMEPLAY_CHILD") == "1"
-        and os.environ.get("SDL_VIDEODRIVER") in {"dummy", "offscreen"}
+        and os.environ.get("SDL_VIDEO_DRIVER") in {"dummy", "offscreen"}
         and os.environ.get("SDL_RENDER_DRIVER") == "software"
     )
 
 
 def create_xvfb_gameplay_session(test_case, map_name="test", player_name=DEFAULT_PLAYER):
     if not isOffscreenGameplayChild():
-        test_case.assertEqual("x11", os.environ.get("SDL_VIDEODRIVER"))
+        test_case.assertEqual("x11", os.environ.get("SDL_VIDEO_DRIVER"))
         test_case.assertIn("DISPLAY", os.environ)
 
     game = load_game_module()
@@ -23024,7 +23042,7 @@ def isolatedGuiTracebackDiagnostics():
     isolated = (
         os.name == "posix"
         and os.environ.get("GAME_XVFB_GAMEPLAY_CHILD") == "1"
-        and os.environ.get("SDL_VIDEODRIVER") == "x11"
+        and os.environ.get("SDL_VIDEO_DRIVER") == "x11"
         and bool(os.environ.get("DISPLAY"))
     ) or isOffscreenGameplayChild()
     keys = ("GAME_GUI_PARENT_TIMEOUT_SECONDS", "GAME_GUI_TRACEBACK_DELAY_SECONDS", "GAME_GUI_TRACEBACK_DEADLINE")
@@ -23124,11 +23142,11 @@ class PanelLayoutManifestTest(unittest.TestCase):
             patch.object(os, "name", "nt"),
             patch.dict(
                 os.environ,
-                {"GAME_OFFSCREEN_GAMEPLAY_CHILD": "1", "SDL_VIDEODRIVER": "dummy", "SDL_RENDER_DRIVER": "software"},
+                {"GAME_OFFSCREEN_GAMEPLAY_CHILD": "1", "SDL_VIDEO_DRIVER": "dummy", "SDL_RENDER_DRIVER": "software"},
             ),
         ):
             self.assertTrue(isOffscreenGameplayChild())
-            with patch.dict(os.environ, {"SDL_VIDEODRIVER": "windows"}):
+            with patch.dict(os.environ, {"SDL_VIDEO_DRIVER": "windows"}):
                 self.assertFalse(isOffscreenGameplayChild())
             with patch.dict(os.environ, {"SDL_RENDER_DRIVER": "direct3d"}):
                 self.assertFalse(isOffscreenGameplayChild())
@@ -23139,13 +23157,19 @@ class PanelLayoutManifestTest(unittest.TestCase):
 
     def test_gui_window_is_created_resizable_with_minimum_size(self):
         gui_source = (REPO_ROOT / "src" / "gui" / "CGui.cpp").read_text(encoding="utf-8")
+        runtime_source = (REPO_ROOT / "src" / "gui" / "CSdlRuntime.h").read_text(encoding="utf-8")
         self.assertRegex(
             gui_source,
-            r"SDL_CreateWindowAndRenderer\s*\(\s*width\s*,\s*height\s*,\s*SDL_WINDOW_RESIZABLE\s*,",
+            r"fn::sdl::createWindowRenderer\s*\(\s*width\s*,\s*height\s*,\s*GUI_MIN_WIDTH\s*,\s*GUI_MIN_HEIGHT\s*\)",
+        )
+        self.assertRegex(runtime_source, r"flags\s*=\s*SDL_WINDOW_RESIZABLE\s*\|")
+        self.assertRegex(
+            runtime_source,
+            r'SDL_CreateWindowAndRenderer\s*\(\s*(?:"",\s*)?width\s*,\s*height\s*,\s*flags\s*,',
         )
         self.assertRegex(
-            gui_source,
-            r"SDL_SetWindowMinimumSize\s*\(\s*rawWindow\s*,\s*GUI_MIN_WIDTH\s*,\s*GUI_MIN_HEIGHT\s*\)",
+            runtime_source,
+            r"SDL_SetWindowMinimumSize\s*\(\s*result\.window\.get\(\)\s*,\s*minWidth\s*,\s*minHeight\s*\)",
         )
 
     def test_reactive_list_views_subscribe_to_model_signals(self):
@@ -23182,6 +23206,27 @@ class PanelLayoutManifestTest(unittest.TestCase):
                     properties["refreshObject"]["properties"]["script"],
                     "the refresh subscription needs a script resolving the observed model object",
                 )
+
+    def testWideTradeLedgerSitsBetweenTheTwoTrays(self):
+        panels = json.loads((REPO_ROOT / "res" / "config" / "panels.json").read_text())
+        controls = {}
+        for child in panels["tradePanel"]["properties"]["children"]:
+            props = child["properties"]
+            key = props.get("collection") or props.get("render") or props.get("click") or props["text"]
+            layout = props["layout"]["properties"]
+            controls[key] = (int(layout["x"].removesuffix("%")), int(layout["w"].removesuffix("%")))
+        player = controls["inventoryCollection"]
+        ledger = controls["renderTradeSummary"]
+        merchant = controls["marketCollection"]
+        self.assertLess(player[0] + player[1], ledger[0])
+        self.assertLess(ledger[0] + ledger[1], merchant[0])
+        for column, labels in (
+            (player, ["Your inventory", "addSelectedForSale", "finalizeSell"]),
+            (ledger, ["Transaction", "clearSelection"]),
+            (merchant, ["Merchant stock", "addSelectedForPurchase", "finalizeBuy"]),
+        ):
+            for label in labels:
+                self.assertEqual(column, controls[label], label)
 
     def test_panel_layout_manifest_matches_panels_json(self):
         panel_defs = json.loads((REPO_ROOT / "res" / "config" / "panels.json").read_text())
@@ -23253,7 +23298,7 @@ class XvfbGameplayProcessTest(unittest.TestCase):
         _, g, _, _ = create_xvfb_gameplay_session(self)
         gui = g.getGui()
         map_graph = collect_gui_children(gui, "CMapGraphicsObject")[0]
-        assert_focused_sdl_window_resizable(self)
+        assertGameplayWindowResizable(self)
         width, height = push_sdl_window_size_changed_event(1280, 720)
         self.assertTrue(
             pump_event_loop_until(
@@ -23293,7 +23338,7 @@ class XvfbGameplayProcessTest(unittest.TestCase):
                     view = find_list_view(panel, collection)
                     if view.isVisible():
                         assert_child_inside(self, "inventoryPanel", panel_rect, collection, resolved_rect(view))
-                        self.assertEqual(1, list_runtime_grid(view, gui)[0])
+                        assertManagementGrid(self, view, gui)
         finally:
             panel.close()
             pump_event_loop(3)
@@ -23353,10 +23398,15 @@ class XvfbGameplayProcessTest(unittest.TestCase):
             )
             player.addItem("LesserLifePotion")
             pump_event_loop(5)
-            self.assertEqual(1, list_runtime_grid(inventory, gui)[0])
-            for row in (0, min(3, list_runtime_grid(inventory, gui)[1] - 1)):
-                self.assertTrue(list_cell_objects(inventory, gui, 0, row))
-                click_list_cell(inventory, 0, row)
+            assertManagementGrid(self, inventory, gui)
+            columns, rows = list_runtime_grid(inventory, gui)
+            self.assertGreater(rows, 1)
+            for item in make_unique_scroll_items(g, columns, "resizedBag"):
+                player.addItem(item)
+            pump_event_loop(5)
+            for column, row in ((0, 0), (columns - 1, 0), (1, 1)):
+                self.assertTrue(list_cell_objects(inventory, gui, column, row))
+                click_list_cell(inventory, column, row)
                 pump_event_loop(5)
                 self.assertEqual(1, get_panel_selection_box_counts_by_collection(panel).get("inventoryCollection", 0))
             assert_child_inside(self, "panel", maximum, "bag", resolved_rect(inventory))
@@ -23525,7 +23575,21 @@ class XvfbGameplayProcessTest(unittest.TestCase):
             self, find_list_view(panel, "inventoryCollection"), g.getGui(), lambda item: item.getTypeId() == "Sword"
         )
         self.assertEqual(1, get_panel_selection_box_counts_by_collection(panel).get("inventoryCollection", 0))
-        assert_screenshot_has_rendered_pixels(self, g, "xvfb_inventory_item_selection_screenshot")
+        pump_event_loop(3)
+        name = "xvfb_inventory_item_selection_screenshot"
+        assert_screenshot_has_rendered_pixels(self, g, name)
+        bag = find_list_view(panel, "inventoryCollection")
+        column, row, _ = find_visible_list_cell_by_type(bag, g.getGui(), "Sword")
+        x, y, w, h = list_cell_rect(bag, column, row)
+        from PIL import Image
+
+        with Image.open(TEST_OUTPUT_DIR / f"{name}.png") as frame:
+            cell = frame.convert("RGB").crop((x, y, x + w, y + h))
+            for corner_x in (0, w - 12):
+                for corner_y in (0, h - 12):
+                    corner = cell.crop((corner_x, corner_y, corner_x + 12, corner_y + 12))
+                    bright = sum(n for n, (r, green, b) in corner.getcolors() if r > 240 and green > 185 and b > 90)
+                    self.assertGreaterEqual(bright, 48, "the selected wooden slot needs four visible corner marks")
 
     def test_screenshot_inventory_equipped_selection_has_rendered_pixels(self):
         _, g, _, player = create_xvfb_gameplay_session(self)
@@ -24177,6 +24241,7 @@ class XvfbGameplayProcessTest(unittest.TestCase):
 
         try:
             with isolated_gui_panel(g, panel):
+                root = assert_runtime_rect(self, "infoPanel", panel, PANEL_LAYOUT_CASES["infoPanel"]["root"])
                 summary = capture_panel_layout(self, g, "layout_harness_info_panel", panel)
             sibling = open_layout_panel(self, g, "inventoryPanel")
             self.assertTrue(gui_has_child_object(g, sibling))
@@ -24193,7 +24258,7 @@ class XvfbGameplayProcessTest(unittest.TestCase):
             panel.close()
             pump_event_loop(3)
 
-        self.assertEqual(list(ROOT_400_300), summary["panel"]["rect"])
+        self.assertEqual(list(root), summary["panel"]["rect"])
         self.assertFalse(any("0x" in json.dumps(obj) for obj in summary["objects"]))
         assert_rendered_map_proxy_cells(self, g)
 
@@ -24207,6 +24272,8 @@ class XvfbGameplayProcessTest(unittest.TestCase):
                 panel = open_layout_panel(self, g, resource_id)
                 try:
                     rect = assert_runtime_rect(self, resource_id, panel, case["root"])
+                    if isinstance(case["root"], dict):
+                        self.assertLess(rect[3], GUI_HEIGHT // 2, "short passages should fit a small sheet")
                     assert_rect_on_screen(self, resource_id, rect)
                     self.assertTrue(gui_has_child_object(g, panel))
                     with isolated_gui_panel(g, panel):
@@ -24217,7 +24284,7 @@ class XvfbGameplayProcessTest(unittest.TestCase):
                 self.assertEqual(0, sum(1 for child in g.getGui().getChildren() if child.getType() == case["class"]))
                 reopened = open_layout_panel(self, g, resource_id)
                 try:
-                    assert_runtime_rect(self, f"{resource_id} reopened", reopened, case["root"])
+                    assert_runtime_rect(self, f"{resource_id} reopened", reopened, rect)
                     self.assertEqual(
                         1, sum(1 for child in g.getGui().getChildren() if child.getType() == case["class"])
                     )
@@ -24255,6 +24322,15 @@ class XvfbGameplayProcessTest(unittest.TestCase):
                     panel.close()
                     pump_event_loop(3)
 
+    def assertShortFrontendSheet(self, panel, width):
+        self.assertTrue(pump_event_loop_until(lambda: resolved_rect(panel)[2] == width, timeout=5.0))
+        x, y, actual_width, height = resolved_rect(panel)
+        self.assertEqual(width, actual_width)
+        self.assertEqual((GUI_WIDTH // 2 - width // 2, GUI_HEIGHT // 2 - height // 2), (x, y))
+        self.assertGreaterEqual(height, 260)
+        self.assertLess(height, GUI_HEIGHT // 2)
+        return x, y, actual_width, height
+
     def test_campaign_browser_layout_selection_and_cancel(self):
         game, g, _, _ = create_xvfb_gameplay_session(self)
 
@@ -24273,9 +24349,7 @@ class XvfbGameplayProcessTest(unittest.TestCase):
         }
 
         def inspect_select(panel):
-            root = assert_runtime_rect(
-                self, "campaignBrowserPanel", panel, PANEL_LAYOUT_CASES["campaignBrowserPanel"]["root"]
-            )
+            root = self.assertShortFrontendSheet(panel, 1200)
             assert_rect_on_screen(self, "campaign browser", root)
             self.assertEqual("alpha", panel.getSelectedId(), "initial preview uses the first stable id")
             self.assertFalse(panel.hasChoice(), "initial preview must not start the campaign")
@@ -24286,6 +24360,7 @@ class XvfbGameplayProcessTest(unittest.TestCase):
             self.assertIn("Chapters: 5", panel.getDetailText())
             self.assertFalse(panel.hasChoice(), "moving the highlight must not confirm")
             pump_event_loop(3)
+            self.assertEqual(root, resolved_rect(panel), "highlighting a campaign keeps both actions stationary")
             with isolated_gui_panel(g, panel):
                 capture_panel_layout(self, g, "layout_campaign_browser", panel)
             panel.keyboardEvent(g.getGui(), SDL_KEYDOWN, SDLK_RETURN)
@@ -24334,7 +24409,7 @@ class XvfbGameplayProcessTest(unittest.TestCase):
 
         def inspect(panel):
             pump_event_loop(3)
-            root = assert_runtime_rect(self, "campaignPanel", panel, PANEL_LAYOUT_CASES["campaignPanel"]["root"])
+            root = self.assertShortFrontendSheet(panel, 920)
             assert_rect_on_screen(self, "campaignPanel", root)
             self.assertEqual("Chapter Screen", panel.getTitle())
             self.assertEqual("BEGIN", panel.getActionLabel())
@@ -24385,13 +24460,7 @@ class XvfbGameplayProcessTest(unittest.TestCase):
         panel = g.getGuiHandler().openPanel("campaignPanel")
         wait_for_panel_class(self, g, "CGameCampaignPanel")
         try:
-            if isOffscreenGameplayChild():
-                from scripts.generate_screenshots import resizeCaptureWindow
-
-                resizeCaptureWindow(types.SimpleNamespace(gameInstance=g, pumpEvents=pump_event_loop), 800, 600)
-                width, height = 800, 600
-            else:
-                width, height = push_sdl_window_size_changed_event(800, 600)
+            width, height = push_sdl_window_size_changed_event(800, 600)
             panel_width, panel_height = max(640, int(width * 0.94)), max(480, int(height * 0.94))
             expected = (width // 2 - panel_width // 2, height // 2 - panel_height // 2, panel_width, panel_height)
             self.assertTrue(
@@ -24420,7 +24489,7 @@ class XvfbGameplayProcessTest(unittest.TestCase):
         def reader_viewport(root):
             scale = gui.getUiScale()
             scaled = lambda value: int(value * scale + 0.5)
-            return (root[0] + scaled(24), root[1] + scaled(72), root[2] - scaled(48), root[3] - scaled(72) - scaled(76))
+            return (root[0] + scaled(24), root[1] + scaled(80), root[2] - scaled(48), root[3] - scaled(80) - scaled(92))
 
         player.setNumericProperty("gold", 999999)
         player.setNumericProperty("level", 42)
@@ -24457,28 +24526,33 @@ class XvfbGameplayProcessTest(unittest.TestCase):
 
         info = open_layout_panel(self, g, "infoPanel")
         try:
-            info_root = assert_runtime_rect(self, "infoPanel", info, PANEL_LAYOUT_CASES["infoPanel"]["root"])
-            info_viewport = reader_viewport(info_root)
+            info_heights = []
             for centered, text in (
                 (True, "Short centered info."),
                 (
                     False,
-                    "Wrapped info panel text that should occupy the top-left content area without leaving the panel.",
+                    "Wrapped info panel text that should occupy the top-left content area\nwithout leaving the panel.",
                 ),
             ):
                 with isolated_gui_panel(g, info):
-                    info.setText("")
+                    # Preserve the line count so the fitted parchment and footer stay pixel-identical.
+                    info.setCentered(centered)
+                    info.setText("\n".join(" " for _ in text.splitlines()))
                     pump_event_loop(3)
+                    reference = resolved_rect(info)
                     empty_data, width, _ = capture_sdl_screenshot(
                         TEST_OUTPUT_DIR / f"layout_info_panel_{centered}_empty.png", g.getGui()
                     )
-                    info.setCentered(centered)
                     info.setText(text)
                     pump_event_loop(3)
+                    info_root = assert_runtime_rect(self, "infoPanel", info, PANEL_LAYOUT_CASES["infoPanel"]["root"])
+                    self.assertEqual(reference, info_root)
+                    info_heights.append(info_root[3])
+                    info_viewport = reader_viewport(info_root)
                     text_data, _, _ = capture_sdl_screenshot(
                         TEST_OUTPUT_DIR / f"layout_info_panel_{centered}_text.png", g.getGui()
                     )
-                    text_bounds, changed = pixel_diff_bounds(empty_data, text_data, width, info_viewport)
+                    text_bounds, changed = pixel_diff_bounds(empty_data, text_data, width, info_root)
                     self.assertGreater(changed, 0)
                     assert_child_inside(self, "info content", info_viewport, "info text", text_bounds)
                     if centered:
@@ -24490,27 +24564,31 @@ class XvfbGameplayProcessTest(unittest.TestCase):
                         self.assertLessEqual(text_bounds[0], info_viewport[0] + 8)
                         self.assertLessEqual(text_bounds[1], info_viewport[1] + 16)
                     capture_panel_layout(self, g, f"layout_info_panel_{centered}", info)
+            self.assertGreater(info_heights[1], info_heights[0], "the second line needs a taller information sheet")
         finally:
             info.close()
             pump_event_loop(3)
 
         text_panel = open_layout_panel(self, g, "textPanel")
         try:
-            text_root = assert_runtime_rect(self, "textPanel", text_panel, PANEL_LAYOUT_CASES["textPanel"]["root"])
-            text_viewport = reader_viewport(text_root)
             with isolated_gui_panel(g, text_panel):
-                text_panel.setText("")
+                text_panel.setText(" ")
                 pump_event_loop(3)
+                reference = resolved_rect(text_panel)
                 empty_data, width, _ = capture_sdl_screenshot(
                     TEST_OUTPUT_DIR / "layout_text_panel_empty.png", g.getGui()
                 )
                 text_panel.setText("Short message.")
                 pump_event_loop(3)
+                short_root = assert_runtime_rect(self, "textPanel", text_panel, PANEL_LAYOUT_CASES["textPanel"]["root"])
+                self.assertEqual(reference, short_root)
+                text_viewport = reader_viewport(short_root)
                 short_data, _, _ = capture_sdl_screenshot(
                     TEST_OUTPUT_DIR / "layout_text_panel_short_text.png", g.getGui()
                 )
-                short_bounds, changed = pixel_diff_bounds(empty_data, short_data, width, text_viewport)
+                short_bounds, changed = pixel_diff_bounds(empty_data, short_data, width, short_root)
                 self.assertGreater(changed, 0)
+                assert_child_inside(self, "short reader", text_viewport, "short message", short_bounds)
                 short_summary = capture_panel_layout(self, g, "layout_text_panel_short", text_panel)
             long_text = "\n".join(
                 [
@@ -24519,16 +24597,27 @@ class XvfbGameplayProcessTest(unittest.TestCase):
                 ]
             )
             with isolated_gui_panel(g, text_panel):
+                text_panel.setText("\n".join(" " for _ in long_text.splitlines()))
+                pump_event_loop(3)
+                reference = resolved_rect(text_panel)
+                blank_page, _, _ = gui.read_pixels()
                 text_panel.setText(long_text)
                 pump_event_loop(3)
+                text_root = assert_runtime_rect(self, "textPanel", text_panel, PANEL_LAYOUT_CASES["textPanel"]["root"])
+                self.assertEqual(reference, text_root)
+                self.assertGreater(text_root[3], short_root[3])
+                self.assertEqual(gui_logical_size(g)[1] * 94 // 100, text_root[3])
+                text_viewport = reader_viewport(text_root)
                 long_data, _, _ = capture_sdl_screenshot(
                     TEST_OUTPUT_DIR / "layout_text_panel_long_text.png", g.getGui()
                 )
-                long_bounds, changed = pixel_diff_bounds(empty_data, long_data, width, text_viewport)
+                long_bounds, changed = pixel_diff_bounds(bytes(blank_page), long_data, width, text_root)
                 self.assertGreater(changed, 0)
+                assert_child_inside(self, "long reader", text_viewport, "long message", long_bounds)
                 long_summary = capture_panel_layout(self, g, "layout_text_panel_long", text_panel)
                 text_panel.keyboardEvent(gui, SDL_KEYDOWN, 1073741902)  # Page Down
                 pump_event_loop(3)
+                self.assertEqual(text_root, resolved_rect(text_panel))
                 scrolled_data, _, _ = capture_sdl_screenshot(TEST_OUTPUT_DIR / "layout_text_panel_scrolled.png", gui)
                 self.assertGreater(
                     pixel_diff_bounds(long_data, scrolled_data, width, text_viewport)[1],
@@ -24538,6 +24627,7 @@ class XvfbGameplayProcessTest(unittest.TestCase):
                 self.assertTrue(gui_contains_class(g, "CGameTextPanel"), "scrolling must not dismiss the reader")
                 text_panel.keyboardEvent(gui, SDL_KEYDOWN, 1073741898)  # Home
                 pump_event_loop(3)
+                self.assertEqual(text_root, resolved_rect(text_panel))
                 restored_data, _, _ = capture_sdl_screenshot(TEST_OUTPUT_DIR / "layout_text_panel_restored.png", gui)
                 self.assertEqual(
                     0,
@@ -24551,6 +24641,7 @@ class XvfbGameplayProcessTest(unittest.TestCase):
             self.assertLess(len(near_limit_text), 4096)
             text_panel.setText(near_limit_text)
             pump_event_loop(3)
+            self.assertEqual(text_root, resolved_rect(text_panel))
             with isolated_gui_panel(g, text_panel):
                 capture_panel_layout(self, g, "layout_text_panel_near_limit", text_panel)
             push_space_key()
@@ -24639,22 +24730,28 @@ class XvfbGameplayProcessTest(unittest.TestCase):
                 assert_no_overlap(self, "question", question_rect, "cancel", cancel_rect)
                 with isolated_gui_panel(g, panel):
                     question_text = panel.question
-                    panel.question = ""
+                    # Preserve both the short prompt and the long, scrollable confirmation geometry.
+                    panel.question = "\n".join("\u00a0" * 8 for _ in question_text.splitlines())
                     pump_event_loop(3)
+                    self.assertEqual(root, resolved_rect(panel))
+                    self.assertEqual(question_rect, resolved_rect(question))
                     empty_data, width, _ = capture_sdl_screenshot(
                         TEST_OUTPUT_DIR / f"layout_question_{answer_name}_empty.png", gui
                     )
                     panel.question = question_text
                     pump_event_loop(3)
+                    self.assertEqual(root, resolved_rect(panel))
+                    self.assertEqual(question_rect, resolved_rect(question))
                     text_data, _, _ = capture_sdl_screenshot(
                         TEST_OUTPUT_DIR / f"layout_question_{answer_name}_text.png", gui
                     )
-                    text_bounds, changed = pixel_diff_bounds(empty_data, text_data, width, question_rect)
+                    text_bounds, changed = pixel_diff_bounds(empty_data, text_data, width, root)
                     self.assertGreater(changed, 0)
                     assert_child_inside(self, "question text", question_rect, "rendered question", text_bounds)
                     if answer_name == "clickNo":
                         panel.keyboardEvent(gui, SDL_KEYDOWN, page_down)
                         pump_event_loop(3)
+                        self.assertEqual(root, resolved_rect(panel))
                         scrolled, _, _ = capture_sdl_screenshot(TEST_OUTPUT_DIR / "layout_question_scrolled.png", gui)
                         self.assertGreater(pixel_diff_bounds(text_data, scrolled, width, question_rect)[1], 0)
                         for name, rect in (("confirm", confirm_rect), ("cancel", cancel_rect)):
@@ -24666,11 +24763,11 @@ class XvfbGameplayProcessTest(unittest.TestCase):
                         self.assertTrue(gui_contains_class(g, "CGameQuestionPanel"))
                     capture_panel_layout(self, g, f"layout_question_{answer_name}", panel)
                 activate_widget(buttons[answer_name], gui)
-                return {"confirm": confirm_rect, "cancel": cancel_rect}
+                return {"root": root, "confirm": confirm_rect, "cancel": cancel_rect}
 
             return inspect
 
-        answer, _ = run_blocking_panel_inspection(
+        answer, short_question = run_blocking_panel_inspection(
             self,
             game,
             g,
@@ -24682,7 +24779,7 @@ class XvfbGameplayProcessTest(unittest.TestCase):
             lambda panel: None,
         )
         self.assertTrue(answer)
-        answer, _ = run_blocking_panel_inspection(
+        answer, long_question = run_blocking_panel_inspection(
             self,
             game,
             g,
@@ -24694,6 +24791,8 @@ class XvfbGameplayProcessTest(unittest.TestCase):
             lambda panel: None,
         )
         self.assertFalse(answer)
+        self.assertGreater(long_question["root"][3], short_question["root"][3])
+        self.assertEqual(gui_logical_size(g)[1] * 94 // 100, long_question["root"][3])
 
         empty_selection = g.createObject("CListString")
         self.assertEqual("", g.getGuiHandler().showSelection(empty_selection))
@@ -24706,9 +24805,12 @@ class XvfbGameplayProcessTest(unittest.TestCase):
                     selection.addValue(option)
 
                 def inspect_selection(panel, selected_index=selected_index):
-                    root = assert_runtime_rect(
-                        self, f"selection {count}", panel, PANEL_LAYOUT_CASES["campaignBrowserPanel"]["root"]
-                    )
+                    if count <= 3:
+                        root = self.assertShortFrontendSheet(panel, 1200)
+                    else:
+                        root = assert_runtime_rect(
+                            self, f"selection {count}", panel, PANEL_LAYOUT_CASES["campaignBrowserPanel"]["root"]
+                        )
                     assert_rect_on_screen(self, "selection", root)
                     with isolated_gui_panel(g, panel):
                         capture_panel_layout(self, g, f"layout_selection_{count}_initial", panel)
@@ -24802,10 +24904,14 @@ class XvfbGameplayProcessTest(unittest.TestCase):
             root = resolved_rect(panel)
             scale = gui.getUiScale()
             scaled = lambda value: int(value * scale + 0.5)
-            body_height = max(1, (root[3] - scaled(72) - scaled(56)) * 42 // 100)
-            body = (root[0] + scaled(24), root[1] + scaled(72), root[2] - scaled(48), body_height)
-            footer = (root[0], root[1] + root[3] - scaled(56), root[2], scaled(56))
             buttons = sorted(find_descendants_by_type(panel, "CButton"), key=lambda child: resolved_rect(child)[1])
+            self.assertTrue(buttons)
+            body_top = root[1] + scaled(80)
+            body_height = resolved_rect(buttons[0])[1] - scaled(16) - body_top
+            body = (root[0] + scaled(24), body_top, root[2] - scaled(48), body_height)
+            footer = (root[0], root[1] + root[3] - scaled(64), root[2], scaled(64))
+            self.assertGreaterEqual(body_height, scaled(32), "at least one full line of speech must fit above replies")
+            assert_child_inside(self, "dialogue", root, "speech", body)
             previous = None
             for button in buttons:
                 rect = resolved_rect(button)
@@ -24852,9 +24958,9 @@ class XvfbGameplayProcessTest(unittest.TestCase):
                 "the newly entered state's speech must visibly replace the old speech",
             )
             activate_widget(next_buttons[0], gui)
-            return {"entry_widgets": len(entry_buttons), "next_widgets": len(next_buttons)}
+            return {"root": root, "entry_widgets": len(entry_buttons), "next_widgets": len(next_buttons)}
 
-        run_blocking_panel_inspection(
+        _, short_dialog = run_blocking_panel_inspection(
             self,
             game,
             g,
@@ -24882,7 +24988,8 @@ class XvfbGameplayProcessTest(unittest.TestCase):
         )
 
         def inspect_dense_dialog(panel):
-            assert_runtime_rect(self, "dialogPanel dense", panel, PANEL_LAYOUT_CASES["dialogPanel"]["root"])
+            root = assert_runtime_rect(self, "dialogPanel dense", panel, PANEL_LAYOUT_CASES["dialogPanel"]["root"])
+            self.assertGreater(root[3], short_dialog["root"][3], "wrapped replies must enlarge the conversation")
             first_buttons, _ = dialogue_buttons(panel)
             self.assertGreater(len(first_buttons), 0)
             self.assertLess(len(first_buttons), len(dense_options), "overflowing replies must page within the panel")
@@ -24916,6 +25023,8 @@ class XvfbGameplayProcessTest(unittest.TestCase):
         empty_dialog = make_dialog(g, [make_dialog_state(g, "ENTRY", "There is nothing more to say.", [])])
 
         def inspect_empty_dialog(panel):
+            root = assert_runtime_rect(self, "dialogPanel empty", panel, PANEL_LAYOUT_CASES["dialogPanel"]["root"])
+            self.assertLess(root[3], short_dialog["root"][3], "no reply controls should reserve empty space")
             self.assertEqual([], find_descendants_by_type(panel, "CButton"))
             with isolated_gui_panel(g, panel):
                 capture_panel_layout(self, g, "layout_dialog_empty_options", panel)
@@ -24950,8 +25059,8 @@ class XvfbGameplayProcessTest(unittest.TestCase):
             for label, rect in (("bag", inventory_rect), ("equipment", equipped_rect)):
                 assert_child_inside(self, "inventoryPanel", root, label, rect)
             assert_no_overlap(self, "bag", inventory_rect, "equipment", equipped_rect)
-            self.assertEqual(1, list_runtime_grid(inventory_list, g.getGui())[0])
-            self.assertEqual(1, list_runtime_grid(equipped_list, g.getGui())[0])
+            assertManagementGrid(self, inventory_list, g.getGui())
+            assertManagementGrid(self, equipped_list, g.getGui())
             click_first_list_object(self, inventory_list, g.getGui(), lambda item: item.getTypeId() == "Sword")
             sword_count = player.countItems("Sword")
             activate_list_cell(equipped_list, g.getGui(), 0, 0)
@@ -24982,7 +25091,12 @@ class XvfbGameplayProcessTest(unittest.TestCase):
             before_turn = g.getMap().getTurn()
 
             def inspect_loot(panel):
-                root = resolved_rect(panel)
+                self.assertTrue(pump_event_loop_until(lambda: resolved_rect(panel)[2] == 820, timeout=5.0))
+                root = assert_runtime_rect(self, "lootPanel", panel, PANEL_LAYOUT_CASES["lootPanel"]["root"])
+                if overflow:
+                    self.assertEqual(root[3], int(GUI_HEIGHT * 0.94))
+                elif len(items) <= 3:
+                    self.assertLess(root[3], GUI_HEIGHT // 2)
                 self.assertFalse(find_descendants_by_type(panel, "CListView"))
                 receipt = next(
                     child
@@ -25115,7 +25229,10 @@ class XvfbGameplayProcessTest(unittest.TestCase):
             }
             for name, rect in regions.items():
                 assert_child_inside(self, "tradePanel", root, name, rect)
-            assert_no_overlap(self, "player list", regions["player"], "market list", regions["market"])
+            self.assertLess(regions["player"][0] + regions["player"][2], regions["summary"][0])
+            self.assertLess(regions["summary"][0] + regions["summary"][2], regions["market"][0])
+            assertManagementGrid(self, player_list, g.getGui())
+            assertManagementGrid(self, market_list, g.getGui())
             click_first_list_object(self, player_list, g.getGui(), lambda item: not item.hasTag(game.CTag.QUEST))
             self.assertEqual(0, trade.getTotalSellCost(), "inspection must not add an item to sale")
             self.activateManagementAction(trade, g, "addSelectedForSale")
@@ -25254,7 +25371,7 @@ class XvfbGameplayProcessTest(unittest.TestCase):
         try:
             view = find_list_view(inventory, "inventoryCollection")
             columns, rows = list_runtime_grid(view, g.getGui())
-            self.assertEqual(1, columns)
+            assertManagementGrid(self, view, g.getGui())
             capacity = columns * rows
             items = make_unique_scroll_items(g, capacity + 3, "capacity")
             player.setItems(set(items))
@@ -25264,7 +25381,8 @@ class XvfbGameplayProcessTest(unittest.TestCase):
             self.assertEqual(capacity, len(first_page))
             self.activateManagementAction(view, g, "pageNext")
             final_page = list_visible_object_names(view, g.getGui())
-            self.assertNotEqual(first_page, final_page)
+            self.assertEqual(3, len(final_page))
+            self.assertTrue(set(first_page).isdisjoint(final_page))
             self.assertEqual({item.getName() for item in items}, set(first_page + final_page))
             self.activateManagementAction(view, g, "pagePrevious")
             self.assertEqual(first_page, list_visible_object_names(view, g.getGui()))
@@ -25668,17 +25786,6 @@ class XvfbGameplayProcessTest(unittest.TestCase):
         original_description = game_map.description
         initial_turn = game_map.getTurn()
 
-        class TextInputEvent(ctypes.Structure):
-            _fields_ = [
-                ("type", ctypes.c_uint32),
-                ("timestamp", ctypes.c_uint32),
-                ("windowID", ctypes.c_uint32),
-                ("text", ctypes.c_char * 32),
-            ]
-
-        class TextEvent(ctypes.Union):
-            _fields_ = [("text", TextInputEvent), ("padding", ctypes.c_uint8 * 56)]
-
         def drive_save(overwrite):
             nonlocal save_path, backup_path
             expected_titles = ["Save adventure", "Name this save"]
@@ -25704,14 +25811,12 @@ class XvfbGameplayProcessTest(unittest.TestCase):
                         self.assertFalse(panel.hasChoice(), "opening Save must not write a file")
                         panel.keyboardEvent(g.getGui(), SDL_KEYDOWN, SDLK_RETURN)
                     elif title == "Name this save":
-                        event = TextEvent()
-                        event.text.type = 771  # SDL_TEXTINPUT replaces the selected suggested name.
-                        event.text.text = save_name.encode("utf-8")
+                        from sdl_runtime import queue_text, release_consumed_text
+
                         sdl = load_sdl_library()
-                        sdl.SDL_PushEvent.argtypes = [ctypes.POINTER(TextEvent)]
-                        sdl.SDL_PushEvent.restype = ctypes.c_int
-                        self.assertEqual(1, sdl.SDL_PushEvent(ctypes.byref(event)))
+                        queue_text(sdl, save_name)
                         pump_event_loop(2)
+                        release_consumed_text(sdl)
                         panel.keyboardEvent(g.getGui(), SDL_KEYDOWN, SDLK_RETURN)
                     else:
                         self.assertTrue(save_path.is_file(), "overwrite confirmation preserves the existing save")
@@ -26621,6 +26726,53 @@ class TestRunnerSuiteTest(unittest.TestCase):
                 with self.subTest(timeout=timeout), self.assertRaises(ValueError):
                     guiChildTracebackEnv(timeout)
 
+    def testGuiChildrenIsolatePreferencesBeforeNativeImport(self):
+        # Stop at the first native import so this launcher check never opens a display.
+        probe = """
+import os, runpy, sys
+from pathlib import Path
+
+class NativeImportProbe:
+    def find_spec(self, name, *args):
+        if name == "_game":
+            path = Path(os.environ["GAME_UI_PREFERENCES_PATH"])
+            print(path)
+            if path.exists() or not path.parent.is_dir():
+                raise SystemExit("Expected a fresh preferences path")
+            path.write_text("{}", encoding="utf-8")
+            raise SystemExit(0)
+
+sys.meta_path.insert(0, NativeImportProbe())
+runpy.run_path("test.py", run_name="__main__")
+"""
+        with tempfile.TemporaryDirectory() as directory:
+            inherited = Path(directory) / "player.json"
+            settings = '{"uiScale":150,"textScale":150}'
+            inherited.write_text(settings, encoding="utf-8")
+            paths = set()
+            for flag in ("GAME_XVFB_GAMEPLAY_CHILD", "GAME_OFFSCREEN_GAMEPLAY_CHILD"):
+                with self.subTest(flag=flag):
+                    env = os.environ.copy()
+                    env.pop("GAME_XVFB_GAMEPLAY_CHILD", None)
+                    env.pop("GAME_OFFSCREEN_GAMEPLAY_CHILD", None)
+                    env[flag] = "1"
+                    env["GAME_UI_PREFERENCES_PATH"] = str(inherited)
+                    result = subprocess.run(
+                        [sys.executable, "-B", "-c", probe, "--help"],
+                        cwd=REPO_ROOT,
+                        env=env,
+                        capture_output=True,
+                        text=True,
+                        timeout=30,
+                    )
+                    self.assertEqual(0, result.returncode, result.stderr)
+                    path = Path(result.stdout.strip())
+                    self.assertTrue(path.is_absolute())
+                    self.assertNotIn(path, paths)
+                    self.assertFalse(path.parent.exists(), "GUI preferences must be cleaned up on child exit")
+                    paths.add(path)
+            self.assertEqual(settings, inherited.read_text(encoding="utf-8"))
+
     def testGuiDiagnosticContextDoesNotArmOrdinaryRuns(self):
         from unittest.mock import patch
 
@@ -26645,8 +26797,11 @@ class TestRunnerSuiteTest(unittest.TestCase):
         with patch.object(time, "monotonic", return_value=100.0):
             envelope = guiChildTracebackEnv(270)
         for system, environment in (
-            ("posix", {"GAME_XVFB_GAMEPLAY_CHILD": "1", "SDL_VIDEODRIVER": "x11", "DISPLAY": ":1"}),
-            ("nt", {"GAME_OFFSCREEN_GAMEPLAY_CHILD": "1", "SDL_VIDEODRIVER": "dummy", "SDL_RENDER_DRIVER": "software"}),
+            ("posix", {"GAME_XVFB_GAMEPLAY_CHILD": "1", "SDL_VIDEO_DRIVER": "x11", "DISPLAY": ":1"}),
+            (
+                "nt",
+                {"GAME_OFFSCREEN_GAMEPLAY_CHILD": "1", "SDL_VIDEO_DRIVER": "dummy", "SDL_RENDER_DRIVER": "software"},
+            ),
         ):
             with (
                 self.subTest(system=system),
@@ -26670,7 +26825,7 @@ class TestRunnerSuiteTest(unittest.TestCase):
         self.assertTrue(callable(globals().get("isolatedGuiTracebackDiagnostics")))
         with patch.object(time, "monotonic", return_value=100.0):
             envelope = guiChildTracebackEnv(270)
-        isolated = {"GAME_XVFB_GAMEPLAY_CHILD": "1", "SDL_VIDEODRIVER": "x11", "DISPLAY": ":1"}
+        isolated = {"GAME_XVFB_GAMEPLAY_CHILD": "1", "SDL_VIDEO_DRIVER": "x11", "DISPLAY": ":1"}
         for changed in (
             {"GAME_GUI_TRACEBACK_DEADLINE": "inf"},
             {"GAME_GUI_TRACEBACK_DEADLINE": "900"},
@@ -26740,7 +26895,7 @@ class TestRunnerSuiteTest(unittest.TestCase):
         self.assertTrue(callable(globals().get("isolatedGuiTracebackDiagnostics")))
         with patch.object(time, "monotonic", return_value=100.0):
             envelope = guiChildTracebackEnv(270)
-        isolated = {"GAME_XVFB_GAMEPLAY_CHILD": "1", "SDL_VIDEODRIVER": "x11", "DISPLAY": ":1"}
+        isolated = {"GAME_XVFB_GAMEPLAY_CHILD": "1", "SDL_VIDEO_DRIVER": "x11", "DISPLAY": ":1"}
         with (
             patch.object(os, "name", "posix"),
             patch.dict(os.environ, isolated | envelope, clear=True),
@@ -27585,7 +27740,7 @@ class TestRunnerSuiteTest(unittest.TestCase):
                     patch(f"{__name__}.load_game_module", return_value=game),
                     patch(f"{__name__}.drain_sdl_events"),
                     patch.dict(
-                        os.environ, {"GAME_XVFB_GAMEPLAY_CHILD": "1", "SDL_VIDEODRIVER": "x11", "DISPLAY": ":1"}
+                        os.environ, {"GAME_XVFB_GAMEPLAY_CHILD": "1", "SDL_VIDEO_DRIVER": "x11", "DISPLAY": ":1"}
                     ),
                 ):
                     case_type(method_name).run(result)
@@ -27736,6 +27891,16 @@ class TestRunnerSuiteTest(unittest.TestCase):
             self.assertFalse(gui_contains_class(types.SimpleNamespace(getGui=lambda: None), "CGui"))
         game.jsonify.assert_not_called()
 
+    def testRunCommandPreservesEmptyEnvironmentEntries(self):
+        from unittest.mock import patch
+
+        # On Windows, restoring an empty entry can leave it in Python's mapping but absent from the OS environment.
+        key = f"GAME_TEST_EMPTY_{os.getpid()}"
+        check = "import os, sys; sys.exit(os.environ.get(sys.argv[1]) != '')"
+        with patch.object(os, "environ", {**os.environ, key: ""}):
+            code, _, errors = run_command([sys.executable, "-I", "-S", "-c", check, key])
+        self.assertEqual(0, code, errors or "Child process lost an empty environment entry")
+
     def test_parse_runner_args_accepts_suite_names(self):
         jobs, suite_name, unittest_argv = parse_runner_args(
             ["test.py", "--suite", "gameplay", "--jobs=3", "GameTest.test_turns"]
@@ -27805,6 +27970,17 @@ class TestRunnerSuiteTest(unittest.TestCase):
         # Order-sensitive saves and the bounded full-map round trip use the existing serial worker.
         self.assertTrue(is_serial_test_name("GameTest.test_missing_save_resource_directory_lists_empty"))
 
+    def testWindowsCitySaveRoundTripsKeepTheirDeadlinesOutsideConcurrentWorkers(self):
+        from unittest.mock import patch
+
+        self.assertEqual(5, len(WINDOWS_CITY_SAVE_ROUND_TRIPS))
+        ordinary = "CityNativeLoadingRuntimeTest.testBook08NativeUseChangesOwnedBaseAndFreshCompositionOnce"
+        for platform in ("win32", "linux"):
+            with self.subTest(platform=platform), patch.object(sys, "platform", platform):
+                for name in WINDOWS_CITY_SAVE_ROUND_TRIPS:
+                    self.assertEqual(platform == "win32", is_serial_test_name(name), name)
+                self.assertFalse(is_serial_test_name(ordinary))
+
     def testFullMapHuntSaveFixtureRunsOnceAfterAllConcurrentWorkersFinish(self):
         from unittest.mock import patch
 
@@ -27815,7 +27991,8 @@ class TestRunnerSuiteTest(unittest.TestCase):
             "McpServerTest.test_stdio_map_walkthrough_test",
         ]
         ordered_save = "GameTest.test_missing_save_resource_directory_lists_empty"
-        names = [partial, *parallel, ordered_save, XVFB_GAMEPLAY_PARENT_TEST]
+        city_saves = sorted(WINDOWS_CITY_SAVE_ROUND_TRIPS) if sys.platform == "win32" else []
+        names = [partial, *parallel, *city_saves, ordered_save, XVFB_GAMEPLAY_PARENT_TEST]
         for suite_name in ("gameplay", "coverage-safe", "full"):
             self.assertIn(partial, filter_test_names_by_suite(names, suite_name))
         self.assertTrue(all(not is_serial_test_name(name) for name in parallel))
@@ -27857,7 +28034,7 @@ class TestRunnerSuiteTest(unittest.TestCase):
 
                     starts = [event for event in events if event[0] == "start"]
                     serial = [event for event in starts if event[1] == "serial"]
-                    self.assertEqual([("start", "serial", (partial, ordered_save))], serial)
+                    self.assertEqual([("start", "serial", (partial, *city_saves, ordered_save))], serial)
                     self.assertEqual(1, sum(event[2].count(partial) for event in starts))
                     concurrent_starts = [event for event in starts if event[1] not in ("serial", "xvfb-long")]
                     self.assertEqual({"xvfb", "1", "2", "3"}, {event[1] for event in concurrent_starts})
@@ -27868,7 +28045,7 @@ class TestRunnerSuiteTest(unittest.TestCase):
                     serial_start = events.index(serial[0])
                     for event in concurrent_starts:
                         self.assertLess(events.index(("wait", event[1], event[2])), serial_start)
-                    serial_wait = events.index(("wait", "serial", (partial, ordered_save)))
+                    serial_wait = events.index(("wait", "serial", (partial, *city_saves, ordered_save)))
                     self.assertLess(
                         serial_wait,
                         events.index(("start", "xvfb-long", (XVFB_GAMEPLAY_PARENT_TEST,))),
@@ -28452,6 +28629,7 @@ if SOURCE_UI_TESTS_AVAILABLE:
     from tests.test_baldurs_gate_tamoko_final_routes import (
         BaldursGateTamokoFinalRoutesTest as _BaldursGateTamokoFinalRoutesTest,
     )
+    from tests.test_baldurs_gate_scar_audience import ScarAudienceTest as _ScarAudienceTest
     from tests.test_baldurs_gate_city_content import BaldursGateCityContentTest as _BaldursGateCityContentTest
     from tests.test_baldurs_gate_seven_suns_warning import (
         SevenSunsWarningSourceTest as _SevenSunsWarningSourceTest,
@@ -28478,6 +28656,7 @@ if SOURCE_UI_TESTS_AVAILABLE:
     from tests.test_baldurs_gate_poison_source import BaldursGatePoisonSourceTest as _BaldursGatePoisonSourceTest
     from tests.test_baldurs_gate_city_regions import BaldursGateCityRegionTest as _BaldursGateCityRegionTest
     from tests.test_baldurs_gate_city_geometry import BaldursGateCityGeometryTest as _BaldursGateCityGeometryTest
+    from tests.test_baldurs_gate_city_passages import BaldursGatePassageTest as _BaldursGatePassageTest
     from tests.test_candlekeep_content import CandlekeepContentTest as _CandlekeepContentTest
     from tests.test_candlekeep_content import CandlekeepModelTest as _CandlekeepModelTest
     from tests.test_candlekeep_source import BinaryParserTests as _CandlekeepSourceParserTest
@@ -28626,6 +28805,9 @@ if SOURCE_UI_TESTS_AVAILABLE:
     class BaldursGateTamokoFinalRoutesTest(_BaldursGateTamokoFinalRoutesTest):
         pass
 
+    class ScarAudienceTest(_ScarAudienceTest):
+        pass
+
     class BaldursGateCityContentTest(_BaldursGateCityContentTest):
         pass
 
@@ -28672,6 +28854,9 @@ if SOURCE_UI_TESTS_AVAILABLE:
         pass
 
     class BaldursGateCityGeometryTest(_BaldursGateCityGeometryTest):
+        pass
+
+    class BaldursGatePassageTest(_BaldursGatePassageTest):
         pass
 
     class CandlekeepContentTest(_CandlekeepContentTest):
@@ -29048,6 +29233,7 @@ if SOURCE_UI_TESTS_AVAILABLE:
     del _BaldursGateTamokoFinalMeetingTest
     del _BaldursGateTamokoEarlyRoutesTest
     del _BaldursGateTamokoFinalRoutesTest
+    del _ScarAudienceTest
     del _BaldursGateCityContentTest, _BaldursGateCityDataTest
     del _BaldursGateCustodySourceTest
     del _BaldursGateCustodyPatrolSourceTest
@@ -29063,6 +29249,7 @@ if SOURCE_UI_TESTS_AVAILABLE:
     del _BaldursGatePoisonSourceTest
     del _BaldursGateCityRegionTest
     del _BaldursGateCityGeometryTest
+    del _BaldursGatePassageTest
     del _CandlekeepContentTest, _CandlekeepModelTest, _CandlekeepSourceParserTest, _CandlekeepSourceAuditTest
     del (
         _PalaceAuditParserTest,
@@ -29126,8 +29313,8 @@ class McpServerTest(unittest.TestCase):
 
         with patch.dict(
             os.environ,
-            SDL_VIDEODRIVER="dummy",
-            SDL_AUDIODRIVER="dummy",
+            SDL_VIDEO_DRIVER="dummy",
+            SDL_AUDIO_DRIVER="dummy",
             SDL_RENDER_DRIVER="software",
             LIBGL_ALWAYS_SOFTWARE="1",
         ):
@@ -29225,8 +29412,8 @@ class McpServerTest(unittest.TestCase):
             marker = "nouraajd-native-log-marker-" + Path(temporary).name
             with patch.dict(
                 os.environ,
-                SDL_VIDEODRIVER="dummy",
-                SDL_AUDIODRIVER="dummy",
+                SDL_VIDEO_DRIVER="dummy",
+                SDL_AUDIO_DRIVER="dummy",
                 SDL_RENDER_DRIVER="software",
                 LIBGL_ALWAYS_SOFTWARE="1",
             ):
@@ -29441,8 +29628,8 @@ class McpServerTest(unittest.TestCase):
             GAME_TEST_JOBS="1",
             GAME_TEST_OUTPUT_DIR=str(output_dir),
             GAME_TEST_TIMINGS_FILE=str(output_dir / "test-timings.json"),
-            SDL_VIDEODRIVER="dummy",
-            SDL_AUDIODRIVER="dummy",
+            SDL_VIDEO_DRIVER="dummy",
+            SDL_AUDIO_DRIVER="dummy",
             SDL_RENDER_DRIVER="software",
             LIBGL_ALWAYS_SOFTWARE="1",
         )
@@ -29469,7 +29656,7 @@ class McpServerTest(unittest.TestCase):
         self.assertEqual(fixture._testMethodName, options["env"]["GAME_MCP_NATIVE_TEST"])
         self.assertEqual(str(build_dir), options["env"]["GAME_BUILD_DIR"])
         self.assertEqual("1", options["env"]["GAME_TEST_WORKER"])
-        self.assertEqual("dummy", options["env"]["SDL_VIDEODRIVER"])
+        self.assertEqual("dummy", options["env"]["SDL_VIDEO_DRIVER"])
         self.assertEqual(60, options["timeout"])
 
     def test_native_owner_fixture_child_does_not_spawn_again(self):
@@ -32043,6 +32230,8 @@ def test_duration_weight(test_name, timings):
 
 
 def is_serial_test_name(test_name):
+    if sys.platform == "win32" and test_name in WINDOWS_CITY_SAVE_ROUND_TRIPS:
+        return True
     return test_name in SERIAL_TEST_NAMES or any(test_name.startswith(prefix) for prefix in SERIAL_TEST_PREFIXES)
 
 

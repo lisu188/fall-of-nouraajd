@@ -24,10 +24,10 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 namespace type_registration {
 void registerHandlerTypes() {
     CTypes::register_type<CGameObject>();
-    CTypes::register_type<CGameEvent, CGameObject>();
-    CTypes::register_type<CGameEventCaused, CGameEvent, CGameObject>();
-    CTypes::register_type<CObjectHandler, CGameObject>();
-    CTypes::register_type<CEventHandler, CGameObject>();
-    CTypes::register_type<CRngHandler, CGameObject>();
+    CTypes::register_type<CGameEvent>();
+    CTypes::register_type<CGameEventCaused>();
+    CTypes::register_type_metadata<CObjectHandler, CGameObject>();
+    CTypes::register_type_metadata<CEventHandler, CGameObject>();
+    CTypes::register_type_metadata<CRngHandler, CGameObject>();
 }
 } // namespace type_registration

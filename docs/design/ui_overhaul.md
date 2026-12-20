@@ -1,9 +1,33 @@
 # Interface and dialogue design
 
-The interface uses opaque charcoal surfaces, warm ivory text and restrained gold selection accents. Existing
-world artwork, gameplay rules, resource identifiers, character eligibility and quest outcomes remain authoritative.
-Source Sans 3 supplies controls and prose; Source Serif 4 supplies headings. Both font assets and their SIL Open
-Font License notices ship through the existing CMake resource handling.
+The title screen opens on the original tentacle chart. The same chart frames pale manuscript pages in play.
+Ampersand supplies the hand-lettered titles and button labels. Source Serif 4 sets dialogue and covers labels
+with missing glyphs. Source Sans 3 sets running text, numbers and keyboard hints. High contrast replaces the
+writing surfaces with dark fields and white type. The original world art, gameplay rules, resource identifiers,
+character eligibility and quest outcomes are unchanged.
+
+## Artwork
+
+The renderer crops `panel.png` to fit the frame. It preserves the corners of the original `button_on.png`,
+`button_off.png` and `tooltip.png` with nine-slice scaling. Inventory and trader stock use `item.png` for their
+wooden slots. The selected object's description and statistics appear in the inspection area. Equipment keeps
+named rows, including unoccupied slots. The two sides of a wide trade flank the transaction summary.
+
+The new [writing surface](../../res/images/manuscript.png) was made with the built-in image generator.
+The prompt used for the texture follows.
+
+> Generate a single production game texture for the Fall of Nouraajd occult manuscript interface. Full
+> bleed landscape 3:2 scanned sheet of pale antique laid paper edge-to-edge. The whole canvas IS paper. No
+> surrounding table, no other objects. Color of the entire writing field warm wheat-cream #F1DFB8, low
+> contrast subtle visible natural cotton fibers, subdued tiny foxing, barely visible crossfold. Delicate
+> antique cartographic drypoint linework confined to the extreme outer margins only: thin umber sepia
+> engraved compass arcs with radial tick marks peeking in at upper right, a single faint ink outline of a
+> curling octopus arm and its suckers in the lower left margin, no other illustration. Asymmetrical,
+> authentic late nineteenth century polar expedition field notes stationery. Very narrow irregular burnt
+> sienna worn edges at outermost 1 percent. The middle 90% is intentionally entirely clean blank LIGHT
+> paper for dark overprinted text. No writing of any kind, letters, labels, numbers, pseudo-writing, UI,
+> borders, boxes, symbols, black shapes, masks, scenery or people. Orthographic flat scan, even light, no
+> perspective or drop shadow.
 
 ## Interaction
 
@@ -44,6 +68,13 @@ a combined character preview; chapter briefings/outcomes; named saves and overwr
 loading and failure feedback. Character previews initialize a detached character using the same level-one resource
 initialization as the started player. Save failure leaves the active session available.
 
+On wide displays, the character chooser uses a centered sheet with a fixed place for the confirmation plate.
+On the character preview tab, the portrait sits beside the attributes whenever both fit at the chosen text scale.
+On narrower sheets it scrolls above them. The preview keeps complete rows inside the focus border. When more
+details are available, the focused preview shows the scroll keys in the footer. Page Up and Page Down bring
+wrapped entries into view. Home and End reach the first and last entries. At 1280×720 and 200% text and UI
+scale, a single-line character name leaves room for three full attributes. Browsing leaves the character unconfirmed.
+
 Campaign and scenario previews accept optional `artwork` paths to existing bundled PNGs under `images/`.
 The native browser and chapter reader preserve artwork proportions and move it above text at compact sizes;
 missing artwork returns its space to the text. `showCampaignArtworkScreen` adds this presentation while the
@@ -74,13 +105,30 @@ specific display check rather than opening a window on the user's desktop. Scree
 loadable PNGs and dimensions, and includes every registered panel, every authored map, a random map, frontend states
 and enlarged-scale variants. The capture generator refreshes the README image aliases from the same run.
 
-The shared text colors meet the 4.5:1 body-text target on the background, panel and selected surfaces. The lowest
-ratio among ordinary text roles on the selected surface is 5.11:1 for the gold accent; primary text is 10.00:1 and
-secondary text 5.69:1. The smallest bundled font's measured `Agpq` glyph body is 19 pixels at reference scale and
-39 pixels at 4K scale. These asset checks are separate from rendered screen/overflow inspection. The reference
+On Windows, the resize tests check that SDL reports the requested dummy or offscreen driver before looking up
+the game window. They require a single window in that process and use its actual dimensions for the resize event.
+This tests the map, the inventory and the character chooser without giving a desktop window focus.
+
+The shared text colors meet the 4.5:1 body-text target on the background, panel and selected surfaces.
+`tests/test_ui_accessibility.py` compares relative luminance in both foreground polarities. It also checks
+the darkest channel values in the writing areas of the artwork after the corresponding color wash.
+These asset checks are separate from rendered screen and overflow inspection. The reference
 criteria are [XAG 101 text display](https://learn.microsoft.com/en-us/xbox/accessibility/xbox-accessibility-guidelines/101),
 [XAG 112 navigation](https://learn.microsoft.com/en-us/xbox/accessibility/xbox-accessibility-guidelines/112), and
 [WCAG contrast](https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html).
+
+### Rendering checks for the manuscript interface
+
+The Windows Release comparison used clang-cl 20, Ninja and SDL 3 with the dummy display and software renderer.
+Run `ctest --test-dir cmake-build-release -C Release --verbose -L performance` from each checkout after building
+the performance and navigation targets. The base revision `22b6245e` required `/DSDL_ENABLE_OLD_NAMES` for
+its use of `KMOD_CTRL`. The updated chooser uses `SDL_KMOD_CTRL` and needs no compatibility define.
+
+Both runs passed all seven tests. Each loaded six text textures for the waiting reader and zero more over 25
+unchanged redraws. The new guard counts the chart, sheet, button slices and text runs. It observed 350 copies
+and no additional artwork loads over those redraws. Both runs also recorded 64 cached minimap copies with
+zero warm terrain builds, and two index builds for two list refreshes with no idle rebuilds in 64 frames.
+These checks bound renderer work and cache use. They do not measure frame rate.
 
 Focused native suites are `ui_foundations_unit_tests`, `ui_navigation_unit_tests`, `ui_management_unit_tests`,
 `ui_frontend_unit_tests` and `ui_dialogue_unit_tests`. They also belong to `for_unit_tests` for repository CI.
@@ -94,8 +142,8 @@ they complement the natural Nouraajd GUI quest walkthrough rather than establish
 Existing crafting, save, inventory, trade and Nouraajd walkthrough tests retain their gameplay assertions while
 using the new explicit interface actions.
 
-The initial Windows offscreen GUI sweep covered 47 cases: 44 passed across the initial run and focused regression reruns;
-three window-focus resize checks require isolated Linux/Xvfb and are not claimed as Windows passes. The sweep
+The initial Windows offscreen GUI sweep covered 47 cases. Across that run and focused reruns, 44 passed and the
+old harness skipped three resize cases because it required desktop focus. The sweep
 found and fixed Home/End scrolling in the journal's visible History pane and truncation of reward receipts beyond
 4096 bytes. Native and rendered regressions cover both. Named-save tests enter a name through SDL text input,
 explicitly confirm replacement, reload the result, and verify the recovery copy without touching existing saves.
@@ -138,8 +186,8 @@ on the delivery PR, separately from these focused local checks.
 The same follow-up fixes shutdown of pending Python callbacks before interpreter finalization. Five fresh-process
 regressions pass; three reproduced shutdown failures before the fix, and the completed-work check releases all 200
 captured objects. Three Windows dummy/software GUI regressions now use the current sidebar geometry and separate
-input pumps. Real window-focus/resize checks still require Linux/Xvfb; these local results do not establish full CI
-or coverage completion.
+input pumps. The original run left window focus and resize checks to Linux under Xvfb. Full CI and coverage
+results are recorded separately.
 
 Combat history, dialogue history and defeat receipts have explicit string properties, preserving their existing JSON
 text through serialization. The native save regression checks each field separately, all three together and absent
@@ -169,6 +217,11 @@ Text cache keys include text, wrapping width, role, effective pixel size and col
 paragraph chunks and draw only visible chunks, so the individual texture limit cannot discard the end of a letter,
 item comparison, transaction, or journal entry. Changing scale invalidates obsolete text metrics and font/text caches.
 
+When a journal entry overflows, the details pane fits whole lines above the scroll hint whenever one line can fit.
+The arrow keys move one measured line. Page Up and Page Down keep one line in view when the pane fits two or more.
+The mouse wheel also lands on a line boundary. At double scale the journal guard checks that 25 redraws of the
+last page of an 80-entry history load no new textures and make at most 100 successful copies.
+
 The deterministic performance guard warms 200 distinct strings and draws 2,000 cached copies. It requires zero new
 texture loads for the warm draws, successful render copies, bounded entries and correct invalidation. Run it with:
 
@@ -178,7 +231,7 @@ ctest --test-dir cmake-build-release --output-on-failure --verbose -L performanc
 ```
 
 On Windows add `--config Release` to the build and `-C Release` to CTest, use the configured Python 3.12 home, and
-set `SDL_VIDEODRIVER=dummy`, `SDL_AUDIODRIVER=dummy`, `SDL_RENDER_DRIVER=software` before native execution.
+set `SDL_VIDEO_DRIVER=dummy`, `SDL_AUDIO_DRIVER=dummy`, `SDL_RENDER_DRIVER=software` before native execution.
 
 Supplemental local profiling compared original commit `065b5d6010bffa6044b422e0ff6292557bfcf313` with the redesigned
 text path using MSVC 19.44, x64 Release, SDL dummy/software, the same harness and dependency installation. The workload

@@ -35,22 +35,22 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 namespace type_registration {
 void registerGuiPanelTypes() {
     CTypes::register_type<CGameObject>();
-    CTypes::register_type<CGameGraphicsObject, CGameObject>();
-    CTypes::register_type<CGamePanel, CGameGraphicsObject, CGameObject>();
-    CTypes::register_type<CGameTextPanel, CGamePanel, CGameGraphicsObject, CGameObject>();
-    CTypes::register_type<CGameInventoryPanel, CGamePanel, CGameGraphicsObject, CGameObject>();
-    CTypes::register_type<CGameTradePanel, CGamePanel, CGameGraphicsObject, CGameObject>();
-    CTypes::register_type<CGameFightPanel, CGamePanel, CGameGraphicsObject, CGameObject>();
-    CTypes::register_type<CGameQuestPanel, CGamePanel, CGameGraphicsObject, CGameObject>();
-    CTypes::register_type<CGameCharacterPanel, CGamePanel, CGameGraphicsObject, CGameObject>();
-    CTypes::register_type<CGameQuestionPanel, CGamePanel, CGameGraphicsObject, CGameObject>();
-    CTypes::register_type<CGameCampaignPanel, CGamePanel, CGameGraphicsObject, CGameObject>();
-    CTypes::register_type<CGameCampaignBrowserPanel, CGamePanel, CGameGraphicsObject, CGameObject>();
-    CTypes::register_type<CGameDialogPanel, CGamePanel, CGameGraphicsObject, CGameObject>();
-    CTypes::register_type<CGameLootPanel, CGamePanel, CGameGraphicsObject, CGameObject>();
+    CTypes::register_type<CGameGraphicsObject>();
+    CTypes::register_type<CGamePanel>();
+    CTypes::register_type<CGameTextPanel>();
+    CTypes::register_type<CGameInventoryPanel>();
+    CTypes::register_type<CGameTradePanel>();
+    CTypes::register_type<CGameFightPanel>();
+    CTypes::register_type<CGameQuestPanel>();
+    CTypes::register_type<CGameCharacterPanel>();
+    CTypes::register_type<CGameQuestionPanel>();
+    CTypes::register_type<CGameCampaignPanel>();
+    CTypes::register_type<CGameCampaignBrowserPanel>();
+    CTypes::register_type<CGameDialogPanel>();
+    CTypes::register_type<CGameLootPanel>();
 
-    CTypes::register_type<CProxyTargetGraphicsObject, CGameGraphicsObject, CGameObject>();
-    CTypes::register_type<CListView, CProxyTargetGraphicsObject, CGameGraphicsObject, CGameObject>();
-    CTypes::register_type<CCreatureView, CProxyTargetGraphicsObject, CGameGraphicsObject, CGameObject>();
+    CTypes::register_type<CProxyTargetGraphicsObject>();
+    CTypes::register_type<CListView>();
+    CTypes::register_type<CCreatureView>();
 }
 } // namespace type_registration

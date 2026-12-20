@@ -17,6 +17,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
 #include "CAnimation.h"
+#include "gui/CSdlDraw.h"
 #include "CLayout.h"
 #include "CTextManager.h"
 #include "CTooltip.h"
@@ -43,7 +44,10 @@ void CStaticAnimation::renderObject(std::shared_ptr<CGui> gui, std::shared_ptr<S
         return;
     }
     auto cache = gui->getTextureCache();
-    const bool prescaleTile = rect && rotation == 0 && !useColorMod && std::dynamic_pointer_cast<CTile>(currentObject);
+    const bool isTile = dynamic_cast<CTile *>(currentObject.get()) != nullptr;
+    const int renderRotation = isTile && rotation == 0 ? terrainRotation : rotation;
+    const bool prescaleTile = isTile && rect && rotation == 0 && !useColorMod &&
+                              (terrainRotation == 0 || (rect->w == rect->h && terrainRotation % 90 == 0));
     auto texture = prescaleTile ? cache->getTileTexture(currentObject->getAnimation(), *rect)
                                 : cache->getTexture(currentObject->getAnimation());
     if (!texture) {
@@ -54,10 +58,10 @@ void CStaticAnimation::renderObject(std::shared_ptr<CGui> gui, std::shared_ptr<S
         SDL_SetTextureColorMod(texture, colorR, colorG, colorB);
         SDL_SetTextureAlphaMod(texture, colorA);
     }
-    if (rotation == 0) {
+    if (renderRotation == 0) {
         gui->getRenderContext().copy(texture, nullptr, rect.get());
     } else {
-        gui->getRenderContext().copyEx(texture, nullptr, rect.get(), rotation, nullptr, SDL_FLIP_NONE);
+        gui->getRenderContext().copyEx(texture, nullptr, rect.get(), renderRotation, nullptr, SDL_FLIP_NONE);
     }
     if (useColorMod) {
         SDL_SetTextureColorMod(texture, 255, 255, 255);
@@ -189,7 +193,7 @@ CAnimation::CAnimation() { setLayout(std::make_shared<CParentLayout>()); }
 
 bool CAnimation::mouseEvent(std::shared_ptr<CGui> gui, SDL_EventType type, int button, int x, int y) {
     auto currentObject = getObject();
-    if (type == SDL_MOUSEBUTTONDOWN && button == SDL_BUTTON_RIGHT) {
+    if (type == SDL_EVENT_MOUSE_BUTTON_DOWN && button == SDL_BUTTON_RIGHT) {
         if (hasCallback) {
             bool handled = callback(gui, type, button, x, y);
             if (handled) {
@@ -221,15 +225,36 @@ void CSelectionBox::setThickness(int _thickness) { this->thickness = _thickness;
 int CSelectionBox::getThickness() { return thickness; }
 
 void CSelectionBox::renderObject(std::shared_ptr<CGui> gui, std::shared_ptr<SDL_Rect> rect, int frameTime) {
-    CUtil::setRenderDrawColor(gui->getRenderer(), UiTheme::Accent);
+    if (getBoolProperty("gridSlot")) {
+        const int edge = std::min(rect->w, rect->h);
+        const int inset = edge / 48;
+        const int band = std::max(1, edge / 24);
+        const int arm = std::max(band, edge / 4);
+        const auto brass = gui->isHighContrast() ? UiTheme::Ivory : SDL_Color{255, 207, 106, 255};
+        auto renderer = gui->getRenderer();
+        UiTheme::stroke(renderer, *rect, UiTheme::Ink);
+        UiTheme::stroke(renderer, *UiTheme::inset(rect, inset), brass);
+        for (bool right : {false, true}) {
+            for (bool bottom : {false, true}) {
+                const int x = rect->x + (right ? rect->w - inset - arm : inset);
+                const int y = rect->y + (bottom ? rect->h - inset - arm : inset);
+                UiTheme::fill(renderer, {x, y + (bottom ? arm - band : 0), arm, band}, brass);
+                UiTheme::fill(renderer, {x + (right ? arm - band : 0), y, band, arm}, brass);
+            }
+        }
+        return;
+    }
+    CUtil::setRenderDrawColor(gui->getRenderer(), gui->isHighContrast() ? UiTheme::Ivory : UiTheme::Accent);
     SDL_Rect tmp = {rect->x, rect->y, thickness, rect->h};
     SDL_Rect tmp2 = {rect->x, rect->y, rect->w, thickness};
     SDL_Rect tmp3 = {rect->x, rect->y + rect->h - thickness, rect->w, thickness};
     SDL_Rect tmp4 = {rect->x + rect->w - thickness, rect->y, thickness, rect->h};
-    SDL_RenderFillRect(gui->getRenderer(), &tmp);
-    SDL_RenderFillRect(gui->getRenderer(), &tmp2);
-    SDL_RenderFillRect(gui->getRenderer(), &tmp3);
-    SDL_RenderFillRect(gui->getRenderer(), &tmp4);
+    fn::sdl::fillRect(gui->getRenderer(), &tmp);
+    fn::sdl::fillRect(gui->getRenderer(), &tmp2);
+    fn::sdl::fillRect(gui->getRenderer(), &tmp3);
+    fn::sdl::fillRect(gui->getRenderer(), &tmp4);
+    if (thickness >= 3)
+        UiTheme::stroke(gui->getRenderer(), {rect->x + 1, rect->y + 1, rect->w - 2, rect->h - 2}, UiTheme::Ivory);
 }
 
 bool CSelectionBox::mouseEvent(std::shared_ptr<CGui> gui, SDL_EventType type, int button, int x, int y) {

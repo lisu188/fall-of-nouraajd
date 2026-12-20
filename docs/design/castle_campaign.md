@@ -94,7 +94,7 @@ python test.py McpServerTest.test_stdio_castle_campaign_full_route
 ```
 
 Use Python 3.12 and `GAME_BUILD_CONFIG=Release` for a Windows Visual Studio build.
-Keep headless runs on `SDL_VIDEODRIVER=dummy` and `SDL_AUDIODRIVER=dummy`. If a
+Keep headless runs on `SDL_VIDEO_DRIVER=dummy` and `SDL_AUDIO_DRIVER=dummy`. If a
 multi-config build's DLL searches only its sibling resource directories, use the
 normal CMake installation rules to create an isolated validation installation:
 
@@ -102,8 +102,8 @@ normal CMake installation rules to create an isolated validation installation:
 cmake --install cmake-build-release --config Release --prefix cmake-build-release/castle-validation-install
 $env:GAME_BUILD_DIR = 'cmake-build-release/castle-validation-install/fall-of-nouraajd'
 $env:GAME_BUILD_CONFIG = 'Release'
-$env:SDL_VIDEODRIVER = 'dummy'
-$env:SDL_AUDIODRIVER = 'dummy'
+$env:SDL_VIDEO_DRIVER = 'dummy'
+$env:SDL_AUDIO_DRIVER = 'dummy'
 ```
 
 The native and stdio MCP walkthroughs share a source-derived traversal harness.

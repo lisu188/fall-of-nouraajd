@@ -19,8 +19,10 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include <cstddef>
 #include <atomic>
+#include <array>
 #include <mutex>
 #include <span>
+#include <vlazy.h>
 
 #include "core/CGameContext.h"
 #include "core/CGlobal.h"
@@ -61,6 +63,15 @@ struct CNavigationEdge {
     std::optional<std::string> sourceObjectName;
 
     bool operator==(const CNavigationEdge &other) const = default;
+};
+
+struct CMapViewArea {
+    std::string label;
+    int minX, minY, maxX, maxY, z;
+
+    bool contains(Coords point) const {
+        return point.z == z && point.x >= minX && point.x <= maxX && point.y >= minY && point.y <= maxY;
+    }
 };
 
 class CMap : public CGameObject {
@@ -122,6 +133,11 @@ class CMap : public CGameObject {
     std::shared_ptr<CTile> getTile(int x, int y, int z);
 
     std::shared_ptr<CTile> getTile(Coords coords);
+
+    std::vector<std::shared_ptr<CTile>> getPlacedTilesInViewArea(const CMapViewArea &area) const;
+    void setViewAreas(const std::vector<std::pair<std::string, std::array<int, 5>>> &areas);
+    std::optional<CMapViewArea> getViewAreaAt(Coords viewer);
+    bool isViewCellVisible(Coords viewer, Coords target);
 
     bool contains(int x, int y, int z);
 
@@ -206,6 +222,8 @@ class CMap : public CGameObject {
 
     bool restorePlayerAfterLoad(std::string &error);
 
+    void restorePublishedWaypoints();
+
     void moveTile(std::shared_ptr<CTile> tile, int x, int y, int z);
 
     std::shared_ptr<CEventHandler> getEventHandler();
@@ -288,7 +306,12 @@ class CMap : public CGameObject {
     void navigationCellChanged(Coords coords);
     bool hasRegisteredTile(const CTile *tile) const;
 
+    // Borrowed storage. Hold getNavigationMutex() for the entire read if edits can overlap.
     const std::vector<CNavigationEdge> &getNavigationEdges() const;
+    [[nodiscard]] std::vector<CNavigationEdge> navigationEdgesSnapshot() const;
+    [[nodiscard]] bool hasEnabledNavigationEdges() const;
+    [[nodiscard]] bool hasNavigationEdge(Coords source, Coords target,
+                                         const std::optional<std::string> &sourceObjectName) const;
 
     std::vector<Coords> getNavigationNeighbors(Coords coords, bool includeSelf = false) const;
 
@@ -325,6 +348,9 @@ class CMap : public CGameObject {
 
     std::string getMapName();
 
+    bool getTerrainRotationVariation() const { return terrainRotationVariation; }
+    void setTerrainRotationVariation(bool enabled) { terrainRotationVariation = enabled; }
+
     std::string getCombatHistory();
 
     void setCombatHistory(std::string history);
@@ -335,6 +361,7 @@ class CMap : public CGameObject {
     static vstd::task<void> moveOwnedAsync(std::shared_ptr<CMap> map, CMovementPresenter presenter,
                                            CMovementPresentation presentation = {});
 
+    void replaceObjectsLocked(const auto &objects);
     std::unordered_map<std::string, std::shared_ptr<CMapObject>> mapObjects;
     struct ObjectSnapshot;
     struct SimulationSnapshot;
@@ -390,7 +417,11 @@ class CMap : public CGameObject {
     bool permanentPlayerDeath = false;
     std::shared_ptr<CPlayer> defeatedPlayer;
     std::string mapName;
+    bool terrainRotationVariation = false;
     std::string activeSimulationRegion;
+    std::vector<CMapViewArea> viewAreas;
+    std::optional<CMapViewArea> currentViewArea;
+    const CMapViewArea *cachedViewAreaAt(Coords viewer);
     std::uint64_t simulationRegionRevision = 0;
     std::string combatHistory;
     std::uint64_t navigationRevision = 0;
@@ -461,6 +492,7 @@ struct MapTileTraversalWork {
     std::size_t snapshots = 0;
     std::size_t snapshotReferences = 0;
     std::size_t directVisits = 0;
+    std::size_t viewAreaCandidates = 0;
 };
 void resetMapTileTraversalProbe();
 MapTileTraversalWork mapTileTraversalWork();

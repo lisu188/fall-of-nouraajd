@@ -20,9 +20,9 @@ class AndroidPortScaffoldTest(unittest.TestCase):
         self.assertIn('std::getenv("TMPDIR")', source)
         self.assertIn('::setenv("TMPDIR", tempRoot.string().c_str(), 0)', source)
         self.assertIn("PyConfig_SetBytesString(&config, &config.home, pythonRoot.string().c_str())", source)
-        self.assertIn("PyList_Insert(sysPath, 0, runtimePath)", source)
+        self.assertIn("PyList_Insert(sysPath, 0, runtimePath.ptr())", source)
         self.assertIn('PyImport_ImportModule("game")', source)
-        self.assertIn('PyObject_CallMethod(gameModule, "new", nullptr)', source)
+        self.assertIn('PyObject_CallMethod(gameModule.ptr(), "new", nullptr)', source)
         self.assertIn('filesRoot / "runtime"', source)
         self.assertIn('filesRoot / "user"', source)
         self.assertIn('filesRoot / "python"', source)
@@ -36,18 +36,19 @@ class AndroidPortScaffoldTest(unittest.TestCase):
         self.assertEqual(1, entry.count("PYBIND11_MODULE(_game, m)"))
         self.assertIn("game_android_python", cmake)
         self.assertIn("pybind11::headers", cmake)
-        self.assertIn("${SDL2_ANDROID_LIBS}", cmake)
-        self.assertIn("${SDL2_ANDROID_MAIN_LIBS}", cmake)
-        self.assertIn("SDL2::SDL2main", cmake)
-        self.assertIn("${SDL2_IMAGE_ANDROID_LIBS}", cmake)
-        self.assertIn("${SDL2_TTF_ANDROID_LIBS}", cmake)
+        self.assertIn("${SDL3_ANDROID_LIBS}", cmake)
+        self.assertIn("SDL3::SDL3-shared", cmake)
+        self.assertIn("SDL3_image::SDL3_image-shared", cmake)
+        self.assertIn("SDL3_ttf::SDL3_ttf-shared", cmake)
+        android_main = (ROOT / "src/platform/android/CAndroidMain.cpp").read_text(encoding="utf-8")
+        self.assertIn("#include <SDL3/SDL_main.h>", android_main)
 
     def testAndroidCmakeFindsTargetPackagesOutsideTheSysroot(self):
         cmake = shutil.which("cmake")
         if cmake is None:
             self.skipTest("CMake is required for Android package-discovery regression")
         source = (ROOT / "android/CMakeLists.txt").read_text(encoding="utf-8")
-        discovery = source[source.index("get_filename_component(") : source.index("add_library(game_android_python")]
+        discovery = source[source.index("get_filename_component(") : source.index("add_library(simdjson_android")]
         with tempfile.TemporaryDirectory(prefix="nouraajd-android-packages-") as temporary:
             project = Path(temporary)
             prefix = project / "target dependencies"
@@ -61,15 +62,19 @@ class AndroidPortScaffoldTest(unittest.TestCase):
             python_library.touch()
             packages = {
                 "pybind11": ("pybind11::headers",),
-                "SDL2": ("SDL2::SDL2", "SDL2::SDL2main"),
-                "SDL2_image": ("SDL2_image::SDL2_image",),
-                "SDL2_ttf": ("SDL2_ttf::SDL2_ttf",),
+                "SDL3": ("SDL3::SDL3-shared",),
+                "SDL3_image": ("SDL3_image::SDL3_image-shared",),
+                "SDL3_ttf": ("SDL3_ttf::SDL3_ttf-shared",),
             }
             for package, targets in packages.items():
                 package_dir = prefix / "share" / package
                 package_dir.mkdir(parents=True)
                 (package_dir / f"{package}Config.cmake").write_text(
                     "".join(f"add_library({target} INTERFACE IMPORTED)\n" for target in targets), encoding="utf-8"
+                )
+                (package_dir / f"{package}ConfigVersion.cmake").write_text(
+                    "set(PACKAGE_VERSION 3.4.18)\nset(PACKAGE_VERSION_COMPATIBLE TRUE)\n",
+                    encoding="utf-8",
                 )
             host_package = host_prefix / "share/HostOnly"
             host_package.mkdir(parents=True)
@@ -90,7 +95,14 @@ class AndroidPortScaffoldTest(unittest.TestCase):
                 f'set(GAME_ANDROID_PYTHON_INCLUDE_DIR "{python_include.as_posix()}" CACHE PATH "Fixture headers")\n'
                 f'set(GAME_ANDROID_PYTHON_LIBRARY "{python_library.as_posix()}" CACHE FILEPATH "Fixture library")\n'
                 + discovery
-                + "\n"
+                + "\nget_target_property(imports game_android_python IMPORTED_CONFIGURATIONS)\n"
+                'if (NOT "RELEASE" IN_LIST imports)\n'
+                'message(FATAL_ERROR "The Python runtime must declare its Release import")\nendif ()\n'
+                "get_target_property(release_path game_android_python IMPORTED_LOCATION_RELEASE)\n"
+                "if (NOT release_path STREQUAL GAME_ANDROID_PYTHON_LIBRARY)\n"
+                'message(FATAL_ERROR "Release does not use the selected Python library")\nendif ()\n'
+                'file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/python-$<CONFIG>.txt" '
+                'CONTENT "$<TARGET_FILE:game_android_python>")\n'
                 + "".join(
                     f'if (NOT TARGET {target})\nmessage(FATAL_ERROR "Missing target package: {target}")\nendif ()\n'
                     for targets in packages.values()
@@ -106,14 +118,30 @@ class AndroidPortScaffoldTest(unittest.TestCase):
                 'message(STATUS "Android target packages resolved without host fallback")\n',
                 encoding="utf-8",
             )
-            completed = subprocess.run(
-                [cmake, "-S", str(project), "-B", str(project / "build")],
-                capture_output=True,
-                text=True,
-                timeout=60,
-            )
-            self.assertEqual(0, completed.returncode, completed.stdout + completed.stderr)
-            self.assertIn("Android target packages resolved without host fallback", completed.stdout)
+            build = project / "build"
+            configurations = ("Debug", "Release", "RelWithDebInfo", "MinSizeRel")
+            for config in configurations:
+                with self.subTest(config=config):
+                    resolved = build / f"python-{config}.txt"
+                    # Multi-config generators write all four results in the first configure.
+                    if not resolved.is_file():
+                        completed = subprocess.run(
+                            [
+                                cmake,
+                                "-S",
+                                str(project),
+                                "-B",
+                                str(build),
+                                f"-DCMAKE_BUILD_TYPE={config}",
+                                f"-DCMAKE_CONFIGURATION_TYPES={';'.join(configurations)}",
+                            ],
+                            capture_output=True,
+                            text=True,
+                            timeout=60,
+                        )
+                        self.assertEqual(0, completed.returncode, completed.stdout + completed.stderr)
+                        self.assertIn("Android target packages resolved without host fallback", completed.stdout)
+                    self.assertEqual(python_library, Path(resolved.read_text(encoding="utf-8")))
 
     def testAndroidCmakeRequiresTheGameCxx26Standard(self):
         source = (ROOT / "android/CMakeLists.txt").read_text(encoding="utf-8")
@@ -215,10 +243,12 @@ class AndroidPortScaffoldTest(unittest.TestCase):
         self.assertIn('File(repositoryRoot, "res")', gradle)
         self.assertIn('File(repositoryRoot, "quest_state.py")', gradle)
         self.assertIn('into("python/lib/${pythonStdlibDir.name}")', gradle)
-        self.assertIn('include("libpython*.*.so")', gradle)
-        self.assertIn('include("lib*_python.so")', gradle)
+        self.assertIn('include("lib*_python.so", "libpython3.so")', gradle)
+        self.assertIn('exclude("libpython*.so", "lib*_python.so")', gradle)
+        self.assertIn('"-DANDROID_STL=c++_shared"', gradle)
         self.assertIn('from(File(dependencyPrefix, "lib"))', gradle)
         self.assertIn('include("*.so")', gradle)
+        self.assertIn('exclude("libb2.so", "libmpdec.so", "libpng.so")', gradle)
         self.assertIn('ignoreAssetsPattern = "fall-of-nouraajd-dont-ignore-anything"', gradle)
         self.assertIn('File(repositoryRoot, "android/CMakeLists.txt")', gradle)
         self.assertIn('abiFilters += "arm64-v8a"', gradle)
@@ -265,12 +295,18 @@ class AndroidPortScaffoldTest(unittest.TestCase):
                     (prefix / "lib" / f"libpython{version}.so").mkdir()
             dependency_libs = project / "dependencies/lib"
             dependency_libs.mkdir(parents=True)
-            for name in ("libSDL2.so", "libSDL2_image.so", "libSDL2_ttf.so"):
+            (dependency_libs / "libpython3.14.so").write_text("vcpkg Python runtime", encoding="utf-8")
+            (dependency_libs / "libpython3.15.so").touch()
+            (dependency_libs / "libcrypto_python.so").write_text("vcpkg Python support", encoding="utf-8")
+            (dependency_libs / "libc++_shared.so").touch()
+            for name in ("libb2.so", "libmpdec.so", "libpng.so"):
+                (dependency_libs / name).touch()
+            for name in ("libSDL3.so", "libSDL3_image.so", "libSDL3_ttf.so"):
                 (dependency_libs / name).write_text(f"release {name}", encoding="utf-8")
             preserved_libraries = {
                 "libpng16.so": "image dependency",
                 "libfreetype.so": "font dependency",
-                "libSDL2_mixer.so": "other runtime dependency",
+                "libSDL3_mixer.so": "other runtime dependency",
             }
             for name, content in preserved_libraries.items():
                 (dependency_libs / name).write_text(content, encoding="utf-8")
@@ -289,6 +325,7 @@ class AndroidPortScaffoldTest(unittest.TestCase):
                 + generated_directories
                 + 'val repositoryRoot = file("repository")\n'
                 'val pythonPrefix = file("official")\n'
+                "val pythonLibrary = selectPythonLibrary(pythonPrefix)\n"
                 'val dependencyPrefix = file("dependencies")\n'
                 'val pythonStdlibDir = file("official/lib/python3.14")\n'
                 + staging_tasks
@@ -317,13 +354,16 @@ class AndroidPortScaffoldTest(unittest.TestCase):
                 "        check(prepareRuntimeAssets.get().destinationDir == assetsSource)\n"
                 '        check(prepareNativeLibraries.get().destinationDir == File(nativeSource, "arm64-v8a"))\n'
                 '        val staged = File(nativeSource, "arm64-v8a")\n'
-                '        for (name in listOf("libSDL2.so", "libSDL2_image.so", "libSDL2_ttf.so")) {\n'
-                '            check(!File(staged, name).exists()) { "Release $name duplicates CMake-selected SDL library" }\n'
+                '        for (name in listOf("libSDL3.so", "libSDL3_image.so", "libSDL3_ttf.so", "libc++_shared.so", "libpython3.14.so", "libpython3.13.so", "libpython3.15.so")) {\n'
+                '            check(!File(staged, name).exists()) { "Unexpected staged library $name" }\n'
                 "        }\n"
-                '        for (name in listOf("libpng16.so", "libfreetype.so", "libSDL2_mixer.so")) {\n'
+                '        for (name in listOf("libb2.so", "libmpdec.so", "libpng.so")) {\n'
+                '            check(!File(staged, name).exists()) { "Unexpected unused library or alias $name" }\n'
+                "        }\n"
+                '        for (name in listOf("libpng16.so", "libfreetype.so", "libSDL3_mixer.so")) {\n'
                 '            check(File(staged, name).readBytes().contentEquals(File(dependencyPrefix, "lib/$name").readBytes()))\n'
                 "        }\n"
-                '        for (name in listOf("libpython3.14.so", "libcrypto_python.so")) {\n'
+                '        for (name in listOf("libpython3.so", "libcrypto_python.so")) {\n'
                 '            check(File(staged, name).readBytes().contentEquals(File(pythonPrefix, "lib/$name").readBytes()))\n'
                 "        }\n"
                 '        println("Python library selection regression passed")\n'
@@ -524,12 +564,12 @@ class AndroidPortScaffoldTest(unittest.TestCase):
             "boost-filesystem",
             "boost-pool",
             "pybind11",
-            "sdl2",
-            "sdl2-image",
-            "sdl2-ttf",
+            "sdl3",
+            "sdl3-image",
+            "sdl3-ttf",
         ):
             self.assertIn(dependency, bootstrap)
-        self.assertIn("lib/libSDL2.so", bootstrap)
+        self.assertIn("lib/libSDL3.so", bootstrap)
         self.assertIn("set(VCPKG_LIBRARY_LINKAGE dynamic)", triplet)
         self.assertIn("set(VCPKG_CMAKE_SYSTEM_NAME Android)", triplet)
         self.assertIn("set(VCPKG_CMAKE_SYSTEM_VERSION 28)", triplet)

@@ -28,6 +28,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include <algorithm>
 #include <map>
+#include <vfunctional.h>
 
 CListView::collection_pointer CGameTradePanel::inventoryCollection(std::shared_ptr<CGui> gui) {
     auto player = gui && gui->getGame() && gui->getGame()->getMap() ? gui->getGame()->getMap()->getPlayer() : nullptr;
@@ -86,7 +87,7 @@ bool CGameTradePanel::mouseEvent(std::shared_ptr<CGui> gui, SDL_EventType type, 
 }
 
 bool CGameTradePanel::keyboardEvent(std::shared_ptr<CGui> gui, SDL_EventType type, SDL_Keycode i) {
-    if (type == SDL_KEYDOWN && (i == SDLK_PAGEUP || i == SDLK_PAGEDOWN)) {
+    if (type == SDL_EVENT_KEY_DOWN && (i == SDLK_PAGEUP || i == SDLK_PAGEDOWN)) {
         detailsOffset = std::clamp(detailsOffset + (i == SDLK_PAGEUP ? -1 : 1) * std::max(1, detailsViewport.h - 24), 0,
                                    detailsMaximum);
         return true;
@@ -263,7 +264,7 @@ int CGameTradePanel::getTotalSellCost() {
     if (!market) {
         return 0;
     }
-    return vstd::functional::sum<int>(selectedInventory, [this](auto item) {
+    return vstd::functional::sum<int>(selectedInventory, [this](const auto &item) {
         auto locked = item.lock();
         return locked ? market->getBuyCost(locked) : 0;
     });
@@ -273,15 +274,14 @@ int CGameTradePanel::getTotalBuyCost() {
     if (!market) {
         return 0;
     }
-    return vstd::functional::sum<int>(selectedMarket, [this](auto item) {
+    return vstd::functional::sum<int>(selectedMarket, [this](const auto &item) {
         auto locked = item.lock();
         return locked ? market->getSellCost(locked) : 0;
     });
 }
 
 void CGameTradePanel::selectMarket(std::weak_ptr<CItem> selection) {
-    if (selection.lock()) {
-        auto selected = selection.lock();
+    if (auto selected = selection.lock()) {
         auto selectionIt = std::find_if(selectedMarket.begin(), selectedMarket.end(), [selected](const auto &item) {
             return CGameObject::sameInstance(item.lock(), selected);
         });

@@ -38,6 +38,7 @@ class CConsoleGraphicsObject : public CGameGraphicsObject {
     void setConsoleHistory(std::list<std::string> consoleHistory);
 
   private:
+    std::shared_ptr<fn::sdl::TextInputLease> textInputLease;
     bool inProgress = false;
     std::string consoleState = "";
     // TODO: persist order when saving
@@ -46,7 +47,7 @@ class CConsoleGraphicsObject : public CGameGraphicsObject {
 
     void stopInput();
 
-    void startInput();
+    void startInput(const std::shared_ptr<CGui> &gui);
 
     void clearConsole();
 

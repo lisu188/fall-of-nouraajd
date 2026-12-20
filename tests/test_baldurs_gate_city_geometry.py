@@ -11,6 +11,7 @@ import math
 from pathlib import Path
 import re
 import unittest
+from unittest.mock import patch
 
 from scripts.build_baldurs_gate_city import decodeCityData
 from tests.test_ui_dialogue import custodyScriptedActorFacts, poisonSourceContentFacts
@@ -67,6 +68,105 @@ def propertyValues(document):
 
 
 class BaldursGateCityGeometryTest(unittest.TestCase):
+    def testInteriorLabelMigrationLooksUpOnlyTheConfiguredPortals(self):
+        from tests.test_baldurs_gate_city_content import CityModel
+
+        model = CityModel()
+        model.resources = self.config
+        templates = decodeCityData(self.config["cityInteriorLabels"]["properties"]["plugin_cityInteriorNames"])
+        portals = [name for row in templates.values() for name in row["portals"]]
+        self.assertEqual(331, len(portals))
+        with (
+            patch.object(model.game_map, "getObjectByName", wraps=model.game_map.getObjectByName) as find,
+            patch.object(model.game_map, "getObjects", side_effect=AssertionError("full-map scan")),
+        ):
+            model.clock.restoreInteriorLabels()
+            self.assertCountEqual(portals, [call.args[0] for call in find.call_args_list])
+            find.reset_mock()
+            with patch.object(model, "createObject", side_effect=AssertionError("repeated template load")):
+                model.clock.restoreInteriorLabels()
+            find.assert_not_called()
+
+    def testVerifiedSaveRestoreUpdatesOnlyLegacyRoomAndPortalLabels(self):
+        from tests.test_baldurs_gate_city_content import CityModel
+
+        model = CityModel()
+        model.resources = self.config
+        clock = model.clock
+        atlas = {
+            "AR0004": {"label": "AR0004", "bounds": [10, 20, 1, 8, 8], "classification": "interior"},
+            "AR0005": {"label": "My recorded room name", "bounds": [30, 20, 1, 8, 8], "classification": "interior"},
+            "CUSTOM": {"label": "CUSTOM", "bounds": [50, 20, 1, 8, 8], "classification": "interior"},
+        }
+        clock.setStringProperty("areaAtlas", json.dumps(atlas))
+        clock.setNumericProperty("plugin_cityTicks", 19)
+        valid, customized, redirected = ("cityAr0200Portal10", "cityAr0004Portal1", "cityAr1101Portal2")
+        for name, destination, title in (
+            (valid, "AR0004", "Passage to AR0004"),
+            (customized, "AR0005", "My custom passage"),
+            (redirected, "CUSTOM", "Passage to AR1102"),
+        ):
+            portal = model.createObject("CMapObject")
+            portal.setStringProperty("name", name)
+            portal.setStringProperty("destinationArea", destination)
+            portal.setStringProperty("label", title)
+            portal.setBoolProperty("locked", True)
+            model.game_map.addObject(portal)
+
+        # A legacy save can require both the targeted portal lookups and a separate inventory migration.
+        ring = model.createObject("cityItemMage04")
+        ring.setStringProperty("label", "MAGE04")
+        model.player.items.append(ring)
+        with patch.object(type(clock), "ensureCitySourceKillXp", return_value=True):
+            list(clock.resumeAfterVerifiedLoadFlow())
+        self.assertEqual("Ring", ring.getStringProperty("label"))
+        atlas["AR0004"]["label"] = "Bheren's house: ground floor"
+        self.assertEqual(atlas, decodeCityData(clock.getStringProperty("areaAtlas")))
+        self.assertCountEqual(
+            ["Bheren's house: ground floor", "My recorded room name", "Interior CUSTOM"],
+            [label for label, _ in model.game_map.viewAreas],
+        )
+        for name, title in (
+            (valid, "Passage to Bheren's house: ground floor"),
+            (customized, "My custom passage"),
+            (redirected, "Passage to AR1102"),
+        ):
+            portal = model.game_map.getObjectByName(name)
+            self.assertEqual(title, portal.getStringProperty("label"))
+            self.assertTrue(portal.getBoolProperty("locked"))
+        self.assertEqual(19, clock.getNumericProperty("plugin_cityTicks"))
+        self.assertTrue(clock.getBoolProperty("plugin_cityInteriorLabelsCurrent"))
+
+    def testInteriorAreaAndPortalNamesIdentifyTheDocumentedFloor(self):
+        atlas = self.geometry["atlas"]
+        runtime = decodeCityData(self.config["cityClock"]["properties"]["areaAtlas"])
+        for code, area in atlas.items():
+            if area["classification"] == "interior":
+                self.assertNotEqual(code, area["label"], code)
+                self.assertEqual(area["label"], runtime[code]["label"], code)
+
+        houses = {
+            ("AR0004", "AR0005"): "Bheren's house",
+            ("AR0006", "AR0007"): "Rinnie's house",
+            ("AR0010", "AR0011"): "Jardak's house",
+            ("AR0707", "AR0708"): "Central ward house 3",
+            ("AR1101", "AR1102"): "Wiven's house",
+            ("AR1201", "AR1202"): "Ogre mages' house",
+            ("AR1316", "AR1317"): "Burgled house",
+        }
+        for (lower, upper), name in houses.items():
+            self.assertEqual(name + ": ground floor", atlas[lower]["label"])
+            self.assertEqual(name + ": upper floor", atlas[upper]["label"])
+        self.assertEqual("Northeast ward store", atlas["AR0304"]["label"])
+        self.assertEqual("Phandalyn's tavern: upper floor", atlas["AR1110"]["label"])
+        self.assertEqual("Larriaz's house: upper floor", atlas["AR1210"]["label"])
+        self.assertEqual("Southeast ward warehouse", atlas["AR1301"]["label"])
+        for link in self.geometry["connections"]:
+            destination = atlas[link["to"]]
+            if destination["classification"] == "interior":
+                portal = self.config[link["object"]]["properties"]
+                self.assertEqual("Passage to " + destination["label"], portal["label"], link["object"])
+
     def testSourceActorsUseConstructibleNativeCreaturesWithoutAnEmptyPythonSubclass(self):
         tree = ast.parse((MAP_ROOT / "script.py").read_text(encoding="utf-8"))
         self.assertNotIn("BaldursGateActor", {node.name for node in ast.walk(tree) if isinstance(node, ast.ClassDef)})
@@ -93,7 +193,6 @@ class BaldursGateCityGeometryTest(unittest.TestCase):
                     self.assertEqual("cityWallTile", layer["properties"].get(key))
                 for key in ("level", "default", "outOfBounds", "xBound", "yBound"):
                     self.assertEqual("string", layer["propertytypes"].get(key))
-
 
     maxDiff = 1200
 
@@ -231,7 +330,12 @@ class BaldursGateCityGeometryTest(unittest.TestCase):
                             self.assertEqual(
                                 self.canonicalInventory(source_object["items"]), decodeCityData(properties["contents"])
                             )
-                            self.assertEqual(source_object["lock_difficulty"], properties["sourceLockDifficulty"])
+                            if source_object["sourceId"] == "AR0111#container1":
+                                lock = readJson(FIXTURES / "baldurs_gate_ducal_captive.json")["classicContainerLock"]
+                                self.assertEqual(lock["eeDifficulty"], source_object["lock_difficulty"])
+                                self.assertEqual(lock["originalDifficulty"], properties["sourceLockDifficulty"])
+                            else:
+                                self.assertEqual(source_object["lock_difficulty"], properties["sourceLockDifficulty"])
                             self.assertEqual(bool(source_object["trapped"]), properties["trapped"])
                             self.assertEqual(source_object["key"], properties["sourceKey"])
                         else:
@@ -279,7 +383,9 @@ class BaldursGateCityGeometryTest(unittest.TestCase):
         self.assertEqual(self.source["counts"]["actors"] - excluded_actors, counts["Actor"])
         self.assertEqual(self.source["counts"]["containers"], counts["Container"])
         self.assertEqual(
-            counts["Actor"] + sum(record["scopeClassification"] == "city" for record in self.source["campaignNpcs"]),
+            counts["Actor"]
+            + sum(record["scopeClassification"] == "city" for record in self.source["campaignNpcs"])
+            + 1,
             sum("sourceActor" in self.config[name].get("properties", {}) for name in self.objects),
         )
         self.assertEqual(
@@ -592,13 +698,22 @@ class BaldursGateCityGeometryTest(unittest.TestCase):
         sources = {actor["sourceId"]: actor for area in self.source["areas"].values() for actor in area["actors"]}
         sources.update({actor["sourceId"]: actor for actor in self.source["campaignNpcs"]})
         departures = []
+        palace = readJson(FIXTURES / "baldurs_gate_city_palace_listener_closure.json")
         for name, resource in self.config.items():
             properties = resource.get("properties", {})
             if not properties.get("sourceActor"):
                 continue
             actor = sources.get(properties["sourceActor"], {})
             creature_id = actor.get("creatureMetadata", properties["sourceCreature"])
-            creature = self.source["creatures"][creature_id]
+            if properties["sourceActor"] == "AR0111#actor4":
+                self.assertEqual("SLAVE4", creature_id)
+                creature = readJson(FIXTURES / "baldurs_gate_ducal_captive.json")["creature"]
+            elif properties.get("sourceDisguise"):
+                slots = palace["creatures"][creature_id]["scripts"]
+                self.assertEqual("SARDOPP", slots["class"])
+                creature = {"scripts": list(slots.values())}
+            else:
+                creature = self.source["creatures"][creature_id]
             if "LEAVECH7" not in (*actor.get("scripts", []), *creature.get("scripts", [])):
                 self.assertNotIn("sourceDepartureScript", properties, name)
                 continue
@@ -736,6 +851,8 @@ class BaldursGateCityGeometryTest(unittest.TestCase):
             for actor in area["actors"]
         )
         source_actor_count += sum(record["scopeClassification"] == "city" for record in self.source["campaignNpcs"])
+        self.assertEqual("AR0111#actor4", restored["config"]["cityAr0111Actor4"]["properties"]["sourceActor"])
+        source_actor_count += 1
         actor_templates = decodeCityData(restored["config"]["cityClock"]["properties"]["actorDefinitions"])
         poison = poisonSourceContentFacts(
             restored["config"],
@@ -744,8 +861,14 @@ class BaldursGateCityGeometryTest(unittest.TestCase):
             readJson(FIXTURES / "baldurs_gate_city_poison_dialogue.json"),
             readJson(FIXTURES / "baldurs_gate_city_poison_followup.json"),
         )
+        palace_audit = readJson(FIXTURES / "baldurs_gate_palace_scene_audit.json")
+        palace_replacements = {shape["replacements"][0]["creature"] for shape in palace_audit["transformations"]}
         self.assertEqual(
-            source_actor_count + len(actor_templates) + len(poison["addedActorIds"]),
+            palace_replacements,
+            {row["properties"]["sourceCreature"] for row in config.values() if row["properties"].get("sourceDisguise")},
+        )
+        self.assertEqual(
+            source_actor_count + len(actor_templates) + len(poison["addedActorIds"]) + len(palace_replacements),
             sum("sourceActor" in obj.get("properties", {}) for obj in restored["config"].values()),
         )
         self.assertEqual(

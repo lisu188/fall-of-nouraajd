@@ -18,6 +18,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #pragma once
 
 #include "gui/object/CGameGraphicsObject.h"
+#include <vcache.h>
 
 class CGui;
 
@@ -63,6 +64,7 @@ class CStaticAnimation : public CAnimation {
 
   private:
     int rotation = 0;
+    int terrainRotation = 0;
     bool useColorMod = false;
     Uint8 colorR = 255;
     Uint8 colorG = 255;
@@ -73,6 +75,8 @@ class CStaticAnimation : public CAnimation {
     int getRotation() const;
 
     void setRotation(int rotation);
+
+    void setTerrainRotation(int degrees) { terrainRotation = degrees; }
 
     void setColorMod(Uint8 r, Uint8 g, Uint8 b, Uint8 a = 255);
 
@@ -116,5 +120,5 @@ class CSelectionBox : public CAnimation {
     bool mouseEvent(std::shared_ptr<CGui> gui, SDL_EventType type, int button, int x, int y) override;
 
   private:
-    int thickness;
+    int thickness = 0;
 };

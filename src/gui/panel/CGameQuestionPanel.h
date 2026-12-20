@@ -67,6 +67,7 @@ class CGameQuestionPanel : public CGamePanel {
 #endif
 
   protected:
+    void fitContent(const std::shared_ptr<CGui> &gui) override;
     bool event(std::shared_ptr<CGui> gui, SDL_Event *event) override;
 
   private:

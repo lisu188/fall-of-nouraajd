@@ -20,7 +20,9 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include <algorithm>
 #include <cstdint>
 #include <cstdlib>
+#include <mutex>
 #include <set>
+#include <typeinfo>
 #include <utility>
 
 #include "core/CGame.h"
@@ -118,37 +120,65 @@ bool creature_can_follow_step(const std::shared_ptr<CMap> &map, const std::share
 
 Coords find_shared_target_next_step(const std::shared_ptr<CMap> &map, const std::shared_ptr<CCreature> &creature,
                                     const std::shared_ptr<CMapObject> &targetObject) {
-    if (!map || !creature || !targetObject) {
-        return creature ? creature->getCoords() : ZERO;
-    }
-
-    auto start = map->normalizeCoords(creature->getCoords());
-    auto goal = map->normalizeCoords(targetObject->getCoords());
-    if (start == goal || !map->canStep(goal)) {
+    std::unique_lock lock(map->getNavigationMutex());
+    const auto start = map->normalizeCoords(creature->getCoords());
+    const auto goal = map->normalizeCoords(targetObject->getCoords());
+    if (start == goal) {
         return start;
     }
 
+    // Tile factories can run Python or relocate an actor. Only lock the position snapshots.
+    lock.unlock();
     // Preserve the existing raw-axis chase leash, including on wrapped maps.
     constexpr int maxChaseDistance = 256;
-    if (std::abs(static_cast<std::int64_t>(start.x) - goal.x) > maxChaseDistance ||
+    if (!map->canStep(goal) || std::abs(static_cast<std::int64_t>(start.x) - goal.x) > maxChaseDistance ||
         std::abs(static_cast<std::int64_t>(start.y) - goal.y) > maxChaseDistance) {
-        return start;
+        lock.lock();
+        return map->normalizeCoords(creature->getCoords());
     }
 
     const auto result = map->getNavigationService()->nextStep(map, targetObject, start, goal, map->getTurn());
-    if (map->normalizeCoords(creature->getCoords()) != start ||
-        map->normalizeCoords(targetObject->getCoords()) != goal) {
+    lock.lock();
+    const auto moved = [&] {
+        return map->normalizeCoords(creature->getCoords()) != start ||
+               map->normalizeCoords(targetObject->getCoords()) != goal;
+    };
+    if (moved()) {
         return creature->getCoords();
     }
     if (result.status != CNavigationFlowStatus::Complete) {
         return start;
     }
-    auto step = map->normalizeCoords(result.step);
-    if (!creature_can_follow_step(map, creature, step)) {
-        return start;
+    const auto step = map->normalizeCoords(result.step);
+    lock.unlock();
+    const bool walkable = step != start && map->canStep(step);
+    lock.lock();
+    if (moved()) {
+        return creature->getCoords();
     }
-    return step;
+    return walkable && contains_navigation_neighbor(map, start, step) ? step : start;
 }
+
+bool matchesBatchPosition(const CMap &map, CMapObject &object, const Coords &expected) {
+    // Inline controllers can relocate an actor while the pursuit worker checks its snapshot.
+    std::lock_guard lock(map.getNavigationMutex());
+    return map.normalizeCoords(object.getCoords()) == expected;
+}
+
+struct NativePursuitWork {
+    explicit NativePursuitWork(std::shared_ptr<CTargetController::NativeBatch> batch)
+        : batch(std::move(batch)), contexts(this->batch->allocationBudget.get()),
+          indices(this->batch->allocationBudget.get()), starts(this->batch->allocationBudget.get()),
+          results(this->batch->allocationBudget.get()) {}
+
+    bool current() const { return batch->isCurrent(); }
+
+    std::shared_ptr<CTargetController::NativeBatch> batch;
+    std::pmr::vector<DeferredCreatureContext> contexts;
+    std::pmr::vector<std::size_t> indices;
+    std::pmr::vector<Coords> starts;
+    std::pmr::vector<CNavigationFlowResult> results;
+};
 } // namespace
 
 std::size_t performance_guard::targetFlowCacheSize() { return CNavigationService::flowCacheSize(); }
@@ -156,6 +186,139 @@ std::size_t performance_guard::targetFlowCacheSize() { return CNavigationService
 void performance_guard::clearTargetFlowCache() { CNavigationService::clearFlows(); }
 
 CTargetController::CTargetController() {}
+
+CTargetController::NativeBatch::NativeBatch(std::shared_ptr<CNavigationBudget> budget, std::shared_ptr<CMap> map,
+                                            std::shared_ptr<CMapObject> target)
+    : allocationBudget(std::move(budget)), map(std::move(map)), target(std::move(target)),
+      targetName(this->target ? this->target->getName() : std::string{}), requests(allocationBudget.get()) {}
+
+bool CTargetController::NativeBatch::isCurrent() const {
+    try {
+        if (!map || !target)
+            return false;
+        if (hadGame) {
+            const auto owner = game.lock();
+            const auto session = context.lock();
+            if (!owner || !session || !session->isActive() || map->getGame() != owner || owner->getMap() != map ||
+                owner->getContext() != session || owner->getMapBindingEpoch() != bindingEpoch ||
+                !session->isTransitionGenerationCurrent(generation))
+                return false;
+        }
+        return map->getRoutingEpoch() == routingEpoch &&
+               (targetName.empty() || map->getObjectByName(targetName) == target) &&
+               matchesBatchPosition(*map, *target, goal);
+    } catch (const std::exception &) {
+        return false;
+    }
+}
+
+vstd::task<void> CTargetController::controlNativeBatchAsync(std::shared_ptr<NativeBatch> batch) {
+    if (!batch)
+        co_return;
+    batch->completed = false;
+    for (auto &request : batch->requests)
+        request.step = request.origin;
+    const auto loop = vstd::event_loop<>::instance();
+    if (!loop->isMainThread())
+        co_await vstd::post(loop);
+    const auto stop = co_await vstd::thisTaskStopToken();
+    if (!batch->map || !batch->target || batch->requests.empty() || stop.stop_requested())
+        co_return;
+    std::shared_ptr<NativePursuitWork> work;
+    try {
+        batch->hadGame = false;
+        batch->game.reset();
+        batch->context.reset();
+        if (auto game = batch->map->getGame()) {
+            batch->game = game;
+            batch->context = game->getContext();
+            batch->hadGame = true;
+            if (!game->getContext()->isActive())
+                co_return;
+            batch->generation = game->getContext()->captureTransitionGeneration();
+            batch->bindingEpoch = game->getMapBindingEpoch();
+        }
+        batch->goal = batch->map->normalizeCoords(batch->target->getCoords());
+        batch->routingEpoch = batch->map->getRoutingEpoch();
+        batch->turn = batch->map->getTurn();
+        work = std::allocate_shared<NativePursuitWork>(CNavigationAllocator<NativePursuitWork>(batch->allocationBudget),
+                                                       batch);
+        const auto count = batch->requests.size();
+        work->contexts.reserve(count);
+        work->indices.reserve(count);
+        work->starts.reserve(count);
+        work->results.reserve(count);
+        for (const auto &request : batch->requests)
+            work->contexts.push_back(capture_deferred_creature_context(request.creature));
+    } catch (const std::bad_alloc &) {
+        co_return;
+    }
+    if (!work->current())
+        co_return;
+    co_await vstd::work(game_async::workerPool(), [work, stop]() {
+        const auto &batch = work->batch;
+        if (stop.stop_requested() || !work->current())
+            return;
+        for (std::size_t index = 0; index < batch->requests.size(); ++index) {
+            const auto &request = batch->requests[index];
+            std::shared_ptr<CCreature> creature;
+            std::shared_ptr<CMap> map;
+            if (!request.controller || typeid(*request.controller) != typeid(CTargetController) ||
+                !resolve_deferred_creature_context(work->contexts[index], creature, map) || map != batch->map ||
+                !matchesBatchPosition(*map, *creature, request.origin) || request.origin == batch->goal ||
+                std::abs(static_cast<std::int64_t>(request.origin.x) - batch->goal.x) > 256 ||
+                std::abs(static_cast<std::int64_t>(request.origin.y) - batch->goal.y) > 256)
+                continue;
+            work->indices.push_back(index);
+            work->starts.push_back(request.origin);
+        }
+        work->results.resize(work->starts.size());
+        try {
+            if (!stop.stop_requested() && work->current())
+                batch->map->getNavigationService()->nextSteps(batch->map, batch->target, work->starts, batch->goal,
+                                                              batch->turn, work->results, stop);
+        } catch (const std::exception &) {
+            if (!stop.stop_requested() && work->current())
+                throw;
+        }
+    });
+    if (!loop->isMainThread())
+        co_await vstd::post(loop);
+    if (stop.stop_requested() || !work->current())
+        co_return;
+    auto validRequest = [&](std::size_t index, std::shared_ptr<CCreature> &creature) {
+        const auto &request = batch->requests[index];
+        std::shared_ptr<CMap> map;
+        return resolve_deferred_creature_context(work->contexts[index], creature, map) && map == batch->map &&
+               creature == request.creature && creature->getController() == request.controller &&
+               request.controller->getTarget() == batch->targetName &&
+               matchesBatchPosition(*map, *creature, request.origin);
+    };
+    for (std::size_t index = 0; index < work->indices.size(); ++index) {
+        const auto requestIndex = work->indices[index];
+        std::shared_ptr<CCreature> creature;
+        if (!work->current())
+            break;
+        if (work->results[index].status != CNavigationFlowStatus::Complete || !validRequest(requestIndex, creature))
+            continue;
+        const auto step = batch->map->normalizeCoords(work->results[index].step);
+        if (creature_can_follow_step(batch->map, creature, step) && work->current() &&
+            validRequest(requestIndex, creature))
+            batch->requests[requestIndex].step = step;
+    }
+    batch->completed = !stop.stop_requested() && work->current();
+    if (!batch->completed)
+        for (auto &request : batch->requests)
+            request.step = request.origin;
+}
+
+vstd::task<Coords> CTargetController::nativeBatchStepAsync(std::shared_ptr<NativeBatch> batch, std::size_t index,
+                                                           vstd::task_handle<void> completion) {
+    const auto stop = co_await vstd::thisTaskStopToken();
+    std::stop_callback cancel(stop, [completion] { completion.requestStop(); });
+    co_await completion;
+    co_return batch->requests.at(index).step;
+}
 
 vstd::task<Coords> CTargetController::controlAsync(std::shared_ptr<CCreature> creature) {
     if (!creature || !creature->getMap()) {
@@ -705,7 +868,7 @@ std::shared_ptr<CItem> CMonsterFightController::getLeastPowerfulItemWithTag(std:
     auto cmp = [](const std::shared_ptr<CItem> &a, const std::shared_ptr<CItem> &b) {
         return a->getPower() < b->getPower();
     };
-    std::function<bool(std::shared_ptr<CItem>)> pred = [tag](const std::shared_ptr<CItem> &it) {
+    auto pred = [tag](const std::shared_ptr<CItem> &it) {
         return it->hasTag(tag);
     };
     std::set<std::shared_ptr<CItem>> items = cr->getItems();
@@ -762,17 +925,17 @@ std::shared_ptr<CInteraction> CMonsterFightController::selectInteraction(std::sh
         return *bestSelf;
     }
 
-    std::function<bool(std::shared_ptr<CInteraction>)> pFunction = [](const std::shared_ptr<CInteraction> &it) {
+    auto pFunction = [](const std::shared_ptr<CInteraction> &it) {
         return !it->hasTag(CTag::Buff) && !it->getBoolProperty("enemySignature");
     };
-    std::function<bool(std::shared_ptr<CInteraction>)> pFunction2 = [me](const std::shared_ptr<CInteraction> &it) {
+    auto pFunction2 = [me](const std::shared_ptr<CInteraction> &it) {
         return it->getManaCost() <= me->getMana();
     };
     // Exclude every self-routing interaction (a Buff-tagged effect or an explicit selfTarget) from
     // offensive selection: those are handled by the self-target pass above, so a self-heal or self-buff
     // never leaks into the offensive ranking (where, crediting only its incidental hit, it could tie a
     // pure attack and win the cheaper-cost tie-break).
-    std::function<bool(std::shared_ptr<CInteraction>)> pFunction3 = [](const std::shared_ptr<CInteraction> &it) {
+    auto pFunction3 = [](const std::shared_ptr<CInteraction> &it) {
         const auto effect = it->getEffect();
         return !effect || !it->effectRoutesToCaster(effect);
     };

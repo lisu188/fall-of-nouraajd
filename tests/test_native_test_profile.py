@@ -159,6 +159,7 @@ ADDITIONAL_CASES = {
         "testMapMoveDiscardsReplacedControllerPlan",
         "testMapMoveSnapshotsActorsBeforeInlinePlans",
         "testCancelledAsyncCombatRestoresPlayerOrigin",
+        "testTerrainRotationVariationIsDeterministicAndMapScoped",
         "testStaticTerrainNativeLookupSnapshotAndCanonicalOverlay",
         "testStaticTerrainStrictAdmissionAndLegacyMapCompatibility",
         "testStaticTerrainRealSaveReloadPreservesMaterializedMutation",
@@ -461,7 +462,7 @@ class NativeTestProfileSourceTest(unittest.TestCase):
         self.assertEqual(1, source.count(signature))
         body = source.split(signature, 1)[1].split("\n}\n", 1)[0]
         for native_type in ("CMap", "CStats", "CDamage"):
-            registration = "CTypes::register_type_metadata<" + native_type + ", CGameObject>();"
+            registration = "CTypes::register_type_metadata<" + native_type + ">();"
             self.assertEqual(
                 1, body.count(registration), "the binding module needs metadata for each core pointer type"
             )
@@ -469,8 +470,8 @@ class NativeTestProfileSourceTest(unittest.TestCase):
         self.assertNotRegex(body, r"\bregister_type\s*<")
         self.assertNotRegex(body, r"\bregister_builder\s*<")
         self.assertIn("FN_GAMEPLAY_TYPES(FN_TYPE, FN_WRAPPED)", body)
-        self.assertIn("CTypes::register_type_metadata<T, __VA_ARGS__>()", body)
-        self.assertIn("CTypes::register_type_metadata<CWrapper<T>, T, __VA_ARGS__>()", body)
+        self.assertIn("CTypes::register_type_metadata<T>()", body)
+        self.assertIn("CTypes::register_type_metadata<CWrapper<T>>()", body)
         init = source.split("void init_game_module(py::module_ &m) {", 1)[1]
         self.assertLess(init.index("register_python_binding_type_metadata();"), init.index("bindGraphicsAndWorld(m);"))
 
@@ -748,8 +749,7 @@ class NativeTestProfileSourceTest(unittest.TestCase):
         settle = source.split("const auto settle_result = [&](CFightResult value) {", 1)[1].split("return value;", 1)[0]
         self.assertLess(settle.index("certifyCleanup();"), settle.index("ownedParticipants->settleDefeatAdmission();"))
         self.assertIn("std::optional<CGameContext::UnsafeOperationLease> defeatAdmission;", source)
-        self.assertIn("DefeatScopeExit(const DefeatScopeExit &) = delete;", source)
-        self.assertIn("DefeatScopeExit(DefeatScopeExit &&) = delete;", source)
+        self.assertIn("CScopeExit release([&]", owned)
 
     def testDefeatRacesExerciseRealRewardRemovalAndShutdownCallbacks(self):
         source = (ROOT / "tests/unit/test_handler.cpp").read_text(encoding="utf-8")

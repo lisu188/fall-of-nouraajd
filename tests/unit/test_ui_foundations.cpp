@@ -4,13 +4,16 @@ Copyright (C) 2026 Andrzej Lis
 SPDX-License-Identifier: GPL-3.0-or-later
 */
 #include "core/CGame.h"
+#include "core/CScopeExit.h"
 #include "core/CMap.h"
 #include "core/CTypeRegistration.h"
 #include "core/CTypes.h"
 #include "core/CStats.h"
 #include "core/CLoader.h"
+#include "gui/CAnimation.h"
 #include "gui/CGui.h"
 #include "gui/CLayout.h"
+#include "gui/CSdlReadback.h"
 #include "gui/CTextManager.h"
 #include "gui/CUiPreferences.h"
 #include "gui/CTooltip.h"
@@ -19,6 +22,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 #include "object/CPlayer.h"
 #include "object/CMapObject.h"
 #include "gui/panel/CGamePanel.h"
+#include "gui/panel/CGameCharacterPanel.h"
 #include "gui/panel/CGameCampaignPanel.h"
 #include "test_harness.h"
 #include <pybind11/embed.h>
@@ -36,7 +40,7 @@ class WorldInputProbe : public CGameGraphicsObject {
   public:
     int waits = 0;
     bool keyboardEvent(std::shared_ptr<CGui>, SDL_EventType type, SDL_Keycode key) override {
-        if (type == SDL_KEYDOWN && key == SDLK_SPACE) {
+        if (type == SDL_EVENT_KEY_DOWN && key == SDLK_SPACE) {
             ++waits;
             return true;
         }
@@ -45,12 +49,42 @@ class WorldInputProbe : public CGameGraphicsObject {
 };
 
 namespace {
+void testDefaultConstructedGraphicsMetrics() {
+    CSelectionBox box;
+    CProxyGraphicsLayout layout;
+    expect_true(box.getThickness() == 0 && layout.getTileSize() == 0,
+                "default graphics metrics must match value-initialized factory objects");
+    box.setThickness(3);
+    layout.setTileSize(32);
+    expect_true(box.getThickness() == 3 && layout.getTileSize() == 32,
+                "explicit graphics metrics must take precedence");
+}
+
+void testPreferencesPathOwnsTheSdlDirectory() {
+    expect_true(UiPreferences::pathInDirectory({}).empty(), "an unavailable SDL directory must disable persistence");
+    UiPreferences::SdlDirectory directory(SDL_strdup("isolated preferences"));
+    const auto path = UiPreferences::pathInDirectory(std::move(directory));
+    expect_true(!directory && path == std::filesystem::path("isolated preferences") / "interface.json",
+                "the preferences path must survive the SDL buffer");
+    const auto localized = UiPreferences::pathInDirectory(UiPreferences::SdlDirectory(SDL_strdup("\xc5\x9bwiat")));
+    expect_true(localized == std::filesystem::path(u8"\u015bwiat") / "interface.json",
+                "SDL UTF-8 directories must survive a non-UTF-8 system code page");
+}
+
 void testPreferencesUseTheSdlEnvironmentOverride() {
     const auto *previous = SDL_getenv("GAME_UI_PREFERENCES_PATH");
+    const bool hadOverride = previous != nullptr;
     const std::string previousPath = previous ? previous : "";
     const char *path = "ui-foundations-preference-roundtrip.json";
+    const CScopeExit restore([&] {
+        std::remove(path);
+        if (hadOverride)
+            SDL_setenv_unsafe("GAME_UI_PREFERENCES_PATH", previousPath.c_str(), 1);
+        else
+            SDL_unsetenv_unsafe("GAME_UI_PREFERENCES_PATH");
+    });
     std::remove(path);
-    SDL_setenv("GAME_UI_PREFERENCES_PATH", path, 1);
+    SDL_setenv_unsafe("GAME_UI_PREFERENCES_PATH", path, 1);
     auto game = std::make_shared<CGame>();
     auto gui = std::make_shared<CGui>();
     game->setGui(gui);
@@ -67,8 +101,40 @@ void testPreferencesUseTheSdlEnvironmentOverride() {
                         "the isolated preferences file must contain the accepted scales");
         }
     }
-    std::remove(path);
-    SDL_setenv("GAME_UI_PREFERENCES_PATH", previousPath.c_str(), 1);
+}
+
+void testFailedPreferencesReplacementCleansUpTemporaryFile() {
+    const auto *previous = SDL_getenv("GAME_UI_PREFERENCES_PATH");
+    const bool hadOverride = previous != nullptr;
+    const std::string previousPath = previous ? previous : "";
+    const char *path = "ui-foundations-blocked-destination";
+    const std::filesystem::path temporary = std::string(path) + ".tmp";
+    if (std::filesystem::exists(temporary) || !std::filesystem::create_directory(path)) {
+        expect_true(false, "the failed replacement probe needs an isolated destination");
+        return;
+    }
+    const CScopeExit restore([&] {
+        std::error_code ignored;
+        std::filesystem::remove(temporary, ignored);
+        std::filesystem::remove(path, ignored);
+        if (hadOverride)
+            SDL_setenv_unsafe("GAME_UI_PREFERENCES_PATH", previousPath.c_str(), 1);
+        else
+            SDL_unsetenv_unsafe("GAME_UI_PREFERENCES_PATH");
+    });
+    SDL_setenv_unsafe("GAME_UI_PREFERENCES_PATH", path, 1);
+    auto gui = std::make_shared<CGui>();
+    expect_true(!gui->applyUiPreferences(R"({"uiScale":125})"),
+                "an existing directory cannot be replaced with preferences");
+    expect_true(std::filesystem::is_directory(path) && !std::filesystem::exists(temporary),
+                "a failed replacement must keep the destination and remove the temporary file");
+    auto *window = gui->getWindow();
+    const auto originalFlags = SDL_GetWindowFlags(window);
+    expect_true(!gui->applyUiPreferences(R"({"fullscreen":true})"),
+                "an unwritable destination must also reject window mode changes");
+    expect_true((SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) == (originalFlags & SDL_WINDOW_FULLSCREEN) &&
+                    !std::filesystem::exists(temporary),
+                "a failed preference change must restore the window mode and release its temporary file");
 }
 
 void testPreferencesValidateBeforeApplying() {
@@ -105,11 +171,11 @@ void testFocusActivationAndRestoration() {
     panel->addChild(button);
     gui->pushChild(panel);
     SDL_Event event{};
-    event.type = SDL_KEYDOWN;
-    event.key.keysym.sym = SDLK_TAB;
+    event.type = SDL_EVENT_KEY_DOWN;
+    event.key.key = SDLK_TAB;
     gui->event(&event);
     expect_true(gui->isFocused(button.get()), "Tab must focus the first enabled action");
-    event.key.keysym.sym = SDLK_RETURN;
+    event.key.key = SDLK_RETURN;
     gui->event(&event);
     expect_true(panel->activations == 1, "Enter must execute the focused action once");
     event.key.repeat = 1;
@@ -123,7 +189,7 @@ void testFocusActivationAndRestoration() {
     auto nested = std::make_shared<CGamePanel>();
     nested->setLayout(shell);
     gui->pushChild(nested);
-    event.key.keysym.sym = SDLK_ESCAPE;
+    event.key.key = SDLK_ESCAPE;
     gui->event(&event);
     expect_true(gui->isFocused(button.get()), "dismissing a modal restores the previous control");
     expect_true(gui->findChild(panel) != nullptr, "closing the top panel must not close its owner");
@@ -135,12 +201,12 @@ void testFocusActivationAndRestoration() {
     gui->pushChild(inspection);
     const auto activationsBeforeInspection = panel->activations;
     event = {};
-    event.type = SDL_MOUSEBUTTONDOWN;
+    event.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
     event.button.button = SDL_BUTTON_LEFT;
     event.button.x = 40;
     event.button.y = 120;
     expect_true(gui->event(&event), "inspection dismissal must consume the press over an underlying action");
-    event.type = SDL_MOUSEBUTTONUP;
+    event.type = SDL_EVENT_MOUSE_BUTTON_UP;
     gui->event(&event);
     expect_true(!inspection->getParent() && panel->activations == activationsBeforeInspection,
                 "inspection dismissal and release cannot activate the control underneath");
@@ -164,8 +230,8 @@ void testHeldDismissalCannotReachTheNextPanelOrWorld() {
     };
     auto first = openReader();
     SDL_Event event{};
-    event.type = SDL_KEYDOWN;
-    event.key.keysym.sym = SDLK_SPACE;
+    event.type = SDL_EVENT_KEY_DOWN;
+    event.key.key = SDLK_SPACE;
     gui->event(&event);
     expect_true(!first->getParent(), "a deliberate press acknowledges the current reader");
     event.key.repeat = 1;
@@ -174,15 +240,15 @@ void testHeldDismissalCannotReachTheNextPanelOrWorld() {
     auto next = openReader();
     gui->event(&event);
     expect_true(next->getParent() == gui, "the same held press cannot acknowledge a subsequent reader");
-    event.type = SDL_KEYUP;
+    event.type = SDL_EVENT_KEY_UP;
     gui->event(&event);
-    event.type = SDL_KEYDOWN;
+    event.type = SDL_EVENT_KEY_DOWN;
     event.key.repeat = 0;
     gui->event(&event);
     expect_true(!next->getParent(), "a fresh press may acknowledge the next reader");
-    event.type = SDL_KEYUP;
+    event.type = SDL_EVENT_KEY_UP;
     gui->event(&event);
-    event.type = SDL_KEYDOWN;
+    event.type = SDL_EVENT_KEY_DOWN;
     gui->event(&event);
     event.key.repeat = 1;
     gui->event(&event);
@@ -268,6 +334,53 @@ void testUnnamedGeneratedMapHudRenders() {
     }
 }
 
+void testCharacterSheetKeepsValuesSeparateAndScrolls() {
+    auto game = std::make_shared<CGame>();
+    auto gui = std::make_shared<CGui>();
+    auto map = std::make_shared<CMap>();
+    game->setGui(gui);
+    gui->setGame(game);
+    game->setMap(map);
+    map->setGame(game);
+    auto player = std::make_shared<CPlayer>();
+    player->setGame(game);
+    auto stats = std::make_shared<CStats>();
+    stats->setStamina(10);
+    stats->setMainStat("stamina");
+    player->setBaseStats(stats);
+    map->setPlayer(player);
+    auto sheet = std::make_shared<CGameCharacterPanel>();
+    const auto viewport = CUtil::rect(0, 0, 640, 320);
+    const auto preferences = gui->getUiPreferences();
+    expect_true(gui->applyUiPreferences(R"({"uiScale":100,"textScale":100})"), "use a reference-size sheet");
+    auto draw = [&] {
+        SDL_SetRenderDrawColor(gui->getRenderer(), 245, 220, 180, 255);
+        SDL_RenderClear(gui->getRenderer());
+        sheet->renderCharacterSheet(gui, viewport, 0);
+    };
+    auto readColumn = [&](int x, int width) {
+        SDL_Rect area{x, 0, width, viewport->h};
+        return fn::sdl::readRendererRgba(gui->getRenderer(), &area).bytes;
+    };
+    draw();
+    const auto labels = readColumn(0, 240);
+    const auto values = readColumn(240, 400);
+    player->setGold(6789);
+    draw();
+    expect_true(labels == readColumn(0, 240) && values != readColumn(240, 400),
+                "changing gold must redraw only the value column");
+    auto loads = gui->getTextManager()->getTextureLoadCount();
+    draw();
+    expect_true(gui->getTextManager()->getTextureLoadCount() == loads, "warm character sheets must reuse their text");
+    expect_true(sheet->keyboardEvent(gui, SDL_EVENT_KEY_DOWN, SDLK_PAGEDOWN), "a short sheet accepts page down");
+    draw();
+    expect_true(labels != readColumn(0, 240), "paging must reveal later stat groups");
+    sheet->keyboardEvent(gui, SDL_EVENT_KEY_DOWN, SDLK_PAGEUP);
+    draw();
+    expect_true(labels == readColumn(0, 240), "page up restores the identity section");
+    expect_true(gui->applyUiPreferences(preferences), "restore the original UI scale");
+}
+
 void testCompactManagementControlsFitEnlargedText() {
     auto game = std::make_shared<CGame>();
     auto gui = std::make_shared<CGui>();
@@ -345,12 +458,12 @@ void testBlockedActionFeedbackIsReadOnlyAndSceneBound() {
 } // namespace
 
 int main() {
-    SDL_setenv("SDL_VIDEODRIVER", "dummy", 1);
-    SDL_setenv("SDL_RENDER_DRIVER", "software", 1);
-    SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
+    SDL_setenv_unsafe("SDL_VIDEO_DRIVER", "dummy", 1);
+    SDL_setenv_unsafe("SDL_RENDER_DRIVER", "software", 1);
+    SDL_setenv_unsafe("SDL_AUDIO_DRIVER", "dummy", 1);
     const char *preferences = "ui-foundations-preferences.json";
     std::remove(preferences);
-    SDL_setenv("GAME_UI_PREFERENCES_PATH", preferences, 1);
+    SDL_setenv_unsafe("GAME_UI_PREFERENCES_PATH", preferences, 1);
     pybind11::scoped_interpreter interpreter{};
     type_registration::registerCoreTypes();
     type_registration::registerObjectTypes();
@@ -361,11 +474,15 @@ int main() {
     type_registration::registerGuiAnimationTypes();
     CTypes::register_type_metadata<FocusTestPanel, CGamePanel, CGameGraphicsObject, CGameObject>();
     testPreferencesValidateBeforeApplying();
+    testDefaultConstructedGraphicsMetrics();
+    testPreferencesPathOwnsTheSdlDirectory();
     testPreferencesUseTheSdlEnvironmentOverride();
+    testFailedPreferencesReplacementCleansUpTemporaryFile();
     testFocusActivationAndRestoration();
     testHeldDismissalCannotReachTheNextPanelOrWorld();
     testTextStyleCacheIsCorrectAndBounded();
     testUnnamedGeneratedMapHudRenders();
+    testCharacterSheetKeepsValuesSeparateAndScrolls();
     testCompactManagementControlsFitEnlargedText();
     testBlockedActionFeedbackIsReadOnlyAndSceneBound();
     std::remove(preferences);

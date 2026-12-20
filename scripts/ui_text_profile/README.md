@@ -74,8 +74,8 @@ clears the text cache, renders once, then measures 25 unchanged frames. Both ver
 Visual Studio 2022 / MSVC 19.44, Python 3.12, and the same offscreen environment:
 
 ```powershell
-$env:SDL_VIDEODRIVER = "dummy"
-$env:SDL_AUDIODRIVER = "dummy"
+$env:SDL_VIDEO_DRIVER = "dummy"
+$env:SDL_AUDIO_DRIVER = "dummy"
 $env:SDL_RENDER_DRIVER = "software"
 $env:PYTHONHOME = "C:/Users/andrz/git/fall-of-nouraajd/vcpkg_installed/x64-windows/tools/python3"
 ctest --test-dir cmake-build-release -C Release --output-on-failure -V `
@@ -141,8 +141,8 @@ and 30 missing targeting/availability explanations. The same behavior checks pas
 Exact baseline and final commands from the repository root:
 
 ```powershell
-$env:SDL_VIDEODRIVER = "dummy"
-$env:SDL_AUDIODRIVER = "dummy"
+$env:SDL_VIDEO_DRIVER = "dummy"
+$env:SDL_AUDIO_DRIVER = "dummy"
 $env:SDL_RENDER_DRIVER = "software"
 $env:PYTHONHOME = "C:/Users/andrz/git/fall-of-nouraajd/vcpkg_installed/x64-windows/tools/python3"
 cmake --build cmake-build-release --config Release --target ui_management_unit_tests --parallel 8

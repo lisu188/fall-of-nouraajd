@@ -9,6 +9,7 @@
 #include <type_traits>
 #include <utility>
 
+#include "../../src/platform/android/CAndroidPython.h"
 #include "vmove_only_function.h"
 #include "vtask.h"
 #include "vthreadpool.h"
@@ -39,7 +40,105 @@ ProbeTask runCallback(vstd::move_only_function<void()> callback) {
     co_return;
 }
 
+bool testTemporaryDirectoryLifecycle() {
+    enum class State { absent, empty, inherited, local };
+    using enum State;
+    auto check = [](State initial, bool setupSucceeds, bool restoreSucceeds, int exitCode, int expected) {
+        State current = initial;
+        const char *path = initial == absent ? nullptr : (initial == empty ? "" : "inherited");
+        int launches = 0;
+        int restores = 0;
+        const int result = fn::android::runWithTemporaryDirectory(
+            path,
+            [&](bool overwrite) {
+                if (setupSucceeds && (current == absent || overwrite))
+                    current = local;
+                return setupSucceeds;
+            },
+            [&] {
+                ++launches;
+                return current == (initial == inherited ? inherited : local) ? exitCode : 99;
+            },
+            [&](bool wasEmpty) noexcept {
+                ++restores;
+                current = wasEmpty ? empty : absent;
+                return restoreSucceeds ? 0 : -1;
+            });
+        const bool changed = initial != inherited && setupSucceeds;
+        return result == expected && current == initial && restores == static_cast<int>(changed) &&
+               launches == static_cast<int>(initial == inherited || setupSucceeds);
+    };
+    if (!check(absent, true, true, 0, 0) || !check(empty, true, true, 22, 22) ||
+        !check(inherited, false, false, 0, 0) || !check(absent, false, true, 0, 15) ||
+        !check(empty, true, false, 0, 27) || !check(absent, true, false, 24, 24)) {
+        return false;
+    }
+
+    struct Interrupted {};
+    bool restored = false;
+    try {
+        fn::android::runWithTemporaryDirectory(
+            "", [](bool overwrite) { return overwrite; }, []() -> int { throw Interrupted{}; },
+            [&](bool wasEmpty) noexcept {
+                restored = wasEmpty;
+                return 0;
+            });
+    } catch (const Interrupted &) {
+        return restored;
+    }
+    return false;
+}
+
+bool testPythonLifecycle() {
+    int launches = 0;
+    int finalizations = 0;
+    auto run = [&](int startup, int game, int shutdown) {
+        return fn::android::runEmbeddedPython([=] { return startup; },
+                                              [&] {
+                                                  ++launches;
+                                                  return game;
+                                              },
+                                              [&]() noexcept {
+                                                  ++finalizations;
+                                                  return shutdown;
+                                              });
+    };
+    if (run(22, 0, 0) != 22 || launches != 0 || finalizations != 0 || run(0, 25, -1) != 25 || run(0, 0, -1) != 26 ||
+        run(0, 0, 0) != 0 || launches != 3 || finalizations != 3) {
+        return false;
+    }
+
+    struct Interrupted {};
+    bool interrupted = false;
+    try {
+        fn::android::runEmbeddedPython([]() -> int { throw Interrupted{}; }, [&] { return ++launches; },
+                                       [&]() noexcept { return ++finalizations; });
+    } catch (const Interrupted &) {
+        interrupted = true;
+    }
+    if (!interrupted || launches != 3 || finalizations != 3) {
+        return false;
+    }
+
+    try {
+        fn::android::runEmbeddedPython([] { return 0; }, []() -> int { throw Interrupted{}; },
+                                       [&]() noexcept {
+                                           ++finalizations;
+                                           return 0;
+                                       });
+    } catch (const Interrupted &) {
+        return finalizations == 4;
+    }
+    return false;
+}
+
 int main() {
+    if (!testTemporaryDirectoryLifecycle()) {
+        return 9;
+    }
+    if (!testPythonLifecycle()) {
+        return 8;
+    }
     std::expected<int, int> result = 0;
     vstd::move_only_function<int()> callback = [value = std::make_unique<int>(7)] { return *value; };
     vstd::move_only_function<int()> moved;

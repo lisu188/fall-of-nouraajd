@@ -27,6 +27,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include <algorithm>
 #include <cmath>
 #include <condition_variable>
+#include <stdexcept>
 
 namespace {
 constexpr std::int64_t NAVIGATION_INFINITE_COST = std::numeric_limits<std::int64_t>::max() / 4;
@@ -684,6 +685,34 @@ CNavigationFlowResult CNavigationService::nextStep(const std::shared_ptr<CMap> &
         }
     }
     return data->flow.nextStep(graph, map, target, start, goal, turn);
+}
+void CNavigationService::nextSteps(const std::shared_ptr<CMap> &map, const std::shared_ptr<CMapObject> &target,
+                                   std::span<const Coords> starts, Coords goal, std::int64_t turn,
+                                   std::span<CNavigationFlowResult> results, std::stop_token stop) {
+    if (starts.size() != results.size())
+        throw std::invalid_argument("Navigation batch result size does not match starts");
+    if (starts.empty())
+        return;
+    std::shared_ptr<CNavigationSnapshot> graph;
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        if (stop.stop_requested()) {
+            for (std::size_t index = 0; index < starts.size(); ++index)
+                results[index] = {CNavigationFlowStatus::Cancelled, starts[index], 0};
+            return;
+        }
+        try {
+            graph = snapshot(map);
+            break;
+        } catch (const std::bad_alloc &) {
+            if (attempt == 1) {
+                for (std::size_t index = 0; index < starts.size(); ++index)
+                    results[index] = {CNavigationFlowStatus::ResourceLimit, starts[index], 0};
+                return;
+            }
+            trimCaches();
+        }
+    }
+    data->flow.nextSteps(graph, map, target, starts, goal, turn, results, stop);
 }
 std::size_t CNavigationService::flowCacheSize() {
     std::lock_guard lock(navigationRegistryMutex);

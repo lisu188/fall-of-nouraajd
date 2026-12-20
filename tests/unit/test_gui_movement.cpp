@@ -349,8 +349,8 @@ void testBatchDescriptorCleansFailureCancellationStaleAndQuit() {
             probe->allowBefore = true;
         } else if (failure == 3) {
             SDL_Event event{};
-            event.type = SDL_QUIT;
-            expect_true(SDL_PushEvent(&event) == 1, "the batch quit fixture must queue a quit event");
+            event.type = SDL_EVENT_QUIT;
+            expect_true(SDL_PushEvent(&event), "the batch quit fixture must queue a quit event");
             loop->runReady();
             probe->allowBefore = true;
         }
@@ -994,16 +994,16 @@ void testWrappedStepsPresentButRelocationAndUnregisteredObjectsDoNot() {
 } // namespace
 
 int main(int argc, char **argv) {
-    SDL_setenv("SDL_VIDEODRIVER", "dummy", 1);
-    SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
-    SDL_setenv("SDL_RENDER_DRIVER", "software", 1);
+    SDL_setenv_unsafe("SDL_VIDEO_DRIVER", "dummy", 1);
+    SDL_setenv_unsafe("SDL_AUDIO_DRIVER", "dummy", 1);
+    SDL_setenv_unsafe("SDL_RENDER_DRIVER", "software", 1);
     const auto *previous_preferences = SDL_getenv("GAME_UI_PREFERENCES_PATH");
     const std::string previous_preferences_path = previous_preferences ? previous_preferences : "";
     const auto preferences_path =
         std::filesystem::temp_directory_path() /
         ("nouraajd-gui-movement-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) +
          ".json");
-    SDL_setenv("GAME_UI_PREFERENCES_PATH", preferences_path.string().c_str(), 1);
+    SDL_setenv_unsafe("GAME_UI_PREFERENCES_PATH", preferences_path.string().c_str(), 1);
     pybind11::scoped_interpreter interpreter;
     if (argc > 0)
         pybind11::module_::import("sys").attr("path").attr("insert")(
@@ -1026,7 +1026,7 @@ int main(int argc, char **argv) {
     testPresentationFailureAndCancellationClearTurnAndMoveState();
     testWrappedStepsPresentButRelocationAndUnregisteredObjectsDoNot();
     testDirectPythonTileHookFlushesPreviousBatchAndWaitsForItsOwnStep();
-    SDL_setenv("GAME_UI_PREFERENCES_PATH", previous_preferences_path.c_str(), 1);
+    SDL_setenv_unsafe("GAME_UI_PREFERENCES_PATH", previous_preferences_path.c_str(), 1);
     std::error_code cleanup_error;
     std::filesystem::remove(preferences_path, cleanup_error);
     std::filesystem::remove(preferences_path.string() + ".tmp", cleanup_error);

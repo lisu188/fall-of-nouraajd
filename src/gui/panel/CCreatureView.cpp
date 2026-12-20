@@ -22,6 +22,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "gui/CLayout.h"
 #include "gui/CTextManager.h"
 #include "gui/CTextureCache.h"
+#include "gui/CSdlTextureSize.h"
 #include "gui/CUiTheme.h"
 #include "gui/object/CStatsGraphicsObject.h"
 #include "object/CCreature.h"
@@ -68,7 +69,7 @@ std::list<std::shared_ptr<CGameGraphicsObject>> CCreatureView::getProxiedObjects
     int height = 1;
     if (gui && !creature->getAnimation().empty()) {
         if (auto texture = gui->getTextureCache()->getTexture(creature->getAnimation())) {
-            SDL_QueryTexture(texture, nullptr, nullptr, &width, &height);
+            fn::sdl::queryTextureSize(texture, width, height);
         }
     }
     graphicsObject->setLayout(
@@ -153,8 +154,7 @@ void CCreatureView::renderObject(std::shared_ptr<CGui> gui, std::shared_ptr<SDL_
     if (!gui || !rect) {
         return;
     }
-    UiTheme::fill(gui->getRenderer(), *rect, UiTheme::Background);
-    UiTheme::stroke(gui->getRenderer(), *rect, UiTheme::Border);
+    UiTheme::paper(gui, *rect);
     auto creature = getCreature();
     if (!creature) {
         return;

@@ -6,7 +6,7 @@ if [[ "${GAME_CONFIGURE_SKIP_APT:-0}" != "1" ]]; then
     sudo apt-get install -y build-essential gcc-15 g++-15 cmake ninja-build ccache clang-format black \
         python3 python3-dev python3-pip python3-venv pybind11-dev python3-pil \
         libboost-dev \
-        libsdl2-dev libsdl2-ttf-dev libsdl2-image-dev \
+        libsdl3-dev libsdl3-ttf-dev libsdl3-image-dev \
         xvfb xauth
 fi
 

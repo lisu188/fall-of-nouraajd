@@ -26,11 +26,13 @@ class CharacterCreationFlowTest(unittest.TestCase):
 
         def fillSize(window, width, height):
             width._obj.value, height._obj.value = 800, 600
+            return True
 
         sdl = types.SimpleNamespace(
             SDL_GetCurrentVideoDriver=Mock(return_value=b"x11"),
             SDL_GetWindowFromID=Mock(side_effect=lambda window_id: 123 if window_id == 7 else None),
-            SDL_SetWindowSize=Mock(),
+            SDL_SetWindowSize=Mock(return_value=True),
+            SDL_SyncWindow=Mock(return_value=True),
             SDL_GetWindowSize=Mock(side_effect=fillSize),
             SDL_GetWindowID=Mock(return_value=7),
             SDL_PushEvent=Mock(return_value=1),
@@ -39,10 +41,11 @@ class CharacterCreationFlowTest(unittest.TestCase):
             patch.object(harness, "load_sdl_library", return_value=sdl),
             patch.object(harness, "focused_sdl_window", return_value=None),
             patch.object(harness, "isOffscreenGameplayChild", return_value=False),
-            patch.dict(os.environ, {"GAME_XVFB_GAMEPLAY_CHILD": "1", "SDL_VIDEODRIVER": "x11"}),
+            patch.dict(os.environ, {"GAME_XVFB_GAMEPLAY_CHILD": "1", "SDL_VIDEO_DRIVER": "x11"}),
         ):
             self.assertEqual((800, 600), harness.push_sdl_window_size_changed_event(800, 600))
             sdl.SDL_SetWindowSize.assert_called_once_with(123, 800, 600)
+            sdl.SDL_SyncWindow.assert_called_once_with(123)
             event = sdl.SDL_PushEvent.call_args.args[0]._obj
             self.assertEqual(7, event.window.windowID)
             self.assertEqual((800, 600), (event.window.data1, event.window.data2))
@@ -50,7 +53,7 @@ class CharacterCreationFlowTest(unittest.TestCase):
                 with self.subTest(child=child, configured=configured, actual=actual):
                     sdl.SDL_GetWindowFromID.reset_mock()
                     sdl.SDL_GetCurrentVideoDriver.return_value = actual
-                    with patch.dict(os.environ, {"GAME_XVFB_GAMEPLAY_CHILD": child, "SDL_VIDEODRIVER": configured}):
+                    with patch.dict(os.environ, {"GAME_XVFB_GAMEPLAY_CHILD": child, "SDL_VIDEO_DRIVER": configured}):
                         with self.assertRaisesRegex(AssertionError, "Expected a focused SDL window"):
                             harness.push_sdl_window_size_changed_event(800, 600)
                     sdl.SDL_GetWindowFromID.assert_not_called()
@@ -62,6 +65,58 @@ class CharacterCreationFlowTest(unittest.TestCase):
                 harness.push_sdl_window_size_changed_event(800, 600)
             self.assertEqual(255, sdl.SDL_GetWindowFromID.call_count)
             sdl.SDL_GetWindowFromID.assert_called_with(255)
+
+    def testOffscreenResizeTargetsOnlyTheSingleVerifiedGameWindow(self):
+        import ctypes
+        import test as harness
+
+        windows = (ctypes.c_void_p * 2)(123, 456)
+        count = 1
+
+        def findWindows(size):
+            size._obj.value = count
+            return windows
+
+        def fillSize(window, width, height):
+            width._obj.value, height._obj.value = 800, 600
+            return True
+
+        def fillMinimum(window, width, height):
+            width._obj.value, height._obj.value = harness.SDL_WINDOW_MIN_WIDTH, harness.SDL_WINDOW_MIN_HEIGHT
+            return True
+
+        sdl = Mock()
+        sdl.SDL_GetWindows.side_effect = findWindows
+        sdl.SDL_GetWindowFlags.return_value = harness.SDL_WINDOW_RESIZABLE
+        sdl.SDL_GetWindowMinimumSize.side_effect = fillMinimum
+        sdl.SDL_GetWindowSize.side_effect = fillSize
+        sdl.SDL_GetWindowID.return_value = 7
+        sdl.SDL_PushEvent.return_value = 1
+
+        with (
+            patch.object(harness, "load_sdl_library", return_value=sdl),
+            patch.object(harness, "focused_sdl_window", return_value=None),
+            patch.object(harness, "isOffscreenGameplayChild", return_value=True),
+            patch.dict(os.environ, {"SDL_VIDEO_DRIVER": "dummy"}),
+        ):
+            sdl.SDL_GetCurrentVideoDriver.return_value = b"dummy"
+            try:
+                harness.assertGameplayWindowResizable(self)
+                self.assertEqual((800, 600), harness.push_sdl_window_size_changed_event(800, 600))
+            except unittest.SkipTest as error:
+                self.fail(f"The isolated window supports resize checks: {error}")
+            sdl.SDL_GetWindowFlags.assert_called_once_with(123)
+            sdl.SDL_SetWindowSize.assert_called_once_with(123, 800, 600)
+            self.assertEqual(2, sdl.SDL_free.call_count)
+            for count in (0, 2):
+                with self.subTest(count=count), self.assertRaisesRegex(AssertionError, "one SDL window"):
+                    harness.push_sdl_window_size_changed_event(800, 600)
+            self.assertEqual(4, sdl.SDL_free.call_count)
+            sdl.SDL_GetCurrentVideoDriver.return_value = b"windows"
+            with self.assertRaisesRegex(AssertionError, "driver"):
+                harness.push_sdl_window_size_changed_event(800, 600)
+            self.assertEqual(4, sdl.SDL_GetWindows.call_count)
+            sdl.SDL_SetWindowSize.assert_called_once()
 
     def choices(self):
         return (

@@ -21,6 +21,8 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "core/CGlobal.h"
 #include "object/CDialog.h"
 #include "object/CObject.h"
+#include <pybind11/functional.h>
+#include <pybind11/stl.h>
 
 namespace py = pybind11;
 

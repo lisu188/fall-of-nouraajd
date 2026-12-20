@@ -73,8 +73,8 @@ class GameplayBranchMcpTest(unittest.TestCase):
         action_path.write_text(json.dumps({"case": case.id, "class": class_id, "seed": seed}) + "\n", encoding="utf-8")
         environment = os.environ.copy()
         environment.update(
-            SDL_VIDEODRIVER="dummy",
-            SDL_AUDIODRIVER="dummy",
+            SDL_VIDEO_DRIVER="dummy",
+            SDL_AUDIO_DRIVER="dummy",
             SDL_RENDER_DRIVER="software",
             LIBGL_ALWAYS_SOFTWARE="1",
             GAME_UI_PREFERENCES_PATH=str(preference_path),

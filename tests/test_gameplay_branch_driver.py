@@ -27,24 +27,82 @@ import subprocess
 
 
 class GameplayBranchDriverTest(unittest.TestCase):
+    def testPresentedCityMovementClosesTheOuterContactDialogWithEscape(self):
+        driver = self.driver()
+        driver.requireIsolatedGui = Mock()
+        driver.engine = Mock(return_value="loop")
+        driver.nativePanel = Mock(side_effect=["dialog", None, None, "loot"])
+        turn = {"__handle__": "turn"}
+        driver.call = Mock(side_effect=[turn, False, None, True, None, False, None, driver.player, True, None, True])
+
+        driver._movePresentedTurn("gui", city_dialogs=True)
+
+        self.assertIn(unittest.mock.call("dialog", "keyboardEvent", "gui", 768, 27), driver.call.call_args_list)
+        self.assertIn(unittest.mock.call("loot", "keyboardEvent", "gui", 768, 13), driver.call.call_args_list)
+        self.assertIn({"nativeLootCollected": True}, driver.actions)
+        self.assertIn({"nativeCityContactDismissed": True}, driver.actions)
+        driver.harness._mcp_tool.assert_called_once_with(None, "engine_release_handles", {"handles": ["turn"]})
+
+    def testPresentedCombatTurnCollectsOnlyThePlayersActualLootAndReleasesItsHandle(self):
+        import mcp
+
+        self.assertIn("startMapTurn", mcp.MCP_ALLOWED_HANDLE_METHODS["CGui"])
+        self.assertEqual({"poll"}, mcp.MCP_ALLOWED_HANDLE_METHODS["CGuiMapTurn"])
+        for owner in ("player", "other"):
+            with self.subTest(owner=owner):
+                driver = self.driver()
+                driver.requireIsolatedGui = Mock()
+                driver.engine = Mock(return_value="loop")
+                driver.nativePanel = Mock(return_value="loot")
+                turn = {"__handle__": "turn"}
+                completed = False
+
+                def call(handle, method, *args):
+                    nonlocal completed
+                    if (handle, method) == ("gui", "startMapTurn"):
+                        return turn
+                    if (handle, method) == (turn, "poll"):
+                        return completed
+                    if (handle, method) == ("loop", "run"):
+                        return
+                    if (handle, method, args) == ("loot", "getObjectProperty", ("creature",)):
+                        return {"__handle__": owner}
+                    if (handle, method, args) == ("loot", "keyboardEvent", ("gui", 768, 13)):
+                        completed = True
+                        return True
+                    if (handle, method) == ("loot", "getParent") and completed:
+                        return None
+                    self.fail((handle, method, args))
+
+                driver.call = call
+                if owner == "player":
+                    driver._movePresentedTurn("gui")
+                    self.assertIn({"nativeLootCollected": True}, driver.actions)
+                else:
+                    with self.assertRaises(AssertionError):
+                        driver._movePresentedTurn("gui")
+                    self.assertFalse(completed)
+                driver.harness._mcp_tool.assert_called_once_with(None, "engine_release_handles", {"handles": ["turn"]})
+                driver.nativePanel.assert_called_once_with("CGameLootPanel", required=False)
+
     def testNativeGuiRequiresAnExplicitCaseAndAnIsolatedSoftwareDisplay(self):
         driver = self.driver()
-        isolated = {"SDL_VIDEODRIVER": "dummy", "SDL_RENDER_DRIVER": "software", "SDL_AUDIODRIVER": "dummy"}
+        isolated = {"SDL_VIDEO_DRIVER": "dummy", "SDL_RENDER_DRIVER": "software", "SDL_AUDIO_DRIVER": "dummy"}
         with patch.dict("os.environ", isolated):
             with self.assertRaisesRegex(AssertionError, "Only declared isolated GUI"):
                 driver.engine("CGameLoader.loadGui", driver.game)
             driver.case = replace(driver.case, isolated_gui=True)
             driver.engine("CGameLoader.loadGui", driver.game)
             for key, value in (
-                ("SDL_VIDEODRIVER", "windows"),
-                ("SDL_VIDEODRIVER", "wayland"),
+                ("SDL_VIDEO_DRIVER", "windows"),
+                ("SDL_VIDEO_DRIVER", "wayland"),
                 ("SDL_RENDER_DRIVER", "opengl"),
-                ("SDL_AUDIODRIVER", "default"),
+                ("SDL_AUDIO_DRIVER", "default"),
             ):
                 with self.subTest(key=key, value=value), patch.dict("os.environ", {key: value}):
                     with self.assertRaises(AssertionError):
                         driver.engine("CGameLoader.loadGui", driver.game)
-        with patch.dict("os.environ", {**isolated, "SDL_VIDEODRIVER": "x11", "GAME_XVFB_GAMEPLAY_CHILD": ""}):
+        with patch.dict("os.environ", {**isolated, "SDL_VIDEO_DRIVER": "x11", "GAME_XVFB_GAMEPLAY_CHILD": ""}):
             with self.assertRaises(AssertionError):
                 driver.engine("CGameLoader.loadGui", driver.game)
         with self.assertRaisesRegex(AssertionError, "manipulate randomness"):
@@ -73,9 +131,9 @@ class GameplayBranchDriverTest(unittest.TestCase):
         self.enterContext(
             patch.dict(
                 "os.environ",
-                SDL_VIDEODRIVER="dummy",
+                SDL_VIDEO_DRIVER="dummy",
                 SDL_RENDER_DRIVER="software",
-                SDL_AUDIODRIVER="dummy",
+                SDL_AUDIO_DRIVER="dummy",
             )
         )
         state = {"children": [], "focus": -1, "index": 0, "confirmed": False, "dismissed": False, "calls": []}
@@ -212,6 +270,18 @@ class GameplayBranchDriverTest(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "Native inventory reader contents"):
             driver.chooseUi("nativeDialog", action, reader_title="Niklos", reader_lines=["Potion x1"])
 
+    def testImmediateReplyRequiresRecordedSelectionAndNoNestedInteraction(self):
+        driver, state, action = self.guiDriver(missing=True)
+        witness = driver.chooseUi("nativeDialog", action, immediate=True)
+        self.assertEqual(("nativeImmediateReply", 1), (witness["kind"], witness["nativeOptionSeq"]))
+        self.assertEqual([], state["children"])
+        driver, _, action = self.guiDriver()
+        with self.assertRaisesRegex(AssertionError, "Unexpected nested interaction"):
+            driver.chooseUi("nativeDialog", action, immediate=True)
+        driver, _, action = self.guiDriver(missing=True, wrong_receipt=True)
+        with self.assertRaisesRegex(AssertionError, "exact input receipt"):
+            driver.chooseUi("nativeDialog", action, immediate=True)
+
     def testUiRouteRejectsHeadlessCancellationMissingNativeReceiptAndAbsentSelection(self):
         for mutation in ({"missing": True}, {"wrong_receipt": True}, {}):
             with self.subTest(mutation=mutation):
@@ -290,12 +360,82 @@ class GameplayBranchDriverTest(unittest.TestCase):
         self.assertNotEqual(canonicalNativeState({"other": ""}), canonicalNativeState({}))
         self.assertNotEqual(canonicalNativeState({"campaign_unrecognized": ""}), canonicalNativeState({}))
 
+    def testReloadRetiresCityRosterHandlesWithoutReleasingTheCurrentPlayerOrUnrelatedHandles(self):
+        import mcp
+
+        server = mcp.EngineMcpServer(Path.cwd(), Path("cmake-build-release"))
+        self.addCleanup(server.close)
+        driver = self.driver()
+        driver.assertSurvival = Mock()
+        driver.properties = Mock(return_value={})
+        driver.pump = Mock()
+        persistent = server._serialize_result(object())
+        roster = []
+
+        def refresh():
+            # Four natural checkpoint loads scan more than one session's allowance of city actors.
+            roster[:] = [object() for _ in range(2774)]
+            driver.player = server._serialize_result(roster[0])
+            driver.game_map = server._serialize_result(object())
+
+        def rawCall(owner, method, *args):
+            if method == "getObjects":
+                self.assertEqual(driver.game_map, owner)
+                return server._serialize_result(roster, include_handle_methods=False)
+            return {"getTurn": 5, "getStringProperty": "", "getBoolProperty": False}[method]
+
+        def release(session, name, arguments):
+            self.assertEqual("engine_release_handles", name)
+            self.assertNotIn(first[0]["__handle__"], arguments["handles"])
+            request = {"name": name, "arguments": arguments}
+            return server._call_tool(request, transport="stdio", session_id=None)["structuredContent"]
+
+        driver.refresh = refresh
+        driver._rawCall = rawCall
+        driver.harness._mcp_tool.side_effect = release
+
+        def engine(method, *args):
+            if method == "CGameLoader.loadGame":
+                return server._serialize_result(object())
+            return True
+
+        driver.engine = engine
+        refresh()
+        with patch("tests.gameplay_branch_driver.verifyJournals", return_value={}):
+            for checkpoint in range(4):
+                first = driver.call(driver.game_map, "getObjects")
+                self.assertEqual(first[0], driver.player)
+                roster.pop()
+                self.assertEqual(first[:-1], driver.call(driver.game_map, "getObjects"))
+                self.assertIn(first[-1]["__handle__"], server.handles)
+                if checkpoint == 3:
+                    # Even at capacity the replacement game must be able to acquire its first handle.
+                    remaining = mcp.MAX_MCP_HANDLES_PER_SESSION - len(server.handles)
+                    server._serialize_result([object() for _ in range(remaining)], include_handle_methods=False)
+                    self.assertEqual(len(server.handles), mcp.MAX_MCP_HANDLES_PER_SESSION)
+                driver.saveAndReload(str(checkpoint))
+        self.assertEqual(4, driver.harness._mcp_tool.call_count)
+        self.assertIn(persistent["__handle__"], server.handles)
+        self.assertNotIn(first[-1]["__handle__"], server.handles)
+
+    def testFailedSavePreservesCurrentRosterHandles(self):
+        driver = self.driver()
+        driver._rawCall.return_value = [driver.player, {"__handle__": "actor"}]
+        driver.call(driver.game_map, "getObjects")
+        driver.assertSurvival = Mock()
+        driver.properties = Mock(return_value={})
+        driver.engine = Mock(return_value=False)
+        with patch("tests.gameplay_branch_driver.verifyJournals", return_value={}):
+            with self.assertRaises(AssertionError):
+                driver.saveAndReload("failed")
+        driver.harness._mcp_tool.assert_not_called()
+
     def castleCheckpointDriver(self, before, after, *, after_map="castleHomecoming", after_turn=41):
-        driver = GameplayBranchDriver.__new__(GameplayBranchDriver)
-        driver.test = self
+        driver = self.driver()
         driver.game = {"__handle__": "oldGame"}
         driver.game_map = {"__handle__": "oldMap"}
         driver.player = {"__handle__": "oldPlayer"}
+        driver._map_scan_handles = set()
         driver.map_name = "castleHomecoming"
         driver.assertSurvival = Mock()
         driver.pump = Mock()
@@ -339,6 +479,26 @@ class GameplayBranchDriverTest(unittest.TestCase):
 
         driver.call, driver.engine, driver.refresh = call, engine, refresh
         return driver, state
+
+    def testCheckpointReleasesAllScannedMapObjectsOnceBeforeLoadingAnotherWorld(self):
+        driver, state = self.castleCheckpointDriver({}, {})
+        driver.harness, driver.session = Mock(), object()
+        driver._ephemeral_handles = set()
+        driver.record = Mock()
+        handles = [{"__handle__": f"actor{i}"} for i in range(2500)]
+        driver._rawCall = Mock(side_effect=[handles, handles[1:] + [driver.player]])
+        for _ in range(2):
+            GameplayBranchDriver.call(driver, driver.game_map, "getObjects")
+        driver.harness._mcp_tool.assert_not_called()
+        driver.harness._mcp_tool.side_effect = lambda *args: self.assertFalse(state["loaded"])
+        with patch("tests.gameplay_branch_driver.verifyJournals", return_value={}):
+            driver.saveAndReload("after-city-inspection")
+        expected = sorted(obj["__handle__"] for obj in handles)
+        driver.harness._mcp_tool.assert_called_once_with(
+            driver.session, "engine_release_handles", {"handles": expected}
+        )
+        self.assertFalse(driver._map_scan_handles)
+        self.assertTrue(state["loaded"])
 
     def testCastlePortalCheckpointUsesNativeClearedStringWithoutLosingArrivalTokens(self):
         for initial, restored in (("", None), (None, ""), (None, None), ("3,7,0", "3,7,0")):
@@ -2218,6 +2378,19 @@ class GameplayBranchDriverTest(unittest.TestCase):
                 self.assertTrue(driver._player_entries[0]["cause"]["isPlayer"])
                 self.assertEqual(2 + int(not initial), after_tick.call_count)
                 driver.step.assert_not_called()
+
+    def testNpcReentryFiltersWalkablePortalsBeforeRequestingNativeMovement(self):
+        for safe_neighbor in ((0, 0, 0), None):
+            with self.subTest(safe_neighbor=safe_neighbor), tempfile.TemporaryDirectory() as directory:
+                driver, state, _actor, _ = self.npcOverlapDriver(directory)
+                if safe_neighbor:
+                    driver.navigateTo("ritualWitness", can_depart=lambda point: point == safe_neighbor)
+                    self.assertEqual([(1, 0, 0), safe_neighbor, (1, 0, 0)], [point for _, _, point in state["targets"]])
+                    self.assertEqual((2, 1), (driver.steps, len(driver._player_entries)))
+                else:
+                    with self.assertRaisesRegex(AssertionError, "No authored NPC re-entry departure"):
+                        driver.navigateTo("ritualWitness", can_depart=lambda point: False)
+                    self.assertEqual((0, 0), (driver.steps, len(driver._player_entries)))
 
     def testNpcDepartureReplansARealBlockedTargetWithoutCountingTheStationaryAttempt(self):
         with tempfile.TemporaryDirectory() as directory:

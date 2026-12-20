@@ -563,7 +563,7 @@ class DefeatContinuationSourceTest(unittest.TestCase):
         core = (ROOT / "src/core/CCoreTypeRegistration.cpp").read_text()
         types = (ROOT / "src/core/CTypes.h").read_text()
         self.assertIn("V_PROPERTY(CItem, std::shared_ptr<CStats>, bonus", item)
-        self.assertIn("CTypes::register_type<CStats, CGameObject>();", core)
+        self.assertIn("CTypes::register_type<CStats>();", core)
         self.assertIn("registerCodec(typeid(std::shared_ptr<T>), game_object_pointer_serializer());", types)
         self.assertIn('{"bonus", json{{"unitCodecProbe", true}}}', native)
         probe = self.requiredBlock(self.native, "class DefeatCodecBoundaryProbe")

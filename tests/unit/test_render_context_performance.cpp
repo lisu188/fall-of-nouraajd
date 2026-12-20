@@ -17,6 +17,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
 #include "core/CAsync.h"
+#include "test_sdl_helpers.h"
 #include "core/CController.h"
 #include "core/CGame.h"
 #include "core/CGameContext.h"
@@ -38,7 +39,9 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "gui/panel/CGameCampaignBrowserPanel.h"
 #include "gui/panel/CGameCharacterPanel.h"
 #include "gui/panel/CGameLootPanel.h"
+#include "gui/panel/CGameQuestPanel.h"
 #include "gui/panel/CGameTextPanel.h"
+#include "gui/object/CMapGraphicsObject.h"
 #include "gui/object/CMinimapGraphicsObject.h"
 #include "gui/panel/CListView.h"
 #include "gui/object/CGameGraphicsObject.h"
@@ -90,18 +93,18 @@ class CountingRenderLayout : public CLayout {
 };
 
 std::shared_ptr<CGui> make_headless_gui() {
-    SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
     return std::make_shared<CGui>();
 }
 
 fn::sdl::TexturePtr make_solid_texture(const std::shared_ptr<CGui> &gui) {
     auto surface = fn::sdl::SurfacePtr(
-        SDL_SAFE(SDL_CreateRGBSurfaceWithFormat(0, SCENE_TILE_SIZE, SCENE_TILE_SIZE, 32, SDL_PIXELFORMAT_RGBA32)));
+        SDL_SAFE(SDL_CreateSurface(SCENE_TILE_SIZE, SCENE_TILE_SIZE, SDL_PIXELFORMAT_RGBA32)));
     if (!surface) {
         return nullptr;
     }
-    SDL_SAFE(SDL_FillRect(surface.get(), nullptr, SDL_MapRGBA(surface->format, 32, 96, 160, 255)));
+    SDL_SAFE(fn::sdl::fillSurface(surface.get(), nullptr, SDL_Color{32, 96, 160, 255}));
     return fn::sdl::TexturePtr(SDL_SAFE(SDL_CreateTextureFromSurface(gui->getRenderer(), surface.get())));
 }
 
@@ -373,7 +376,7 @@ void testTerrainTextureScalingIsReusedAndBounded() {
         return;
     int width = 0;
     int height = 0;
-    SDL_QueryTexture(texture, nullptr, nullptr, &width, &height);
+    fn::sdl::queryTextureSize(texture, width, height);
     expect_true(width == target.w && height == target.h,
                 "eligible software terrain must use a texture at the actual tile size");
     const auto loads = cache->getTextureLoadCountForTesting();
@@ -392,8 +395,89 @@ void testTerrainTextureScalingIsReusedAndBounded() {
                 "tile size changes must replace the single scaled extent retained for each terrain path");
     expect_true(cache->getTileTextureBuildCountForTesting() == builds + 3,
                 "each new terrain extent must scale exactly once");
+    const auto initialLoads = cache->getTextureLoadCountForTesting();
+    const auto original = cache->getTexture("images/tiles/grass");
+    expect_true(original && cache->getTexture("images/tiles/grass.png") == original &&
+                    cache->getTexture("images/tiles/grass") == original,
+                "extensionless and explicit PNG paths must reuse the same original texture");
+    expect_true(cache->getTextureLoadCountForTesting() == initialLoads + 1,
+                "both spellings of a texture path must perform a single image load");
     std::cout << "[terrain texture cache] repeated lookups=" << lookups << " repeated loads=0 repeated scales=0"
               << " retained extents=" << cache->getTileTextureEntryCountForTesting() << " extent budget=1\n";
+}
+
+void testRotatedTerrainProxiesShareOneScaledTexture() {
+    auto gui = make_headless_gui();
+    auto game = std::make_shared<CGame>();
+    auto map = std::make_shared<CMap>();
+    gui->setGame(game);
+    game->setGui(gui);
+    game->setMap(map);
+    map->setGame(game);
+    auto handler = game->getObjectHandler();
+    handler->registerType("CAnimation", [] { return std::make_shared<CAnimation>(); });
+    handler->registerType("CStaticAnimation", [] { return std::make_shared<CStaticAnimation>(); });
+    handler->registerType("CPlayerController", [] { return std::make_shared<CPlayerController>(); });
+    handler->registerType("CPlayerFightController", [] { return std::make_shared<CPlayerFightController>(); });
+    map->setXBounds({{0, 4}});
+    map->setYBounds({{0, 0}});
+    map->setTerrainRotationVariation(true);
+    for (int x = 0; x <= 4; ++x) {
+        auto tile = std::make_shared<CTile>();
+        tile->setGame(game);
+        tile->setTileType("grass");
+        tile->setAnimation("images/tiles/grass");
+        tile->setCanStep(true);
+        map->addTile(tile, x, 0, 0);
+    }
+    auto player = std::make_shared<CPlayer>();
+    player->setGame(game);
+    auto stats = std::make_shared<CStats>();
+    stats->setStamina(10);
+    player->setBaseStats(stats);
+    player->setHp(player->getHpMax());
+    map->setPlayer(player);
+
+    auto world = std::make_shared<CMapGraphicsObject>();
+    world->setGame(game);
+    std::vector<std::shared_ptr<CStaticAnimation>> proxies;
+    for (const int x : {1, 3, 4}) {
+        auto graphics = world->getProxiedObjects(gui, gui->getTileCountX() / 2 + x + 1, gui->getTileCountY() / 2 + 1);
+        auto proxy = graphics.empty() ? nullptr : std::dynamic_pointer_cast<CStaticAnimation>(graphics.front());
+        expect_true(proxy && proxy->getObject() == map->getTile(x, 0, 0),
+                    "the guard must render the map's own proxy for each rotated grass cell");
+        if (proxy)
+            proxies.push_back(proxy);
+    }
+    auto target = CUtil::rect(32, 32, 32, 32);
+    auto cache = gui->getTextureCache();
+    for (const auto &proxy : proxies)
+        proxy->renderObject(gui, target, 0);
+    const auto loads = cache->getTextureLoadCountForTesting();
+    const auto builds = cache->getTileTextureBuildCountForTesting();
+    const auto entries = cache->getTileTextureEntryCountForTesting();
+    expect_true(loads == 1 && builds == 1 && entries == 1,
+                "all three rotated orientations must share one decoded and scaled grass texture");
+
+    constexpr std::size_t frames = 64;
+    gui->getRenderContext().resetStats();
+    performance_guard::resetMapCoordinateLookupProbe();
+    for (std::size_t frame = 0; frame < frames; ++frame)
+        for (const auto &proxy : proxies)
+            proxy->renderObject(gui, target, static_cast<int>(frame));
+    const auto lookups = performance_guard::mapCoordinateLookupProbeCount();
+    performance_guard::disableMapCoordinateLookupProbe();
+    const auto &copies = gui->getRenderContext().getStats();
+    expect_true(lookups == 0 && cache->getTextureLoadCountForTesting() == loads &&
+                    cache->getTileTextureBuildCountForTesting() == builds &&
+                    cache->getTileTextureEntryCountForTesting() == entries,
+                "warm rotated draws must perform zero map lookups, decodes, or scales and retain one texture extent");
+    expect_true(copies.attemptedCopies == frames * 3 && copies.successfulCopies == frames * 3,
+                "each rotated terrain cell must perform exactly one successful native copy per frame");
+    std::cout << "[rotated terrain proxies] frames=" << frames << " copies=" << copies.successfulCopies
+              << " copy budget=" << frames * 3 << " texture loads=" << loads << " scales=" << builds
+              << " retained extents=" << entries << " budgets=1/1/1 warm coordinate lookups=" << lookups << '\n';
+    game->getContext()->shutdown();
 }
 
 // Operation-count guard (no wall-clock timing): every valid copy request must
@@ -546,6 +630,64 @@ void test_choice_layout_does_not_rasterize_hidden_rows_on_redraw() {
     std::cout << "[choice layout] rows=700 redraws=4 redraw texture loads=" << redrawLoads << " budget=0\n";
 }
 
+void testCharacterPreviewReusesPortraitAndText() {
+    auto gui = make_headless_gui();
+    auto browser = std::make_shared<CGameCampaignBrowserPanel>();
+    auto layout = std::make_shared<CLayout>();
+    const auto bounds = CUtil::rect(0, 0, 752, 564);
+    layout->setRuntimeRect(bounds);
+    browser->setLayout(layout);
+    browser->configureCharacterChoices(
+        {{"warrior",
+          "Warrior",
+          "",
+          true,
+          {{"human", "Strength 14\nAgility 6\nStamina 11\nIntelligence 4\nHealth 77\nMana 98"}},
+          "images/players/warrior.png"}},
+        {{"human", "Human", "Balanced", true}});
+    browser->renderObject(gui, bounds, 0);
+    browser->keyboardEvent(gui, SDL_EVENT_KEY_DOWN, SDLK_TAB);
+    browser->keyboardEvent(gui, SDL_EVENT_KEY_DOWN, SDLK_TAB);
+    browser->renderObject(gui, bounds, 0);
+    const auto text = gui->getTextManager();
+    const auto art = gui->getTextureCache();
+    const auto textLoads = text->getTextureLoadCount();
+    const auto artLoads = art->getTextureLoadCountForTesting();
+    expect_true(browser->getArtworkBounds().w > 0 && !browser->getVisibleDetailText().empty(),
+                "the character preview guard exercises both portrait and text");
+    for (int frame = 0; frame < 25; ++frame)
+        browser->renderObject(gui, bounds, 0);
+    const auto newText = text->getTextureLoadCount() - textLoads;
+    const auto newArt = art->getTextureLoadCountForTesting() - artLoads;
+    expect_true(newText == 0 && newArt == 0, "redrawing a character preview must reuse warm text and artwork");
+    std::cout << "[character preview] redraws=25 text loads=" << newText << " art loads=" << newArt << " budget=0\n";
+}
+
+void testJournalReusesVisibleLinesAndScrollHint() {
+    auto gui = make_headless_gui();
+    auto journal = std::make_shared<CGameQuestPanel>();
+    gui->applyUiPreferences(R"({"uiScale":200,"textScale":200})");
+    for (int i = 0; i < 80; ++i)
+        gui->notify("Entry " + std::to_string(i) + " on the long road to the ruined tower.");
+    journal->showHistory(gui);
+    const auto viewport = CUtil::rect(0, 0, 660, 240);
+    journal->renderSelectedQuest(gui, viewport, 0);
+    journal->keyboardEvent(gui, SDL_EVENT_KEY_DOWN, SDLK_END);
+    journal->renderSelectedQuest(gui, viewport, 0);
+    expect_true(journal->getDetailsScrollOffset() > 0, "the performance fixture must reach an overflowing page");
+    const auto warm = gui->getTextManager()->getTextureLoadCount();
+    gui->getRenderContext().resetStats();
+    for (int frame = 0; frame < 25; ++frame)
+        journal->renderSelectedQuest(gui, viewport, 0);
+    const auto loads = gui->getTextManager()->getTextureLoadCount() - warm;
+    const auto copies = gui->getRenderContext().getStats();
+    expect_true(loads == 0, "the warm journal must reuse the visible entry and its scroll hint");
+    expect_true(copies.successfulCopies >= 50 && copies.successfulCopies <= 100 && copies.failedCopies == 0,
+                "each enlarged journal redraw must copy a visible entry and hint without drawing offscreen history");
+    std::cout << "[journal details] redraws=25 texture loads=" << loads
+              << " budget=0 copies=" << copies.successfulCopies << " budget=100\n";
+}
+
 void test_detail_layout_draws_only_visible_cached_paragraphs() {
     auto gui = make_headless_gui();
     auto textManager = gui->getTextManager();
@@ -593,7 +735,7 @@ void test_reward_receipt_draws_only_visible_cached_rows() {
     rewards->setItems(items);
     const auto viewport = CUtil::rect(0, 0, 600, 180);
     rewards->renderRewards(gui, viewport, 0);
-    rewards->mouseWheelEvent(gui, SDL_MOUSEWHEEL, 1, 1, 0, -1000000);
+    rewards->mouseWheelEvent(gui, SDL_EVENT_MOUSE_WHEEL, 1, 1, 0, -1000000);
     textManager->clearCache();
     const auto coldLoads = textManager->getTextureLoadCount();
     rewards->renderRewards(gui, viewport, 0);
@@ -728,7 +870,8 @@ void testCharacterPagerReservationKeepsWarmLayoutWorkBounded() {
     gui->setGame(game);
     gui->setWidth(1920);
     gui->setHeight(1080);
-    gui->applyUiPreferences(R"({"uiScale":100,"textScale":100})");
+    expect_true(gui->applyUiPreferences(R"({"uiScale":100,"textScale":100})"),
+                "the character pager must use the requested 100% layout scale");
     auto map = std::make_shared<CMap>();
     game->setMap(map);
     map->setGame(game);
@@ -805,7 +948,8 @@ void testCharacterPagerReservationKeepsWarmLayoutWorkBounded() {
               << " refresh budget=0 text loads=" << textures << " text budget=0\n";
     gui->setWidth(1920);
     gui->setHeight(600);
-    gui->applyUiPreferences(R"({"uiScale":150,"textScale":150})");
+    expect_true(gui->applyUiPreferences(R"({"uiScale":150,"textScale":150})"),
+                "the character pager must use the requested 150% layout scale");
     shell->setRect(58, 18, 1804, 564);
     list->setTileSize(64);
     list->setSearchable(true);
@@ -860,16 +1004,23 @@ void testLoadingReaderReusesWarmTextures() {
     const auto initialLoads = text->getTextureLoadCount() - before;
     expect_true(initialLoads > 0 && initialLoads <= 8, "the waiting reader uses a bounded initial texture set");
     const auto warm = text->getTextureLoadCount();
+    const auto artLoads = gui->getTextureCache()->getTextureLoadCountForTesting();
     gui->getRenderContext().resetStats();
     for (int frame = 0; frame < 25; ++frame)
         gui->render(0);
     const auto redrawLoads = text->getTextureLoadCount() - warm;
     const auto copies = gui->getRenderContext().getStats();
+    const auto artRedrawLoads = gui->getTextureCache()->getTextureLoadCountForTesting() - artLoads;
+    expect_true(artLoads >= 3 && artRedrawLoads == 0,
+                "the chart, writing paper and plate must come from the warm texture cache");
+    expect_true(copies.attemptedCopies <= 25 * (2 + 9 + 3),
+                "each reader frame draws two sheets, nine button slices and three text runs at most");
     expect_true(redrawLoads == 0, "an unchanged waiting footer and message load zero textures over 25 redraws");
     expect_true(copies.successfulCopies > 0 && copies.failedCopies == 0 && reader->getParent() == gui,
                 "the waiting reader renders successfully and remains attached after redraws");
     std::cout << "[loading reader] redraws=25 initial loads=" << initialLoads
-              << " initial budget=8 redraw loads=" << redrawLoads << " redraw budget=0\n";
+              << " initial budget=8 redraw loads=" << redrawLoads << " redraw budget=0 art loads=" << artRedrawLoads
+              << " copies=" << copies.attemptedCopies << " budget=350\n";
     reader->close();
 }
 
@@ -1157,6 +1308,40 @@ void testMinimapTerrainRevisionAvoidsUnchangedCollectionWork() {
                 "all64 actual shared-marker moves must update B alone while A keeps its registry snapshot");
     expect_true(map->getTurn() == turn && player->getCoords() == coords && player->getHp() == hp && !map->isMoving(),
                 "minimap work measurement must preserve gameplay turns, player state and movement");
+    map->setViewAreas({{"West room", {0, 0, 0, 2, 2}}, {"East room", {2, 0, 0, 2, 2}}});
+    const auto firstArea = map->getViewAreaAt({0, 0, 0});
+    expect_true(firstArea && firstArea->label == "West room" && map->getPlacedTilesInViewArea(*firstArea).size() == 4 &&
+                    map->isViewCellVisible({0, 0, 0}, {1, 1, 0}) && !map->isViewCellVisible({0, 0, 0}, {2, 0, 0}) &&
+                    !map->isViewCellVisible({0, 0, 0}, {0, 0, 1}),
+                "a packed room includes only its own tiles and actors");
+    player->relocateWithoutMoveHooks({0, 0, 0});
+    const auto roomBuilds = minimap->getTerrainTextureBuildCount();
+    performance_guard::resetMapTileTraversalProbe();
+    minimap->renderObject(gui, rect, 0);
+    minimap->renderObject(gui, rect, 0);
+    player->relocateWithoutMoveHooks({2, 0, 0});
+    minimap->renderObject(gui, rect, 0);
+    const auto roomWork = performance_guard::mapTileTraversalWork();
+    performance_guard::disableMapTileTraversalProbe();
+    const auto secondArea = map->getViewAreaAt(player->getCoords());
+    expect_true(secondArea && secondArea->label == "East room" && roomWork.viewAreaCandidates == 8 &&
+                    roomWork.snapshots == 0 && roomWork.directVisits == 0 &&
+                    minimap->getTerrainTextureBuildCount() == roomBuilds + 2,
+                "two four-cell rooms must redraw once each with eight tile probes across the level transition");
+    bool invalid = false;
+    try {
+        map->setViewAreas({{"West room", {0, 0, 0, 3, 3}}, {"Overlapping", {2, 0, 0, 2, 2}}});
+    } catch (const std::invalid_argument &) {
+        invalid = true;
+    }
+    expect_true(invalid && !map->isViewCellVisible({3, 1, 0}, {1, 1, 0}) &&
+                    !map->isViewCellVisible({4, 1, 0}, {3, 1, 0}),
+                "invalid atlas replacement preserves the last atlas and unassigned cells hide their neighbors");
+    map->setViewAreas({});
+    expect_true(!map->getViewAreaAt({2, 1, 0}) && map->isViewCellVisible({2, 1, 0}, {0, 0, 0}),
+                "maps without an atlas retain full level visibility");
+    std::cout << "[minimap packed rooms] areas=2 tileCandidates=" << roomWork.viewAreaCandidates
+              << " fullSnapshots=" << roomWork.snapshots << "\n";
     std::cout << "[minimap terrain revision] tiles=" << tileCount << " frames=" << frames
               << " warm snapshots=" << warm.snapshots << " snapshot references=" << warm.snapshotReferences
               << " snapshot budget=0 fresh visits=" << warm.directVisits << " visit budget=0"
@@ -1174,10 +1359,13 @@ void run_render_context_performance_tests() {
     testBackgroundFreeObjectsResolveLayoutOnlyForDrawing();
     testUnchangedLayoutValuesAreParsedOnlyOnce();
     testTerrainTextureScalingIsReusedAndBounded();
+    testRotatedTerrainProxiesShareOneScaledTexture();
     test_render_context_bulk_copy_accounting_is_exact();
     test_render_context_stable_scene_frame_copies_do_not_grow();
     test_styled_text_reuses_bounded_cache();
     test_choice_layout_does_not_rasterize_hidden_rows_on_redraw();
+    testCharacterPreviewReusesPortraitAndText();
+    testJournalReusesVisibleLinesAndScrollHint();
     test_detail_layout_draws_only_visible_cached_paragraphs();
     test_reward_receipt_draws_only_visible_cached_rows();
     testCharacterAbilityDetailsReuseTexturesAndRefreshAvailability();

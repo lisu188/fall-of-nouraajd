@@ -45,16 +45,29 @@ namespace {
 
 class ScopedCurrentPath {
   public:
-    explicit ScopedCurrentPath(std::filesystem::path replacement)
-        : originalPath(std::filesystem::current_path()), replacementPath(std::move(replacement)) {
-        std::filesystem::current_path(replacementPath);
+    explicit ScopedCurrentPath(const std::filesystem::path &replacement)
+        : originalPath(std::filesystem::current_path()) {
+        std::filesystem::current_path(replacement);
     }
 
-    ~ScopedCurrentPath() { std::filesystem::current_path(originalPath); }
+    ScopedCurrentPath(const ScopedCurrentPath &) = delete;
+    ScopedCurrentPath &operator=(const ScopedCurrentPath &) = delete;
+
+    ~ScopedCurrentPath() {
+        if (!restored) {
+            std::error_code ignored;
+            std::filesystem::current_path(originalPath, ignored);
+        }
+    }
+
+    void restore() {
+        std::filesystem::current_path(originalPath);
+        restored = true;
+    }
 
   private:
     std::filesystem::path originalPath;
-    std::filesystem::path replacementPath;
+    bool restored = false;
 };
 
 std::string json_string_value(const std::shared_ptr<const json> &node, const std::string &key) {
@@ -206,11 +219,21 @@ void test_resource_provider_save_uses_provider_root_when_cwd_changes() {
     const auto tempRoot = std::filesystem::temp_directory_path() / ("resource-provider-cwd-" + std::to_string(nonce));
     std::filesystem::create_directories(tempRoot / "save");
     const auto cwdSavePath = tempRoot / logicalSavePath;
+    const auto originalPath = std::filesystem::current_path();
+    struct Interrupted {};
+    try {
+        const ScopedCurrentPath cwd(tempRoot);
+        throw Interrupted{};
+    } catch (const Interrupted &) {
+        expect_true(std::filesystem::current_path() == originalPath,
+                    "an interrupted fixture must restore its caller's working directory");
+    }
 
     {
         ScopedCurrentPath cwd(tempRoot);
         expect_true(provider->save(logicalSavePath, "{\"providerRoot\":true}"),
                     "provider save should succeed from unrelated cwd");
+        cwd.restore();
     }
 
     expect_true(std::filesystem::exists(providerSavePath), "save should be written under provider resource root");

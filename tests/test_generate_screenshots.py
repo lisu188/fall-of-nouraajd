@@ -31,7 +31,7 @@ class ScreenshotDisplayIsolationTest(unittest.TestCase):
 
     def testCaptureSdlResolvesRegisteredWindowsDependencyWhenAppLocalCopyIsAbsent(self):
         build_dir = Path("selected-build")
-        ctypes, utility, sdl = self.sdlFixture("SDL2.dll")
+        ctypes, utility, sdl = self.sdlFixture("SDL3.dll")
         with (
             patch.object(generate_screenshots, "_selected_build_dir", return_value=build_dir),
             patch.object(generate_screenshots.os, "name", "nt"),
@@ -43,16 +43,16 @@ class ScreenshotDisplayIsolationTest(unittest.TestCase):
             except RuntimeError:
                 loaded = None
         self.assertIs(
-            sdl, loaded, "Windows must resolve an already-loaded/registered SDL2.dll after build-local misses"
+            sdl, loaded, "Windows must resolve an already-loaded/registered SDL3.dll after build-local misses"
         )
         self.assertEqual(
-            [str(build_dir / "Release/SDL2.dll"), str(build_dir / "SDL2.dll"), "SDL2.dll"],
+            [str(build_dir / "Release/SDL3.dll"), str(build_dir / "SDL3.dll"), "SDL3.dll"],
             [call.args[0] for call in ctypes.CDLL.call_args_list],
         )
 
     def testCaptureSdlStillPrefersTheActiveBuildConfiguration(self):
         build_dir = Path("selected-build")
-        expected = str(build_dir / "Release/SDL2.dll")
+        expected = str(build_dir / "Release/SDL3.dll")
         ctypes, utility, sdl = self.sdlFixture(expected, b"offscreen")
         with (
             patch.object(generate_screenshots, "_selected_build_dir", return_value=build_dir),
@@ -65,7 +65,7 @@ class ScreenshotDisplayIsolationTest(unittest.TestCase):
 
     def testCaptureSdlKeepsPosixLookupOrder(self):
         build_dir = Path("selected-build")
-        expected = "/existing/libSDL2.so"
+        expected = "/existing/libSDL3.so"
         ctypes, utility, sdl = self.sdlFixture(expected)
         utility.find_library.return_value = expected
         with (
@@ -76,13 +76,13 @@ class ScreenshotDisplayIsolationTest(unittest.TestCase):
         ):
             self.assertIs(sdl, generate_screenshots.captureSdl())
         self.assertEqual(
-            [str(build_dir / "Release/SDL2.dll"), str(build_dir / "SDL2.dll"), expected],
+            [str(build_dir / "Release/SDL3.dll"), str(build_dir / "SDL3.dll"), expected],
             [call.args[0] for call in ctypes.CDLL.call_args_list],
         )
 
     def testCaptureSdlStillRejectsNonisolatedVideoDrivers(self):
         build_dir = Path("selected-build")
-        expected = str(build_dir / "Release/SDL2.dll")
+        expected = str(build_dir / "Release/SDL3.dll")
         for driver in (b"windows", b"x11"):
             ctypes, utility, _sdl = self.sdlFixture(expected, driver)
             with (
@@ -144,12 +144,12 @@ class ScreenshotDisplayIsolationTest(unittest.TestCase):
     def testWindowsAlwaysUsesOffscreenSoftwareRendering(self):
         with (
             patch.object(generate_screenshots.os, "name", "nt"),
-            patch.dict(generate_screenshots.os.environ, {"SDL_VIDEODRIVER": "windows"}, clear=True),
+            patch.dict(generate_screenshots.os.environ, {"SDL_VIDEO_DRIVER": "windows"}, clear=True),
         ):
             generate_screenshots._reexec_under_xvfb_if_needed()
-            self.assertEqual("dummy", generate_screenshots.os.environ["SDL_VIDEODRIVER"])
+            self.assertEqual("dummy", generate_screenshots.os.environ["SDL_VIDEO_DRIVER"])
             self.assertEqual("software", generate_screenshots.os.environ["SDL_RENDER_DRIVER"])
-            self.assertEqual("dummy", generate_screenshots.os.environ["SDL_AUDIODRIVER"])
+            self.assertEqual("dummy", generate_screenshots.os.environ["SDL_AUDIO_DRIVER"])
 
     def testExistingLinuxDesktopIsNeverAnImplicitFallback(self):
         with (
@@ -165,7 +165,7 @@ class ScreenshotDisplayIsolationTest(unittest.TestCase):
     def testVideoCaptureCannotFallBackToThePlayersDesktop(self):
         with (
             patch.object(generate_walkthrough_video.os, "name", "posix"),
-            patch.dict(generate_walkthrough_video.os.environ, {"DISPLAY": ":0", "SDL_VIDEODRIVER": "x11"}, clear=True),
+            patch.dict(generate_walkthrough_video.os.environ, {"DISPLAY": ":0", "SDL_VIDEO_DRIVER": "x11"}, clear=True),
             patch("shutil.which", return_value=None),
         ):
             with self.assertRaisesRegex(RuntimeError, "requires xvfb-run and xauth"):
@@ -175,17 +175,17 @@ class ScreenshotDisplayIsolationTest(unittest.TestCase):
             patch.dict(generate_walkthrough_video.os.environ, {}, clear=True),
         ):
             generate_walkthrough_video._reexec_under_xvfb_if_needed()
-            self.assertEqual("dummy", generate_walkthrough_video.os.environ["SDL_VIDEODRIVER"])
+            self.assertEqual("dummy", generate_walkthrough_video.os.environ["SDL_VIDEO_DRIVER"])
             self.assertEqual("software", generate_walkthrough_video.os.environ["SDL_RENDER_DRIVER"])
 
     def testExplicitOffscreenLinuxCaptureDoesNotNeedXvfb(self):
         with (
             patch.object(generate_screenshots.os, "name", "posix"),
-            patch.dict(generate_screenshots.os.environ, {"SDL_VIDEODRIVER": "offscreen"}, clear=True),
+            patch.dict(generate_screenshots.os.environ, {"SDL_VIDEO_DRIVER": "offscreen"}, clear=True),
             patch.object(generate_screenshots.os, "execvpe") as reexec,
         ):
             generate_screenshots._reexec_under_xvfb_if_needed()
-            self.assertEqual("offscreen", generate_screenshots.os.environ["SDL_VIDEODRIVER"])
+            self.assertEqual("offscreen", generate_screenshots.os.environ["SDL_VIDEO_DRIVER"])
             reexec.assert_not_called()
 
 

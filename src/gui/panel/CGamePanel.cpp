@@ -16,6 +16,7 @@ You should have received a copy of the GNU General Public License
 along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 #include "CGamePanel.h"
+#include "gui/CSdlDraw.h"
 #include "gui/panel/CGameCharacterPanel.h"
 #include "core/CUtil.h"
 #include "gui/CGui.h"
@@ -32,7 +33,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include <map>
 
 bool CGamePanel::keyboardEvent(std::shared_ptr<CGui> gui, SDL_EventType type, SDL_Keycode key) {
-    if (type == SDL_KEYDOWN && key == SDLK_ESCAPE) {
+    if (type == SDL_EVENT_KEY_DOWN && key == SDLK_ESCAPE) {
         if (closeable) {
             close();
         } else if (getTypeId() == "fightPanel" && gui && gui->getGame()) {
@@ -43,7 +44,8 @@ bool CGamePanel::keyboardEvent(std::shared_ptr<CGui> gui, SDL_EventType type, SD
 }
 
 int CGamePanel::getShellCloseWidth(const std::shared_ptr<CGui> &gui) {
-    return std::max(UiTheme::scaled(gui, 112), gui->getTextManager()->measureText("Close  ×", 0, "body").first);
+    return std::max(UiTheme::scaled(gui, 112),
+                    gui->getTextManager()->measureText("Close  ×", 0, "body").first + UiTheme::scaled(gui, 28));
 }
 
 int CGamePanel::getShellHeaderHeight(const std::shared_ptr<CGui> &gui) {
@@ -52,51 +54,59 @@ int CGamePanel::getShellHeaderHeight(const std::shared_ptr<CGui> &gui) {
     const int titleHeight =
         gui->getTextManager()->measureText(title.empty() ? "Adventure" : title, width, "heading").second;
     const int closeHeight = closeable ? gui->getTextManager()->measureText("Close  ×", 0, "body").second : 0;
-    return std::max(UiTheme::scaled(gui, 56), std::max(titleHeight, closeHeight) + UiTheme::scaled(gui, 16));
+    return std::max(UiTheme::scaled(gui, 64), std::max(titleHeight, closeHeight) + UiTheme::scaled(gui, 24));
 }
 
 void CGamePanel::renderShell(std::shared_ptr<CGui> gui, std::shared_ptr<SDL_Rect> rect) {
-    if (!gui || !rect || getParent() != gui) {
+    if (!gui || !rect || getParent() != gui || getBoolProperty("uiFrontispiece")) {
         return;
     }
+    if (!resizable && vstd::cast<CCenteredLayout>(getLayout())) {
+        fitContent(gui);
+        rect = getSelfRect();
+    }
     auto renderer = gui->getRenderer();
-    SDL_BlendMode previous;
-    SDL_GetRenderDrawBlendMode(renderer, &previous);
-    SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
-    UiTheme::fill(renderer, SDL_Rect{0, 0, gui->getWidth(), gui->getHeight()}, {0, 0, 0, 120});
-    UiTheme::fill(renderer, *rect, UiTheme::Panel);
-    UiTheme::stroke(renderer, *rect, UiTheme::Border);
-    SDL_SetRenderDrawBlendMode(renderer, previous);
+    UiTheme::wash(renderer, {0, 0, gui->getWidth(), gui->getHeight()}, {0, 0, 0, 120});
+    const double displayScale = std::max(1.0, gui->getHeight() / 1080.0);
+    const int side = static_cast<int>(16 * displayScale);
+    const int end = static_cast<int>(11 * displayScale);
+    UiTheme::chart(gui, *rect);
+    UiTheme::stroke(renderer, *rect, UiTheme::Ink);
+    UiTheme::paper(gui, {rect->x + side, rect->y + end, rect->w - 2 * side, rect->h - 2 * end});
     const int padding = UiTheme::scaled(gui, 24);
     const int header = getShellHeaderHeight(gui);
     const int closeWidth = getShellCloseWidth(gui);
     layoutResponsiveChildren(gui, rect);
     gui->getTextManager()->drawTextStyled(
         title.empty() ? "Adventure" : title,
-        CUtil::rect(rect->x + padding, rect->y + UiTheme::scaled(gui, 8),
+        CUtil::rect(rect->x + padding, rect->y + UiTheme::scaled(gui, 16),
                     std::max(1, rect->w - padding * 2 - (closeable ? closeWidth + padding : 0)),
-                    header - UiTheme::scaled(gui, 16)),
+                    header - UiTheme::scaled(gui, 24)),
         "heading", UiTheme::Text);
     if (closeable) {
+        UiTheme::plate(gui,
+                       {rect->x + rect->w - padding - closeWidth, rect->y + UiTheme::scaled(gui, 14), closeWidth,
+                        header - UiTheme::scaled(gui, 20)},
+                       closePressed, true, false);
         gui->getTextManager()->drawTextStyled("Close  ×",
                                               CUtil::rect(rect->x + rect->w - padding - closeWidth,
-                                                          rect->y + UiTheme::scaled(gui, 8), closeWidth,
-                                                          header - UiTheme::scaled(gui, 16)),
-                                              "body", UiTheme::Accent, true);
+                                                          rect->y + UiTheme::scaled(gui, 14), closeWidth,
+                                                          header - UiTheme::scaled(gui, 20)),
+                                              "body", UiTheme::Ink, true);
     }
-    UiTheme::fill(renderer, SDL_Rect{rect->x + padding, rect->y + header, rect->w - padding * 2, 1}, UiTheme::Border);
+    UiTheme::rule(gui, {rect->x + padding, rect->y + header, rect->w - padding * 2, 1});
 }
 
 bool CGamePanel::mouseEvent(std::shared_ptr<CGui> sharedPtr, SDL_EventType type, int button, int x, int y) {
     if (button == SDL_BUTTON_LEFT) {
-        if (type == SDL_MOUSEBUTTONDOWN && beginResize(x, y)) {
+        if (type == SDL_EVENT_MOUSE_BUTTON_DOWN && beginResize(x, y)) {
             // Capture the pointer so the resize keeps tracking even if the cursor leaves the panel rect.
             if (sharedPtr) {
                 sharedPtr->capturePointer(this->ptr<CGameGraphicsObject>());
             }
             return true;
         }
-        if (type == SDL_MOUSEBUTTONUP && isResizing()) {
+        if (type == SDL_EVENT_MOUSE_BUTTON_UP && isResizing()) {
             endResize();
             if (sharedPtr) {
                 sharedPtr->releasePointerCapture();
@@ -124,23 +134,23 @@ bool CGamePanel::mouseMotionEvent(std::shared_ptr<CGui> sharedPtr, SDL_EventType
 
 bool CGamePanel::event(std::shared_ptr<CGui> gui, SDL_Event *event) {
     if (event && isAttachedToGui(gui) && isVisible()) {
-        if (responsiveNarrow && responsivePageCount > 0 && event->type == SDL_KEYDOWN &&
-            (event->key.keysym.sym == SDLK_LEFTBRACKET || event->key.keysym.sym == SDLK_RIGHTBRACKET)) {
+        if (responsiveNarrow && responsivePageCount > 0 && event->type == SDL_EVENT_KEY_DOWN &&
+            (fn::sdl::keyCode(event->key) == SDLK_LEFTBRACKET || fn::sdl::keyCode(event->key) == SDLK_RIGHTBRACKET)) {
             responsivePage =
-                (responsivePage + (event->key.keysym.sym == SDLK_LEFTBRACKET ? -1 : 1) + responsivePageCount) %
+                (responsivePage + (fn::sdl::keyCode(event->key) == SDLK_LEFTBRACKET ? -1 : 1) + responsivePageCount) %
                 responsivePageCount;
             return true;
         }
         if (responsiveNarrow && responsivePageCount > 0 &&
-            (event->type == SDL_MOUSEBUTTONDOWN || event->type == SDL_MOUSEBUTTONUP) &&
+            (event->type == SDL_EVENT_MOUSE_BUTTON_DOWN || event->type == SDL_EVENT_MOUSE_BUTTON_UP) &&
             event->button.button == SDL_BUTTON_LEFT) {
             auto rect = getSelfRect();
-            const int x = event->button.x - rect->x;
-            const int y = event->button.y - rect->y;
+            const int x = fn::sdl::pixelCoordinate(event->button.x) - rect->x;
+            const int y = fn::sdl::pixelCoordinate(event->button.y) - rect->y;
             const bool inside = x >= responsiveHeaderRect.x && x < responsiveHeaderRect.x + responsiveHeaderRect.w &&
                                 y >= responsiveHeaderRect.y && y < responsiveHeaderRect.y + responsiveHeaderRect.h;
             const int direction = x < rect->w / 2 ? -1 : 1;
-            if (event->type == SDL_MOUSEBUTTONDOWN) {
+            if (event->type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
                 responsiveHeaderPressed = inside ? direction : 0;
                 if (inside)
                     return true;
@@ -153,13 +163,13 @@ bool CGamePanel::event(std::shared_ptr<CGui> gui, SDL_Event *event) {
             }
         }
         const auto id = getTypeId();
-        if (event->type == SDL_KEYDOWN && !event->key.repeat &&
+        if (event->type == SDL_EVENT_KEY_DOWN && !event->key.repeat &&
             (id == "inventoryPanel" || id == "characterPanel" || id == "questPanel")) {
             auto preferences = json::parse(gui->getUiPreferences());
             for (const auto &[action, panel] : std::map<std::string, std::string>{
                      {"inventory", "inventoryPanel"}, {"character", "characterPanel"}, {"journal", "questPanel"}}) {
                 auto keyName = preferences.at("bindings").at(action).get<std::string>();
-                if (event->key.keysym.sym == SDL_GetKeyFromName(keyName.c_str())) {
+                if (fn::sdl::keyCode(event->key) == SDL_GetKeyFromName(keyName.c_str())) {
                     if (id == panel)
                         close();
                     else
@@ -169,18 +179,18 @@ bool CGamePanel::event(std::shared_ptr<CGui> gui, SDL_Event *event) {
             }
         }
         if (getParent() == gui && closeable &&
-            (event->type == SDL_MOUSEBUTTONDOWN || event->type == SDL_MOUSEBUTTONUP) &&
+            (event->type == SDL_EVENT_MOUSE_BUTTON_DOWN || event->type == SDL_EVENT_MOUSE_BUTTON_UP) &&
             event->button.button == SDL_BUTTON_LEFT) {
             auto rect = getSelfRect();
-            const int x = event->button.x - rect->x;
-            const int y = event->button.y - rect->y;
+            const int x = fn::sdl::pixelCoordinate(event->button.x) - rect->x;
+            const int y = fn::sdl::pixelCoordinate(event->button.y) - rect->y;
             const bool inside = x >= rect->w - UiTheme::scaled(gui, 24) - getShellCloseWidth(gui) && x < rect->w &&
                                 y >= 0 && y < getShellHeaderHeight(gui) && !isInResizeHandle(x, y) && !isResizing();
-            if (event->type == SDL_MOUSEBUTTONDOWN && inside) {
+            if (event->type == SDL_EVENT_MOUSE_BUTTON_DOWN && inside) {
                 closePressed = true;
                 return true;
             }
-            if (event->type == SDL_MOUSEBUTTONUP && closePressed) {
+            if (event->type == SDL_EVENT_MOUSE_BUTTON_UP && closePressed) {
                 closePressed = false;
                 if (inside)
                     close();
@@ -195,17 +205,17 @@ bool CGamePanel::event(std::shared_ptr<CGui> gui, SDL_Event *event) {
         // and trade right-click selection resets) do not delegate to the base implementation, so a
         // virtual call would consume the claimed handle press without ever reaching the panel-level
         // resize state machine, leaving an opted-in panel impossible to resize by real input.
-        if (event->type == SDL_MOUSEBUTTONDOWN && event->button.button == SDL_BUTTON_LEFT) {
+        if (event->type == SDL_EVENT_MOUSE_BUTTON_DOWN && event->button.button == SDL_BUTTON_LEFT) {
             auto rect = getSelfRect();
-            if (isInResizeHandle(event->button.x - rect->x, event->button.y - rect->y)) {
-                return CGamePanel::mouseEvent(gui, SDL_MOUSEBUTTONDOWN, SDL_BUTTON_LEFT, event->button.x - rect->x,
-                                              event->button.y - rect->y);
+            if (isInResizeHandle(fn::sdl::pixelCoordinate(event->button.x) - rect->x, fn::sdl::pixelCoordinate(event->button.y) - rect->y)) {
+                return CGamePanel::mouseEvent(gui, SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_BUTTON_LEFT, fn::sdl::pixelCoordinate(event->button.x) - rect->x,
+                                              fn::sdl::pixelCoordinate(event->button.y) - rect->y);
             }
         }
-        if (event->type == SDL_MOUSEBUTTONUP && event->button.button == SDL_BUTTON_LEFT && isResizing()) {
+        if (event->type == SDL_EVENT_MOUSE_BUTTON_UP && event->button.button == SDL_BUTTON_LEFT && isResizing()) {
             auto rect = getSelfRect();
-            return CGamePanel::mouseEvent(gui, SDL_MOUSEBUTTONUP, SDL_BUTTON_LEFT, event->button.x - rect->x,
-                                          event->button.y - rect->y);
+            return CGamePanel::mouseEvent(gui, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_LEFT, fn::sdl::pixelCoordinate(event->button.x) - rect->x,
+                                          fn::sdl::pixelCoordinate(event->button.y) - rect->y);
         }
     }
     return CGameGraphicsObject::event(gui, event);
@@ -223,7 +233,7 @@ void CGamePanel::renderObject(std::shared_ptr<CGui> gui, std::shared_ptr<SDL_Rec
     int handle = std::clamp(resizeHandleSize, 1, std::min(rect->w, rect->h));
     SDL_Rect handleRect{rect->x + rect->w - handle, rect->y + rect->h - handle, handle, handle};
     CUtil::setRenderDrawColor(renderer, UiTheme::Accent);
-    SDL_RenderFillRect(renderer, &handleRect);
+    fn::sdl::fillRect(renderer, &handleRect);
 }
 
 bool CGamePanel::isResizable() { return resizable; }
@@ -409,7 +419,7 @@ void CGamePanel::layoutResponsiveChildren(const std::shared_ptr<CGui> &gui, cons
         int bottom = contentBottom;
         if (auto list = vstd::cast<CListView>(child)) {
             if (list->getSearchable())
-                top += UiTheme::scaled(gui, 30);
+                top += std::max(UiTheme::scaled(gui, 30), static_cast<int>(std::lround(30 * gui->getTextScale())));
             bottom -=
                 std::max(UiTheme::scaled(gui, 40),
                          gui->getTextManager()->measureText("Previous", 0, "body").second + UiTheme::scaled(gui, 16)) +

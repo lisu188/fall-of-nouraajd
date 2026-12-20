@@ -8,6 +8,7 @@
 #include "gui/CAnimation.h"
 #include "gui/CGuiTasks.h"
 #include "gui/CLayout.h"
+#include "gui/CSdlDraw.h"
 #include "gui/object/CProxyGraphicsObject.h"
 #include "gui/panel/CGameInventoryPanel.h"
 #include "handler/CEventHandler.h"
@@ -121,7 +122,8 @@ CMapGraphicsObject::CMapGraphicsObject() {}
 
 std::shared_ptr<CAnimation> CMapGraphicsObject::syncProxyAnimation(std::shared_ptr<CGui> gui,
                                                                    const std::shared_ptr<CGameObject> &object,
-                                                                   std::shared_ptr<CAnimation> &animation) {
+                                                                   std::shared_ptr<CAnimation> &animation,
+                                                                   std::optional<int> terrainRotation) {
     if (!object) {
         return nullptr;
     }
@@ -134,6 +136,12 @@ std::shared_ptr<CAnimation> CMapGraphicsObject::syncProxyAnimation(std::shared_p
     }
     animation->setObject(object);
     animation->setPriority(cached->getPriority());
+    if (terrainRotation.has_value()) {
+        if (auto terrain = std::dynamic_pointer_cast<CStaticAnimation>(animation)) {
+            terrain->setRotation(std::static_pointer_cast<CStaticAnimation>(cached)->getRotation());
+            terrain->setTerrainRotation(*terrainRotation);
+        }
+    }
     return animation;
 }
 
@@ -169,15 +177,20 @@ std::list<std::shared_ptr<CGameGraphicsObject>> CMapGraphicsObject::getProxiedOb
     auto rawCoords =
         Coords(playerCoords.x - tileCountX / 2 + x - 1, playerCoords.y - tileCountY / 2 + y - 1, playerCoords.z);
     auto actualCoords = map->normalizeCoords(rawCoords);
+    if (!map->isViewCellVisible(playerCoords, actualCoords)) {
+        proxyAnimations.erase(proxyCoords);
+        return {};
+    }
     auto &slot = proxyAnimations[proxyCoords];
 
     std::shared_ptr<CTile> tile = map->getTile(actualCoords.x, actualCoords.y, actualCoords.z);
-    auto tileAnimation = syncProxyAnimation(gui, tile, slot.tile);
+    auto tileAnimation =
+        syncProxyAnimation(gui, tile, slot.tile, tile ? tile->getTerrainRotation(*map, actualCoords) : 0);
     if (tileAnimation) {
         std::weak_ptr<CMapGraphicsObject> weakSelf = ptr<CMapGraphicsObject>();
         return_val.push_back(tileAnimation->withCallback(
             [actualCoords, weakSelf](std::shared_ptr<CGui> gui, SDL_EventType type, int button, int, int) {
-                if (type == SDL_MOUSEBUTTONDOWN && button == SDL_BUTTON_LEFT) {
+                if (type == SDL_EVENT_MOUSE_BUTTON_DOWN && button == SDL_BUTTON_LEFT) {
                     if (auto self = weakSelf.lock())
                         self->startTravel(gui, actualCoords);
                     return true;
@@ -473,10 +486,11 @@ bool CMapGraphicsObject::motionIsCurrent(const std::shared_ptr<CGui> &gui, const
     const auto map = motion.map.lock();
     const auto context = motion.context.lock();
     const auto game = gui->getGame();
-    return actor && map && context && context->isActive() &&
+    const auto player = map ? map->getPlayer() : nullptr;
+    return actor && player && context && context->isActive() &&
            context->isTransitionGenerationCurrent(motion.generation) && game && game->getMap() == map &&
            actor->getMap() == map && map->getObjectByName(actor->getName()) == actor &&
-           actor->getCoords() == motion.destination;
+           actor->getCoords() == motion.destination && map->isViewCellVisible(player->getCoords(), motion.destination);
 }
 
 bool CMapGraphicsObject::stepNeedsSequentialPresentation(const std::shared_ptr<CMapObject> &actor, Coords origin,
@@ -608,6 +622,9 @@ bool CMapGraphicsObject::enqueueMotion(const std::shared_ptr<CGui> &gui, const s
     const auto player = map ? map->getPlayer() : nullptr;
     if (!player || !actor || actor->getMap() != map || !gui->isActive() || !gui->getRenderer() ||
         !isAttachedToGui(gui) || !isVisible() || origin.z != destination.z || destination.z != player->getCoords().z)
+        return false;
+    if (!map->isViewCellVisible(player->getCoords(), origin) ||
+        !map->isViewCellVisible(player->getCoords(), destination))
         return false;
     const auto delta = map->getShortestDelta(origin, destination);
     if (delta.z || std::abs(delta.x) + std::abs(delta.y) != 1)
@@ -774,19 +791,15 @@ bool CMapGraphicsObject::event(std::shared_ptr<CGui> gui, SDL_Event *event) {
     SDL_Point point{};
     bool positional = true;
     switch (event->type) {
-    case SDL_MOUSEBUTTONDOWN:
-    case SDL_MOUSEBUTTONUP:
-        point = {event->button.x, event->button.y};
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+    case SDL_EVENT_MOUSE_BUTTON_UP:
+        point = fn::sdl::buttonPosition(event->button);
         break;
-    case SDL_MOUSEMOTION:
-        point = {event->motion.x, event->motion.y};
+    case SDL_EVENT_MOUSE_MOTION:
+        point = fn::sdl::motionPosition(event->motion);
         break;
-    case SDL_MOUSEWHEEL:
-#if SDL_VERSION_ATLEAST(2, 26, 0)
-        point = {event->wheel.mouseX, event->wheel.mouseY};
-#else
-        SDL_GetMouseState(&point.x, &point.y);
-#endif
+    case SDL_EVENT_MOUSE_WHEEL:
+        point = fn::sdl::wheelPosition(event->wheel, gui ? gui->getRenderer() : nullptr);
         break;
     default:
         positional = false;
@@ -801,15 +814,17 @@ void CMapGraphicsObject::render(std::shared_ptr<CGui> gui, int frameTime) {
     if (!renderer || !getLayout())
         return;
     SDL_Rect previous{};
-    const bool clipped = SDL_RenderIsClipEnabled(renderer);
-    SDL_RenderGetClipRect(renderer, &previous);
+    const bool clipped = fn::sdl::clipEnabled(renderer);
+    if (clipped && !fn::sdl::getClipRect(renderer, &previous))
+        return;
     auto viewport = *getLayout()->getRect(ptr<CGameGraphicsObject>());
     if (clipped)
-        SDL_IntersectRect(&previous, &viewport, &viewport);
-    SDL_RenderSetClipRect(renderer, &viewport);
+        fn::sdl::intersectRects(previous, viewport, viewport);
+    if (!fn::sdl::setClipRect(renderer, &viewport))
+        return;
     ScopeExit restore([gui, renderer, clipped, previous] {
         if (gui->getRenderer() == renderer)
-            SDL_RenderSetClipRect(renderer, clipped ? &previous : nullptr);
+            fn::sdl::setClipRect(renderer, clipped ? &previous : nullptr);
     });
     CGameGraphicsObject::render(std::move(gui), frameTime);
 }
@@ -854,7 +869,7 @@ int CMapGraphicsObject::getSizeY(std::shared_ptr<CGui> gui) { return gui->getTil
 int CMapGraphicsObject::getSizeX(std::shared_ptr<CGui> gui) { return gui->getTileCountX() + 2; }
 
 bool CMapGraphicsObject::keyboardEvent(std::shared_ptr<CGui> gui, SDL_EventType type, SDL_Keycode i) {
-    if (type == SDL_KEYDOWN) {
+    if (type == SDL_EVENT_KEY_DOWN) {
         validateDestinationPreview(gui);
         if (!gui->getGame() || !gui->getGame()->getMap())
             return false;
@@ -888,7 +903,7 @@ bool CMapGraphicsObject::keyboardEvent(std::shared_ptr<CGui> gui, SDL_EventType 
         case SDLK_SPACE:
             submitOrder(gui, {ZERO, true, true, true});
             return true;
-        case SDLK_s:
+        case SDLK_S:
             gui->getGame()->getContext()->spawnTask(gui->getGame()->getGuiHandler()->showSaveMenuAsync());
             return true;
         }

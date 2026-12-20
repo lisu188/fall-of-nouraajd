@@ -20,6 +20,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "gui/CAnimation.h"
 #include "gui/CGui.h"
 #include "gui/CSdlResources.h"
+#include "gui/CTextureUtil.h"
 #include "object/CGameObject.h"
 
 #include <cstddef>
@@ -35,7 +36,7 @@ class CTextureCache : public CGameObject {
 
     CTextureCache();
 
-    ~CTextureCache();
+    ~CTextureCache() override;
 
     SDL_Texture *getTexture(std::string path);
 
@@ -55,8 +56,8 @@ class CTextureCache : public CGameObject {
         fn::sdl::GuiTexturePtr texture;
     };
 
-    fn::sdl::TexturePtr loadTexture(std::string path, int targetWidth = 0, int targetHeight = 0,
-                                    bool *scaleSafe = nullptr);
+    fn::sdl::GuiTexturePtr loadTexture(const std::string &path, int targetWidth = 0, int targetHeight = 0,
+                                       bool *scaleSafe = nullptr);
 
     std::weak_ptr<CGui> _gui;
     std::unordered_map<std::string, TileTexture> tileTextures;
@@ -64,16 +65,3 @@ class CTextureCache : public CGameObject {
     std::size_t tileTextureBuildCount = 0;
 };
 
-class CTextureUtil {
-  public:
-    static fn::sdl::TexturePtr calculateAlpha(SDL_Renderer *renderer, fn::sdl::SurfacePtr surface, int targetWidth = 0,
-                                              int targetHeight = 0, bool *scaleSafe = nullptr);
-
-    static auto getPixelRgba(SDL_Surface *surface, int x, int y);
-
-    static auto getPixelColor(SDL_Surface *surface, int x, int y);
-
-    static void setPixelColor(SDL_Surface *surface, int x, int y, std::tuple<Uint8, Uint8, Uint8, Uint8> color);
-
-    static std::unordered_set<std::pair<int, int>, vstd::pair_hash> calculateMask(SDL_Surface *pSurface);
-};

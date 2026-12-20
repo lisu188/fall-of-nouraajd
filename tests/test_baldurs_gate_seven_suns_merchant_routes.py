@@ -19,6 +19,67 @@ DRIVER = ROOT / "tests/gameplay_branch_driver.py"
 
 class SevenSunsMerchantRoutesTest(unittest.TestCase):
 
+    def testMerchantResultOwnerChecksTheOptionalReplacementBeforeReadingIt(self):
+        lineage = "cityAr0601Actor1"
+        key = "plugin_citySevenSunsMerchantNew_" + lineage
+        original, replacement = object(), object()
+        properties = {}
+
+        def read(clock, method, name):
+            self.assertIs(clock, properties)
+            self.assertEqual(key, name)
+            self.assertEqual("getObjectProperty", method)
+            return properties[name]
+
+        driver = SimpleNamespace(
+            test=self, call=read, properties=dict, object={"cityClock": properties, lineage: original}.__getitem__
+        )
+        self.assertIs(original, routes.merchantResultOwner(driver, lineage, False))
+        with self.assertRaises(AssertionError):
+            routes.merchantResultOwner(driver, lineage, True)
+        properties[key] = None
+        self.assertIs(original, routes.merchantResultOwner(driver, lineage, False))
+        properties[key] = replacement
+        self.assertIs(replacement, routes.merchantResultOwner(driver, lineage, True))
+        with self.assertRaises(AssertionError):
+            routes.merchantResultOwner(driver, lineage, False)
+
+    def testDefeatStockRequiresUniqueTransferAndRetainedWeaponOnTheCorpse(self):
+        lineage = routes.SEVEN_SUNS_MERCHANT_LINEAGES[0]
+        weapon, gem = ({"__handle__": name} for name in ("weapon", "gem"))
+        bags = {"hero": [gem], "corpse": []}
+        gear = {"hero": {}, "corpse": {"hand": weapon}}
+        source = {
+            "outcome": {"gold": 3},
+            "owned": [
+                {"name": "weapon", "resourceId": "weaponType", "undroppable": True},
+                {"name": "gem", "resourceId": "gemType", "undroppable": False},
+            ],
+        }
+        reward = {"defeated": {"name": lineage}, "ownedGold": 3, "items": [{"name": "gem", "typeId": "gemType"}]}
+
+        def call(owner, method, *args):
+            if isinstance(owner, dict):
+                return {"getName": owner["__handle__"], "getTypeId": owner["__handle__"] + "Type"}[method]
+            if method == "getObjectProperty":
+                self.assertEqual(("clock", "plugin_cityCorpse_" + lineage), (owner, *args))
+                return "corpse"
+            if method == "getGold":
+                return 0
+            return {"getItems": bags, "getEquipped": gear}[method][owner]
+
+        driver = SimpleNamespace(test=self, player="hero", object=lambda name: "clock", call=call)
+        with patch.object(routes, "merchantRow", return_value={"stock": source}):
+            routes.sevenSunsLootOwnership(driver, [reward])
+            for owner, item in (("hero", weapon), ("corpse", gem)):
+                bags[owner].append(item)
+                with self.assertRaises(AssertionError):
+                    routes.sevenSunsLootOwnership(driver, [reward])
+                bags[owner].pop()
+            bags["hero"].clear()
+            with self.assertRaises(AssertionError):
+                routes.sevenSunsLootOwnership(driver, [reward])
+
     def testDeathCountMcpDispatchIsClockSpecificReadonlyAndChecksBeforeDescriptors(self):
         import mcp
 
@@ -263,6 +324,14 @@ class SevenSunsMerchantRoutesTest(unittest.TestCase):
             {tuple(case.run.keywords["path"]) for case in paths},
         )
         self.assertEqual(set(PLAYER_CLASSES), {hero for case in paths for hero in case.classes})
+        self.assertEqual(
+            {tuple(row["edges"]) for row in facts["completePaths"] if row["setsRevealGlobal"]},
+            {tuple(case.run.keywords["path"]) for case in paths if case.collect_combat_loot},
+        )
+        self.assertEqual(
+            {"floor-scheduling", "shared-globals", "combat-persistence"},
+            {case.id.split("-merchant-")[1] for case in cases if case not in paths and case.collect_combat_loot},
+        )
         self.assertEqual({row["id"] for row in facts["lineages"]}, {case.run.keywords["lineage"] for case in paths})
         self.assertTrue(all(case.isolated_gui and case.duration_seconds <= 1200 for case in cases))
         declared = {branch for case in cases for branch in case.branches}
@@ -281,6 +350,59 @@ class SevenSunsMerchantRoutesTest(unittest.TestCase):
         self.assertIn("nativeVictory(self.d, name)", body)
         self.assertIn('not self.d.call(actor, "isNpc")', body)
         self.assertIn('condition.get("talked", [])', body)
+
+    def testQuestMerchantChoiceReturnsToHeadlessMovementWithItsNativeReceipt(self):
+        lineage = routes.SEVEN_SUNS_MERCHANT_LINEAGES[0]
+        for reveal, count, edges, loot in (
+            (False, 0, [0, 3], False),
+            (True, 1, [14, 17], False),
+            (True, 1, [14, 17], True),
+        ):
+            with self.subTest(reveal=reveal, loot=loot):
+                game, game_map = object(), object()
+                driver = SimpleNamespace(
+                    test=self,
+                    game=game,
+                    game_map=game_map,
+                    case=SimpleNamespace(collect_combat_loot=loot),
+                    object=lambda name: name,
+                )
+                talked, row = {}, {}
+                gui = None
+
+                def chooseUi(dialog, action, *, dialogue_choices):
+                    nonlocal gui
+                    self.assertEqual((lineage + "Dialog", "talk", [str(edges[0])]), (dialog, action, dialogue_choices))
+                    gui = object()
+                    talked[lineage] = {"creature": "DOPMER", "area": "AR0601", "label": "Merchant"}
+                    row.update(status="closed", edges=edges, lastEdge=edges[-1])
+                    return {"nativeOptionSeq": 2501}
+
+                def reloadGame(label):
+                    nonlocal gui
+                    self.assertIsNotNone(gui)
+                    self.assertEqual(edges, row["edges"])
+                    driver.game, driver.game_map, gui = object(), object(), None
+
+                def call(owner, method, *args):
+                    if method == "getGui":
+                        self.assertIs(owner, driver.game)
+                        return gui
+                    if method == "getTurn":
+                        return 248
+                    self.assertEqual(
+                        (lineage, "getNumericProperty", ("plugin_cityDopmerTalkCount",)), (owner, method, args)
+                    )
+                    return count
+
+                driver.chooseUi, driver.call, driver.saveAndReload = chooseUi, call, reloadGame
+                with patch.object(routes, "read", return_value=talked), patch.object(
+                    routes, "merchantRow", return_value=row
+                ):
+                    result = routes.merchantPrerequisiteTalk(driver, lineage, reveal=reveal)
+                self.assertEqual(2501, result["nativeOptionSeq"])
+                self.assertEqual(loot, game_map is driver.game_map)
+                self.assertEqual(loot, gui is not None)
 
     def testSettlementUsesActualMovementAndNativeTraceNeverDirectMcpIntent(self):
         source = (ROOT / "tests/gameplay_routes_baldurs_gate.py").read_text(encoding="utf-8")

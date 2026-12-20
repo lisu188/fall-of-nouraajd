@@ -38,7 +38,8 @@ class CTypes {
     template <fn::JsonCodecValue T, typename Encode, typename Decode>
         requires fn::JsonEncoderFor<Encode, T> && fn::JsonDecoderFor<Decode, T>
     static void registerJsonCodec(Encode encode, Decode decode) {
-        registerCodec(typeid(T), std::make_shared<CTypedJsonCodec<T>>(std::move(encode), std::move(decode)));
+        using Codec = serialization_detail::CConcreteJsonCodec<T, std::decay_t<Encode>, std::decay_t<Decode>>;
+        registerCodec(typeid(T), std::make_shared<Codec>(std::move(encode), std::move(decode)));
     }
 
     template <fn::JsonCodecValue T, typename Encode, typename Decode>
@@ -85,11 +86,11 @@ class CTypes {
     template <typename T> static void register_custom_setter() {
         (*setters())[std::type_index(typeid(T))] = [](std::shared_ptr<CGameObject> object, std::string key,
                                                       std::any value) {
-            object->setProperty(key, vstd::any_cast<T>(value));
+            object->setProperty(std::move(key), vstd::any_cast<T>(std::move(value)));
         };
     }
 
-    template <fn::MetaRegisteredGameObject T>
+    template <fn::OwnMetaRegisteredGameObject T>
         requires std::default_initializable<T> && std::same_as<T, fn::clean_t<T>>
     static void register_builder() {
         (*builders())[T::static_meta()->name()] = []() { return std::make_shared<T>(); };
@@ -123,22 +124,16 @@ class CTypes {
         map_types()->insert(std::type_index(typeid(std::map<std::string, std::shared_ptr<T>>)));
     }
 
-    template <fn::MetaRegisteredGameObject T, fn::GameObjectDerived Base, fn::GameObjectDerived... Bases>
+    template <fn::OwnMetaRegisteredGameObject T, fn::GameObjectDerived Base, fn::GameObjectDerived... Bases>
         requires std::default_initializable<T> && std::same_as<T, fn::clean_t<T>> &&
                  (std::derived_from<T, Base> && !std::same_as<T, Base>) &&
                  ((std::derived_from<T, Bases> && !std::same_as<T, Bases>) && ...)
     static void register_type() {
-        register_type<T>();
-        const auto registerBase = []<typename U>() {
-            register_any_cast<T, U>();
-            register_any_cast<U, T>();
-            register_cast<U, T>();
-        };
-        registerBase.template operator()<Base>();
-        (registerBase.template operator()<Bases>(), ...);
+        register_builder<T>();
+        register_type_metadata<T, Base, Bases...>();
     }
 
-    template <fn::MetaRegisteredGameObject T>
+    template <fn::MetaRegisteredGameObjectHierarchy T>
         requires std::default_initializable<T> && std::same_as<T, fn::clean_t<T>>
     static void register_type() {
         register_builder<T>();
@@ -150,10 +145,10 @@ class CTypes {
     }
 
     template <fn::MetaRegisteredGameObject T, fn::GameObjectDerived Base, fn::GameObjectDerived... Bases>
-        requires (std::derived_from<T, Base> && !std::same_as<T, Base>) &&
-                 ((std::derived_from<T, Bases> && !std::same_as<T, Bases>) && ...)
+        requires(std::derived_from<T, Base> && !std::same_as<T, Base>) &&
+                ((std::derived_from<T, Bases> && !std::same_as<T, Bases>) && ...)
     static void register_type_metadata() {
-        register_type_metadata<T>();
+        registerOwnTypeMetadata<T>();
         const auto registerBase = []<typename U>() {
             register_any_cast<T, U>();
             register_any_cast<U, T>();
@@ -163,13 +158,9 @@ class CTypes {
         (registerBase.template operator()<Bases>(), ...);
     }
 
-    template <fn::MetaRegisteredGameObject T> static void register_type_metadata() {
-        register_serializer<T>();
-        register_consumer<T>();
-        register_supplier<T>();
-        register_predicate<T>();
-        register_derived_types<T>();
-        register_any_cast<T, T>();
+    template <fn::MetaRegisteredGameObjectHierarchy T> static void register_type_metadata() {
+        registerOwnTypeMetadata<T>();
+        registerAncestorCasts<T, typename T::meta_base_type>();
     }
 
     static void set_custom_property(std::shared_ptr<CGameObject> object, std::string key, std::any property) {
@@ -179,10 +170,27 @@ class CTypes {
             throw std::runtime_error("No custom setter registered for property '" + key + "' of type '" +
                                      std::string(propertyType.name()) + "'");
         }
-        setter->second(object, key, property);
+        setter->second(std::move(object), std::move(key), std::move(property));
     }
 
   private:
+    template <fn::MetaRegisteredGameObject T> static void registerOwnTypeMetadata() {
+        register_serializer<T>();
+        register_consumer<T>();
+        register_supplier<T>();
+        register_predicate<T>();
+        register_derived_types<T>();
+        register_any_cast<T, T>();
+    }
+
+    template <fn::GameObjectDerived T, typename Base> static void registerAncestorCasts() {
+        if constexpr (!std::same_as<Base, vstd::meta::empty>) {
+            register_any_cast<T, Base>();
+            register_any_cast<Base, T>();
+            registerAncestorCasts<T, typename Base::meta_base_type>();
+        }
+    }
+
     static std::unordered_map<std::type_index, std::shared_ptr<const CSerializerBase>> &codecs();
     static std::shared_mutex &codecMutex();
 };

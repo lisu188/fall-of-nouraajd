@@ -14,8 +14,12 @@ SPDX-License-Identifier: GPL-3.0-or-later
 #include "core/CTypes.h"
 #include "gui/CGui.h"
 #include "gui/CLayout.h"
+#include "gui/CSdlReadback.h"
 #include "gui/CTextManager.h"
+#include "gui/CTextureCache.h"
 #include "gui/object/CMapGraphicsObject.h"
+#include "gui/object/CMinimapGraphicsObject.h"
+#include "gui/object/CStatsGraphicsObject.h"
 #include "gui/object/CWidget.h"
 #include "gui/panel/CGameInventoryPanel.h"
 #include "gui/panel/CGameQuestPanel.h"
@@ -37,10 +41,10 @@ std::shared_ptr<CLayout> fixedLayout(int x, int y, int width, int height) {
     return layout;
 }
 
-bool keyEvent(const std::shared_ptr<CGui> &gui, SDL_Keycode key, SDL_EventType type = SDL_KEYDOWN) {
+bool keyEvent(const std::shared_ptr<CGui> &gui, SDL_Keycode key, SDL_EventType type = SDL_EVENT_KEY_DOWN) {
     SDL_Event event{};
     event.type = type;
-    event.key.keysym.sym = key;
+    event.key.key = key;
     return gui->event(&event);
 }
 
@@ -55,8 +59,8 @@ void mouseEvent(const std::shared_ptr<CGui> &gui, SDL_EventType type, int x, int
 
 void clickWidget(const std::shared_ptr<CGui> &gui, const std::shared_ptr<CGameGraphicsObject> &widget) {
     auto rect = widget->getLayout()->getRect(widget);
-    mouseEvent(gui, SDL_MOUSEBUTTONDOWN, rect->x + rect->w / 2, rect->y + rect->h / 2);
-    mouseEvent(gui, SDL_MOUSEBUTTONUP, rect->x + rect->w / 2, rect->y + rect->h / 2);
+    mouseEvent(gui, SDL_EVENT_MOUSE_BUTTON_DOWN, rect->x + rect->w / 2, rect->y + rect->h / 2);
+    mouseEvent(gui, SDL_EVENT_MOUSE_BUTTON_UP, rect->x + rect->w / 2, rect->y + rect->h / 2);
 }
 
 std::shared_ptr<CWidget> findAction(const std::shared_ptr<CGameGraphicsObject> &root, const std::string &action) {
@@ -194,11 +198,11 @@ void testSearchTextDoesNotTriggerPanelHotkeys() {
     for (char letter : std::string("iron")) {
         keyEvent(h.gui, static_cast<SDL_Keycode>(letter));
         SDL_Event event{};
-        event.type = SDL_TEXTINPUT;
-        event.text.text[0] = letter;
-        event.text.text[1] = '\0';
+        event.type = SDL_EVENT_TEXT_INPUT;
+        const char text[] = {letter, '\0'};
+        event.text.text = text;
         h.gui->event(&event);
-        keyEvent(h.gui, static_cast<SDL_Keycode>(letter), SDL_KEYUP);
+        keyEvent(h.gui, static_cast<SDL_Keycode>(letter), SDL_EVENT_KEY_UP);
     }
     expect_true(panel->isAttachedToGui(h.gui), "typing inventory's I shortcut into search must not close its panel");
     expect_true(visibleRowLabels(h, list) == std::set<std::string>{"Iron blade"},
@@ -346,15 +350,15 @@ void testResponsivePageNavigationRequiresAMatchingHeaderClick() {
     auto renderShell = [&]() { panel->renderShell(h.gui, panel->getLayout()->getRect(panel)); };
     renderShell();
     expect_true(first->isVisible() && !second->isVisible(), "a narrow panel must start on its first group");
-    mouseEvent(h.gui, SDL_MOUSEBUTTONUP, 850, 160);
+    mouseEvent(h.gui, SDL_EVENT_MOUSE_BUTTON_UP, 850, 160);
     renderShell();
     expect_true(first->isVisible(), "an unmatched release over the page header must not change the active group");
-    mouseEvent(h.gui, SDL_MOUSEBUTTONDOWN, 1150, 160);
-    mouseEvent(h.gui, SDL_MOUSEBUTTONUP, 1150, 160);
+    mouseEvent(h.gui, SDL_EVENT_MOUSE_BUTTON_DOWN, 1150, 160);
+    mouseEvent(h.gui, SDL_EVENT_MOUSE_BUTTON_UP, 1150, 160);
     renderShell();
     expect_true(first->isVisible(), "a click outside the panel's horizontal bounds must not change its group");
-    mouseEvent(h.gui, SDL_MOUSEBUTTONDOWN, 850, 160);
-    mouseEvent(h.gui, SDL_MOUSEBUTTONUP, 850, 160);
+    mouseEvent(h.gui, SDL_EVENT_MOUSE_BUTTON_DOWN, 850, 160);
+    mouseEvent(h.gui, SDL_EVENT_MOUSE_BUTTON_UP, 850, 160);
     renderShell();
     expect_true(!first->isVisible() && second->isVisible(), "a matched next-header click must reveal the next group");
 }
@@ -439,15 +443,80 @@ void testRowPagerFitsEnlargedTextIndependentlyOfUiScale() {
     }
     expect_true(h.gui->applyUiPreferences(originalPreferences), "pager fixture must restore preferences");
 }
+
+void testGaugeKeepsAnEmptyWellAndReusesItsArtwork() {
+    NavigationHarness h;
+    const auto turn = h.map->getTurn();
+    h.player->setHp(35);
+    auto draw = [&] { CStatsGraphicsUtil::drawStats(h.gui, h.player, 0, 0, 312, 88, true, false); };
+    draw();
+    const auto loads = h.gui->getTextureCache()->getTextureLoadCountForTesting();
+    const auto textLoads = h.gui->getTextManager()->getTextureLoadCount();
+    draw();
+    const SDL_Rect sample{0, 16, 312, 1};
+    const auto row = fn::sdl::readRendererRgba(h.gui->getRenderer(), &sample);
+    expect_true(row.bytes[4 * 48] > row.bytes[4 * 264] + 50 && row.bytes[4 * 264] < 64,
+                "a half-full health gauge must have a red fill and a dark empty well under ivory lettering");
+    expect_true(loads > 0 && h.gui->getTextureCache()->getTextureLoadCountForTesting() == loads && textLoads > 0 &&
+                    h.gui->getTextManager()->getTextureLoadCount() == textLoads,
+                "an unchanged gauge redraw must reuse its backing and numeric labels");
+    expect_true(h.map->getTurn() == turn && h.player->getHp() == 35, "drawing gauges must be read-only");
+}
+
+void testExpandedMapKeepsTheLandmarkButtonReadable() {
+    NavigationHarness h;
+    h.gui->setWidth(1280);
+    h.gui->setHeight(720);
+    const auto originalPreferences = h.gui->getUiPreferences();
+    auto minimap = h.game->createObject<CMinimapGraphicsObject>();
+    minimap->expandMap(h.gui);
+    const auto action = findAction(h.gui, "browseLandmarks");
+    const auto view = action ? vstd::cast<CMinimapGraphicsObject>(action->getParent()) : nullptr;
+    expect_true(view != nullptr, "expanding the map must expose a landmark button");
+    if (!view)
+        return;
+    for (int uiScale : {100, 200}) {
+        expect_true(h.gui->applyUiPreferences(json{{"uiScale", uiScale}, {"textScale", 200}}.dump()),
+                    "the map fixture must apply enlarged text");
+        auto draw = [&] { view->renderObject(h.gui, view->getLayout()->getRect(view), 0); };
+        draw();
+        const auto button = action->getLayout()->getRect(action);
+        const auto area = view->getLayout()->getRect(view);
+        const int padding = static_cast<int>(16 * h.gui->getUiScale());
+        const int labelHeight = h.gui->getTextManager()->measureText("Browse landmarks", button->w - padding).second;
+        expect_true(button->h >= labelHeight + padding && button->y > area->y + area->h / 2 &&
+                        button->y + button->h <= area->y + area->h && button->x >= area->x &&
+                        button->x + button->w <= area->x + area->w,
+                    "the map must retain a visible viewport above a readable, in-bounds landmark action");
+        const auto builds = view->getTerrainTextureBuildCount();
+        draw();
+        expect_true(builds > 0 && view->getTerrainTextureBuildCount() == builds,
+                    "a framed map must reuse its terrain across unchanged redraws");
+
+        const auto text = h.gui->getTextManager();
+        auto expectLegend = [&](const std::string &suffix) {
+            const auto loads = text->getTextureLoadCount();
+            const auto size = text->measureText("+ You   · Creatures   □ Objects   |   " + suffix, area->w);
+            expect_true(size.first > 0 && size.second > 0 && text->getTextureLoadCount() == loads,
+                        "the expanded map must measure the current room or elevation before placing the button");
+        };
+        expectLegend("Elevation 0");
+        h.map->setViewAreas({{"North gallery", {0, 0, 0, 12, 8}}});
+        draw();
+        expectLegend("North gallery");
+        h.map->setViewAreas({});
+    }
+    expect_true(h.gui->applyUiPreferences(originalPreferences), "the map fixture must restore preferences");
+}
 } // namespace
 
 int main() {
-    SDL_setenv("SDL_VIDEODRIVER", "dummy", 1);
-    SDL_setenv("SDL_AUDIODRIVER", "dummy", 1);
-    SDL_setenv("SDL_RENDER_DRIVER", "software", 1);
+    SDL_setenv_unsafe("SDL_VIDEO_DRIVER", "dummy", 1);
+    SDL_setenv_unsafe("SDL_AUDIO_DRIVER", "dummy", 1);
+    SDL_setenv_unsafe("SDL_RENDER_DRIVER", "software", 1);
     const char *preferencesPath = "ui-navigation-test-preferences.json";
     std::remove(preferencesPath);
-    SDL_setenv("GAME_UI_PREFERENCES_PATH", preferencesPath, 1);
+    SDL_setenv_unsafe("GAME_UI_PREFERENCES_PATH", preferencesPath, 1);
     pybind11::scoped_interpreter guard{};
     type_registration::registerCoreTypes();
     type_registration::registerObjectTypes();
@@ -466,6 +535,8 @@ int main() {
     testMapAndPlayerReplacementInvalidatePendingTravel();
     testQuestRowsUseTheAuthoredQuestDescription();
     testRowPagerFitsEnlargedTextIndependentlyOfUiScale();
+    testGaugeKeepsAnEmptyWellAndReusesItsArtwork();
+    testExpandedMapKeepsTheLandmarkButtonReadable();
     std::remove(preferencesPath);
     return finish_tests();
 }

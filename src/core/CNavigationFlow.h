@@ -21,6 +21,8 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <span>
+#include <stop_token>
 
 class CMap;
 class CMapObject;
@@ -45,6 +47,10 @@ struct CNavigationFlowStatistics {
     std::uint64_t resourceLimits = 0;
     std::uint64_t dynamicCellSamples = 0;
     std::uint64_t dynamicCellRevalidations = 0;
+    std::uint64_t nodeLookups = 0;
+    std::uint64_t cellLookups = 0;
+    std::uint64_t heapComparisons = 0;
+    std::uint64_t batchRequests = 0;
 };
 
 class CNavigationFlow {
@@ -55,6 +61,9 @@ class CNavigationFlow {
     CNavigationFlowResult nextStep(const std::shared_ptr<CNavigationSnapshot> &snapshot,
                                    const std::shared_ptr<CMap> &map, const std::shared_ptr<CMapObject> &target,
                                    Coords start, Coords goal, std::int64_t turn);
+    void nextSteps(const std::shared_ptr<CNavigationSnapshot> &snapshot, const std::shared_ptr<CMap> &map,
+                   const std::shared_ptr<CMapObject> &target, std::span<const Coords> starts, Coords goal,
+                   std::int64_t turn, std::span<CNavigationFlowResult> results, std::stop_token stop = {});
     void clear();
     void shutdown();
     bool evictUnused();

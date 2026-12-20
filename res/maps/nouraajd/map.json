@@ -41236,12 +41236,14 @@
   "orientation": "orthogonal",
   "properties": {
     "octobogzHuntCleared": false,
+    "terrainRotationVariation": true,
     "x": "110",
     "y": "111",
     "z": "0"
   },
   "propertytypes": {
     "octobogzHuntCleared": "bool",
+    "terrainRotationVariation": "bool",
     "x": "string",
     "y": "string",
     "z": "string"

@@ -24,6 +24,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "gui/CTextManager.h"
 #include "gui/CDetailViewport.h"
 #include "gui/CUiTheme.h"
+#include "gui/object/CWidget.h"
 #include "object/CPlayer.h"
 #include "object/CQuest.h"
 
@@ -73,9 +74,31 @@ void CGameQuestPanel::renderObject(std::shared_ptr<CGui> gui, std::shared_ptr<SD
         return;
     }
     for (const auto &child : getChildren()) {
+        if (auto tab = vstd::cast<CButton>(child); tab && tab->getBoolProperty("uiTab")) {
+            const auto click = tab->getClick();
+            tab->setSelected((click == "showActive" && activeTab == "active") ||
+                             (click == "showCompleted" && activeTab == "completed") ||
+                             (click == "showHistory" && activeTab == "history"));
+        }
+    }
+    for (const auto &child : getChildren()) {
         auto list = vstd::cast<CListView>(child);
         if (list && list->getCollection() == "questCollection") {
             CGamePanel::renderObject(gui, rect, i);
+            if (list->isVisible() && list->getLayout()) {
+                const auto left = list->getLayout()->getRect(list);
+                if (left->w < rect->w / 2) {
+                    const int fold = rect->x + rect->w * 38 / 100;
+                    const int y = rect->y + rect->h * 18 / 100;
+                    const int height = rect->h * 70 / 100;
+                    const int gap = UiTheme::scaled(gui, 4);
+                    for (int dx : {-gap, 0, gap})
+                        UiTheme::fill(gui->getRenderer(), {fold + dx, y, dx == 0 ? 2 : 1, height},
+                                      gui->isHighContrast() ? UiTheme::Ivory
+                                      : dx == 0             ? UiTheme::Border
+                                                            : UiTheme::Selection);
+                }
+            }
             return;
         }
     }
@@ -169,11 +192,11 @@ void CGameQuestPanel::scrollBy(long long delta) {
 }
 
 bool CGameQuestPanel::keyboardEvent(std::shared_ptr<CGui> gui, SDL_EventType type, SDL_Keycode key) {
-    if (type != SDL_KEYDOWN) {
+    if (type != SDL_EVENT_KEY_DOWN) {
         return true;
     }
     if (detailsViewport.w > 0) {
-        const int step = UiTheme::scaled(gui, 24);
+        const int step = std::min(detailLayout.getLineHeight(), detailsViewport.h);
         switch (key) {
         case SDLK_UP:
             detailsOffset = std::max(0, detailsOffset - step);
@@ -182,11 +205,11 @@ bool CGameQuestPanel::keyboardEvent(std::shared_ptr<CGui> gui, SDL_EventType typ
             detailsOffset = std::min(detailsMaximum, detailsOffset + step);
             break;
         case SDLK_PAGEUP:
-        case SDLK_PAGEDOWN:
-            detailsOffset =
-                std::clamp(detailsOffset + (key == SDLK_PAGEUP ? -1 : 1) * std::max(1, detailsViewport.h - step), 0,
-                           detailsMaximum);
+        case SDLK_PAGEDOWN: {
+            const int page = std::max(step, detailsViewport.h - step);
+            detailsOffset = std::clamp(detailsOffset + (key == SDLK_PAGEUP ? -page : page), 0, detailsMaximum);
             break;
+        }
         case SDLK_HOME:
             detailsOffset = 0;
             break;
@@ -232,8 +255,10 @@ bool CGameQuestPanel::mouseWheelEvent(std::shared_ptr<CGui> gui, SDL_EventType t
         if (!SDL_PointInRect(&point, &detailsViewport)) {
             return false;
         }
+        const int line = detailLayout.getLineHeight();
+        const int step = std::min(detailsViewport.h, line * std::max(1, (72 + line / 2) / line));
         detailsOffset =
-            static_cast<int>(std::clamp(static_cast<long long>(detailsOffset) - static_cast<long long>(wheelY) * 72,
+            static_cast<int>(std::clamp(static_cast<long long>(detailsOffset) - static_cast<long long>(wheelY) * step,
                                         0LL, static_cast<long long>(detailsMaximum)));
         return true;
     }
@@ -493,10 +518,17 @@ void CGameQuestPanel::renderSelectedQuest(std::shared_ptr<CGui> gui, std::shared
     detailLayout.update(gui, text, rect->w);
     const auto content = DetailViewport::contentRect(gui, rect, detailLayout.getContentHeight());
     detailsViewport = *content;
-    detailsMaximum = std::max(0, detailLayout.getContentHeight() - content->h);
+    // Keep the hint anchored to the bottom of the sheet and leave any partial line as clear parchment.
+    const int line = detailLayout.getLineHeight();
+    if (detailsViewport.h >= line && detailLayout.getContentHeight() > detailsViewport.h)
+        detailsViewport.h -= detailsViewport.h % line;
+    detailsMaximum = std::max(0, detailLayout.getContentHeight() - detailsViewport.h);
     detailsOffset = std::clamp(detailsOffset, 0, detailsMaximum);
-    detailLayout.draw(gui, content, detailsOffset);
+    if (detailsViewport.h >= line && detailsOffset < detailsMaximum)
+        detailsOffset -= detailsOffset % line;
     DetailViewport::drawScrollHint(gui, rect, content, detailsOffset, detailsMaximum);
+    content->h = detailsViewport.h;
+    detailLayout.draw(gui, content, detailsOffset);
 }
 
 void CGameQuestPanel::trackSelectedQuest(std::shared_ptr<CGui> gui) {

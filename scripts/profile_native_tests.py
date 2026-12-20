@@ -18,8 +18,8 @@ import time
 ROOT = Path(__file__).resolve().parents[1]
 SUITE_BINARIES = {"handler": "handler_unit_tests", "map": "map_unit_tests"}
 DISPLAY_ENVIRONMENT = {
-    "SDL_VIDEODRIVER": "x11",
-    "SDL_AUDIODRIVER": "dummy",
+    "SDL_VIDEO_DRIVER": "x11",
+    "SDL_AUDIO_DRIVER": "dummy",
     "SDL_RENDER_DRIVER": "software",
     "LIBGL_ALWAYS_SOFTWARE": "1",
 }

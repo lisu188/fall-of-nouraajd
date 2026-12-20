@@ -199,8 +199,8 @@ template <typename T> bool try_downcast(const py::object &instance, std::shared_
 
 std::shared_ptr<CGameObject> cast_registered_python_object(const py::object &instance) {
     std::shared_ptr<CGameObject> result;
-#define FN_IGNORE(T, ...)
-#define FN_DOWNCAST(T, ...)                                                                                            \
+#define FN_IGNORE(T)
+#define FN_DOWNCAST(T)                                                                                                 \
     if (try_downcast<T>(instance, result)) {                                                                           \
         return result;                                                                                                 \
     }
@@ -225,14 +225,14 @@ void register_python_binding_type_metadata() {
     // there CModule.cpp is part of game_core.
     // Typed map snapshots also cross the CMap/CGameObject pointer-conversion boundary.
     // Register that metadata here alongside the core value types, without adding builders.
-    CTypes::register_type_metadata<CMap, CGameObject>();
-    CTypes::register_type_metadata<CStats, CGameObject>();
-    CTypes::register_type_metadata<CDamage, CGameObject>();
+    CTypes::register_type_metadata<CMap>();
+    CTypes::register_type_metadata<CStats>();
+    CTypes::register_type_metadata<CDamage>();
 
-#define FN_TYPE(T, ...) CTypes::register_type_metadata<T, __VA_ARGS__>();
-#define FN_WRAPPED(T, ...)                                                                                             \
-    CTypes::register_type_metadata<T, __VA_ARGS__>();                                                                  \
-    CTypes::register_type_metadata<CWrapper<T>, T, __VA_ARGS__>();
+#define FN_TYPE(T) CTypes::register_type_metadata<T>();
+#define FN_WRAPPED(T)                                                                                                  \
+    CTypes::register_type_metadata<T>();                                                                               \
+    CTypes::register_type_metadata<CWrapper<T>>();
     FN_GAMEPLAY_TYPES(FN_TYPE, FN_WRAPPED)
 #undef FN_WRAPPED
 #undef FN_TYPE
@@ -241,6 +241,7 @@ void register_python_binding_type_metadata() {
 
 void init_game_module(py::module_ &m) {
     using namespace nouraajd::bindings;
+    m.attr("SDL_MAJOR_VERSION") = SDL_MAJOR_VERSION;
     auto pythonEventCallbacks = std::make_shared<CPythonEventCallbacks>();
     py::module_::import("atexit").attr("register")(
         py::cpp_function([pythonEventCallbacks]() { pythonEventCallbacks->shutdown(); }));

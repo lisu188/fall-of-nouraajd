@@ -22,7 +22,7 @@ cmake --build cmake-build-release --target _game -j$(nproc)
 ```
 
 The CMake project is configured by `./configure.sh` (Linux) / `configure.bat`
-(Windows, vcpkg). Native deps (SDL2/SDL2_image/SDL2_ttf, Python3, pybind11,
+(Windows, vcpkg). Native deps (SDL3/SDL3_image/SDL3_ttf, Python3, pybind11,
 simdjson) come from the OS on Linux and vcpkg on Windows; `requirements-dev.txt`
 is the pinned source only for pip-managed Python test tools.
 
@@ -146,7 +146,7 @@ run. Python overrides continue to use `CWrapper<T>` and `CPythonOverrides`.
   `--stdio --repo-root . --build-dir cmake-build-release` for stdio transport.
 - **`scripts/generate_walkthrough_video.py`** — drives a headless GUI session
   through the full campaign and encodes to MP4 (auto-wraps in `xvfb-run` on Linux).
-- Tests run headless via `SDL_VIDEODRIVER=dummy` (set by `test.py`); UI tests use xvfb.
+- Tests run headless via `SDL_VIDEO_DRIVER=dummy` (set by `test.py`); UI tests use xvfb.
 
 ## Response conventions
 

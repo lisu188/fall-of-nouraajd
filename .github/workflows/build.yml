@@ -142,7 +142,7 @@ jobs:
           sudo apt-get install -y build-essential gcc-15 g++-15 ninja-build ccache clang-format black \
             python3 python3-dev python3-pip python3-venv pybind11-dev python3-pil \
             libboost-dev \
-            libsdl2-dev libsdl2-ttf-dev libsdl2-image-dev \
+            libsdl3-dev libsdl3-ttf-dev libsdl3-image-dev \
             xvfb xauth
       - name: Detect ccache metadata
         if: needs.linux-fast.outputs.native-needed == 'true'
@@ -187,7 +187,7 @@ jobs:
           cmake --build cmake-build-gcc15-release --target _game for_unit_tests performance_guard_tests -j"$(nproc)"
       - name: Smoke test game imports
         if: needs.linux-fast.outputs.native-needed == 'true'
-        run: PYTHONPATH=cmake-build-gcc15-release:res python3 -c "import _game; import game; print('game imports ok')"
+        run: PYTHONPATH=cmake-build-gcc15-release:res python3 -c "import _game; assert _game.SDL_MAJOR_VERSION == 3; import game; print('game imports ok')"
       - name: Bundle current Linux runtime for MCP branches
         if: needs.linux-fast.outputs.native-needed == 'true'
         run: >-
@@ -338,7 +338,7 @@ jobs:
           sudo apt-get install -y build-essential gcc-15 g++-15 ninja-build ccache clang-format black \
             python3 python3-dev python3-pip python3-venv pybind11-dev python3-pil \
             libboost-dev \
-            libsdl2-dev libsdl2-ttf-dev libsdl2-image-dev \
+            libsdl3-dev libsdl3-ttf-dev libsdl3-image-dev \
             xvfb xauth
       - name: Detect ccache metadata
         id: ccache
@@ -585,15 +585,15 @@ jobs:
 
           $tripletRoot = Join-Path $env:VCPKG_INSTALLED_DIR $env:VCPKG_TARGET_TRIPLET
           $expectedPaths = @(
-            "include\SDL2\SDL.h",
-            "include\SDL2\SDL_image.h",
-            "include\SDL2\SDL_ttf.h",
-            "lib\SDL2.lib",
-            "lib\SDL2_image.lib",
-            "lib\SDL2_ttf.lib",
-            "bin\SDL2.dll",
-            "bin\SDL2_image.dll",
-            "bin\SDL2_ttf.dll"
+            "include\SDL3\SDL.h",
+            "include\SDL3_image\SDL_image.h",
+            "include\SDL3_ttf\SDL_ttf.h",
+            "lib\SDL3.lib",
+            "lib\SDL3_image.lib",
+            "lib\SDL3_ttf.lib",
+            "bin\SDL3.dll",
+            "bin\SDL3_image.dll",
+            "bin\SDL3_ttf.dll"
           )
           $missing = @()
           foreach ($relativePath in $expectedPaths) {
@@ -906,7 +906,7 @@ jobs:
           set PATH=%CD%\cmake-build-clangcl20-release;%CD%\cmake-build-clangcl20-release\Release;%VCPKG_INSTALLED_DIR%\%VCPKG_TARGET_TRIPLET%\bin;%PATH%
           cmake --install cmake-build-clangcl20-release --config Release --prefix test/mcp-runtime-windows
           if errorlevel 1 exit /b 1
-          for %%F in (SDL2.dll SDL2_image.dll SDL2_ttf.dll) do if not exist "test\mcp-runtime-windows\fall-of-nouraajd\%%F" exit /b 1
+          for %%F in (SDL3.dll SDL3_image.dll SDL3_ttf.dll) do if not exist "test\mcp-runtime-windows\fall-of-nouraajd\%%F" exit /b 1
       - name: Bundle current Windows runtime for MCP branches
         run: >-
           python scripts/mcp_branch_shards.py bundle --build-dir test/mcp-runtime-windows/fall-of-nouraajd
@@ -1004,8 +1004,8 @@ jobs:
       GAME_MCP_BRANCH_PR_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
       GAME_TEST_JOBS: "1"
       GAME_TEST_OUTPUT_DIR: test/mcp-branches-linux-${{ matrix.shard }}
-      SDL_VIDEODRIVER: dummy
-      SDL_AUDIODRIVER: dummy
+      SDL_VIDEO_DRIVER: dummy
+      SDL_AUDIO_DRIVER: dummy
       SDL_RENDER_DRIVER: software
       LIBGL_ALWAYS_SOFTWARE: "1"
     steps:
@@ -1019,7 +1019,7 @@ jobs:
         run: |
           python3 -m pip install --upgrade -r requirements-dev.txt
           sudo apt-get update
-          sudo apt-get install -y libsdl2-2.0-0 libsdl2-image-2.0-0 libsdl2-ttf-2.0-0
+          sudo apt-get install -y libsdl3-0 libsdl3-image0 libsdl3-ttf0
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: mcp-branch-runtime-linux-${{ github.sha }}
@@ -1061,8 +1061,8 @@ jobs:
       GAME_MCP_BRANCH_PR_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
       GAME_TEST_JOBS: "1"
       GAME_TEST_OUTPUT_DIR: test/mcp-branches-windows-${{ matrix.shard }}
-      SDL_VIDEODRIVER: dummy
-      SDL_AUDIODRIVER: dummy
+      SDL_VIDEO_DRIVER: dummy
+      SDL_AUDIO_DRIVER: dummy
       SDL_RENDER_DRIVER: software
       LIBGL_ALWAYS_SOFTWARE: "1"
     steps:

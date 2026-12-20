@@ -16,6 +16,7 @@ You should have received a copy of the GNU General Public License
 along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+#include "../../scripts/ui_text_profile/ProfileDisplay.h"
 #include "core/CRuntimeBridge.h"
 #include "core/CPlaytestTrace.h"
 #include "object/CPlayer.h"
@@ -23,10 +24,13 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "test_harness.h"
 
 #include <pybind11/embed.h>
+#include <SDL3/SDL_stdinc.h>
 
+#include <filesystem>
 #include <memory>
 #include <set>
 #include <string>
+#include <string_view>
 #include <vector>
 
 void run_pathfinder_performance_tests();
@@ -39,6 +43,27 @@ void run_generated_name_performance_tests();
 void run_simulation_region_tests();
 
 namespace {
+void testProfileDisplayRequiresEveryOverride() {
+    constexpr int overrideCount = 4;
+    for (int failAt = 1; failAt <= overrideCount + 1; ++failAt) {
+        int calls = 0;
+        const bool ready = ui_profile::configureDisplay(
+            std::filesystem::path(u8"\u015bwiat.json"),
+            [&](std::string_view key, std::string_view value, int overwrite) {
+                ++calls;
+                expect_true(overwrite == 1, "profiling must override inherited display settings");
+                if (calls == overrideCount) {
+                    expect_true(key == "GAME_UI_PREFERENCES_PATH" && value == "\xc5\x9bwiat.json",
+                                "the isolated settings path must reach SDL as UTF-8");
+                }
+                return calls == failAt ? -1 : 0;
+            });
+        const bool success = failAt > overrideCount;
+        expect_true(ready == success && calls == (success ? overrideCount : failAt),
+                    "a failed override must stop profiling before display initialization");
+    }
+}
+
 class JournalCaptureCountQuest : public CQuest {
   public:
     void captureJournal(bool completed) override {
@@ -141,19 +166,31 @@ void run_recent_trace_performance_guard() {
 } // namespace
 
 int main() {
+    testProfileDisplayRequiresEveryOverride();
     pybind11::scoped_interpreter guard{};
+    // The character layout guard persists its scale. Never let it modify the next process's preferences.
+    const auto directory = pybind11::module_::import("tempfile").attr("TemporaryDirectory")();
+    const auto preferences = directory.attr("name").cast<std::string>() + "/interface.json";
+    if (SDL_setenv_unsafe("GAME_UI_PREFERENCES_PATH", preferences.c_str(), 1) != 0) {
+        expect_true(false, "performance guards require an isolated preferences file");
+        return finish_tests();
+    }
     CRuntimeBridge::set_logger_sink(vstd::logger::sink::disabled, "");
 
     run_pathfinder_performance_tests();
     run_engine_hotspot_performance_tests();
     run_serialization_performance_tests();
     run_render_context_performance_tests();
+    expect_true(
+        std::filesystem::is_regular_file(std::filesystem::path(std::u8string(preferences.begin(), preferences.end()))),
+        "the character layout guard must write its scale only to the isolated preferences file");
     run_random_map_optimization_performance_tests();
     run_tile_recipe_performance_tests();
     run_generated_name_performance_tests();
     run_simulation_region_tests();
     run_quest_journal_performance_guard();
     run_recent_trace_performance_guard();
+    directory.attr("cleanup")();
 
     return finish_tests();
 }

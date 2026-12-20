@@ -236,8 +236,8 @@ class NativeDiagnosticsRuntimeTest(unittest.TestCase):
                 if key.startswith("GAME_PLAYTEST_TRACE") or key in {"GAME_DEBUG", "GAME_DEBUG_DIR"}:
                     environment.pop(key)
             environment.update(
-                SDL_VIDEODRIVER="dummy",
-                SDL_AUDIODRIVER="dummy",
+                SDL_VIDEO_DRIVER="dummy",
+                SDL_AUDIO_DRIVER="dummy",
                 SDL_RENDER_DRIVER="software",
                 LIBGL_ALWAYS_SOFTWARE="1",
             )

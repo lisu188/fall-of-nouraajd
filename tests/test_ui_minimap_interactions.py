@@ -64,8 +64,8 @@ class UiMinimapInteractionTest(unittest.TestCase):
             environment = os.environ.copy()
             environment.update(
                 GAME_MINIMAP_UI_CHILD=self._testMethodName,
-                SDL_VIDEODRIVER="x11" if os.name == "posix" else "dummy",
-                SDL_AUDIODRIVER="dummy",
+                SDL_VIDEO_DRIVER="x11" if os.name == "posix" else "dummy",
+                SDL_AUDIO_DRIVER="dummy",
                 SDL_RENDER_DRIVER="software",
                 LIBGL_ALWAYS_SOFTWARE="1",
                 GAME_UI_PREFERENCES_PATH=str(Path(directory) / "preferences.json"),

@@ -80,8 +80,8 @@ class ManagementMcpWalkthroughTest(unittest.TestCase):
             self.skipTest("Current _game extension required for management MCP walkthroughs")
         environment = patch.dict(
             os.environ,
-            SDL_VIDEODRIVER="dummy",
-            SDL_AUDIODRIVER="dummy",
+            SDL_VIDEO_DRIVER="dummy",
+            SDL_AUDIO_DRIVER="dummy",
             SDL_RENDER_DRIVER="software",
             LIBGL_ALWAYS_SOFTWARE="1",
             GAME_UI_PREFERENCES_PATH=str(harness.build_dir / "management-mcp-preferences.json"),

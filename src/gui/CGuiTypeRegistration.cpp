@@ -33,22 +33,22 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 namespace type_registration {
 void registerGuiTypes() {
     CTypes::register_type<CGameObject>();
-    CTypes::register_type<CTextureCache, CGameObject>();
-    CTypes::register_type<CTextManager, CGameObject>();
+    CTypes::register_type<CTextureCache>();
+    CTypes::register_type<CTextManager>();
 
-    CTypes::register_type<CLayout, CGameObject>();
-    CTypes::register_type<CCenteredLayout, CLayout, CGameObject>();
-    CTypes::register_type<CParentLayout, CLayout, CGameObject>();
-    CTypes::register_type<CProxyGraphicsLayout, CLayout, CGameObject>();
+    CTypes::register_type<CLayout>();
+    CTypes::register_type<CCenteredLayout>();
+    CTypes::register_type<CParentLayout>();
+    CTypes::register_type<CProxyGraphicsLayout>();
 
-    CTypes::register_type<CGameGraphicsObject, CGameObject>();
-    CTypes::register_type<CGui, CGameGraphicsObject, CGameObject>();
-    CTypes::register_type<CStatsGraphicsObject, CGameGraphicsObject, CGameObject>();
-    CTypes::register_type<CConsoleGraphicsObject, CGameGraphicsObject, CGameObject>();
-    CTypes::register_type<CProxyGraphicsObject, CGameGraphicsObject, CGameObject>();
-    CTypes::register_type<CSideBar, CGameGraphicsObject, CGameObject>();
-    CTypes::register_type<CMinimapGraphicsObject, CGameGraphicsObject, CGameObject>();
-    CTypes::register_type<CProxyTargetGraphicsObject, CGameGraphicsObject, CGameObject>();
-    CTypes::register_type<CMapGraphicsObject, CProxyTargetGraphicsObject, CGameGraphicsObject, CGameObject>();
+    CTypes::register_type<CGameGraphicsObject>();
+    CTypes::register_type<CGui>();
+    CTypes::register_type<CStatsGraphicsObject>();
+    CTypes::register_type<CConsoleGraphicsObject>();
+    CTypes::register_type<CProxyGraphicsObject>();
+    CTypes::register_type<CSideBar>();
+    CTypes::register_type<CMinimapGraphicsObject>();
+    CTypes::register_type<CProxyTargetGraphicsObject>();
+    CTypes::register_type<CMapGraphicsObject>();
 }
 } // namespace type_registration
