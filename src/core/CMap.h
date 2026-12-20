@@ -361,6 +361,7 @@ class CMap : public CGameObject {
     static vstd::task<void> moveOwnedAsync(std::shared_ptr<CMap> map, CMovementPresenter presenter,
                                            CMovementPresentation presentation = {});
 
+    void replaceObjectsLocked(const auto &objects);
     std::unordered_map<std::string, std::shared_ptr<CMapObject>> mapObjects;
     struct ObjectSnapshot;
     struct SimulationSnapshot;
