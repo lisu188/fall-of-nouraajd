@@ -726,14 +726,17 @@ class CSerialization {
             return false;
         }
 
-        auto parsed = CJsonUtil::fromStringView(value);
-        if (parsed && parsed->is_number() && vstd::str(parsed->get<double>()) != value) {
+        auto parsed = CJsonUtil::parseExpectedView(value);
+        if (!parsed) {
+            // For an undeclared property, JSON is only a possible interpretation of the text.
+            if (property != typeid(void))
+                CJsonUtil::log_parse_error(parsed.error());
             return value;
         }
-        if (!parsed || parsed->is_string()) {
+        if (parsed->is_string() || (parsed->is_number() && vstd::str(parsed->get<double>()) != value)) {
             return value;
         }
-        return parsed;
+        return std::make_shared<json>(std::move(*parsed));
     }
 
     static std::string generateName(const std::shared_ptr<CGameObject> &object);

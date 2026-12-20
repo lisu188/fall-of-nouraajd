@@ -42,6 +42,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "veventloop.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstddef>
 #include <cstdlib>
@@ -50,6 +51,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include <memory>
 #include <optional>
 #include <set>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -133,6 +135,60 @@ void testJsonTextInputsAreBorrowed() {
     std::cout << "[performance] JSON input bytes=" << document.size() << " copies=" << input.copies
               << " copyBudget=0\n";
     expect_true(input.copies == 0, "JSON text helpers must accept the view without copying the input");
+}
+
+void testDynamicLabelWarningBudget() {
+    struct Capture {
+        std::ostringstream stream;
+        std::streambuf *previous = std::cerr.rdbuf(stream.rdbuf());
+
+        Capture() { vstd::logger::set_sink(vstd::logger::sink::stderr_sink); }
+        ~Capture() {
+            vstd::logger::set_sink(vstd::logger::sink::disabled);
+            std::cerr.rdbuf(previous);
+        }
+    };
+    constexpr std::array labels{"Nouraajd Innkeeper",
+                                "Browse drinks",
+                                "victorQuest",
+                                "  critical  ",
+                                "false alarm",
+                                "true north",
+                                "nullification",
+                                "Mayor Irvin",
+                                "200 gold from relieved townsfolk.",
+                                "1000 gold and the Shadow Blade."};
+    std::size_t preserved = 0;
+    std::size_t diagnostics = 0;
+    bool reportedInvalidInteger = false;
+    bool reportedInvalidDocument = false;
+    {
+        Capture capture;
+        for (const auto *text : labels) {
+            const auto value = CSerialization::coerceStringProperty(typeid(void), text);
+            if (const auto *str = std::get_if<std::string>(&value); str && *str == text)
+                ++preserved;
+        }
+        diagnostics = capture.stream.str().size();
+        const auto invalid = CSerialization::coerceStringProperty(typeid(int), "invalid-integer-label");
+        const auto *raw = std::get_if<std::string>(&invalid);
+        reportedInvalidInteger = raw && *raw == "invalid-integer-label" &&
+                                 capture.stream.str().find("invalid-integer-label") != std::string::npos;
+        const auto malformed = CJsonUtil::fromStringView("{", "malformed.json");
+        reportedInvalidDocument = !malformed && capture.stream.str().find("malformed.json") != std::string::npos;
+    }
+    expect_true(reportedInvalidInteger, "invalid declared properties must still be diagnosed");
+    expect_true(reportedInvalidDocument, "malformed JSON documents must still be diagnosed");
+    std::cout << "[performance] dynamic labels=" << labels.size() << " preserved=" << preserved
+              << " diagnosticBytes=" << diagnostics << " budget=0\n";
+    expect_true(preserved == labels.size() && diagnostics == 0,
+                "ordinary dynamic labels must round-trip without JSON warnings");
+    for (const auto *literal : {" true ", " false ", " null ", "-2", " [] ", " {} "}) {
+        const auto value = CSerialization::coerceStringProperty(typeid(void), literal);
+        const auto *parsed = std::get_if<std::shared_ptr<json>>(&value);
+        expect_true(parsed && *parsed && (*parsed)->dump() == vstd::trim(literal),
+                    "JSON property literals must keep their original interpretation");
+    }
 }
 
 void testJsonMapClassificationHasZeroEntryCopies() {
@@ -1121,6 +1177,7 @@ void testOwnedSaveEnvelopesHaveZeroNestedGraphCopies() {
 
 void run_serialization_performance_tests() {
     testJsonTextInputsAreBorrowed();
+    testDynamicLabelWarningBudget();
     testJsonMapClassificationHasZeroEntryCopies();
     testSerializationProgressRecordBudget();
     testTypedCodecWorkIsBoundedPerOperation();
