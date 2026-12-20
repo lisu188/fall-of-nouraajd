@@ -1536,21 +1536,28 @@ class OctobogzMcpWalkthroughTest(unittest.TestCase):
         return {"items": items, "strong": strong, "brewable": min(lesser // 2, gold // 20)}
 
     def ensureAuthoredHealingReadiness(self, initial=True):
-        # Passing main's Windows route carried thirteen strong potions into the hunt and ten after Scout.
-        # Time-seeded loot cannot make level four alone a reliable preparation receipt.
+        # The Scout has consumed six strong heals in a single fight. With one recipe left at the
+        # market, carrying 15 allows ten on return without counting on a particular later drop.
         target = 13 if initial else 10
+        desired = 15 if initial else target
+        reserve_attempts = desired - target
+        fights = 0
         self.convertOwnedHealingAtAuthoredMarket(initial)
         inventory = self.healingPreparationInventory()
-        if inventory["strong"] >= target:
+
+        def reportReadiness():
             try:
                 self.rememberHealingConservation("ready13" if initial else "ready10", None)
             except BaseException:
                 pass
             print(
                 "MCP hunt measured healing readiness",
-                {"initial": initial, "target": target, "strongStock": inventory["strong"], "fights": 0},
+                {"initial": initial, "target": target, "strongStock": inventory["strong"], "fights": fights},
                 flush=True,
             )
+
+        if inventory["strong"] >= desired:
+            reportReadiness()
             return
         anchors = ((19, 10, 0), (57, 103, 0))
         original = {}
@@ -1573,10 +1580,9 @@ class OctobogzMcpWalkthroughTest(unittest.TestCase):
             flush=True,
         )
         consumed = set()
-        fights = 0
         conversions = 1
-        while inventory["strong"] < target:
-            while inventory["strong"] + inventory["brewable"] < target:
+        while inventory["strong"] < desired:
+            while inventory["strong"] + inventory["brewable"] < desired:
                 current = self.coords()
                 candidates = []
                 for name, (frozen_actor, index) in original.items():
@@ -1594,13 +1600,15 @@ class OctobogzMcpWalkthroughTest(unittest.TestCase):
                     candidates.append((sum(abs(a - b) for a, b in zip(current, destination)), name, index))
                 candidates.sort()
                 if fights >= 18 or not candidates:
-                    # An odd earned Lesser can still pair with the untouched original shop item.
-                    self.assertLess(conversions, 20, "Earned healing conversion must remain bounded")
-                    self.convertOwnedHealingAtAuthoredMarket(initial)
-                    conversions += 1
-                    inventory = self.healingPreparationInventory()
+                    if fights or inventory["strong"] < target:
+                        # An odd earned Lesser can still pair with the untouched original shop item.
+                        self.assertLess(conversions, 20, "Earned healing conversion must remain bounded")
+                        self.convertOwnedHealingAtAuthoredMarket(initial)
+                        conversions += 1
+                        inventory = self.healingPreparationInventory()
                     if inventory["strong"] >= target:
-                        break
+                        reportReadiness()
+                        return
                 try:
                     self.assertLess(
                         fights, 18, ("Bounded authored healing preparation exhausted", target, inventory, fights)
@@ -1625,6 +1633,11 @@ class OctobogzMcpWalkthroughTest(unittest.TestCase):
                 actor = self.call(self.game_map, "getObjectByName", name)
                 self.assertEqual(original[name][0], actor, "Preparation must fight the existing authored actor")
                 before = self.healingPreparationInventory()
+                if reserve_attempts and before["strong"] + before["brewable"] >= target:
+                    # Keep optional training to two fights even when neither yields healing.
+                    reserve_attempts -= 1
+                    if reserve_attempts == 0:
+                        desired = target
                 exp_before = self.call(self.player, "getNumericProperty", "exp")
                 road = ((9, 36, 0), (9, 37, 0)) if anchor_index == 0 else ((57, 115, 0), (58, 115, 0))
                 self.recoverOnRoadPair(*road, "earned healing road recovery")
@@ -1664,15 +1677,7 @@ class OctobogzMcpWalkthroughTest(unittest.TestCase):
             self.convertOwnedHealingAtAuthoredMarket(initial)
             conversions += 1
             inventory = self.healingPreparationInventory()
-        try:
-            self.rememberHealingConservation("ready13" if initial else "ready10", None)
-        except BaseException:
-            pass
-        print(
-            "MCP hunt measured healing readiness",
-            {"initial": initial, "target": target, "strongStock": inventory["strong"], "fights": fights},
-            flush=True,
-        )
+        reportReadiness()
 
     def prepareHealingStockAtAuthoredMarket(self, initial=True):
         try:
@@ -3843,6 +3848,7 @@ class OctobogzDiagnosticTest(unittest.TestCase):
         def call(handle, method, *args):
             calls.append(("call", method))
             return {
+                "getObjects": [],
                 "getGold": 1600,
                 "getLevel": 4,
                 "getNumericProperty": 6250,
@@ -3871,7 +3877,8 @@ class OctobogzDiagnosticTest(unittest.TestCase):
         self.assertEqual(11, len(anchors["retreatAfter"]))
         self.assertTrue(data["complete"])
         self.assertEqual(6, sum(row[0] == "engine" for row in calls))
-        self.assertEqual(31, sum(row[0] == "call" for row in calls))
+        self.assertEqual(1, calls.count(("call", "getObjects")))
+        self.assertEqual(32, sum(row[0] == "call" for row in calls))
         before_note = list(calls)
         self.healingConservationData(walker)
         self.assertEqual(before_note, calls, "Rendering the trail cannot query a game")
@@ -4367,22 +4374,69 @@ class OctobogzDiagnosticTest(unittest.TestCase):
         return walker, state, items, living, stock
 
     def testReadinessEarnsMeasuredInitialStockFromFiniteAuthoredFoesAndBatchesActualBrewing(self):
-        walker, state, items, living, stock = self.authoredReadinessFixture(lesser_loot=True)
+        for foes, fights, exp, gold, ready in ((5, 5, 6875, 1500, 13), (10, 7, 7125, 1460, 15)):
+            with self.subTest(foes=foes):
+                walker, state, items, living, stock = self.authoredReadinessFixture(foes=foes, lesser_loot=True)
+                with patch("builtins.print"):
+                    walker.ensureAuthoredHealingReadiness()
+                self.assertEqual(fights, state["fights"])
+                self.assertEqual(exp, state["exp"])
+                self.assertEqual(gold, state["gold"])
+                self.assertEqual(ready, walker.healingPreparationInventory()["strong"])
+                self.assertEqual(0, walker.healingPreparationInventory()["brewable"])
+                self.assertEqual(2, walker.convertOwnedHealingAtAuthoredMarket.call_count)
+                self.assertEqual(fights, walker.recoverOnRoadPair.call_count)
+                self.assertIn("unearnedNewPritz", living)
+                self.assertEqual(["reservedThird"], stock)
+                self.assertEqual({"originalOne", "originalTwo"}, walker.purchased_lesser_shop_names)
+                self.assertTrue(
+                    all(
+                        call.args[:2] == ((57, 115, 0), (58, 115, 0))
+                        for call in walker.recoverOnRoadPair.call_args_list
+                    )
+                )
+
+    def testReadinessEarnsAScoutReserveBeforeDeparture(self):
+        walker, state, items, living, _ = self.authoredReadinessFixture(strong=14, foes=3)
         with patch("builtins.print"):
             walker.ensureAuthoredHealingReadiness()
-        self.assertEqual(5, state["fights"])
-        self.assertEqual(6875, state["exp"])
-        self.assertEqual(1500, state["gold"])
+            self.assertEqual(1, state["fights"])
+            self.assertEqual(6375, state["exp"])
+            self.assertEqual(15, walker.healingPreparationInventory()["strong"])
+            self.assertIn("actualLoot1-0", items)
+            self.assertIn("existingPritz1", living)
+            self.assertIn("existingPritz2", living)
+
+            # After six Scout heals, one brew from two owned ingredients should be enough.
+            for index in range(6):
+                del items[f"earnedStrong{index}"]
+            for index in range(2):
+                name = f"returnedLesser{index}"
+                items[name] = {"name": name, "typeId": "LesserLifePotion", "power": 1, "tags": ["heal"]}
+            walker.ensureAuthoredHealingReadiness(initial=False)
+        self.assertEqual(1, state["fights"])
+        self.assertEqual(10, walker.healingPreparationInventory()["strong"])
+        self.assertEqual(1580, state["gold"])
+
+    def testReadinessLimitsOptionalTrainingWhenTheExtraPotionsDoNotDrop(self):
+        walker, state, _, living, _ = self.authoredReadinessFixture(strong=13, foes=4, corruption="noLoot")
+        with patch("builtins.print"):
+            walker.ensureAuthoredHealingReadiness()
+        self.assertEqual(2, state["fights"])
         self.assertEqual(13, walker.healingPreparationInventory()["strong"])
-        self.assertEqual(0, walker.healingPreparationInventory()["brewable"])
-        self.assertEqual(2, walker.convertOwnedHealingAtAuthoredMarket.call_count)
-        self.assertEqual(5, walker.recoverOnRoadPair.call_count)
-        self.assertIn("unearnedNewPritz", living)
-        self.assertEqual(["reservedThird"], stock)
-        self.assertEqual({"originalOne", "originalTwo"}, walker.purchased_lesser_shop_names)
-        self.assertTrue(
-            all(call.args[:2] == ((57, 115, 0), (58, 115, 0)) for call in walker.recoverOnRoadPair.call_args_list)
-        )
+        self.assertEqual({"existingPritz2", "existingPritz3", "unearnedNewPritz"}, set(living))
+
+    def testReadinessStillRequiresThirteenAndTenWhenNoReserveDrops(self):
+        walker, state, _, living, _ = self.authoredReadinessFixture(strong=13, foes=1, corruption="noLoot")
+        with patch("builtins.print"):
+            walker.ensureAuthoredHealingReadiness()
+        self.assertEqual(1, state["fights"])
+        self.assertEqual(13, walker.healingPreparationInventory()["strong"])
+        self.assertEqual({"unearnedNewPritz"}, set(living))
+        with patch("builtins.print"), self.assertRaisesRegex(AssertionError, "Finite living authored Pritz exhausted"):
+            self.authoredReadinessFixture(strong=12, foes=0)[0].ensureAuthoredHealingReadiness()
+        with patch("builtins.print"), self.assertRaisesRegex(AssertionError, "Finite living authored Pritz exhausted"):
+            self.authoredReadinessFixture(strong=9, foes=0)[0].ensureAuthoredHealingReadiness(initial=False)
 
     def testReadinessRebuildsActualDepletedPostReloadStockWithoutAssumingScoutIngredients(self):
         walker, state, items, living, stock = self.authoredReadinessFixture(strong=0)
