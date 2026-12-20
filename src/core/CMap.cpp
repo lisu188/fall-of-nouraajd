@@ -33,6 +33,8 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include <atomic>
 #include <chrono>
 #include <limits>
+#include <map>
+#include <ranges>
 #include <stdexcept>
 #include <typeinfo>
 
@@ -2081,20 +2083,25 @@ std::set<std::shared_ptr<CTile>> CMap::getTiles() {
 
 void CMap::setObjectsChecked(std::set<std::shared_ptr<CMapObject>> objects) {
     std::lock_guard lock(navigationMutex);
-    std::set<std::string> names;
+    std::map<std::string, std::shared_ptr<CMapObject>> byName;
     for (const auto &object : objects) {
         if (!object)
             throw std::runtime_error("Saved map contains null object");
         if (object->getName().empty())
             throw std::runtime_error("Saved map contains object with empty name");
-        if (!names.insert(object->getName()).second)
+        if (!byName.try_emplace(object->getName(), object).second)
             throw std::runtime_error("Saved map contains duplicate object name: " + object->getName());
     }
-    setObjects(std::move(objects));
+    // The input set is ordered by address. Insert by name so allocations cannot change the turn snapshot.
+    replaceObjectsLocked(byName | std::views::values);
 }
 
 void CMap::setObjects(std::set<std::shared_ptr<CMapObject>> objects) {
     std::lock_guard lock(navigationMutex);
+    replaceObjectsLocked(objects);
+}
+
+void CMap::replaceObjectsLocked(const auto &objects) {
     invalidateObjectSnapshot();
     auto map = this->ptr<CMap>();
     for (const auto &[name, object] : mapObjects) {
@@ -2104,7 +2111,7 @@ void CMap::setObjects(std::set<std::shared_ptr<CMapObject>> objects) {
     }
     mapObjects.clear();
     mapObjectsCache.clear();
-    for (auto ob : objects) {
+    for (const auto &ob : objects) {
         if (!ob) {
             vstd::logger::warning("Ignoring null map object in CMap::setObjects");
             continue;

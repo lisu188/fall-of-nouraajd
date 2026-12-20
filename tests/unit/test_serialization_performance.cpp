@@ -1035,6 +1035,44 @@ void testSavedWaitSnapshotsHaveBoundedClockWorkAndOneAliasDefinition() {
     game->getContext()->shutdown();
 }
 
+void testSavedObjectOrderDoesNotDependOnAddresses() {
+    constexpr std::size_t count = 64;
+    const auto restore = [](bool reverse) {
+        auto map = std::make_shared<CMap>();
+        std::set<std::shared_ptr<CMapObject>> objects;
+        for (std::size_t i = 0; i < count; ++i)
+            objects.insert(std::make_shared<CMapObject>());
+
+        // Assign the same identities in opposite pointer orders, independently of the allocator.
+        std::size_t index = 0;
+        for (const auto &object : objects) {
+            object->setName("actor" + std::to_string(reverse ? count - 1 - index : index));
+            ++index;
+        }
+
+        performance_guard::resetMapTurnSelectionProbe();
+        map->setObjectsChecked(std::move(objects));
+        const auto visit = [&] {
+            std::vector<std::string> names;
+            map->forObjects([&](const auto &object) { names.push_back(object->getName()); });
+            return names;
+        };
+        auto first = visit();
+        const auto second = visit();
+        const auto work = performance_guard::mapTurnSelectionProbeStats();
+        performance_guard::disableMapTurnSelectionProbe();
+        expect_true(first.size() == count && first == second, "both traversals must see the same saved actors");
+        expect_true(work.objectSnapshotBuilds == 1 && work.objectSnapshotEntries == count,
+                    "restored actors must share one snapshot across traversals");
+        std::cout << "[performance] restored actors=" << count << " snapshotBuilds=" << work.objectSnapshotBuilds
+                  << " entries=" << work.objectSnapshotEntries << " reverse=" << reverse << "\n";
+        return first;
+    };
+    const auto forward = restore(false);
+    const auto reverse = restore(true);
+    expect_true(forward == reverse, "the same saved actors must have the same turn order regardless of pointer order");
+}
+
 void testOwnedSaveEnvelopesHaveZeroNestedGraphCopies() {
     constexpr int records = 1024;
     constexpr int samples = 8;
@@ -1095,5 +1133,6 @@ void run_serialization_performance_tests() {
     testSnapshotAdmissionRejectsEncountersBeforeMutation();
     testRetainedTerminalPlayerWorkIsBounded();
     testSavedWaitSnapshotsHaveBoundedClockWorkAndOneAliasDefinition();
+    testSavedObjectOrderDoesNotDependOnAddresses();
     testOwnedSaveEnvelopesHaveZeroNestedGraphCopies();
 }
