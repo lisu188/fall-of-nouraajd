@@ -106,6 +106,15 @@ class DesktopReleaseToolchainTest(unittest.TestCase):
 
 
 class DefaultBuildConsumerTest(unittest.TestCase):
+    def setUp(self):
+        # Restoring os.environ in place can drop inherited empty Git settings on Windows.
+        for operation in ("putenv", "unsetenv"):
+            self.enterContext(
+                mock.patch.object(os, operation, side_effect=AssertionError("Process environment changed"))
+            )
+        settings = dict(os.environ, GAME_BUILD_DIR="", GAME_BUILD_CONFIG="")
+        self.enterContext(mock.patch.object(os, "environ", settings))
+
     def testRunnerDiscoversCompilerSpecificRelease(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -129,8 +138,7 @@ class DefaultBuildConsumerTest(unittest.TestCase):
                 ):
                     body.append(node)
             namespace = {"REPO_ROOT": root, "Path": Path, "os": os}
-            with mock.patch.dict(os.environ, {"GAME_BUILD_DIR": ""}):
-                exec(compile(ast.Module(body=body, type_ignores=[]), "test.py", "exec"), namespace)
+            exec(compile(ast.Module(body=body, type_ignores=[]), "test.py", "exec"), namespace)
             self.assertEqual(root / name, namespace["build_dir"])
 
     def testVideoBootstrapDiscoversCompilerSpecificRelease(self):
@@ -147,7 +155,6 @@ class DefaultBuildConsumerTest(unittest.TestCase):
             with (
                 mock.patch.object(generate_walkthrough_video, "REPO_ROOT", root),
                 mock.patch.object(sys, "path", sys.path.copy()),
-                mock.patch.dict(os.environ, {"GAME_BUILD_DIR": "", "GAME_BUILD_CONFIG": ""}),
             ):
                 try:
                     generate_walkthrough_video._bootstrap_paths()
