@@ -106,6 +106,15 @@ class DesktopReleaseToolchainTest(unittest.TestCase):
 
 
 class DefaultBuildConsumerTest(unittest.TestCase):
+    def setUp(self):
+        # Restoring os.environ in place can drop inherited empty Git settings on Windows.
+        for operation in ("putenv", "unsetenv"):
+            self.enterContext(
+                mock.patch.object(os, operation, side_effect=AssertionError("Process environment changed"))
+            )
+        settings = dict(os.environ, GAME_BUILD_DIR="", GAME_BUILD_CONFIG="")
+        self.enterContext(mock.patch.object(os, "environ", settings))
+
     def testRunnerDiscoversCompilerSpecificRelease(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
@@ -129,8 +138,7 @@ class DefaultBuildConsumerTest(unittest.TestCase):
                 ):
                     body.append(node)
             namespace = {"REPO_ROOT": root, "Path": Path, "os": os}
-            with mock.patch.dict(os.environ, {"GAME_BUILD_DIR": ""}):
-                exec(compile(ast.Module(body=body, type_ignores=[]), "test.py", "exec"), namespace)
+            exec(compile(ast.Module(body=body, type_ignores=[]), "test.py", "exec"), namespace)
             self.assertEqual(root / name, namespace["build_dir"])
 
     def testVideoBootstrapDiscoversCompilerSpecificRelease(self):
@@ -147,7 +155,6 @@ class DefaultBuildConsumerTest(unittest.TestCase):
             with (
                 mock.patch.object(generate_walkthrough_video, "REPO_ROOT", root),
                 mock.patch.object(sys, "path", sys.path.copy()),
-                mock.patch.dict(os.environ, {"GAME_BUILD_DIR": "", "GAME_BUILD_CONFIG": ""}),
             ):
                 try:
                     generate_walkthrough_video._bootstrap_paths()
@@ -198,6 +205,31 @@ class ConfigureShellTest(unittest.TestCase):
         self.assertIn("-DCMAKE_C_COMPILER=gcc-15", arguments)
         self.assertIn("-DCMAKE_CXX_COMPILER=g++-15", arguments)
         self.assertFalse((self.root / "cmake-build-release").exists())
+
+    def testCoverageSeparatesDebugDataFromTheInstrumentedRuntime(self):
+        self.makeTool("gcov-15", "echo 'gcov (GCC) 15.2.0'\n")
+        # Capture the configure command before the coverage script starts a real build.
+        self.makeTool(
+            "python3",
+            'if [[ "$1" == "scripts/build_metrics.py" ]]; then\n'
+            '    printf "%s\\n" "$@" > "$GAME_ARGUMENT_CAPTURE"\n'
+            "    exit 42\n"
+            "fi\n",
+        )
+        result = subprocess.run(
+            ["bash", "scripts/run_coverage.sh"],
+            cwd=self.root,
+            env=self.environment,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertEqual(42, result.returncode, result.stdout + result.stderr)
+        arguments = (self.root / "arguments").read_text().splitlines()
+        self.assertIn("-DCMAKE_BUILD_TYPE=Debug", arguments)
+        (flags,) = [arg.removeprefix("-DCMAKE_CXX_FLAGS=") for arg in arguments if arg.startswith("-DCMAKE_CXX_FLAGS=")]
+        self.assertIn("--coverage", flags.split())
+        self.assertIn("-gsplit-dwarf", flags.split())
 
     def testCoverageRejectsGcovMismatchBeforeConfiguration(self):
         self.makeTool("gcov-15", "echo 'gcov (GCC) 14.3.0'\n")
