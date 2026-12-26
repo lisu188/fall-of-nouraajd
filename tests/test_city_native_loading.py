@@ -2750,9 +2750,8 @@ class CityNativeLoadingSourceTest(unittest.TestCase):
             with patch.dict(os.environ, GAME_BUILD_DIR=str(build), GAME_BUILD_CONFIG=""), patch.object(
                 Path, "stat", statWithLargeLibrary
             ), patch.object(shutil, "copyfile") as copy:
-                with self.assertRaisesRegex(AssertionError, "2 files, 536870913 bytes"):
-                    with book08RuntimeFixture(root):
-                        self.fail("Combined size must be checked before copying the runtime")
+                with self.assertRaisesRegex(AssertionError, "2 files, 536870913 bytes"), book08RuntimeFixture(root):
+                    self.fail("Combined size must be checked before copying the runtime")
                 copy.assert_not_called()
             self.assertEqual([], list(build.glob("book08-native-fixture-*")))
 
