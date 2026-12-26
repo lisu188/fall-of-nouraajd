@@ -27,7 +27,6 @@ import json
 import os
 import queue
 import re
-import select
 import signal
 import shutil
 import subprocess
@@ -30094,6 +30093,72 @@ class McpServerTest(unittest.TestCase):
         tool_names = {tool.get("name") for tool in tools}
         self.assertTrue({"engine_list", "engine_call", "engine_handle_call", "simulation_run"}.issubset(tool_names))
 
+    def _stdioResponseStream(self, read_into):
+        from unittest.mock import patch
+
+        class Output(io.RawIOBase):
+            def readable(self):
+                return True
+
+            def readinto(self, buffer):
+                return read_into(buffer)
+
+        process = types.SimpleNamespace(
+            stdout=Output(), stderr=None, stdin=None, returncode=0, wait=lambda timeout: 0, poll=lambda: 0
+        )
+        with patch.object(subprocess, "Popen", return_value=process):
+            return self._start_stdio_process(["synthetic"])
+
+    def testStdioReadsBufferedRepliesInOrderWithOneReader(self):
+        message = "é" * 512
+        replies = [{"id": number, "result": message} for number in range(16)]
+        notice = b'{"method":"notifications/progress"}\r\n\n'
+        data = io.BytesIO(notice + b"".join((json.dumps(r, ensure_ascii=False) + "\n").encode() for r in replies))
+        readers = []
+
+        def readInto(buffer):
+            readers.append(threading.current_thread())
+            return data.readinto(buffer)
+
+        proc = self._stdioResponseStream(readInto)
+        try:
+            self.assertEqual(replies, [self._read_rpc(proc) for _ in replies])
+            self.assertEqual(data.getvalue()[-MCP_STDIO_TAIL_LIMIT_BYTES:], bytes(proc._mcp_stdout_tail))
+            with self.assertRaisesRegex(AssertionError, "closed stdout"):
+                self._read_rpc(proc)
+        finally:
+            self._shutdown_process(proc)
+        self.assertLessEqual(len(readers), 4, "At most three buffered reads and one EOF check")
+        self.assertEqual(1, len(set(readers)))
+        self.assertFalse(readers[0].is_alive())
+
+    def testStdioPartialReplySurvivesAReadDeadline(self):
+        release = threading.Event()
+        chunks = [b'{"id":7,"result":"part', b'ial"}\n{"id":8}\n']
+
+        def readInto(buffer):
+            if not chunks:
+                return 0
+            if len(chunks) == 1 and not release.wait(5):
+                return 0
+            count = min(len(buffer), len(chunks[0]))
+            buffer[:count] = chunks[0][:count]
+            chunks[0] = chunks[0][count:]
+            if not chunks[0]:
+                chunks.pop(0)
+            return count
+
+        proc = self._stdioResponseStream(readInto)
+        try:
+            with self.assertRaisesRegex(AssertionError, "Timed out waiting for MCP response"):
+                self._read_rpc(proc, timeout=0.1)
+            release.set()
+            self.assertEqual({"id": 7, "result": "partial"}, self._read_rpc(proc))
+            self.assertEqual({"id": 8}, self._read_rpc(proc))
+        finally:
+            release.set()
+            self._shutdown_process(proc)
+
     def test_stdio_process_drains_stderr_while_waiting_for_stdout(self):
         script = (
             "import json, sys, time\n"
@@ -31040,6 +31105,20 @@ class McpServerTest(unittest.TestCase):
             for chunk in iter(lambda: proc.stderr.read(4096), b""):
                 self._append_mcp_process_tail(proc, "stderr", chunk)
 
+        # Buffer only stdout. The independent stderr drain must see short diagnostics immediately.
+        proc._mcp_read_requests = queue.SimpleQueue()
+        proc._mcp_pending_line = None
+
+        def readStdout():
+            with io.BufferedReader(proc.stdout) as stream:
+                while (reply := proc._mcp_read_requests.get()) is not None:
+                    try:
+                        reply.put(stream.readline())
+                    except (OSError, ValueError) as error:
+                        reply.put(error)
+
+        proc._mcp_stdout_thread = threading.Thread(target=readStdout, daemon=True)
+        proc._mcp_stdout_thread.start()
         proc._mcp_stderr_thread = threading.Thread(target=drain_stderr, daemon=True)
         proc._mcp_stderr_thread.start()
         return proc
@@ -31918,74 +31997,35 @@ class McpServerTest(unittest.TestCase):
             return payload
 
     def _readline(self, proc, deadline: float, *, timeout: float, read_started_at: float) -> bytes:
-        stream = proc.stdout
-        if stream is None:
+        if proc.stdout is None:
             self.fail("Process stdout not available")
-        if os.name == "nt":
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                self.fail(
-                    self._mcp_process_diagnostic_message(
-                        proc,
-                        "Timed out waiting for MCP response header",
-                        timeout=timeout,
-                        read_started_at=read_started_at,
-                    )
-                )
-            result_queue = queue.Queue(maxsize=1)
-
-            def read_line():
-                result_queue.put(stream.readline())
-
-            threading.Thread(target=read_line, daemon=True).start()
+        remaining = deadline - time.monotonic()
+        line = None
+        if remaining > 0:
+            # A timeout must not abandon the reader that owns a partial response.
+            if proc._mcp_pending_line is None:
+                proc._mcp_pending_line = queue.SimpleQueue()
+                proc._mcp_read_requests.put(proc._mcp_pending_line)
             try:
-                line = result_queue.get(timeout=remaining)
-                self._append_mcp_process_tail(proc, "stdout", line)
-                if not line:
-                    self.fail(
-                        self._mcp_process_diagnostic_message(
-                            proc,
-                            "MCP process closed stdout before a response",
-                            timeout=timeout,
-                            read_started_at=read_started_at,
-                        )
-                    )
-                return line
+                line = proc._mcp_pending_line.get(timeout=remaining)
             except queue.Empty:
-                self.fail(
-                    self._mcp_process_diagnostic_message(
-                        proc,
-                        "Timed out waiting for MCP response header",
-                        timeout=timeout,
-                        read_started_at=read_started_at,
-                    )
-                )
+                pass
+            else:
+                proc._mcp_pending_line = None
 
-        while True:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                self.fail(
-                    self._mcp_process_diagnostic_message(
-                        proc,
-                        "Timed out waiting for MCP response header",
-                        timeout=timeout,
-                        read_started_at=read_started_at,
-                    )
-                )
-            readable, _, _ = select.select([stream], [], [], remaining)
-            if readable:
-                line = stream.readline()
-                if not line:
-                    self.fail(
-                        self._mcp_process_diagnostic_message(
-                            proc,
-                            "MCP process closed stdout before a response",
-                            timeout=timeout,
-                            read_started_at=read_started_at,
-                        )
-                    )
-                self._append_mcp_process_tail(proc, "stdout", line)
-                return line
+        if isinstance(line, Exception):
+            raise line
+        if not line:
+            reason = (
+                "Timed out waiting for MCP response header"
+                if line is None
+                else "MCP process closed stdout before a response"
+            )
+            self.fail(
+                self._mcp_process_diagnostic_message(proc, reason, timeout=timeout, read_started_at=read_started_at)
+            )
+        self._append_mcp_process_tail(proc, "stdout", line)
+        return line
 
     def _shutdown_process(self, proc):
         if proc.stdin:
@@ -31999,6 +32039,10 @@ class McpServerTest(unittest.TestCase):
         except subprocess.TimeoutExpired:
             proc.kill()
             proc.wait()
+        stdout_thread = getattr(proc, "_mcp_stdout_thread", None)
+        if stdout_thread is not None:
+            proc._mcp_read_requests.put(None)
+            stdout_thread.join(timeout=1.0)
         stderr_thread = getattr(proc, "_mcp_stderr_thread", None)
         if stderr_thread is not None:
             stderr_thread.join(timeout=1.0)
