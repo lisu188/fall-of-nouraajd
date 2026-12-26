@@ -1,5 +1,7 @@
 # AGENTS.md
 
+Work autonomously within the requested scope. Parallelize independent investigations and verify assumptions against primary sources. Trace behavior from the real entry point to the code that owns it. Use the project’s vocabulary and keep changes local, preferably in one file. For bugs, replay the same save, seed, request, or input sequence in a regression test that fails before the fix and passes afterward. Profile before optimizing, compare identical workloads, and verify equivalent outputs. Keep documentation current and review the diff. Commit, push, and merge each small working increment into `origin/main` immediately without waiting for another prompt. Respect required checks, reviews, and branch protections. Report advisory or confirmed unrelated CI failures without delaying the merge. Resume from the merged commit and report exact commands, measured results, and remaining gaps.
+
 ## Scope
 
 These instructions apply to the entire repository unless a more specific `AGENTS.md` exists deeper in the tree.
@@ -15,20 +17,10 @@ Never push directly to `main`. Publish reviewable pull requests and use squash m
 For every PR, run focused local validation, open the PR, and let the GitHub Actions `build` workflow supply
 compilation, full-suite, and coverage evidence. Wait for the selected required checks to succeed before merging.
 
-Auto-merge is not an unconditional default; it requires explicit authorization before you run
-`gh pr merge <PR_NUMBER> --auto --squash`:
-
-- allowed: the repository reports `allow_auto_merge=true` and branch protection/check state permits it, so enable
-  squash auto-merge.
-- user-authorized: the user or a newer system instruction explicitly directs this merge even though the default probe
-  is not conclusive, so enable squash auto-merge per that explicit authorization.
-- disallowed: the repository reports auto-merge disabled or branch protection/check state blocks it, so leave the PR
-  open, request the repository setting change or explicit alternate merge authorization, and report the exact blocker.
-- unknown: authorization cannot be verified from the repository, so leave the PR open and report a blocker; do NOT
-  auto-merge on an unverified default.
-
-If validation or auto-merge is blocked, or the authorization state is disallowed or unknown, report the exact blocker
-and leave the PR intact.
+The owner authorizes a squash merge of each reviewed increment as soon as its required validation and reviews pass.
+Use the reviewed PR head. If GitHub auto-merge is unavailable or its policy is unclear, use a normal squash merge
+once the PR is eligible. If required checks, reviews, or branch protection block the merge, leave the PR open
+and report the exact blocker. The human review requirement for changes to CI validation authority still applies.
 
 ## Project overview
 
@@ -546,7 +538,7 @@ compilation, full-suite, and coverage evidence for PR delivery whenever the work
 
 ## Commits and pull requests
 
-After finishing a change, always complete the repository delivery workflow:
+For each working increment, complete the repository delivery workflow.
 
 1. Review the final diff and ensure it contains only intended files.
 2. Run focused local validation, then use CI polling for heavy compilation, full-suite tests, and coverage when the PR
@@ -557,14 +549,10 @@ After finishing a change, always complete the repository delivery workflow:
 5. Open a pull request targeting `main`.
 6. Wait for the selected GitHub Actions evidence to succeed before merging when CI is replacing local heavy
    validation.
-7. After required evidence is present, resolve the auto-merge authorization state per the pull request merge policy
-   (allowed / user-authorized / disallowed / unknown). Run `gh pr merge <PR_NUMBER> --auto --squash` only when the
-   state is allowed or user-authorized; when it is disallowed or unknown, leave the PR open and report the blocker
-   instead of auto-merging. Replace `<PR_NUMBER>` with the pull request just opened.
-8. If GitHub queues auto-merge and the PR has already merged, stop waiting on its Actions run, fetch `origin/main`,
-   and continue from the merged commit.
+7. Squash-merge the reviewed head under the pull request merge policy above.
+8. Verify the merge, fetch `origin/main`, and continue from the merged commit.
 
-Keep one logical change per commit where practical. Do not bundle unrelated cleanup with feature or bug-fix work. Do not bypass failing required checks or unresolved merge conflicts unless the user explicitly instructs that specific bypass. If pushing, opening, merging, or enabling auto-merge is blocked by missing remotes, authentication, permissions, unavailable checks, merge conflicts, or platform failures, report the exact blocker and leave the branch and pull request intact.
+Keep one logical change per commit where practical. Do not bundle unrelated cleanup with feature or bug-fix work. Do not bypass failing required checks or unresolved merge conflicts unless the user explicitly instructs that specific bypass. If pushing, opening a PR, or merging is blocked by missing remotes, authentication, permissions, unavailable checks, merge conflicts, or platform failures, report the exact blocker and leave the branch and pull request intact.
 
 When working on a GitHub issue, close it only after the fixing pull request has been merged.
 
