@@ -66,6 +66,10 @@ def load(self, context):
                 return
             exit_coords = self.getExit()
             if exit_coords:
+                # A controller starting on a waypoint can traverse its edge without entering the source again.
+                origin = cause.getPendingMoveOrigin() if hasattr(cause, "getPendingMoveOrigin") else None
+                if origin is not None and origin == exit_coords and self.isPairedArrival(cause, origin):
+                    return
                 active_waypoint_causes.add(cause)
                 try:
                     yield uiRequest("gui.moveTo", cause, exit_coords.x, exit_coords.y, exit_coords.z)
@@ -110,8 +114,22 @@ def load(self, context):
         def getExit(self):
             pass
 
+        def isPairedArrival(self, cause, origin):
+            return False
+
     @register(context)
     class Teleporter(WayPoint):
+        def isPairedArrival(self, cause, origin):
+            game_map = self.getMap()
+            source = game_map.getObjectByName(self.getStringProperty("exit"))
+            return (
+                isinstance(source, Teleporter)
+                and source.getBoolProperty("enabled")
+                and source.getStringProperty("exit") == self.getName()
+                and cause.getCoords() == self.getCoords()
+                and game_map.hasNavigationEdge(origin, self.getCoords(), source.getName())
+            )
+
         def getExit(self):
             if self.getBoolProperty("enabled"):
                 exit = self.getStringProperty("exit")

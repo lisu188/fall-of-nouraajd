@@ -6,7 +6,7 @@
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from tests.hook_flow_support import installHookFlows
 
@@ -44,6 +44,7 @@ class WaypointTraversalTest(unittest.TestCase):
         portals = {"left": left, "right": right}
         game_map = SimpleNamespace(getObjectByName=portals.get, canStep=lambda coords: True)
         for name, portal in portals.items():
+            portal.getName = lambda name=name: name
             portal.getMap = lambda: game_map
             portal.getGame = lambda: None
             portal.getCoords = lambda name=name: SimpleNamespace(x=0 if name == "left" else 1, y=0, z=0)
@@ -54,6 +55,13 @@ class WaypointTraversalTest(unittest.TestCase):
             def __init__(self):
                 self.coords = "left"
                 self.arrivals = []
+                self.origin = None
+
+            def getCoords(self):
+                return portals[self.coords].getCoords()
+
+            def getPendingMoveOrigin(self):
+                return self.origin
 
             def moveTo(self, x, y, z):
                 if (x, y, z) not in ((0, 0, 0), (1, 0, 0)):
@@ -79,6 +87,38 @@ class WaypointTraversalTest(unittest.TestCase):
         right.onEnter(event)
         self.assertEqual("left", creature.coords)
         self.assertEqual(["right", "left"], creature.arrivals)
+
+    def testStandingOnAPairedPortalCanUseItsPublishedEdgeInEitherDirection(self):
+        left, right, Creature = self.pair()
+        creature = Creature()
+        edge = left.getMap().hasNavigationEdge = Mock(return_value=True)
+        for source, target in ((left, right), (right, left)):
+            creature.origin = source.getCoords()
+            creature.setCoords(target.getName())
+            self.assertEqual(target.getName(), creature.coords)
+            edge.assert_called_once_with(source.getCoords(), target.getCoords(), source.getName())
+            edge.reset_mock()
+        self.assertEqual(["right", "left"], creature.arrivals)
+
+        creature.origin = None
+        left.onEnter(SimpleNamespace(getCause=lambda: creature))
+        self.assertEqual(["right", "left", "right"], creature.arrivals)
+
+    def testUnrelatedOrStaleEdgeCannotSuppressOrdinaryPortalEntry(self):
+        for case in ("offPortal", "disabled", "redirected", "unpublished"):
+            with self.subTest(case=case):
+                left, right, Creature = self.pair()
+                creature = Creature()
+                creature.origin = left.getCoords()
+                left.getMap().hasNavigationEdge = Mock(return_value=case != "unpublished")
+                if case == "offPortal":
+                    creature.origin = SimpleNamespace(x=2, y=0, z=0)
+                elif case == "disabled":
+                    left.getBoolProperty = lambda field: False
+                elif case == "redirected":
+                    left.getStringProperty = lambda field: "anotherExit"
+                creature.setCoords(right.getName())
+                self.assertEqual(["right", "left"], creature.arrivals)
 
     def testTransferGuardIsReleasedAfterFailedMovement(self):
         left, _right, Creature = self.pair()
