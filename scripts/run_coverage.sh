@@ -117,10 +117,12 @@ cmake_args=(
     -DCMAKE_C_COMPILER="${CC}"
     -DCMAKE_CXX_COMPILER="${CXX}"
     "${cmake_launcher_args[@]}"
-    # Split debug data stays outside the headless fixture's private runtime.
     "-DCMAKE_CXX_FLAGS=--coverage -gsplit-dwarf"
     -DCMAKE_EXE_LINKER_FLAGS=--coverage
-    -DCMAKE_SHARED_LINKER_FLAGS=--coverage
+    # Split DWARF alone left 725 MiB of shared objects for a 512 MiB private fixture.
+    # Drop link-time symbols from the core and Python module. gcov reads the object-side .gcno and .gcda files.
+    "-DCMAKE_SHARED_LINKER_FLAGS=--coverage -Wl,--strip-all"
+    "-DCMAKE_MODULE_LINKER_FLAGS=--coverage -Wl,--strip-all"
 )
 if [[ "${COVERAGE_FRESH_CONFIGURE:-0}" == "1" ]]; then
     cmake_args=(--fresh "${cmake_args[@]}")

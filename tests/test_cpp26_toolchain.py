@@ -230,6 +230,15 @@ class ConfigureShellTest(unittest.TestCase):
         (flags,) = [arg.removeprefix("-DCMAKE_CXX_FLAGS=") for arg in arguments if arg.startswith("-DCMAKE_CXX_FLAGS=")]
         self.assertIn("--coverage", flags.split())
         self.assertIn("-gsplit-dwarf", flags.split())
+        self.assertIn("-DCMAKE_EXE_LINKER_FLAGS=--coverage", arguments)
+        for kind in ("SHARED", "MODULE"):
+            with self.subTest(kind=kind):
+                prefix = f"-DCMAKE_{kind}_LINKER_FLAGS="
+                matches = [arg.removeprefix(prefix) for arg in arguments if arg.startswith(prefix)]
+                self.assertEqual(1, len(matches))
+                link_flags = matches[0]
+                self.assertIn("--coverage", link_flags.split())
+                self.assertIn("-Wl,--strip-all", link_flags.split())
 
     def testCoverageShowsStagedLibrarySizesBeforeTesting(self):
         self.makeTool("gcov-15", "echo 'gcov (GCC) 15.2.0'\n")
