@@ -231,6 +231,28 @@ class ConfigureShellTest(unittest.TestCase):
         self.assertIn("--coverage", flags.split())
         self.assertIn("-gsplit-dwarf", flags.split())
 
+    def testCoverageShowsStagedLibrarySizesBeforeTesting(self):
+        self.makeTool("gcov-15", "echo 'gcov (GCC) 15.2.0'\n")
+        self.makeTool("python3", "exit 0\n")
+        self.makeTool("ctest", "exit 42\n")
+        build = self.root / "cmake-build-gcc15-coverage"
+        build.mkdir()
+        (build / "_game.test.so").write_bytes(b"module")
+        (build / "libgame_core.so").write_bytes(b"core")
+        (build / "detached.dwo").write_bytes(b"debug")
+        result = subprocess.run(
+            ["bash", "scripts/run_coverage.sh"],
+            cwd=self.root,
+            env=self.environment,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        self.assertEqual(42, result.returncode, result.stdout + result.stderr)
+        self.assertIn("_game.test.so 6 bytes", result.stdout)
+        self.assertIn("libgame_core.so 4 bytes", result.stdout)
+        self.assertNotIn("detached.dwo", result.stdout)
+
     def testCoverageRejectsGcovMismatchBeforeConfiguration(self):
         self.makeTool("gcov-15", "echo 'gcov (GCC) 14.3.0'\n")
         result = subprocess.run(

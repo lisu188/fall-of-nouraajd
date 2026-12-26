@@ -65,22 +65,32 @@ def book08RuntimeFixture(root):
     if resources is None:
         raise AssertionError("The active build must contain staged config, maps and plugins")
     files = {}
-    for name in ("config", "maps", "plugins", "images", "fonts", "campaigns"):
+    # The child loads and saves game state without creating a renderer. Keep the
+    # private copy budget for data, scripts and the instrumented native libraries.
+    for name in ("config", "maps", "plugins", "campaigns"):
         folder = resources / name
         if folder.is_dir():
             for path in sorted(folder.rglob("*")):
                 if path.is_file():
                     if path.is_symlink() or not path.resolve().is_relative_to(resources):
                         raise AssertionError("Staged resource links cannot escape the fixture input")
-                    files[path.relative_to(resources)] = path
+                    relative = path.relative_to(resources)
+                    if name == "maps" and len(relative.parts) >= 4 and relative.parts[2] == "images":
+                        continue
+                    files[relative] = path
     for path in resources.glob("*.py"):
         files[Path(path.name)] = path
     for directory in dict.fromkeys((resources, native)):
         for path in sorted(directory.iterdir()):
             if path.is_file() and (path.suffix in {".dll", ".pyd", ".dylib"} or ".so" in path.suffixes):
                 files[Path(path.name)] = path
-    if len(files) > 2000 or sum(path.stat().st_size for path in files.values()) > 512 * 1024 * 1024:
-        raise AssertionError("The staged BOOK08 fixture exceeds its 2000-file/512-MiB copy bound")
+    if len(files) > 2000:
+        raise AssertionError(f"The staged BOOK08 fixture exceeds its 2000-file copy bound ({len(files)} files)")
+    total_bytes = sum(path.stat().st_size for path in files.values())
+    if total_bytes > 512 * 1024 * 1024:
+        raise AssertionError(
+            f"The staged BOOK08 fixture exceeds its 512-MiB copy bound ({len(files)} files, {total_bytes} bytes)"
+        )
     config_name = Path("maps/baldursGate/config.json")
     original = json.loads(files[config_name].read_text(encoding="utf8"))
     config = json.loads(json.dumps(original))
@@ -2645,6 +2655,10 @@ class CityNativeLoadingSourceTest(unittest.TestCase):
                     "raise AssertionError('not executed')\n", encoding="utf8"
                 )
                 (build / "game.py").write_text("raise AssertionError('game must not be imported')\n", encoding="utf8")
+                graphics = ("images/panel.png", "fonts/layout.ttf", "maps/baldursGate/images/tiles/road.png")
+                for name in graphics:
+                    (build / name).parent.mkdir(parents=True, exist_ok=True)
+                    (build / name).write_bytes(b"unused by the headless child")
                 extension = "_game.cp312-win_amd64.pyd" if layout != "linux" else "_game.cpython-test.so"
                 shared_core = "game_core.dll" if layout != "linux" else "libgame_core.so"
                 shared_dependency = "SDL3.dll" if layout != "linux" else "libSDL3.so"
@@ -2678,6 +2692,8 @@ class CityNativeLoadingSourceTest(unittest.TestCase):
                         self.assertTrue((private / "save").is_dir())
                         self.assertEqual([], list((private / "save").iterdir()))
                         self.assertEqual((build / "game.py").read_bytes(), (private / "game.py").read_bytes())
+                        for name in graphics:
+                            self.assertFalse((private / name).exists(), name)
                         self.assertEqual(
                             (build / "config/native-fixture.json").read_bytes(),
                             (private / "config/native-fixture.json").read_bytes(),
@@ -2712,6 +2728,33 @@ class CityNativeLoadingSourceTest(unittest.TestCase):
                         if path.is_file()
                     },
                 )
+
+    def testBook08FixtureSizeGuardCountsEveryStagedRuntimeInput(self):
+        with tempfile.TemporaryDirectory(prefix="nouraajd-book08-size-") as directory:
+            root = Path(directory).resolve()
+            (root / "play.py").write_bytes((ROOT / "play.py").read_bytes())
+            build = root / "cmake-build-release"
+            for name in ("config", "maps/baldursGate", "plugins"):
+                (build / name).mkdir(parents=True)
+            (build / "maps/baldursGate/config.json").write_bytes(b"{}")
+            extension = build / "_game.test.so"
+            extension.write_bytes(b"synthetic module")
+            original_stat = Path.stat
+
+            def statWithLargeLibrary(path, *args, **kwargs):
+                info = original_stat(path, *args, **kwargs)
+                if path == extension:
+                    return os.stat_result((*info[:6], 512 * 1024 * 1024 - 1, *info[7:]))
+                return info
+
+            with patch.dict(os.environ, GAME_BUILD_DIR=str(build), GAME_BUILD_CONFIG=""), patch.object(
+                Path, "stat", statWithLargeLibrary
+            ), patch.object(shutil, "copyfile") as copy:
+                with self.assertRaisesRegex(AssertionError, "2 files, 536870913 bytes"):
+                    with book08RuntimeFixture(root):
+                        self.fail("Combined size must be checked before copying the runtime")
+                copy.assert_not_called()
+            self.assertEqual([], list(build.glob("book08-native-fixture-*")))
 
     def testBook08RuntimeFixtureSkipsOnlyUnavailableNativeBuild(self):
         import os
