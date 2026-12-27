@@ -3587,7 +3587,7 @@ class BaldursGateCityRoutesTest(unittest.TestCase):
         driver._rememberNpcContact = remember
         driver._coordinateHandle = tuple
         driver._coordinate_values = {}
-        driver._traversedTarget = lambda target, arrival: mutation == "areaHop" and arrival == (81, 143, 0)
+        driver._traversedTarget = lambda origin, target, arrival: mutation == "areaHop" and arrival == (81, 143, 0)
         driver.snapshot = lambda: {"coords": driver.position, "turn": driver.turns}
         driver.canStep = lambda point: tuple(point) in cells
         driver.navigateCoords, driver.navigateTo = navigate, nativeVisit

@@ -568,7 +568,7 @@ class GameplayPotionConsumptionTest(unittest.TestCase):
         ), patch.object(
             routes, "testMarket", side_effect=market
         ), patch.object(
-            routes, "clearHostiles", side_effect=combat
+            routes, "fightTestEncounter", side_effect=combat
         ):
             with self.assertRaises(StopAfterCombat):
                 routes.testMap(driver)
@@ -576,6 +576,45 @@ class GameplayPotionConsumptionTest(unittest.TestCase):
             ["initial-refusal", "actual-sword-pickup", "purchased-owned-life", "remaining-native-combat"],
             state["actions"],
         )
+
+    def testTestEncounterChecksPotionUseAfterEachFightAndBeforeRestoringArmor(self):
+        from tests import gameplay_routes_maps as routes
+
+        armor = {"__handle__": "worn"}
+        for patrol, scout_y in ((["mage"], 1), (["strong", "weak"], 1), (["strong", "weak"], 25)):
+            with self.subTest(patrol=patrol, scout_y=scout_y):
+                driver = Mock(test=self, branches={})
+                driver.object.side_effect = lambda name, required=True: name
+                driver.coords.side_effect = lambda actor=None: (0, scout_y, 0) if actor == "weak" else (2, 8, 0)
+                actions = []
+                driver.navigateTo.side_effect = actions.append
+
+                def call(owner, method, *args):
+                    if method == "getEquipped":
+                        return {"3": armor}
+                    if method == "equipItem":
+                        actions.append(args)
+                        return None
+                    self.assertIn(method, ("getHp", "getHpMax"))
+                    return 20 if owner == "weak" else 60
+
+                driver.call.side_effect = call
+                driver.fight.side_effect = actions.append
+                with (
+                    patch.object(routes, "hostiles", side_effect=[patrol, []]),
+                    patch.object(
+                        routes, "consumePotionsAtDeficits", side_effect=lambda d, categories: actions.append(categories)
+                    ),
+                    patch.object(
+                        routes, "requirePotionConsumptions", side_effect=lambda d, categories: actions.append("receipt")
+                    ),
+                ):
+                    routes.fightTestEncounter(driver)
+                if len(patrol) == 1:
+                    self.assertEqual([("3", None), "mage", ("life",), "receipt", ("3", armor)], actions)
+                else:
+                    approach = ["initializationProbe"] if scout_y == 1 else []
+                    self.assertEqual(approach + ["weak", ("life",), "strong", ("life",), "receipt"], actions)
 
     def testManualOwnedUseNeedsActualCallbackExactStateAndNativeReceipt(self):
         driver = self.manualDriver()

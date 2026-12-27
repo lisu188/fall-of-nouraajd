@@ -1065,10 +1065,12 @@ class GameplayBranchDriver:
         if capture:
             capture(origin, destination)
 
-    def _traversedTarget(self, target, arrival):
-        distance = sum(abs(a - b) for a, b in zip(target, arrival))
-        relocated = distance > 1 or target[2] != arrival[2]
-        return relocated and self._hasNavigationEdge(target, arrival)
+    def _traversedTarget(self, origin, target, arrival):
+        if origin == arrival or not self._hasNavigationEdge(target, arrival):
+            return False
+        # A wrapped neighbor can still be one step short of the portal entrance.
+        adjacent = origin[2] == target[2] and sum(abs(a - b) for a, b in zip(origin, target)) <= 1
+        return adjacent or self._hasNavigationEdge(origin, target)
 
     def _hasNavigationEdge(self, source, target):
         if source[2] == target[2] and sum(abs(a - b) for a, b in zip(source, target)) <= 1:
@@ -1106,7 +1108,7 @@ class GameplayBranchDriver:
                 return
             if arrival == target:
                 return
-            if arrival != before and self._traversedTarget(target, arrival):
+            if self._traversedTarget(before, target, arrival):
                 return
             unchanged = unchanged + 1 if arrival == before else 0
             if unchanged >= 24:
@@ -1212,7 +1214,7 @@ class GameplayBranchDriver:
                 if departure_origin is not None or overlap_hold is not None:
                     self.test.fail(("NPC re-entry departure changed map", name, self.snapshot()))
                 return
-            if arrival != before and not (moving_npc and not adjacent) and self._traversedTarget(committed, arrival):
+            if not (moving_npc and not adjacent) and self._traversedTarget(before, committed, arrival):
                 return
             entry = (
                 self._playerEntryForTarget(entry_identity, after_seq=entry_seq) if entry_identity is not None else None
@@ -1315,11 +1317,7 @@ class GameplayBranchDriver:
             arrival = self.coords()
             if arrival != origin:
                 self.steps += 1
-            if (
-                self.map_name != world
-                or arrival == destination
-                or (arrival != origin and self._traversedTarget(destination, arrival))
-            ):
+            if self.map_name != world or arrival == destination or self._traversedTarget(origin, destination, arrival):
                 controller = self.call(self.player, "getController")
                 self.call(controller, "setTarget", self.player, self._coordinateHandle(arrival))
                 return
