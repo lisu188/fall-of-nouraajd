@@ -665,6 +665,13 @@ def _queueEngineCleanup(owner, resources):
 atexit.register(_closeProcessEngine)
 
 
+def _toolResult(
+    structured: dict[str, Any], *, error: bool = False, include_text_content: bool = True
+) -> dict[str, Any]:
+    content = [{"type": "text", "text": json.dumps(structured, ensure_ascii=False)}] if include_text_content else []
+    return {"content": content, "structuredContent": structured, "isError": error}
+
+
 class EngineMcpServer:
     def __init__(
         self,
@@ -1728,19 +1735,7 @@ class EngineMcpServer:
                 }
                 for exported in sorted(self.exports.values(), key=lambda item: item.name)
             ]
-            result = {
-                "content": [
-                    {
-                        "type": "text",
-                        "text": json.dumps({"exports": exports}, ensure_ascii=False),
-                    }
-                ],
-                "structuredContent": {
-                    "exports": exports,
-                },
-                "isError": False,
-            }
-            return result
+            return _toolResult({"exports": exports})
 
         if tool_name == "engine_call":
             return self._engine_call(arguments, self._handleRegistry(transport, session_id))
@@ -1759,12 +1754,7 @@ class EngineMcpServer:
             registry = self._handleRegistry(transport, session_id)
             with self._lock:
                 released = sum(self._releaseHandle(registry, handle) for handle in dict.fromkeys(handles))
-            structured = {"released": released}
-            return {
-                "content": [{"type": "text", "text": json.dumps(structured)}],
-                "structuredContent": structured,
-                "isError": False,
-            }
+            return _toolResult({"released": released})
 
         if tool_name == "simulation_run":
             return self._simulation_run(arguments)
@@ -1813,20 +1803,7 @@ class EngineMcpServer:
                 "source": exported.source,
                 "result": serialized,
             }
-            return {
-                "content": (
-                    [
-                        {
-                            "type": "text",
-                            "text": json.dumps(structured, ensure_ascii=False),
-                        }
-                    ]
-                    if include_text_content
-                    else []
-                ),
-                "structuredContent": structured,
-                "isError": False,
-            }
+            return _toolResult(structured, include_text_content=include_text_content)
         except ProtocolError:
             raise
         except Exception as exc:
@@ -1834,20 +1811,7 @@ class EngineMcpServer:
                 "error": str(exc),
                 "traceback": traceback.format_exc(limit=10),
             }
-            return {
-                "content": (
-                    [
-                        {
-                            "type": "text",
-                            "text": json.dumps(error_payload, ensure_ascii=False),
-                        }
-                    ]
-                    if include_text_content
-                    else []
-                ),
-                "structuredContent": error_payload,
-                "isError": True,
-            }
+            return _toolResult(error_payload, error=True, include_text_content=include_text_content)
 
     def _engine_handle_call(self, arguments: dict[str, Any], registry: HandleRegistry | None = None) -> dict[str, Any]:
         return self._engine_owner.run(self._engineHandleCallOwned, arguments, registry)
@@ -1877,24 +1841,12 @@ class EngineMcpServer:
             raise ProtocolError(-32602, "engine_handle_call `kwargs` must be an object")
         if method.startswith("_"):
             result = {"error": f"Method `{method}` is not exported for handle calls"}
-            return {
-                "content": (
-                    [{"type": "text", "text": json.dumps(result, ensure_ascii=False)}] if include_text_content else []
-                ),
-                "structuredContent": result,
-                "isError": True,
-            }
+            return _toolResult(result, error=True, include_text_content=include_text_content)
         with self._lock:
             target = registry.handles.get(handle)
         if target is None:
             result = {"error": f"Unknown handle: {handle}"}
-            return {
-                "content": (
-                    [{"type": "text", "text": json.dumps(result, ensure_ascii=False)}] if include_text_content else []
-                ),
-                "structuredContent": result,
-                "isError": True,
-            }
+            return _toolResult(result, error=True, include_text_content=include_text_content)
 
         # Authorize against the allowlist BEFORE dereferencing the client-supplied
         # method name. Doing getattr(target, method) first would fire the getter of
@@ -1904,63 +1856,29 @@ class EngineMcpServer:
         # rejected as not exported before the object is touched.
         if method not in self._allowed_handle_methods_for(target):
             result = {"error": f"Method `{method}` is not exported for handle calls"}
-            return {
-                "content": (
-                    [{"type": "text", "text": json.dumps(result, ensure_ascii=False)}] if include_text_content else []
-                ),
-                "structuredContent": result,
-                "isError": True,
-            }
+            return _toolResult(result, error=True, include_text_content=include_text_content)
         try:
             method_callable = getattr(target, method)
         except AttributeError:
             result = {"error": f"Unknown method `{method}` for handle `{handle}`"}
-            return {
-                "content": (
-                    [{"type": "text", "text": json.dumps(result, ensure_ascii=False)}] if include_text_content else []
-                ),
-                "structuredContent": result,
-                "isError": True,
-            }
+            return _toolResult(result, error=True, include_text_content=include_text_content)
 
         if not callable(method_callable):
             result = {"error": f"Attribute `{method}` on handle `{handle}` is not callable"}
-            return {
-                "content": (
-                    [{"type": "text", "text": json.dumps(result, ensure_ascii=False)}] if include_text_content else []
-                ),
-                "structuredContent": result,
-                "isError": True,
-            }
+            return _toolResult(result, error=True, include_text_content=include_text_content)
 
         try:
             resolved_args = self._resolve_handle_references(call_args, registry)
             resolved_kwargs = self._resolve_handle_references(call_kwargs, registry)
         except Exception as exc:
             error_payload = {"error": str(exc)}
-            return {
-                "content": (
-                    [{"type": "text", "text": json.dumps(error_payload, ensure_ascii=False)}]
-                    if include_text_content
-                    else []
-                ),
-                "structuredContent": error_payload,
-                "isError": True,
-            }
+            return _toolResult(error_payload, error=True, include_text_content=include_text_content)
 
         guard_error = self._validate_pathfinding_call(target, method, resolved_args, resolved_kwargs)
         if guard_error is None:
             guard_error = self._validateEquipmentCall(target, method, resolved_args, resolved_kwargs)
         if guard_error is not None:
-            return {
-                "content": (
-                    [{"type": "text", "text": json.dumps(guard_error, ensure_ascii=False)}]
-                    if include_text_content
-                    else []
-                ),
-                "structuredContent": guard_error,
-                "isError": True,
-            }
+            return _toolResult(guard_error, error=True, include_text_content=include_text_content)
 
         try:
             result = method_callable(*resolved_args, **resolved_kwargs)
@@ -1976,39 +1894,13 @@ class EngineMcpServer:
                 else self._serialize_result(result, registry, include_handle_methods=False)
             )
             structured = {"result": serialized}
-            return {
-                "content": (
-                    [
-                        {
-                            "type": "text",
-                            "text": json.dumps(structured, ensure_ascii=False),
-                        }
-                    ]
-                    if include_text_content
-                    else []
-                ),
-                "structuredContent": structured,
-                "isError": False,
-            }
+            return _toolResult(structured, include_text_content=include_text_content)
         except Exception as exc:
             error_payload = {
                 "error": str(exc),
                 "traceback": traceback.format_exc(limit=10),
             }
-            return {
-                "content": (
-                    [
-                        {
-                            "type": "text",
-                            "text": json.dumps(error_payload, ensure_ascii=False),
-                        }
-                    ]
-                    if include_text_content
-                    else []
-                ),
-                "structuredContent": error_payload,
-                "isError": True,
-            }
+            return _toolResult(error_payload, error=True, include_text_content=include_text_content)
 
     def _simulation_run(self, arguments: dict[str, Any]) -> dict[str, Any]:
         return self._engine_owner.run(self._simulationRunOwned, arguments)
@@ -2045,12 +1937,7 @@ class EngineMcpServer:
         try:
             game_simulation.validateSteps(steps)
         except game_simulation.SimulationError as exc:
-            error_payload = exc.asDict()
-            return {
-                "content": [{"type": "text", "text": json.dumps(error_payload, ensure_ascii=False)}],
-                "structuredContent": error_payload,
-                "isError": True,
-            }
+            return _toolResult(exc.asDict(), error=True)
 
         try:
             structured = game_simulation.runSimulation(
@@ -2060,29 +1947,16 @@ class EngineMcpServer:
                 load_gui=load_gui,
                 steps=steps,
             )
-            return {
-                "content": [{"type": "text", "text": json.dumps(structured, ensure_ascii=False)}],
-                "structuredContent": structured,
-                "isError": False,
-            }
+            return _toolResult(structured)
         except game_simulation.SimulationError as exc:
-            error_payload = exc.asDict()
-            return {
-                "content": [{"type": "text", "text": json.dumps(error_payload, ensure_ascii=False)}],
-                "structuredContent": error_payload,
-                "isError": True,
-            }
+            return _toolResult(exc.asDict(), error=True)
         except Exception as exc:
             error_payload = {
                 "step": "simulation_run",
                 "error": str(exc),
                 "traceback": traceback.format_exc(limit=10),
             }
-            return {
-                "content": [{"type": "text", "text": json.dumps(error_payload, ensure_ascii=False)}],
-                "structuredContent": error_payload,
-                "isError": True,
-            }
+            return _toolResult(error_payload, error=True)
 
     def _map_design_brief(self, arguments: dict[str, Any]) -> dict[str, Any]:
         map_name = arguments.get("map_name")
@@ -2128,16 +2002,7 @@ class EngineMcpServer:
             structured["selectedMap"] = selected_map
             structured["warnings"] = selected_map.get("warnings", [])
 
-        return {
-            "content": [
-                {
-                    "type": "text",
-                    "text": json.dumps(structured, ensure_ascii=False),
-                }
-            ],
-            "structuredContent": structured,
-            "isError": False,
-        }
+        return _toolResult(structured)
 
     def _map_directories(self, maps_root: Path) -> list[Path]:
         return sorted((item for item in maps_root.iterdir() if item.is_dir()), key=lambda item: item.name)
