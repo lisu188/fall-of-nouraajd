@@ -1,6 +1,6 @@
 /*
 fall-of-nouraajd c++ dark fantasy game
-Copyright (C) 2025  Andrzej Lis
+Copyright (C) 2025-2026  Andrzej Lis
 
 This program is free software: you can redistribute it and/or modify
         it under the terms of the GNU General Public License as published by
@@ -20,6 +20,10 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "core/CGlobal.h"
 #include "core/CUtil.h"
 #include "object/CMapObject.h"
+
+#include <compare>
+#include <memory>
+#include <string>
 
 struct StatsModifier {
     int strength = 0;
@@ -87,32 +91,16 @@ class CStats : public CGameObject {
            V_PROPERTY(CStats, int, damage, getDamage, setDamage),
            V_PROPERTY(CStats, std::string, mainStat, getMainStat, setMainStat))
 
-    int attack = 0;
-    int damage = 0;
-    int shadowResist = 0;
-    int thunderResist = 0;
-    int normalResist = 0;
-    int frostResist = 0;
-    int fireResist = 0;
-    int crit = 0;
-    int hit = 0;
-    int dmgMax = 0;
-    int dmgMin = 0;
-    int block = 0;
-    int armor = 0;
-    int intelligence = 0;
-    int stamina = 0;
-    int agility = 0;
-    int strength = 0;
+    StatsModifier values;
 
   public:
-    CStats();
+    CStats() = default;
 
     CStats &operator+=(const CStats &other);
     CStats &operator-=(const CStats &other);
 
     CStats &apply(const StatsModifier &modifier);
-    StatsModifier modifier() const;
+    StatsModifier modifier() const { return values; }
 
     void addBonus(std::shared_ptr<CStats> stats);
 
@@ -120,73 +108,56 @@ class CStats : public CGameObject {
 
     std::string getText(int level);
 
-    int getAttack() const;
+    int getStrength() const { return values.strength; }
+    void setStrength(int value) { values.strength = value; }
 
-    void setAttack(int value);
+    int getAgility() const { return values.agility; }
+    void setAgility(int value) { values.agility = value; }
 
-    int getDamage() const;
+    int getStamina() const { return values.stamina; }
+    void setStamina(int value) { values.stamina = value; }
 
-    void setDamage(int value);
+    int getIntelligence() const { return values.intelligence; }
+    void setIntelligence(int value) { values.intelligence = value; }
 
-    int getShadowResist() const;
+    int getArmor() const { return values.armor; }
+    void setArmor(int value) { values.armor = value; }
 
-    void setShadowResist(int value);
+    int getBlock() const { return values.block; }
+    void setBlock(int value) { values.block = value; }
 
-    int getThunderResist() const;
+    int getDmgMin() const { return values.dmgMin; }
+    void setDmgMin(int value) { values.dmgMin = value; }
 
-    void setThunderResist(int value);
+    int getDmgMax() const { return values.dmgMax; }
+    void setDmgMax(int value) { values.dmgMax = value; }
 
-    int getNormalResist() const;
+    int getAttack() const { return values.attack; }
+    void setAttack(int value) { values.attack = value; }
 
-    void setNormalResist(int value);
+    int getHit() const { return values.hit; }
+    void setHit(int value) { values.hit = value; }
 
-    int getFrostResist() const;
+    int getCrit() const { return values.crit; }
+    void setCrit(int value) { values.crit = value; }
 
-    void setFrostResist(int value);
+    int getFireResist() const { return values.fireResist; }
+    void setFireResist(int value) { values.fireResist = value; }
 
-    int getFireResist() const;
+    int getFrostResist() const { return values.frostResist; }
+    void setFrostResist(int value) { values.frostResist = value; }
 
-    void setFireResist(int value);
+    int getNormalResist() const { return values.normalResist; }
+    void setNormalResist(int value) { values.normalResist = value; }
 
-    int getCrit() const;
+    int getThunderResist() const { return values.thunderResist; }
+    void setThunderResist(int value) { values.thunderResist = value; }
 
-    void setCrit(int value);
+    int getShadowResist() const { return values.shadowResist; }
+    void setShadowResist(int value) { values.shadowResist = value; }
 
-    int getHit() const;
-
-    void setHit(int value);
-
-    int getDmgMax() const;
-
-    void setDmgMax(int value);
-
-    int getDmgMin() const;
-
-    void setDmgMin(int value);
-
-    int getBlock() const;
-
-    void setBlock(int value);
-
-    int getArmor() const;
-
-    void setArmor(int value);
-
-    int getIntelligence() const;
-
-    void setIntelligence(int value);
-
-    int getStamina() const;
-
-    void setStamina(int value);
-
-    int getAgility() const;
-
-    void setAgility(int value);
-
-    int getStrength() const;
-
-    void setStrength(int value);
+    int getDamage() const { return values.damage; }
+    void setDamage(int value) { values.damage = value; }
 
     std::string getMainStat() const;
 
@@ -205,37 +176,28 @@ class CDamage : public CGameObject {
            V_PROPERTY(CDamage, int, shadow, getShadow, setShadow), V_PROPERTY(CDamage, int, frost, getFrost, setFrost),
            V_PROPERTY(CDamage, int, normal, getNormal, setNormal))
 
-    int fire = 0;
-    int frost = 0;
-    int thunder = 0;
-    int shadow = 0;
-    int normal = 0;
+    DamageValue components;
 
   public:
-    CDamage();
+    CDamage() = default;
 
     CDamage &operator+=(const CDamage &other);
 
     CDamage &apply(const DamageValue &damage);
-    DamageValue value() const;
+    DamageValue value() const { return components; }
 
-    int getFire() const;
+    int getFire() const { return components.fire; }
+    void setFire(int value) { components.fire = value; }
 
-    void setFire(int value);
+    int getThunder() const { return components.thunder; }
+    void setThunder(int value) { components.thunder = value; }
 
-    int getFrost() const;
+    int getShadow() const { return components.shadow; }
+    void setShadow(int value) { components.shadow = value; }
 
-    void setFrost(int value);
+    int getFrost() const { return components.frost; }
+    void setFrost(int value) { components.frost = value; }
 
-    int getThunder() const;
-
-    void setThunder(int value);
-
-    int getShadow() const;
-
-    void setShadow(int value);
-
-    int getNormal() const;
-
-    void setNormal(int value);
+    int getNormal() const { return components.normal; }
+    void setNormal(int value) { components.normal = value; }
 };
