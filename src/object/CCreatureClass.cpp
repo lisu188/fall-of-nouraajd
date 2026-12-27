@@ -19,6 +19,9 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "core/CStats.h"
 #include "object/CInteraction.h"
 
+#include <map>
+#include <utility>
+
 CCreatureClass::CCreatureClass() {}
 
 CCreatureClass::~CCreatureClass() {}
@@ -41,30 +44,16 @@ void CCreatureClass::setLevelStats(std::shared_ptr<CStats> value) {
 
 std::set<std::shared_ptr<CInteraction>> CCreatureClass::getActions() { return actions; }
 
-// Null-safe: drop null interactions from the starting-action set.
 void CCreatureClass::setActions(std::set<std::shared_ptr<CInteraction>> value) {
-    std::set<std::shared_ptr<CInteraction>> filtered;
-    for (const auto &action : value) {
-        if (action) {
-            filtered.insert(action);
-        }
-    }
-    actions = filtered;
+    value.erase(nullptr);
+    actions = std::move(value);
 }
 
 CInteractionMap CCreatureClass::getLevelling() { return levelling; }
 
-// Null-safe: drop entries whose unlock interaction is null, but preserve the
-// configured level-string keys for every non-null entry so progression data
-// deserializes deterministically.
 void CCreatureClass::setLevelling(CInteractionMap value) {
-    CInteractionMap filtered;
-    for (const auto &entry : value) {
-        if (entry.second) {
-            filtered[entry.first] = entry.second;
-        }
-    }
-    levelling = filtered;
+    std::erase_if(value, [](const auto &entry) { return !entry.second; });
+    levelling = std::move(value);
 }
 
 std::string CCreatureClass::getMainStat() { return mainStat; }

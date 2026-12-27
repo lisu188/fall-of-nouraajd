@@ -24,6 +24,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include <compare>
 #include <memory>
 #include <string>
+#include <utility>
 
 struct StatsModifier {
     int strength = 0;
@@ -95,6 +96,7 @@ class CStats : public CGameObject {
 
   public:
     CStats() = default;
+    CStats(const StatsModifier &initial, std::string statName) : values(initial), mainStat(std::move(statName)) {}
 
     CStats &operator+=(const CStats &other);
     CStats &operator-=(const CStats &other);

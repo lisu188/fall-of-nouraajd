@@ -20,6 +20,8 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "object/CCreatureClass.h"
 #include "object/CInteraction.h"
 
+#include <utility>
+
 CCreatureRace::CCreatureRace() {}
 
 CCreatureRace::~CCreatureRace() {}
@@ -34,16 +36,9 @@ void CCreatureRace::setBaseStats(std::shared_ptr<CStats> value) {
 
 std::set<std::shared_ptr<CInteraction>> CCreatureRace::getActions() { return actions; }
 
-// Null-safe: drop null interactions so action composition over a race definition
-// stays well-formed and serialization remains deterministic.
 void CCreatureRace::setActions(std::set<std::shared_ptr<CInteraction>> value) {
-    std::set<std::shared_ptr<CInteraction>> filtered;
-    for (const auto &action : value) {
-        if (action) {
-            filtered.insert(action);
-        }
-    }
-    actions = filtered;
+    value.erase(nullptr);
+    actions = std::move(value);
 }
 
 std::string CCreatureRace::getCreatureType() { return creatureType; }
@@ -60,16 +55,9 @@ void CCreatureRace::setPlayerSelectable(bool value) { playerSelectable = value; 
 
 std::set<std::string> CCreatureRace::getAssociatedClasses() { return associatedClasses; }
 
-// Null-safe: drop empty class ids so association queries and serialization stay
-// deterministic (an empty id can never name a configured class).
 void CCreatureRace::setAssociatedClasses(std::set<std::string> value) {
-    std::set<std::string> filtered;
-    for (const auto &classId : value) {
-        if (!classId.empty()) {
-            filtered.insert(classId);
-        }
-    }
-    associatedClasses = filtered;
+    value.erase("");
+    associatedClasses = std::move(value);
 }
 
 bool CCreatureRace::isAssociatedClass(const std::string &classId) {
