@@ -5143,6 +5143,56 @@ class CreatureOverrideInventoryTest(unittest.TestCase):
         return root
 
 
+def makeCreatureConfig(test_case, templates):
+    temp_dir = tempfile.TemporaryDirectory()
+    test_case.addCleanup(temp_dir.cleanup)
+    root = Path(temp_dir.name)
+    (root / "res/config").mkdir(parents=True)
+    (root / "src/object").mkdir(parents=True)
+
+    (root / "src/object/CCreatures.h").write_text(
+        textwrap.dedent("""
+            class CMapObject {
+                V_META(CMapObject, CGameObject, vstd::meta::empty())
+            };
+
+            class CCreature {
+                V_META(CCreature, CMapObject, vstd::meta::empty())
+            };
+
+            class CPlayer {
+                V_META(CPlayer, CCreature, vstd::meta::empty())
+            };
+        """).lstrip(),
+        encoding="utf-8",
+    )
+    write_json(root / "res/config/monsters.json", templates)
+    return root
+
+
+def makeArchetypeFixture(test_case):
+    return makeCreatureConfig(
+        test_case,
+        {
+            "MigratedGoblin": {
+                "class": "CCreature",
+                "properties": {"race": {"ref": "GoblinRace"}, "creatureClass": {"ref": "BruteClass"}},
+            },
+            "NoClassGoblin": {
+                "class": "CCreature",
+                "properties": {"race": {"ref": "GoblinRace"}},
+            },
+            "NoRaceGoblin": {
+                "class": "CCreature",
+                "properties": {"creatureClass": {"ref": "BruteClass"}},
+            },
+            "LegacyGoblin": {"class": "CCreature", "properties": {"label": "Goblin"}},
+            "LegacyHero": {"class": "CPlayer", "properties": {"label": "Hero"}},
+            "PlainItem": {"class": "CItem", "properties": {"label": "Sword"}},
+        },
+    )
+
+
 class CreatureClassificationTest(unittest.TestCase):
     # Concrete player template ids shipped in res/config/monsters.json. These are
     # the "class": "CPlayer" entries; the classification must derive playerhood from
@@ -5188,11 +5238,15 @@ class CreatureClassificationTest(unittest.TestCase):
         )
 
     def test_classification_is_derived_from_metadata_inheritance_not_names(self):
-        # A creature template whose id looks like a monster but whose class is a
-        # CPlayer subclass must classify as a player; a player-sounding id on a plain
-        # CCreature must classify as a monster. This proves lineage, not naming, drives
-        # the decision.
-        root = self.make_classification_fixture()
+        root = makeCreatureConfig(
+            self,
+            {
+                # Monster-sounding id, but a CPlayer subtype -> classified as player.
+                "grumpyOgre": {"class": "CPlayer", "properties": {"label": "Ogre"}},
+                # Hero-sounding id, but a plain CCreature -> classified as monster.
+                "heroLookalike": {"class": "CCreature", "properties": {"label": "Hero"}},
+            },
+        )
 
         classification = classify_creature_templates(root)
 
@@ -5203,97 +5257,10 @@ class CreatureClassificationTest(unittest.TestCase):
         self.assertIn("grumpyOgre", classification.players_in_creature_enumeration)
         self.assertNotIn("heroLookalike", classification.players_in_creature_enumeration)
 
-    def make_classification_fixture(self):
-        temp_dir = tempfile.TemporaryDirectory()
-        self.addCleanup(temp_dir.cleanup)
-        root = Path(temp_dir.name)
-        (root / "res/config").mkdir(parents=True)
-        (root / "src/object").mkdir(parents=True)
-
-        # Engine metadata: CPlayer derives from CCreature, mirroring src/object/CPlayer.h.
-        (root / "src/object/CCreatures.h").write_text(
-            textwrap.dedent("""
-                class CMapObject {
-                    V_META(CMapObject, CGameObject, vstd::meta::empty())
-                };
-
-                class CCreature {
-                    V_META(CCreature, CMapObject, vstd::meta::empty())
-                };
-
-                class CPlayer {
-                    V_META(CPlayer, CCreature, vstd::meta::empty())
-                };
-            """).lstrip(),
-            encoding="utf-8",
-        )
-        write_json(
-            root / "res/config/monsters.json",
-            {
-                # Monster-sounding id, but a CPlayer subtype -> classified as player.
-                "grumpyOgre": {"class": "CPlayer", "properties": {"label": "Ogre"}},
-                # Hero-sounding id, but a plain CCreature -> classified as monster.
-                "heroLookalike": {"class": "CCreature", "properties": {"label": "Hero"}},
-            },
-        )
-        return root
-
 
 class UnmigratedCreatureReportTest(unittest.TestCase):
-    def make_unmigrated_fixture(self):
-        temp_dir = tempfile.TemporaryDirectory()
-        self.addCleanup(temp_dir.cleanup)
-        root = Path(temp_dir.name)
-        (root / "res/config").mkdir(parents=True)
-        (root / "src/object").mkdir(parents=True)
-
-        # Engine metadata: CPlayer derives from CCreature, mirroring src/object/CPlayer.h.
-        (root / "src/object/CCreatures.h").write_text(
-            textwrap.dedent("""
-                class CMapObject {
-                    V_META(CMapObject, CGameObject, vstd::meta::empty())
-                };
-
-                class CCreature {
-                    V_META(CCreature, CMapObject, vstd::meta::empty())
-                };
-
-                class CPlayer {
-                    V_META(CPlayer, CCreature, vstd::meta::empty())
-                };
-            """).lstrip(),
-            encoding="utf-8",
-        )
-        write_json(
-            root / "res/config/monsters.json",
-            {
-                # Fully migrated creature: carries both archetype references.
-                "MigratedGoblin": {
-                    "class": "CCreature",
-                    "properties": {"race": {"ref": "GoblinRace"}, "creatureClass": {"ref": "BruteClass"}},
-                },
-                # Missing only the class reference.
-                "NoClassGoblin": {
-                    "class": "CCreature",
-                    "properties": {"race": {"ref": "GoblinRace"}},
-                },
-                # Missing only the race reference.
-                "NoRaceGoblin": {
-                    "class": "CCreature",
-                    "properties": {"creatureClass": {"ref": "BruteClass"}},
-                },
-                # Unmigrated creature: missing both (and no properties block at all path).
-                "LegacyGoblin": {"class": "CCreature", "properties": {"label": "Goblin"}},
-                # Player template (CPlayer inherits CCreature) -- also subject to migration.
-                "LegacyHero": {"class": "CPlayer", "properties": {"label": "Hero"}},
-                # Not a creature -- must never appear in the report.
-                "PlainItem": {"class": "CItem", "properties": {"label": "Sword"}},
-            },
-        )
-        return root
-
     def test_report_lists_only_creatures_missing_archetype_references(self):
-        root = self.make_unmigrated_fixture()
+        root = makeArchetypeFixture(self)
 
         report = report_unmigrated_creatures(root)
         missing_by_id = {creature.config_id: creature.missing for creature in report}
@@ -5312,7 +5279,7 @@ class UnmigratedCreatureReportTest(unittest.TestCase):
         self.assertNotIn("PlainItem", missing_by_id)
 
     def test_report_output_is_deterministically_sorted(self):
-        root = self.make_unmigrated_fixture()
+        root = makeArchetypeFixture(self)
 
         report = report_unmigrated_creatures(root)
 
@@ -5352,58 +5319,6 @@ class RequiredProductionArchetypeTest(unittest.TestCase):
     OFF (the default that keeps current full validation green).
     """
 
-    def make_archetype_fixture(self):
-        temp_dir = tempfile.TemporaryDirectory()
-        self.addCleanup(temp_dir.cleanup)
-        root = Path(temp_dir.name)
-        (root / "res/config").mkdir(parents=True)
-        (root / "src/object").mkdir(parents=True)
-
-        # Engine metadata: CPlayer derives from CCreature, mirroring src/object/CPlayer.h.
-        (root / "src/object/CCreatures.h").write_text(
-            textwrap.dedent("""
-                class CMapObject {
-                    V_META(CMapObject, CGameObject, vstd::meta::empty())
-                };
-
-                class CCreature {
-                    V_META(CCreature, CMapObject, vstd::meta::empty())
-                };
-
-                class CPlayer {
-                    V_META(CPlayer, CCreature, vstd::meta::empty())
-                };
-            """).lstrip(),
-            encoding="utf-8",
-        )
-        write_json(
-            root / "res/config/monsters.json",
-            {
-                # Fully migrated creature: declares both archetype references.
-                "MigratedGoblin": {
-                    "class": "CCreature",
-                    "properties": {"race": {"ref": "GoblinRace"}, "creatureClass": {"ref": "BruteClass"}},
-                },
-                # Missing only the class reference.
-                "NoClassGoblin": {
-                    "class": "CCreature",
-                    "properties": {"race": {"ref": "GoblinRace"}},
-                },
-                # Missing only the race reference.
-                "NoRaceGoblin": {
-                    "class": "CCreature",
-                    "properties": {"creatureClass": {"ref": "BruteClass"}},
-                },
-                # Unmigrated creature: missing both.
-                "LegacyGoblin": {"class": "CCreature", "properties": {"label": "Goblin"}},
-                # Player template (CPlayer inherits CCreature) -- also subject to the rule.
-                "LegacyHero": {"class": "CPlayer", "properties": {"label": "Hero"}},
-                # Not a creature -- must never be flagged.
-                "PlainItem": {"class": "CItem", "properties": {"label": "Sword"}},
-            },
-        )
-        return root
-
     @staticmethod
     def _archetype_locations(issues):
         # Only the locations of this rule's diagnostics; the synthetic refs/labels in the
@@ -5411,8 +5326,29 @@ class RequiredProductionArchetypeTest(unittest.TestCase):
         # irrelevant to the required-archetype rule under test.
         return {issue.location for issue in issues if "must declare archetype property" in str(issue)}
 
+    def testReferencesInheritTypeButNeedLocalArchetypeDeclarations(self):
+        root = makeCreatureConfig(
+            self,
+            {
+                "guard": {"class": "CPlayer", "properties": {"race": {"ref": "humanRace"}}},
+                "leader": {"ref": "guard", "properties": {"creatureClass": {"ref": "guardClass"}}},
+                "captain": {"ref": "leader"},
+            },
+        )
+
+        self.assertEqual(("captain", "guard", "leader"), classify_creature_templates(root).player_templates)
+        missing = {creature.config_id: creature.missing for creature in report_unmigrated_creatures(root)}
+        self.assertEqual(
+            {"captain": ("creatureClass", "race"), "guard": ("creatureClass",), "leader": ("race",)}, missing
+        )
+        issues = ContentValidator(root, archetype_migration_complete=True).validate()
+        self.assertEqual(
+            {f"{key}.properties.{name}" for key, names in missing.items() for name in names},
+            self._archetype_locations(issues),
+        )
+
     def test_switch_on_flags_all_production_creatures_missing_archetypes(self):
-        root = self.make_archetype_fixture()
+        root = makeArchetypeFixture(self)
 
         issues = ContentValidator(root, archetype_migration_complete=True).validate()
         flagged = self._archetype_locations(issues)
@@ -5434,7 +5370,7 @@ class RequiredProductionArchetypeTest(unittest.TestCase):
         )
 
     def test_manifest_exempted_entry_is_not_flagged(self):
-        root = self.make_archetype_fixture()
+        root = makeArchetypeFixture(self)
         exceptions = (
             ArchetypeMigrationException(
                 path="res/config/monsters.json",
@@ -5463,7 +5399,7 @@ class RequiredProductionArchetypeTest(unittest.TestCase):
         )
 
     def test_switch_off_is_inert_even_with_unmigrated_creatures(self):
-        root = self.make_archetype_fixture()
+        root = makeArchetypeFixture(self)
 
         # Default constructor (switch defaults to ARCHETYPE_MIGRATION_COMPLETE == False).
         default_issues = ContentValidator(root).validate()
@@ -5474,7 +5410,7 @@ class RequiredProductionArchetypeTest(unittest.TestCase):
             self.assertEqual([], archetype_issues)
 
     def test_manifest_only_matches_exact_path_and_key(self):
-        root = self.make_archetype_fixture()
+        root = makeArchetypeFixture(self)
         # A manifest entry whose key matches but whose path points at a different file
         # must NOT suppress the diagnostic (exact path AND key are required).
         exceptions = (
