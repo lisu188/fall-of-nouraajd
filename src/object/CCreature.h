@@ -351,10 +351,7 @@ class CCreature : public CMapObject, public CMoveable, public CVisitable {
     // fold-in is deterministic.
     std::vector<std::shared_ptr<CCreatureTemplate>> getOrderedTemplates();
 
-    // True when this creature carries an archetype definition (race/creatureClass),
-    // a class-track record, or a template overlay. Composed stat/action/level
-    // behavior branches on this so partial migrations are explicit and creatures
-    // without archetypes, tracks or templates keep the legacy paths exactly.
+    // Level-up stores concrete unlocks only for creatures with no archetype sources.
     bool usesArchetypeComposition();
 
   protected:
@@ -422,13 +419,6 @@ class CCreature : public CMapObject, public CMoveable, public CVisitable {
                           std::shared_ptr<CGameObject> producer);
 
     void takeDamage(int i);
-
-    std::shared_ptr<CStats> buildLegacyStats();
-
-    // Composed stat aggregate for archetype creatures (usesArchetypeComposition()).
-    // Folds race/class baseStats and per-level growth into the legacy base/level/
-    // equipment/effects order without mutating any source CStats.
-    std::shared_ptr<CStats> buildComposedStats();
 
     std::shared_ptr<CInteraction> getLevelAction();
 

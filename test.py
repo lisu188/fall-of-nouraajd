@@ -3817,6 +3817,34 @@ def nouraajd_save_load_snapshot(game_map, player, *, object_names=(), object_pre
     }
 
 
+def creatureStatValues(stats):
+    keys = (
+        "strength",
+        "agility",
+        "stamina",
+        "intelligence",
+        "armor",
+        "block",
+        "dmgMin",
+        "dmgMax",
+        "hit",
+        "crit",
+        "attack",
+        "damage",
+        "fireResist",
+        "frostResist",
+        "thunderResist",
+        "shadowResist",
+        "normalResist",
+    )
+    return {key: stats.getNumericProperty(key) for key in keys}
+
+
+def actionIdentities(actions):
+    # Sorting preserves duplicates while ignoring set iteration order across reloads.
+    return sorted((action.getTypeId(), action.getName()) for action in actions)
+
+
 def save_load_roundtrip(game, game_map, prefix):
     save_name = unique_save_name(prefix)
     save_path = Path.cwd() / "save" / f"{save_name}.json"
@@ -9017,69 +9045,20 @@ class GameTest(unittest.TestCase):
 
     @game_test
     def test_repeated_save_load_does_not_duplicate_stats_or_actions(self):
-        # [EPIC_03][STORY_02][SUBSTORY_02] Repeated save -> load cycles must be idempotent for a
-        # legacy creature's effective stats and action identities: nothing may be duplicated into
-        # the concrete baseStats/actions or drift across reloads.
-        #
-        # Mirrors the save/load round-trip pattern used by
-        # test_save_load_after_scene_manager_transition_preserves_active_map_player_state (load via
-        # load_game_map_with_player -> CMapLoader.save -> CGameLoader.loadSavedGame). The target is
-        # the legacy Warrior player (res/config/monsters.json: legacy CPlayer with baseStats,
-        # equipped Sword/PlateArmor and an "Attack" action), which today resolves through the
-        # legacy fallback branch of CCreature::getStats()/getActions() (no race/creatureClass).
-        #
-        # DEFERRED (same deferral as merged PR #994's archetype round-trip assertion): the
-        # race/class-specific contract -- that race.baseStats / creatureClass.baseStats and
-        # class-granted actions stay referenced once and are never copied into the concrete
-        # creature.baseStats/actions across reloads -- cannot be asserted yet because race/class
-        # archetype objects (CCreatureClass) do not exist on main. This test pins the LEGACY case.
+        # [EPIC_03][STORY_02][SUBSTORY_02] Warrior inherits actions from WarriorClass.
+        # Chained reloads must keep them available without copying them into the stored action set.
         game = load_game_module()
 
-        # Numeric stat keys composing a legacy creature's effective stat block (CStats int
-        # properties, src/core/CStats.cpp). Reading every one catches duplication or drift in any
-        # contributor (baseStats, per-level growth, equipment, effects).
-        stat_keys = [
-            "strength",
-            "agility",
-            "stamina",
-            "intelligence",
-            "armor",
-            "block",
-            "dmgMin",
-            "dmgMax",
-            "hit",
-            "crit",
-            "attack",
-            "damage",
-            "fireResist",
-            "frostResist",
-            "thunderResist",
-            "shadowResist",
-            "normalResist",
-        ]
-
-        def capture_effective_stats(creature):
+        def capture(creature):
             stats = creature.getStats()
-            captured = {key: stats.getNumericProperty(key) for key in stat_keys}
-            captured["mainStat"] = stats.getStringProperty("mainStat")
-            captured["mainValue"] = stats.getMainValue()
-            return captured
-
-        def capture_action_identities(creature):
-            # Action identity = (typeId, name). Returned as a sorted list so a DOUBLED action would
-            # change the list (e.g. ["Attack"] -> ["Attack", "Attack"]) and as a set so a re-keyed
-            # duplicate is still caught. A duplicated action would make the two differ in length.
-            #
-            # Captures BOTH backing sets: the concrete template's own `actions` property (raw,
-            # what serialization round-trips) and the composed effective set (race + class +
-            # level unlocks + own actions, what gameplay uses). The Warrior template composes its
-            # actions from WarriorClass since the archetype extraction, so its raw set can be
-            # empty while the effective set must not be; a reload that copied class-granted
-            # actions into the concrete template would change the raw list, and a reload that
-            # dropped or doubled an action would change either list.
-            raw = sorted((action.getTypeId(), action.getName()) for action in creature.getActions())
-            effective = sorted((action.getTypeId(), action.getName()) for action in creature.getEffectiveInteractions())
-            return {"raw": raw, "effective": effective}
+            values = creatureStatValues(stats)
+            values["mainStat"] = stats.getStringProperty("mainStat")
+            values["mainValue"] = stats.getMainValue()
+            actions = {
+                "raw": actionIdentities(creature.getActions()),
+                "effective": actionIdentities(creature.getEffectiveInteractions()),
+            }
+            return values, actions
 
         save_name = unique_save_name("reload_idempotence_legacy_creature")
         save_path = Path.cwd() / "save" / f"{save_name}.json"
@@ -9088,20 +9067,10 @@ class GameTest(unittest.TestCase):
             _g, game_map, player = load_game_map_with_player("test", "Warrior")
             self.assertIsNotNone(player)
 
-            baseline_stats = capture_effective_stats(player)
-            baseline_actions = capture_action_identities(player)
-            # Sanity: the Warrior must actually expose stats and at least one composed action
-            # (WarriorClass grants "Attack"), otherwise the idempotence assertions below would be
-            # vacuous. The raw set may legitimately be empty (class actions stay referenced on
-            # the archetype, never copied into the concrete template).
+            baseline_stats, baseline_actions = capture(player)
             self.assertTrue(baseline_actions["effective"], "Warrior should expose at least one composed action")
             self.assertGreater(baseline_stats["strength"], 0)
 
-            # Discrimination check: if a reload duplicated an action, the captured identity list
-            # would grow (its length would no longer match the baseline). For example, a doubled
-            # "Attack" action would turn ["Attack"] into ["Attack", "Attack"], and the assertEqual
-            # on the full sorted list below would fail. Likewise a duplicated stat contribution
-            # would inflate a numeric value and break the per-cycle assertEqual on baseline_stats.
             baseline_action_count = len(baseline_actions["effective"])
 
             cycle_stats = [baseline_stats]
@@ -9117,13 +9086,8 @@ class GameTest(unittest.TestCase):
                 loaded_player = loaded_map.getPlayer()
                 self.assertIsNotNone(loaded_player)
 
-                reloaded_stats = capture_effective_stats(loaded_player)
-                reloaded_actions = capture_action_identities(loaded_player)
-
-                # Idempotent: effective stats identical, no inflation/drift.
+                reloaded_stats, reloaded_actions = capture(loaded_player)
                 self.assertEqual(baseline_stats, reloaded_stats)
-                # Idempotent: raw and composed action identities identical, not duplicated
-                # (same count), and class-granted actions never copied into the raw set.
                 self.assertEqual(baseline_actions, reloaded_actions)
                 self.assertEqual(baseline_action_count, len(reloaded_actions["effective"]))
                 self.assertEqual(set(baseline_actions["effective"]), set(reloaded_actions["effective"]))
@@ -9157,45 +9121,9 @@ class GameTest(unittest.TestCase):
 
     @game_test
     def test_composed_archetype_creature_references_survive_save_load(self):
-        # [EPIC_03][STORY_02][SUBSTORY_01] Composed creature archetypes must survive save/load
-        # exactly once. A concrete "Gooby" template (res/config/monsters.json: CCreature with its
-        # own baseStats/levelStats/actions and a level-4 DoubleAttack unlock) is recomposed with
-        # archetype references that both carry real contributions -- outlanderRace
-        # (res/config/creature_races.json: baseStats strength+1/stamina+2/agility-1/intelligence-2)
-        # and SorcererClass (res/config/creature_classes.json: authoritative mainStat
-        # "intelligence", per-level levelStats, an "Attack" starting action, and a level-keyed
-        # unlock map: MagicMissile@1, AbyssalShadows@2, FrostBolt@3, ...). After CMapLoader.save ->
-        # CGameLoader.loadSavedGame the reloaded creature must preserve the concrete typeId, race
-        # id, class id, level, sw, hp/mana, and the composed effective stats/actions
-        # (CCreature::buildComposedStats / getEffectiveInteractions) -- and a second save/load
-        # cycle must not double-apply any archetype bonus (no stat inflation, no action
-        # duplication, no archetype copied into the concrete template's raw action set).
+        # [EPIC_03][STORY_02][SUBSTORY_01] Preserve a companion's archetype references, vitals,
+        # composed stats and actions through two saves. Raw actions must stay separate from inherited ones.
         game = load_game_module()
-
-        stat_keys = [
-            "strength",
-            "agility",
-            "stamina",
-            "intelligence",
-            "armor",
-            "block",
-            "dmgMin",
-            "dmgMax",
-            "hit",
-            "crit",
-            "attack",
-            "damage",
-            "fireResist",
-            "frostResist",
-            "thunderResist",
-            "shadowResist",
-            "normalResist",
-        ]
-
-        def action_identities(actions):
-            # Sorted (typeId, name) pairs: a duplicated action grows the list, a dropped or
-            # re-derived action changes it.
-            return sorted((action.getTypeId(), action.getName()) for action in actions)
 
         def archetype_snapshot(creature):
             race = creature.getObjectProperty("race")
@@ -9213,9 +9141,9 @@ class GameTest(unittest.TestCase):
                 "mana": creature.getMana(),
                 "mainStat": stats.getStringProperty("mainStat"),
                 "mainValue": stats.getMainValue(),
-                "stats": {key: stats.getNumericProperty(key) for key in stat_keys},
-                "rawActions": action_identities(creature.getActions()),
-                "effectiveActions": action_identities(creature.getEffectiveInteractions()),
+                "stats": creatureStatValues(stats),
+                "rawActions": actionIdentities(creature.getActions()),
+                "effectiveActions": actionIdentities(creature.getEffectiveInteractions()),
             }
 
         object_name = "composedArchetypeRoundTripCompanion"
@@ -20923,8 +20851,8 @@ class GameTest(unittest.TestCase):
         #   * race actions are the creature's innate `actions` set; they are constant
         #     across every level-up (they never move or duplicate as levels change).
         #   * HP max / mana max derive from the composed stats
-        #     (CCreature::getStats -> buildLegacyStats = baseStats + level copies of
-        #     levelStats): getHpMax() == stamina * 7 and the mana ceiling ==
+        #     (CCreature::getStats adds levelStats to baseStats once per level).
+        #     getHpMax() == stamina * 7 and the mana ceiling ==
         #     getStats().getMainValue() * 7, both recomputed independently here.
         #
         # The class/race matrix is registered as self-contained CCreature templates

@@ -1457,11 +1457,7 @@ void test_racial_level_round_trips_through_meta_property_binding() {
 
 void test_creature_class_main_stat_is_authoritative_over_race() {
     // [EPIC_02][STORY_04][SUBSTORY_03] Make creatureClass authoritative for mainStat.
-    // When a creature has a composed creatureClass declaring a main stat, that class main stat
-    // is AUTHORITATIVE for the composed block (buildLegacyStats selects -- not accumulates --
-    // mainStat), overriding the legacy/race creature.baseStats main stat. A creature with no
-    // class, or a class with an empty main stat, falls back to the legacy base main stat
-    // exactly, so the no-archetype path is unchanged.
+    // An empty class main stat leaves the creature's concrete main stat in effect.
     auto creature = std::make_shared<CCreature>();
 
     // Legacy/race base declares a CONFLICTING main stat (strength) with distinct numeric
@@ -1744,6 +1740,14 @@ void test_no_template_creature_composes_bit_identically_to_baseline() {
                 "an empty template set adds no actions to the effective interaction set");
 }
 
+std::shared_ptr<CInteraction> interaction(const std::string &typeId, const std::string &name) {
+    auto action = std::make_shared<CInteraction>();
+    action->setType("CInteraction");
+    action->setTypeId(typeId);
+    action->setName(name);
+    return action;
+}
+
 void test_creature_templates_compose_after_race_and_class_in_order() {
     // [EPIC_08][STORY_02][SUBSTORY_01] Capability: templates are an ORDERED,
     // optional overlay applied AFTER race/class composition. Stat adjustments fold
@@ -1751,14 +1755,6 @@ void test_creature_templates_compose_after_race_and_class_in_order() {
     // sources (so they override class duplicates) but before the creature's own
     // concrete actions (which stay most specific); multiple templates apply in
     // ascending `order`; scale adjustments accumulate.
-    auto interaction = [](const std::string &typeId, const std::string &name) {
-        auto action = std::make_shared<CInteraction>();
-        action->setType("CInteraction");
-        action->setTypeId(typeId);
-        action->setName(name);
-        return action;
-    };
-
     auto creature = std::make_shared<CCreature>();
     auto base = std::make_shared<CStats>();
     base->setMainStat("intelligence");
@@ -1876,14 +1872,6 @@ void test_creature_templates_do_not_replace_race_or_class() {
     // template keeps the race/creatureClass references and their contributions
     // fully intact, and clearing the templates returns the composed stat block
     // bit-identically to the race/class baseline.
-    auto interaction = [](const std::string &typeId, const std::string &name) {
-        auto action = std::make_shared<CInteraction>();
-        action->setType("CInteraction");
-        action->setTypeId(typeId);
-        action->setName(name);
-        return action;
-    };
-
     auto creature = std::make_shared<CCreature>();
     auto base = std::make_shared<CStats>();
     base->setMainStat("strength");
@@ -2125,14 +2113,6 @@ void test_creature_class_tracks_fold_deterministically_in_order() {
     // merge in the same order (later tracks win duplicate keys, concrete creature
     // actions stay most specific); the first track's class mainStat is
     // authoritative; and the layer coexists with race/racialLevel/templates.
-    auto interaction = [](const std::string &typeId, const std::string &name) {
-        auto action = std::make_shared<CInteraction>();
-        action->setType("CInteraction");
-        action->setTypeId(typeId);
-        action->setName(name);
-        return action;
-    };
-
     auto creature = std::make_shared<CCreature>();
     auto base = std::make_shared<CStats>();
     base->setMainStat("stamina");
@@ -2260,14 +2240,6 @@ void test_single_class_track_matches_single_creature_class() {
     // actions. And when tracks and the single creatureClass are BOTH set, the
     // tracks subsume the single class's contributions without replacing the
     // reference.
-    auto interaction = [](const std::string &typeId, const std::string &name) {
-        auto action = std::make_shared<CInteraction>();
-        action->setType("CInteraction");
-        action->setTypeId(typeId);
-        action->setName(name);
-        return action;
-    };
-
     auto classAttack = interaction("Attack", "classAttack");
     auto classUnlock = interaction("Cleave", "classUnlock");
     auto klass = std::make_shared<CCreatureClass>();
@@ -2600,14 +2572,6 @@ void test_creature_effective_interactions_compose_archetype_sources() {
     // (docs/design/creature_archetypes.md, "Creature action merge contract"):
     //   1. race innate -> 2. class starting -> 3. class level unlocks ->
     //   4. concrete template (own levelling then own actions), most-specific wins.
-    auto interaction = [](const std::string &typeId, const std::string &name) {
-        auto action = std::make_shared<CInteraction>();
-        action->setType("CInteraction");
-        action->setTypeId(typeId);
-        action->setName(name);
-        return action;
-    };
-
     auto creature = std::make_shared<CCreature>();
     creature->setLevel(2);
 
@@ -2673,14 +2637,6 @@ void test_creature_action_merge_dedupes_by_type_id() {
     // class level unlocks -> concrete template) and deduplicated by `typeId`
     // (falling back to `name` only when `typeId` is empty), last/most-specific wins.
     auto creature = std::make_shared<CCreature>();
-
-    auto interaction = [](const std::string &typeId, const std::string &name) {
-        auto action = std::make_shared<CInteraction>();
-        action->setType("CInteraction");
-        action->setTypeId(typeId);
-        action->setName(name);
-        return action;
-    };
 
     // (1) race innate: a generic Attack and a race-only ability.
     auto raceAttack = interaction("Attack", "raceAttack");
@@ -2754,14 +2710,6 @@ void test_creature_duplicate_attack_from_race_and_class_collapses_to_single_iden
     // addAction per entry, applied least-specific -> most-specific). The
     // composed, de-duplicated set is exposed via getEffectiveInteractions().
     auto creature = std::make_shared<CCreature>();
-
-    auto interaction = [](const std::string &typeId, const std::string &name) {
-        auto action = std::make_shared<CInteraction>();
-        action->setType("CInteraction");
-        action->setTypeId(typeId);
-        action->setName(name);
-        return action;
-    };
 
     // (1) Race source: an innate Attack plus a race-only ability.
     auto raceAttack = interaction("Attack", "raceAttack");

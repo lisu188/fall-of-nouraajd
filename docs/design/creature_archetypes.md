@@ -344,85 +344,49 @@ authoring. The id itself is policy-valid; only the lore label is pending.
 
 # Creature action merge contract
 
-Status: Approved (design + engine). Scope: pins the order in which a creature's
-actions are composed from its archetype sources and how duplicate actions are
-deduplicated, so the upcoming race/class archetype authoring (EPIC_02) and the
-existing concrete monster templates compose a single, stable action set instead
-of accumulating duplicates.
+Under this approved contract, the engine merges actions from least to
+most specific. Each source overwrites earlier actions with the same key.
+Other actions survive.
 
 ## Precedence order
 
-A creature's available actions are composed by merging, in this order, from
-least specific to most specific:
+1. Race actions.
+2. Class starting actions, then the class's unlocked `levelling` entries.
+   With tracks, process each class in track order using that track's level.
+   Otherwise use the single class and the creature's level.
+3. Template actions in template order.
+4. The creature's own unlocked `levelling` entries, then its stored `actions`.
 
-1. **Race innate actions** — actions every member of the race always has.
-2. **Class starting actions** — actions granted by the creature's class at
-   creation.
-3. **Class level unlocks** — actions unlocked as the creature gains levels
-   (today expressed by the `levelling` map, applied via `levelUp`).
-4. **Concrete-template actions** — actions declared on the concrete template /
-   spawn (the most specific source).
-
-Sources are applied in that sequence, so a later (more specific) source is the
-"winner" when two sources contribute the same action.
+An unlock is available at its level and above. Level keys use the integer
+prefix accepted by `std::stoi`. A missing numeric prefix or an out-of-range
+integer gives an unlock level of zero.
 
 ## Deduplication key (last/most-specific wins)
 
-Actions are deduplicated by configured identity:
-
-- the dedupe key is the action **`typeId`**;
-- when `typeId` is empty, it falls back to the action **`name`**.
-
-When a later source contributes an action whose key matches one already present,
-the earlier action is replaced by the later one (last/most-specific wins). The
-relative order of unrelated, surviving actions is otherwise preserved
-(stable merge). Consequences:
-
-- duplicate generic actions (e.g. two `Attack` definitions arriving from a race
-  source and again from a concrete template, common after archetype migration)
-  collapse to a **single** `Attack` entry rather than accumulating;
-- a unique concrete override (an action a more specific source defines that no
-  earlier source provided) is **preserved**;
-- an action redefined by a more specific source replaces the earlier definition
-  rather than coexisting with it.
-
-This key matches the engine's existing configured-identity semantics
-(`CGameObject::sameConfiguredType` / `name_comparator`, which prefer a matching
-`typeId` and fall back to type/name only when `typeId` is empty).
+An action with a `typeId` is keyed by that ID. An action without one is keyed
+by its `name`. IDs and names occupy separate namespaces, so an action named
+`Attack` with no ID can coexist with an action whose ID is `Attack`.
+A concrete definition with that ID replaces an inherited one. Source order
+determines which definition survives. The resulting set has its own iteration order.
 
 ## Where this is enforced and tested
 
-The merge primitive every source funnels through is
-`CCreature::addAction` (`src/object/CCreature.cpp`): `setActions` composes the
-set by calling `addAction` per entry, and level unlocks call it via `levelUp`.
-`addAction` deduplicates by the key above and keeps the last-added (more
-specific) action. This contract is pinned by the native regression test
-`test_creature_action_merge_dedupes_by_type_id` in
+`CCreature::addAction` uses the same key for the stored set that
+`CCreature::getEffectiveInteractions` uses when combining all sources.
+`setActions` calls `addAction` per entry. See the following cases in
 `tests/unit/test_object.cpp`.
 
-The four-source composition itself is implemented by
-`CCreature::getEffectiveInteractions` (`src/object/CCreature.cpp`), which folds
-the sources in precedence order — `race.actions`, then `creatureClass.actions`,
-then `creatureClass.levelling` (level-gated), then the concrete template's own
-`levelling` (level-gated) and `actions` — and deduplicates by the key above with
-last/most-specific winning. Each archetype reference is independently
-null-guarded, so a legacy creature with neither a race nor a `creatureClass`
-composes only its own concrete sources. This composition is pinned by
-`test_creature_effective_interactions_compose_archetype_sources` (race/class
-sources fold in at the documented positions, including the legacy no-archetype
-path) alongside `test_creature_effective_interactions_compose_and_dedupe_sources`
-in `tests/unit/test_object.cpp`.
+- `test_creature_action_merge_dedupes_by_type_id`
+- `test_creature_effective_interactions_compose_archetype_sources`
+- `test_creature_effective_interactions_compose_and_dedupe_sources`
 
 ---
 
 # Creature stat precedence contract
 
-Status: Approved (design + engine). Scope: pins the order in which a creature's
-*effective* (composed) stats are assembled from its sources, so the upcoming
-race/class archetype authoring (EPIC_02) and the existing concrete monster
-templates produce one stable, well-defined stat block instead of an ambiguous or
-order-dependent merge. This is the stat analogue of the action merge contract
-above.
+Under the approved stat contract, every call to `CCreature::getStats`
+produces a fresh, mutable stat block. Changing that block leaves the creature
+and its sources untouched. A later read reflects the current sources.
 
 ## Approved precedence order
 
@@ -469,48 +433,26 @@ raising it requires explicit XP/scale design and is deferred. The legacy path
 
 ## Main stat selection (class first, then legacy creature baseStats)
 
-The composed block's **`mainStat`** is a *selected* (not accumulated) field. It
-is taken from the most specific source that declares it, resolved as:
-
-- **`creatureClass.baseStats.mainStat`** first (the class defines the role /
-  primary attribute), then
-- **falling back to the legacy `creature.baseStats.mainStat`** when no class is
-  present or the class does not declare a main stat.
-
-With no archetype objects in the codebase yet, every creature resolves to the
-legacy `creature.baseStats.mainStat` fallback; this is the value
-`CCreature::getStats` currently seeds onto the composed block. `getMainValue()`
-then reads the named property out of the fully composed block, so the main stat
-reflects all of the accumulated numeric sources above.
-
-## Future sources (race / creatureClass) compose at the documented positions
-
-The race and `creatureClass` archetype objects (`CCreatureClass`) do **not**
-exist in the codebase yet (`git grep CCreatureClass src/` finds only design
-comments). Positions 1, 2, and 4 above are therefore *future* sources: they have
-no backing object today and contribute nothing. The contract pins where they
-slot in once the archetype foundation lands, so adding them later is a localized
-change at `CCreature::getStats` (insert race/class base ahead of
-`creature.baseStats`, and class level growth ahead of `creature.levelStats`)
-without disturbing the equipment-then-effects tail or the
-class-then-legacy main-stat rule.
+The first ordered track whose class supplies a nonempty `mainStat` wins.
+When there are no tracks, the creature's single `creatureClass.mainStat`
+takes that role. If no applicable class names a main stat, use
+`creature.baseStats.mainStat`. The race and overlays can change the numeric
+value of the selected property. They cannot select a different property.
 
 ## Where this is enforced and tested
 
-The single composition primitive is `CCreature::getStats`
-(`src/object/CCreature.cpp`): with class tracks, it selects the first ordered
-track with a main stat, falling back to the concrete base stats if none names
-one. Without tracks, the single class's nonempty main stat wins over the concrete
-base stats. Its private composed and legacy paths add typed `StatsModifier`
-values in the documented source order, repeating each growth contribution once
-per level, then materialize the fresh, unpublished `CStats` with 17 typed setters.
-They neither multiply growth nor cache results across reads. Public
-`CStats::apply` and `addBonus` retain all 17 reflective writes, including zero
-increments, dynamic-property precedence and notification order. This contract is pinned by the native
-regression tests `test_no_archetype_creature_stats_keep_legacy_composition`
-(full per-property composition) and
-`test_creature_stat_precedence_orders_sources_and_main_stat` (override ordering
-and the class-then-legacy main-stat fallback) in `tests/unit/test_object.cpp`.
+`CCreature::getStats` adds typed `StatsModifier` values in source order. It
+adds each per-level contribution once per level and constructs a new `CStats`
+from the total and the selected name. Public `CStats::apply` and `addBonus`
+retain all 17 reflective writes, including zero increments, dynamic-property
+precedence and notification order. The native tests
+`test_no_archetype_creature_stats_keep_legacy_composition` and
+`test_creature_stat_precedence_orders_sources_and_main_stat` in
+`tests/unit/test_object.cpp` verify composition and the main-stat fallback.
+
+`testClassTrackSelectionWork` in `tests/unit/test_engine_hotspot_performance.cpp`
+checks six combinations of tracks and levels. Each check allows one stat
+composition, including the action query, and zero reflective increments.
 
 `test_stat_composition_matches_reflective_reference_and_reads_current_inputs`
 compares all 17 fields and the selected main stat against the old reflective
@@ -548,84 +490,33 @@ instruction-count improvement.
 
 # Legacy fallback compatibility contract
 
-Status: Approved (design + engine). Scope: pins, as a **hard forward-compatibility
-rule**, the behavior of a creature that has **neither a race nor a
-`creatureClass`**. Such a creature uses the **current legacy stat and level-up
-paths exactly**, with no behavioral change of any kind. This protects existing
-saves, existing test fixtures, and any partial-migration state in which only some
-creatures have been given an archetype. It is the compatibility counterpart of the
-stat-precedence and action-merge contracts above: those define how archetype
-sources compose *when present*; this one defines what must happen when they are
-**absent**.
+A legacy creature has no race, single class, class tracks or templates.
+The following rules keep old saves and unassigned templates compatible.
 
 ## Approved hard rule
 
-For a creature with no race and no `creatureClass` (the **legacy creature**):
-
-1. **Stats** are composed **exactly** as the legacy path composes them today —
-   `creature.baseStats` (seeding `mainStat`), then `creature.levelStats` applied
-   once per level, then equipment bonuses, then effect bonuses. No race/class base
-   stats, no class level growth, and no class-supplied main stat participate,
-   because there are no such sources. The composed block is bit-for-bit the
-   pre-archetype result.
-2. **Level-up** runs the legacy path **exactly** — incrementing `level` and
-   applying the concrete template's own `levelling` unlock for that level. No
-   race- or class-driven level action, growth, or progression is introduced.
-3. **Main stat** resolves to the legacy `creature.baseStats.mainStat`. The
-   class-first selection rule never engages because there is no class.
-
-Because the race / `creatureClass` archetype objects (`CCreatureRace`,
-`CCreatureClass`) do **not exist in the codebase yet**, **every** creature is a
-legacy creature today, and this rule pins that observed behavior so that landing
-the archetype foundation cannot silently alter it.
+1. `CCreature::getStats` takes the creature's own `baseStats` including
+   `mainStat`, adds its `levelStats` once per level, then applies equipment
+   bonuses and effect bonuses. This must reproduce the pre-archetype values.
+2. `CCreature::levelUp` increments the level and stores that level's concrete
+   unlock in `actions`. A creature with archetype sources instead signals
+   `interactionsChanged` so observers can query the derived actions. Both
+   cases restore HP and mana after processing unlocks.
 
 ## Deserialization assigns no default race or class
 
-Deserialization (loading a creature from JSON config or from a save) **must not**
-assign a default race or `creatureClass`. A creature is a legacy creature unless
-its source data explicitly provides an archetype reference. Concretely:
-
-- The serialization/property contract for a creature is the `V_META` property
-  list on `CCreature` (`src/object/CCreature.h`). It declares the legacy stat and
-  progression fields (`baseStats`, `levelStats`, `levelling`, `level`, `exp`,
-  `equipped`, `items`, `effects`, ...) and declares **no** `race` and **no**
-  `creatureClass` property. A loaded creature therefore acquires neither, and any
-  archetype keys that may appear in future data are simply not bound onto a
-  legacy-shaped object.
-- No constructor, loader, or post-load step seeds a fallback/default archetype.
-  An old save or an un-migrated fixture round-trips to a legacy creature
-  unchanged.
-
-A **later migration may opt in** to assigning a race/class — but only explicitly,
-guarded, and version-gated. Absent such an explicit opt-in, the deserialized
-result is a legacy creature. This is a hard rule: a default archetype must never
-be introduced implicitly as a side effect of adding the archetype foundation.
+`CCreature` declares optional `race`, `creatureClass`, `classTracks` and
+`templates` properties in `src/object/CCreature.h`. Missing references stay
+null and missing collections stay empty. Loading must preserve a legacy
+creature unless an explicit, version-gated migration assigns an archetype.
 
 ## Where this is grounded and enforced
 
-Grounded in the current legacy paths in `src/object/CCreature.cpp`:
-
-- **Stat composition** — `CCreature::getStats` (`src/object/CCreature.cpp:834`).
-  Positions 1, 2, and 4 (race base, class base, class level growth) are documented
-  extension points that contribute nothing today, so the function already produces
-  the exact legacy composition for a creature with no archetype.
-- **Level-up** — `CCreature::levelUp` (`src/object/CCreature.cpp:572`) and the
-  per-level unlock it applies, `CCreature::getLevelAction`
-  (`src/object/CCreature.cpp:100`), which reads only the concrete template's
-  `levelling` map.
-- **Deserialization** — the `V_META` property declaration on `CCreature`
-  (`src/object/CCreature.h:50`), which binds only the legacy fields and **no**
-  race/class property, so loading assigns no default archetype.
-
-When the archetype foundation lands, it must preserve this rule: the
-race/`creatureClass` sources may only ever *add* to a creature that explicitly
-declares them, and the no-archetype path must remain identical to today's legacy
-behavior. The stat side of "identical to legacy" is already pinned by the native
-regression test `test_no_archetype_creature_stats_keep_legacy_composition` in
-`tests/unit/test_object.cpp` (a creature with no archetype composes to the legacy
-stat block); the level-up and no-default-archetype guarantees here are pinned by
-this approved contract and must be covered by a regression test alongside any
-change that introduces the archetype objects.
+`test_no_archetype_creature_stats_keep_legacy_composition` in
+`tests/unit/test_object.cpp` checks the legacy stat values.
+`test_levelup_legacy_path_serializes_unlock_into_actions` and
+`test_levelup_composed_path_unlocks_via_effective_interactions_without_serializing`
+in `tests/unit/test_core.cpp` check both forms of level-up.
 
 ---
 
@@ -648,8 +539,8 @@ boss/cult status is expressly NOT modeled as a race.
   references serialize/clone exactly like the race/class references). Templates
   apply in ascending `order`, ties broken by configured identity
   (`CCreature::getOrderedTemplates`).
-- **Stat hook** — `CCreature::buildComposedStats` folds `statAdjustments` in
-  template order after the race/class/creature base+level stack (position 6),
+- **Stat hook** — `CCreature::getStats` adds `statAdjustments` in
+  template order after growth and
   before equipment/effects. **Action hook** — `getEffectiveInteractions` merges
   template actions after class sources and before the concrete template's own
   sources, under the same dedupe key as the action merge contract. **Scale
@@ -698,11 +589,10 @@ creature has an empty track set and keeps the single-class paths bit-identically
   exactly one source — the tracks when present, the single class otherwise. A
   single track referencing class `K` with level `L` composes identically to the
   legacy single `creatureClass = K` at creature level `L`.
-- **Stat growth merge** — `CCreature::buildComposedStats` folds, in ascending
-  track order, each track's `class.baseStats` at position 2 and each track's
-  `class.levelStats` multiplied by that TRACK's own `level` at position 4. All
-  other positions (race, creature base, racial advancement, creature levelStats,
-  templates, equipment, effects) are unchanged.
+- **Stat growth merge** — `CCreature::getStats` adds each track's
+  `class.baseStats` at position 2 and its `class.levelStats` once per track
+  level at position 4. Both passes use the same ascending track order. All
+  other contributions keep their usual positions.
 - **Action merge** — `getEffectiveInteractions` replaces the single-class
   positions 2-3 with the tracks in ascending order: each track contributes its
   class's starting actions then its `levelling` unlocks gated by the TRACK's own

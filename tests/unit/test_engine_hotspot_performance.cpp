@@ -1101,6 +1101,63 @@ void testResourceSnapshotsPreserveRatiosAndFreshStatOwnership() {
               << " compositionModes=7 readsPerSnapshot=1 nestedMutationAndOwnership=preserved\n";
 }
 
+void testClassTrackSelectionWork() {
+    auto creature = std::make_shared<CCreature>();
+    creature->getBaseStats()->setMainStat("stamina");
+    creature->getBaseStats()->setStrength(4);
+    creature->getLevelStats()->setStrength(11);
+    creature->setLevel(-1);
+
+    auto typed = std::make_shared<CInteraction>();
+    typed->setTypeId("strike");
+    auto named = std::make_shared<CInteraction>();
+    named->setName("strike");
+    auto unlocked = std::make_shared<CInteraction>();
+    unlocked->setTypeId("strike");
+    auto single = std::make_shared<CCreatureClass>();
+    single->setMainStat("intelligence");
+    single->getBaseStats()->setStrength(100);
+    single->setActions({typed, nullptr});
+    creature->setCreatureClass(single);
+
+    auto first = std::make_shared<CCreatureClassTrack>();
+    auto later = std::make_shared<CCreatureClassTrack>();
+    later->setOrder(1);
+    creature->setClassTracks({nullptr, later, first});
+    auto tracked = std::make_shared<CCreatureClass>();
+    tracked->getBaseStats()->setStrength(2);
+    tracked->getLevelStats()->setStrength(3);
+    tracked->setActions({typed});
+    tracked->setLevelling({{"bonus", named}, {"1", nullptr}, {"2nd", unlocked}});
+
+    StatCompositionProbe reads;
+    stat_composition_fixture::IncrementProbe increments;
+    auto check = [&](const std::string &mainStat, int strength,
+                     const std::set<std::shared_ptr<CInteraction>> &actions) {
+        const auto stats = creature->getStats();
+        expect_true(stats->getMainStat() == mainStat && stats->getStrength() == strength,
+                    "tracks replace the single class even when no track names a main stat");
+        expect_true(creature->getEffectiveInteractions() == actions,
+                    "track levels gate unlocks and a name and a type id are distinct action keys");
+    };
+    check("stamina", 4, {});
+    first->setCreatureClass(tracked);
+    first->setLevel(-1);
+    check("stamina", 6, {typed});
+    first->setLevel(0);
+    check("stamina", 6, {typed, named});
+    first->setLevel(2);
+    check("stamina", 12, {unlocked, named});
+    later->setCreatureClass(single);
+    check("intelligence", 112, {typed, named});
+    creature->setClassTracks({nullptr});
+    check("intelligence", 104, {typed});
+    expect_true(reads.count() == 6 && increments.count() == 0,
+                "six class selections must compose once per read with no reflective increments");
+    std::cout << "class selection work: compositions=" << reads.count()
+              << " reflective increments=" << increments.count() << '\n';
+}
+
 void testStatsHudComposesOncePerDraw() {
     constexpr std::size_t frames = 64;
     SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
@@ -2662,6 +2719,7 @@ void run_engine_hotspot_performance_tests() {
     }
 
     test_stat_composition_eliminates_repeated_reflective_increments();
+    testClassTrackSelectionWork();
     testResourceSnapshotsPreserveRatiosAndFreshStatOwnership();
     testStatsHudComposesOncePerDraw();
     testInitiativeSnapshotsComposeOncePerActiveParticipant();

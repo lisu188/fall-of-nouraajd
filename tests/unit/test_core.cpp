@@ -5022,10 +5022,7 @@ void test_creature_composed_stat_order() {
     expect_true(creature->getBaseStats()->getStamina() == 4, "composing does not mutate creature.baseStats");
 }
 
-// The composed main stat is a selected (not accumulated) field: the creatureClass is
-// authoritative when it names one, otherwise it falls back to creature.baseStats. The
-// composed path applies this itself because archetype creatures never run
-// buildLegacyStats().
+// A class can select a main stat even when its own numeric bonuses are empty.
 void test_creature_composed_main_stat_selection() {
     auto creature = std::make_shared<CCreature>();
     auto creatureStats = archetype_stats(0, 0, 0, 0);

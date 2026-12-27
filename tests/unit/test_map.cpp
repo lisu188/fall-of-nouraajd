@@ -4541,10 +4541,7 @@ void test_map_move_blocks_new_turn_while_transition_pending() {
 }
 
 void test_map_add_object_fills_hp_and_mana_from_composed_stats() {
-    // addObject initializes a freshly spawned (level 0) creature's runtime HP/mana
-    // from the composed stat block (CCreature::getStats -> buildLegacyStats), via the
-    // heal(0)/addMana(0) full-fill paths. getHpMax derives from composed stamina * 7
-    // and getManaMax from the composed main-stat value * 7.
+    // At spawn, heal(0) and addMana(0) use seven times the composed stamina and main stat respectively.
     auto game = std::make_shared<CGame>();
     auto map = std::make_shared<CMap>();
     game->setMap(map);

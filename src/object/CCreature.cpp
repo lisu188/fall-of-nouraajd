@@ -21,6 +21,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "core/CNativeCombatFacts.h"
 #include <algorithm>
 #include <optional>
+#include <stdexcept>
 #include <tuple>
 #include <vector>
 
@@ -42,24 +43,47 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 namespace {
 thread_local std::optional<std::size_t> statCompositionReads;
 
-void initializeComposedStats(CStats &stats, const StatsModifier &value) {
-    stats.setStrength(value.strength);
-    stats.setAgility(value.agility);
-    stats.setStamina(value.stamina);
-    stats.setIntelligence(value.intelligence);
-    stats.setArmor(value.armor);
-    stats.setBlock(value.block);
-    stats.setDmgMin(value.dmgMin);
-    stats.setDmgMax(value.dmgMax);
-    stats.setAttack(value.attack);
-    stats.setHit(value.hit);
-    stats.setCrit(value.crit);
-    stats.setFireResist(value.fireResist);
-    stats.setFrostResist(value.frostResist);
-    stats.setNormalResist(value.normalResist);
-    stats.setThunderResist(value.thunderResist);
-    stats.setShadowResist(value.shadowResist);
-    stats.setDamage(value.damage);
+// A nonempty track list replaces the single class, even if a track has no class yet.
+// Keep one ordering for both the base and the growth pass of a stat read.
+struct ClassSources {
+    const std::shared_ptr<CCreatureClass> &single;
+    int level;
+    std::vector<std::shared_ptr<CCreatureClassTrack>> tracks;
+
+    void forEach(const auto &visit) const {
+        if (tracks.empty() && single) {
+            visit(*single, level);
+        }
+        for (const auto &track : tracks) {
+            if (auto trackClass = track->getCreatureClass()) {
+                visit(*trackClass, track->getLevel());
+            }
+        }
+    }
+};
+
+std::string actionKey(CInteraction &action) {
+    auto typeId = action.getTypeId();
+    return typeId.empty() ? "N:" + action.getName() : "T:" + typeId;
+}
+
+int actionUnlockLevel(const std::string &key) {
+    try {
+        return std::stoi(key);
+    } catch (const std::logic_error &) {
+        // Legacy nonnumeric and out-of-range keys unlock at level zero.
+        return 0;
+    }
+}
+
+std::string archetypeId(CGameObject &object) {
+    auto typeId = object.getTypeId();
+    return typeId.empty() ? object.getName() : typeId;
+}
+
+std::string archetypeLabel(CCreature &creature) {
+    auto label = creature.getLabel();
+    return label.empty() ? archetypeId(creature) : label;
 }
 
 } // namespace
@@ -205,136 +229,36 @@ std::set<std::shared_ptr<CItem>> CCreature::getInInventory() { return items; }
 std::set<std::shared_ptr<CInteraction>> CCreature::getInteractions() { return getEffectiveInteractions(); }
 
 std::set<std::shared_ptr<CInteraction>> CCreature::getEffectiveInteractions() {
-    // Composes the creature's effective interaction set from every source that
-    // backs it, de-duplicated so identical actions are never exposed twice.
-    // Dedupe key is the action typeId, falling back to its name when the typeId
-    // is empty (matching the identity rules CGameObject uses elsewhere).
-    //
-    // Precedence (docs/design/creature_archetypes.md, "Creature action merge
-    // contract"), lowest first so later sources override earlier duplicates:
-    //   1. race innate actions      -- race.actions (null on legacy creatures)
-    //   2. class starting actions   -- creatureClass.actions (null on legacy)
-    //   3. class level unlocks       -- creatureClass.levelling entries unlocked
-    //                                   up to the current level
-    //   2-3 multiclass variant       -- when classTracks is non-empty (future
-    //                                   mechanics, EPIC_08; empty on all current
-    //                                   content) the tracks SUBSUME the single
-    //                                   creatureClass: each track contributes its
-    //                                   class's starting actions then its level
-    //                                   unlocks gated by the TRACK's own level, in
-    //                                   ascending track `order`, so a later track
-    //                                   wins duplicate keys over an earlier one
-    //   4. template overlays         -- CCreatureTemplate action additions, applied
-    //                                   in ascending template `order` (future
-    //                                   mechanics, EPIC_08; empty on all current
-    //                                   content)
-    //   5. concrete template         -- the creature's own levelling unlocks then
-    //                                   its own configured actions (most specific)
-    //
-    // The race / creatureClass archetype references are independently null and the
-    // template overlay set is independently empty: a legacy creature (none set)
-    // contributes nothing from positions 1-4 and composes exactly the
-    // concrete-template sources, matching the legacy behavior. When present,
-    // archetype/template sources slot in ahead of the concrete template without
-    // changing the concrete-actions-win precedence.
-
-    std::vector<std::shared_ptr<CInteraction>> ordered;
-
-    auto dedupeKey = [](const std::shared_ptr<CInteraction> &action) -> std::string {
-        std::string typeId = action->getTypeId();
-        if (!typeId.empty()) {
-            return "T:" + typeId;
+    // Merge least to most specific. Later definitions replace earlier actions with the same key.
+    CInteractionMap byKey;
+    auto mergeActions = [&](const auto &source) {
+        for (const auto &action : source) {
+            if (action) {
+                byKey[actionKey(*action)] = action;
+            }
         }
-        return "N:" + action->getName();
     };
-
-    // Appends every levelling entry whose unlock level is at or below the given
-    // gate level. Keys are the level at which the entry unlocks (see
-    // getLevelAction / levelUp); a non-numeric key is treated as ungated so no
-    // configured action is silently dropped. Single-class and concrete sources
-    // gate on the creature `level`; a multiclass track gates on its own level.
-    auto appendUnlockedLevelling = [&](const CInteractionMap &source, int gateLevel) {
-        for (const auto &[levelKey, action] : source) {
-            if (!action) {
-                continue;
-            }
-            int unlockLevel = 0;
-            try {
-                unlockLevel = std::stoi(levelKey);
-            } catch (...) {
-                unlockLevel = 0;
-            }
-            if (unlockLevel <= gateLevel) {
-                ordered.push_back(action);
+    auto mergeUnlocks = [&](const CInteractionMap &source, int gateLevel) {
+        for (const auto &[key, action] : source) {
+            if (action && actionUnlockLevel(key) <= gateLevel) {
+                byKey[actionKey(*action)] = action;
             }
         }
     };
 
-    // 1. race innate actions.
     if (race) {
-        for (const auto &action : race->getActions()) {
-            if (action) {
-                ordered.push_back(action);
-            }
-        }
+        mergeActions(race->getActions());
     }
-
-    // 2-3. class contributions. Non-empty class tracks (multiclass, future-only)
-    // subsume the single creatureClass: class actions come solely from the tracks,
-    // in ascending track order, each track's level unlocks gated by the track's
-    // own level. With no tracks (every current creature) the single-class path
-    // below runs untouched.
-    if (!classTracks.empty()) {
-        for (const auto &track : getOrderedClassTracks()) {
-            auto trackClass = track->getCreatureClass();
-            if (!trackClass) {
-                continue;
-            }
-            for (const auto &action : trackClass->getActions()) {
-                if (action) {
-                    ordered.push_back(action);
-                }
-            }
-            appendUnlockedLevelling(trackClass->getLevelling(), track->getLevel());
-        }
-    } else if (creatureClass) {
-        // 2. class starting actions.
-        for (const auto &action : creatureClass->getActions()) {
-            if (action) {
-                ordered.push_back(action);
-            }
-        }
-        // 3. class level unlocks: the class's own levelling map, level-gated.
-        appendUnlockedLevelling(creatureClass->getLevelling(), level);
-    }
-
-    // 4. template overlays: action additions in ascending template order, so a
-    // later template overrides duplicate keys of an earlier one while the
-    // creature's own concrete sources below stay most specific.
+    const ClassSources classes{creatureClass, level, getOrderedClassTracks()};
+    classes.forEach([&](CCreatureClass &source, int classLevel) {
+        mergeActions(source.getActions());
+        mergeUnlocks(source.getLevelling(), classLevel);
+    });
     for (const auto &overlay : getOrderedTemplates()) {
-        for (const auto &action : overlay->getActions()) {
-            if (action) {
-                ordered.push_back(action);
-            }
-        }
+        mergeActions(overlay->getActions());
     }
-
-    // 5a. concrete template level unlocks: the creature's own levelling map.
-    appendUnlockedLevelling(levelling, level);
-
-    // 5b. concrete own actions: added last so they win duplicate-key conflicts.
-    for (const auto &action : actions) {
-        if (action) {
-            ordered.push_back(action);
-        }
-    }
-
-    // De-duplicate by key, keeping the last occurrence so higher-precedence
-    // sources (added later above) override lower-precedence duplicates.
-    std::map<std::string, std::shared_ptr<CInteraction>> byKey;
-    for (const auto &action : ordered) {
-        byKey[dedupeKey(action)] = action;
-    }
+    mergeUnlocks(levelling, level);
+    mergeActions(actions);
 
     std::set<std::shared_ptr<CInteraction>> effective;
     for (const auto &[key, action] : byKey) {
@@ -541,24 +465,9 @@ void CCreature::addAction(std::shared_ptr<CInteraction> action) {
     if (!action) {
         return;
     }
-    // Action merge contract (docs/design/creature_archetypes.md, "Creature action
-    // merge contract"): actions are composed in precedence order and deduplicated by
-    // configured identity. The identity key is the action `typeId`, falling back to
-    // `name` only when `typeId` is empty. A later (more specific) source overrides an
-    // earlier one, so duplicate actions (e.g. a second `Attack`) collapse to a single
-    // entry and do not accumulate, while unique concrete overrides are preserved.
-    auto sameAction = [&action](const std::shared_ptr<CInteraction> &candidate) {
-        if (!candidate) {
-            return false;
-        }
-        const std::string &candidateTypeId = candidate->getTypeId();
-        const std::string &actionTypeId = action->getTypeId();
-        if (!candidateTypeId.empty() || !actionTypeId.empty()) {
-            return candidateTypeId == actionTypeId;
-        }
-        return candidate->getName() == action->getName();
-    };
-    auto existing = std::find_if(actions.begin(), actions.end(), sameAction);
+    const auto key = actionKey(*action);
+    auto existing = std::find_if(actions.begin(), actions.end(),
+                                 [&](const auto &candidate) { return candidate && actionKey(*candidate) == key; });
     if (existing != actions.end()) {
         if (CGameObject::sameInstance(*existing, action)) {
             return;
@@ -806,30 +715,13 @@ std::shared_ptr<CArmor> CCreature::getArmor() { return vstd::cast<CArmor>(getIte
 void CCreature::levelUp() {
     level++;
     if (usesArchetypeComposition()) {
-        // Composed level-up path (creature carries a race, a creatureClass and/or
-        // template overlays).
-        // Class-derived level unlocks are NOT mutated/serialized into the creature's
-        // own `actions` set: getEffectiveInteractions already surfaces every
-        // `levelling` entry whose unlock level is at or below the current level
-        // (src/object/CCreature.cpp getEffectiveInteractions, the unlockLevel <= level
-        // gate). Raising `level` therefore changes the derived interaction set on its
-        // own, so we only signal `interactionsChanged` for observers to re-query the
-        // composed set -- no duplicate serialized actions accumulate across level-ups.
+        // Derived unlocks are queried at the new level. Only legacy saves store the action itself.
         signal("interactionsChanged");
-        heal(0);
-        addMana(0);
     } else {
-        // Legacy fallback compatibility contract (docs/design/creature_archetypes.md,
-        // "Legacy fallback compatibility contract"): a creature with no race and no
-        // creatureClass uses this legacy level-up path exactly -- increment level and
-        // apply the concrete template's own `levelling` unlock (getLevelAction) by
-        // folding it into `actions`. This preserves the historical behavior where the
-        // unlock is serialized into the creature's own action set.
-        // TODO: dynamic action calculation
         addAction(getLevelAction());
-        heal(0);
-        addMana(0);
     }
+    heal(0);
+    addMana(0);
     if (level > 1) {
         vstd::logger::debug(to_string(), "is now level:", level);
     }
@@ -1286,12 +1178,7 @@ vstd::task<void> CCreature::useItemAsync(std::shared_ptr<CItem> item) {
 
 void CCreature::setLevel(int level) { this->level = level; }
 
-// Racial advancement (EPIC_08/STORY_04/SUBSTORY_01), modeled separately from the
-// class-driven `level`: racialLevel counts hit-dice-style racial levels and only
-// contributes when the creature's race defines racialLevelStats. It defaults to 0
-// (zero contribution) and deliberately has NO XP or level-up wiring yet -- gaining
-// racial levels requires explicit XP/scale design (deferred); today only
-// serialization and the composed-stat fold in buildComposedStats read it.
+// Racial advancement is independent of class level and has no XP wiring.
 int CCreature::getRacialLevel() { return racialLevel; }
 
 void CCreature::setRacialLevel(int value) { racialLevel = value; }
@@ -1306,263 +1193,83 @@ std::shared_ptr<CStats> CCreature::getStats() {
     if (statCompositionReads) {
         ++*statCompositionReads;
     }
-    // Branch on archetype presence so legacy creatures (race == null and
-    // creatureClass == null, i.e. every creature pre-migration) keep the exact
-    // legacy stat block, while archetype creatures get the composed aggregate.
-    return usesArchetypeComposition() ? buildComposedStats() : buildLegacyStats();
-}
 
-std::shared_ptr<CStats> CCreature::buildComposedStats() {
-    // Composed stat precedence (docs/design/creature_archetypes.md, "Creature stat
-    // precedence contract"), applied least- to most-specific into a fresh aggregate
-    // so no source CStats object is ever mutated:
-    //   1. race.baseStats
-    //   2. creatureClass.baseStats
-    //   3. creature.baseStats
-    //   3a. race.racialLevelStats per racialLevel (racial advancement; 0 by default)
-    //   4. creatureClass.levelStats per level
-    //   5. creature.levelStats per level
-    // Multiclass variant (future mechanics, EPIC_08; classTracks is empty on all
-    // current content): when the creature carries class-track records, the tracks
-    // SUBSUME the single creatureClass at positions 2 and 4 -- position 2 folds
-    // each track's class.baseStats in ascending track `order`, position 4 folds
-    // each track's class.levelStats multiplied by that TRACK's own level, in the
-    // same order -- so class-derived stats come solely and deterministically from
-    // the tracks. With no tracks, the single-class code runs untouched.
-    //   6. template overlays (ordered) -- CCreatureTemplate.statAdjustments applied
-    //      in ascending template `order`, AFTER the race/class/creature stack and
-    //      before the external-modifier tail (future mechanics, EPIC_08; empty on
-    //      all current content)
-    //   7. equipment bonuses
-    //   8. effect bonuses
-    // The equipment-then-effects tail keeps the same relative order as the legacy
-    // path. Each archetype reference is independently null-guarded and the template
-    // set independently empty-guarded: usesArchetypeComposition() only guarantees
-    // at least one of race / creatureClass / templates is present.
-    std::shared_ptr<CStats> ret = std::make_shared<CStats>();
     StatsModifier total;
-    const auto orderedTracks = getOrderedClassTracks();
-    // Main stat is a *selected* (not accumulated) field, so it must be set explicitly
-    // (CStats::addBonus copies only numeric properties). The creatureClass is
-    // authoritative for it (E02/S04/SS03): a class that names a main stat wins over the
-    // legacy/race creature.baseStats main stat; with no class, or a class that leaves it
-    // empty, this falls back to the legacy creature.baseStats main stat. The composed
-    // path must apply this here because archetype creatures never run buildLegacyStats().
-    // Multiclass rule: with non-empty classTracks the FIRST track (in `order`) whose
-    // class names a main stat is authoritative -- the tracks subsume the single
-    // creatureClass here too; if no track names one, this falls back to the legacy
-    // creature.baseStats main stat.
-    if (!orderedTracks.empty()) {
-        std::string trackMainStat;
-        for (const auto &track : orderedTracks) {
-            auto trackClass = track->getCreatureClass();
-            if (trackClass && !trackClass->getMainStat().empty()) {
-                trackMainStat = trackClass->getMainStat();
-                break;
+    auto add = [&](const std::shared_ptr<CStats> &source, int count = 1) {
+        if (source) {
+            for (int i = 0; i < count; ++i) {
+                total += source->modifier();
             }
         }
-        ret->setMainStat(trackMainStat.empty() ? getBaseStats()->getMainStat() : trackMainStat);
-    } else if (creatureClass && !creatureClass->getMainStat().empty()) {
-        ret->setMainStat(creatureClass->getMainStat());
-    } else {
-        ret->setMainStat(getBaseStats()->getMainStat());
+    };
+
+    // Both base and growth contributions follow race, class, creature order.
+    // The first class naming a main stat wins, independent of its numeric contribution.
+    if (race) {
+        add(race->getBaseStats());
     }
-    // 1. race.baseStats.
-    if (race && race->getBaseStats()) {
-        total += race->getBaseStats()->modifier();
-    }
-    // 2. class baseStats: each track's class in ascending track order when tracks
-    // are present (subsuming the single creatureClass), otherwise the single
-    // creatureClass exactly as before.
-    if (!orderedTracks.empty()) {
-        for (const auto &track : orderedTracks) {
-            auto trackClass = track->getCreatureClass();
-            if (trackClass && trackClass->getBaseStats()) {
-                total += trackClass->getBaseStats()->modifier();
-            }
+    std::string mainStat;
+    const ClassSources classes{creatureClass, level, getOrderedClassTracks()};
+    classes.forEach([&](CCreatureClass &source, int) {
+        if (mainStat.empty()) {
+            mainStat = source.getMainStat();
         }
-    } else if (creatureClass && creatureClass->getBaseStats()) {
-        total += creatureClass->getBaseStats()->modifier();
+        add(source.getBaseStats());
+    });
+    if (mainStat.empty()) {
+        mainStat = baseStats->getMainStat();
     }
-    // 3. creature.baseStats (concrete template's own base).
-    total += getBaseStats()->modifier();
-    // 3a. race.racialLevelStats per racialLevel -- racial advancement, modeled
-    // separately from the class-driven `level` (EPIC_08/STORY_04/SUBSTORY_01).
-    // Race-derived growth is the least-specific per-level source, so it opens the
-    // growth block ahead of creatureClass.levelStats and creature.levelStats,
-    // mirroring how race.baseStats leads the base block. No-op unless the race
-    // defines progression AND the creature has racial levels: the default
-    // racialLevel of 0 (and the default-empty progression) contributes nothing,
-    // so every existing creature composes bit-identically to today.
-    if (race && race->getRacialLevelStats()) {
-        for (int i = 0; i < racialLevel; i++) {
-            total += race->getRacialLevelStats()->modifier();
-        }
+    total += baseStats->modifier();
+
+    if (race) {
+        add(race->getRacialLevelStats(), racialLevel);
     }
-    // 4. class levelStats: each track's class.levelStats multiplied by that
-    // track's own level, in ascending track order, when tracks are present
-    // (subsuming the single creatureClass); otherwise the single
-    // creatureClass.levelStats per creature level exactly as before.
-    if (!orderedTracks.empty()) {
-        for (const auto &track : orderedTracks) {
-            auto trackClass = track->getCreatureClass();
-            if (trackClass && trackClass->getLevelStats()) {
-                for (int i = 0; i < track->getLevel(); i++) {
-                    total += trackClass->getLevelStats()->modifier();
-                }
-            }
-        }
-    } else if (creatureClass && creatureClass->getLevelStats()) {
-        for (int i = 0; i < level; i++) {
-            total += creatureClass->getLevelStats()->modifier();
-        }
-    }
-    // 5. creature.levelStats per level.
-    for (int i = 0; i < level; i++) {
-        total += getLevelStats()->modifier();
-    }
-    // 6. template overlays in ascending `order`: additive stat adjustments layered
-    // AFTER the race/class/creature intrinsic stack, before external modifiers. A
-    // creature with no templates skips this stage entirely, composing bit-identical
-    // to the pre-template contract.
+    classes.forEach([&](CCreatureClass &source, int classLevel) { add(source.getLevelStats(), classLevel); });
+    add(levelStats, level);
+
     for (const auto &overlay : getOrderedTemplates()) {
-        if (overlay->getStatAdjustments()) {
-            total += overlay->getStatAdjustments()->modifier();
-        }
+        add(overlay->getStatAdjustments());
     }
-    // 7. equipment bonuses.
-    for (auto [slot, item] : getEquipped()) {
+    for (const auto &[slot, item] : getEquipped()) {
         if (item) {
             total += item->getBonus()->modifier();
         }
     }
-    // 8. effect bonuses.
-    for (auto effect : getEffects()) {
+    for (const auto &effect : getEffects()) {
         if (effect) {
             total += effect->getBonus()->modifier();
         }
     }
-    initializeComposedStats(*ret, total);
-    return ret;
+    return std::make_shared<CStats>(total, std::move(mainStat));
 }
 
-std::shared_ptr<CStats> CCreature::buildLegacyStats() {
-    // Stat precedence contract (docs/design/creature_archetypes.md, "Creature stat
-    // precedence contract"): effective stats are composed least- to most-specific:
-    //   1. race.baseStats             -- extension point (no backing object yet)
-    //   2. creatureClass.baseStats    -- extension point (no backing object yet)
-    //   3. creature.baseStats         -- concrete template's own base (legacy)
-    //   4. creatureClass.levelStats   -- extension point, per level (no object yet)
-    //   5. creature.levelStats        -- concrete template's per-level growth (legacy)
-    //   6. equipment bonuses
-    //   7. effect bonuses
-    // Main stat is selected from creatureClass.baseStats first, falling back to the
-    // legacy creature.baseStats mainStat. The race / creature-class archetype objects
-    // (CCreatureClass) do not exist yet, so positions 1, 2, 4 and the class-first main
-    // stat are extension points that contribute nothing today; they slot in here
-    // without disturbing the equipment-then-effects tail or the legacy fallback.
-    // Legacy fallback compatibility contract (same doc, "Legacy fallback
-    // compatibility contract"): for a creature with no race and no creatureClass
-    // (every creature today) this composes the legacy stat block exactly.
-    std::shared_ptr<CStats> ret = std::make_shared<CStats>();
-    StatsModifier total;
-    // Main stat selection (class-first, authoritative): the composed block's mainStat is a
-    // *selected* (not accumulated) field -- CStats::addBonus copies only numeric properties, so
-    // the std::string mainStat must be assigned explicitly. When the creature has a composed
-    // creatureClass that declares a main stat, that class main stat is AUTHORITATIVE and wins
-    // over the legacy/race creature.baseStats main stat. A legacy creature with no class -- or a
-    // class with an empty main stat -- falls back to the legacy creature.baseStats.mainStat
-    // exactly, preserving the no-archetype path (EPIC_02/STORY_04/SUBSTORY_03).
-    std::string composedMainStat = getBaseStats()->getMainStat();
-    if (creatureClass && !creatureClass->getMainStat().empty()) {
-        composedMainStat = creatureClass->getMainStat();
-    }
-    ret->setMainStat(composedMainStat);
-    // 1-2. race / creature-class baseStats: extension point (nothing to add yet).
-    // 3. creature.baseStats (legacy concrete base).
-    total += getBaseStats()->modifier();
-    // 3a. racial advancement (race.racialLevelStats per racialLevel) is race-carried,
-    // so the legacy path (race == null) has no racial source by construction: a
-    // racialLevel on a legacy creature contributes nothing, exactly as before.
-    // 4. creatureClass.levelStats per level: extension point (nothing to add yet).
-    // 5. creature.levelStats per level (legacy concrete growth).
-    for (int i = 0; i < level; i++) {
-        total += getLevelStats()->modifier();
-    }
-    // 6. equipment bonuses.
-    for (auto [slot, item] : getEquipped()) {
-        if (item) {
-            total += item->getBonus()->modifier();
-        }
-    }
-    // 7. effect bonuses.
-    for (auto effect : getEffects()) {
-        if (effect) {
-            total += effect->getBonus()->modifier();
-        }
-    }
-    initializeComposedStats(*ret, total);
-    return ret;
-}
+std::string CCreature::getArchetypeRaceId() { return archetypeId(*this); }
 
-std::string CCreature::getArchetypeRaceId() {
-    std::string typeId = getTypeId();
-    if (!typeId.empty()) {
-        return typeId;
-    }
-    return getName();
-}
+std::string CCreature::getArchetypeClassId() { return archetypeId(*this); }
 
-std::string CCreature::getArchetypeClassId() {
-    std::string typeId = getTypeId();
-    if (!typeId.empty()) {
-        return typeId;
-    }
-    return getName();
-}
+std::string CCreature::getArchetypeRaceLabel() { return archetypeLabel(*this); }
 
-std::string CCreature::getArchetypeRaceLabel() {
-    std::string label = getLabel();
-    if (!label.empty()) {
-        return label;
-    }
-    return getArchetypeRaceId();
-}
-
-std::string CCreature::getArchetypeClassLabel() {
-    std::string label = getLabel();
-    if (!label.empty()) {
-        return label;
-    }
-    return getArchetypeClassId();
-}
+std::string CCreature::getArchetypeClassLabel() { return archetypeLabel(*this); }
 
 std::shared_ptr<CCreatureRace> CCreature::getRace() { return race; }
 
-// A null race is valid: it marks a legacy (non-archetype) creature.
 void CCreature::setRace(std::shared_ptr<CCreatureRace> value) { race = value; }
 
 std::shared_ptr<CCreatureClass> CCreature::getCreatureClass() { return creatureClass; }
 
-// A null creatureClass is valid: it marks a legacy (non-archetype) creature.
 void CCreature::setCreatureClass(std::shared_ptr<CCreatureClass> value) { creatureClass = value; }
 
 std::set<std::shared_ptr<CCreatureClassTrack>> CCreature::getClassTracks() { return classTracks; }
 
-// An empty class-track set is valid (and is the state of every current creature):
-// it keeps the single creatureClass path bit-identical. Null entries are dropped
-// so the ordered multiclass fold and serialization stay well-formed.
 void CCreature::setClassTracks(std::set<std::shared_ptr<CCreatureClassTrack>> value) {
-    std::set<std::shared_ptr<CCreatureClassTrack>> filtered;
-    for (const auto &track : value) {
-        if (track) {
-            filtered.insert(track);
-        }
-    }
-    classTracks = filtered;
+    value.erase(nullptr);
+    classTracks = std::move(value);
 }
 
 std::vector<std::shared_ptr<CCreatureClassTrack>> CCreature::getOrderedClassTracks() {
+    if (classTracks.empty()) {
+        return {};
+    }
     std::vector<std::shared_ptr<CCreatureClassTrack>> ordered(classTracks.begin(), classTracks.end());
     // Deterministic multiclass progression order (docs/design/creature_archetypes.md,
     // "Multiclass class-track layer"): ascending `order` key, ties broken by an
@@ -1592,33 +1299,24 @@ std::vector<std::shared_ptr<CCreatureClassTrack>> CCreature::getOrderedClassTrac
 
 std::set<std::shared_ptr<CCreatureTemplate>> CCreature::getTemplates() { return templates; }
 
-// An empty template set is valid (and is the state of every current creature): it
-// marks a creature without variant overlays. Null entries are dropped so the
-// ordered fold-in and serialization stay well-formed.
 void CCreature::setTemplates(std::set<std::shared_ptr<CCreatureTemplate>> value) {
-    std::set<std::shared_ptr<CCreatureTemplate>> filtered;
-    for (const auto &overlay : value) {
-        if (overlay) {
-            filtered.insert(overlay);
-        }
-    }
-    templates = filtered;
+    value.erase(nullptr);
+    templates = std::move(value);
 }
 
 std::vector<std::shared_ptr<CCreatureTemplate>> CCreature::getOrderedTemplates() {
+    if (templates.empty()) {
+        return {};
+    }
     std::vector<std::shared_ptr<CCreatureTemplate>> ordered(templates.begin(), templates.end());
     // Deterministic application order: ascending `order` key, ties broken by the
     // configured identity (typeId, falling back to name) so equal-order templates
     // still fold in reproducibly.
-    auto identity = [](const std::shared_ptr<CCreatureTemplate> &overlay) {
-        const std::string typeId = overlay->getTypeId();
-        return typeId.empty() ? overlay->getName() : typeId;
-    };
-    std::sort(ordered.begin(), ordered.end(), [&identity](const auto &lhs, const auto &rhs) {
+    std::sort(ordered.begin(), ordered.end(), [](const auto &lhs, const auto &rhs) {
         if (lhs->getOrder() != rhs->getOrder()) {
             return lhs->getOrder() < rhs->getOrder();
         }
-        return identity(lhs) < identity(rhs);
+        return archetypeId(*lhs) < archetypeId(*rhs);
     });
     return ordered;
 }

@@ -19,6 +19,8 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "core/CStats.h"
 #include "object/CInteraction.h"
 
+#include <utility>
+
 CCreatureTemplate::CCreatureTemplate() {}
 
 CCreatureTemplate::~CCreatureTemplate() {}
@@ -34,16 +36,9 @@ void CCreatureTemplate::setStatAdjustments(std::shared_ptr<CStats> value) {
 
 std::set<std::shared_ptr<CInteraction>> CCreatureTemplate::getActions() { return actions; }
 
-// Null-safe: drop null interactions so action composition over a template
-// definition stays well-formed and serialization remains deterministic.
 void CCreatureTemplate::setActions(std::set<std::shared_ptr<CInteraction>> value) {
-    std::set<std::shared_ptr<CInteraction>> filtered;
-    for (const auto &action : value) {
-        if (action) {
-            filtered.insert(action);
-        }
-    }
-    actions = filtered;
+    value.erase(nullptr);
+    actions = std::move(value);
 }
 
 std::set<std::string> CCreatureTemplate::getSubtypes() { return subtypes; }
