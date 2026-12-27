@@ -4261,17 +4261,23 @@ def is_loader_bool(value):
     return False
 
 
+def mapIssueReporter(path, issues, **location):
+    """Report validation errors at the same map, layer or object location."""
+
+    def report(category, field, message, **details):
+        issues.append(map_validation_issue(path, category, message, field=field, **location, **details))
+
+    return report
+
+
 def get_legacy_properties(owner, path, issues, *, scope, required=False, **location):
+    report = mapIssueReporter(path, issues, **location)
     if "properties" not in owner:
         if required:
-            issues.append(
-                map_validation_issue(
-                    path,
-                    "loader_assumption",
-                    f"{scope} must define a legacy object-style 'properties' map because CMapLoader indexes it directly.",
-                    field="properties",
-                    **location,
-                )
+            report(
+                "loader_assumption",
+                "properties",
+                f"{scope} must define a legacy object-style 'properties' map because CMapLoader indexes it directly.",
             )
         return {}
 
@@ -4280,92 +4286,64 @@ def get_legacy_properties(owner, path, issues, *, scope, required=False, **locat
         return properties
 
     if isinstance(properties, list):
-        issues.append(
-            map_validation_issue(
-                path,
-                "loader_assumption",
-                f"{scope} uses Tiled's typed property array, but CMapLoader expects a legacy object-style 'properties' map.",
-                field="properties",
-                **location,
-            )
+        report(
+            "loader_assumption",
+            "properties",
+            f"{scope} uses Tiled's typed property array, but CMapLoader expects a legacy "
+            "object-style 'properties' map.",
         )
         return None
 
-    issues.append(
-        map_validation_issue(
-            path,
-            "tiled_semantics",
-            f"{scope} has a non-object 'properties' value.",
-            field="properties",
-            **location,
-        )
-    )
+    report("tiled_semantics", "properties", f"{scope} has a non-object 'properties' value.")
     return None
 
 
 def require_engine_int_string(properties, key, path, issues, *, scope, **location):
+    report = mapIssueReporter(path, issues, **location)
     if key not in properties:
-        issues.append(
-            map_validation_issue(
-                path,
-                "loader_assumption",
-                f"{scope} is missing required '{key}' property.",
-                field=key,
-                **location,
-            )
-        )
+        report("loader_assumption", key, f"{scope} is missing required '{key}' property.")
         return None
 
     value = properties[key]
     parsed = parse_engine_int_string(value)
     if parsed is None:
-        issues.append(
-            map_validation_issue(
-                path,
-                "loader_assumption",
-                f"{scope} property '{key}' must remain a string parseable as int because CMapLoader reads it with get<std::string>().",
-                field=key,
-                **location,
-            )
+        report(
+            "loader_assumption",
+            key,
+            f"{scope} property '{key}' must remain a string parseable as int because CMapLoader "
+            "reads it with get<std::string>().",
         )
     return parsed
 
 
 def validate_tiled_object(obj, path, issues, warnings, *, layer, layer_index, tile_width, tile_height):
     object_name = obj.get("name")
-    object_id = obj.get("id")
+    location = {
+        "layer_index": layer_index,
+        "layer_name": layer.get("name"),
+        "object_id": obj.get("id"),
+        "object_name": object_name,
+    }
+    report = mapIssueReporter(path, issues, **location)
     prefix = f"object {object_name or '<unnamed>'}"
 
     for field in ("name", "type"):
         if not isinstance(obj.get(field), str):
-            issues.append(
-                map_validation_issue(
-                    path,
-                    "loader_assumption",
-                    f"{prefix} must provide string '{field}' because handleObjectLayer() reads it directly.",
-                    field=field,
-                    layer_name=layer.get("name"),
-                    layer_index=layer_index,
-                    object_name=object_name,
-                    object_id=object_id,
-                )
+            report(
+                "loader_assumption",
+                field,
+                f"{prefix} must provide string '{field}' because handleObjectLayer() reads it directly.",
             )
 
     numeric_fields = {}
     for field in ("x", "y", "width", "height"):
         value = obj.get(field)
         if not is_integral_json_number(value):
-            issues.append(
-                map_validation_issue(
-                    path,
-                    "loader_assumption",
-                    f"{prefix} field '{field}' must be an integer-valued JSON number because handleObjectLayer() reads it as int.",
-                    field=field,
-                    layer_name=layer.get("name"),
-                    layer_index=layer_index,
-                    object_name=object_name,
-                    object_id=object_id,
-                )
+            report(
+                "loader_assumption",
+                field,
+                f"{prefix} field '{field}' must be an integer-valued JSON number because "
+                "handleObjectLayer() reads it as int.",
             )
             continue
         numeric_fields[field] = int(value)
@@ -4375,57 +4353,31 @@ def validate_tiled_object(obj, path, issues, warnings, *, layer, layer_index, ti
     x_pos = numeric_fields.get("x")
     y_pos = numeric_fields.get("y")
     if width is not None and width <= 0:
-        issues.append(
-            map_validation_issue(
-                path,
-                "loader_assumption",
-                f"{prefix} width must be greater than zero because handleObjectLayer() divides x by width.",
-                field="width",
-                layer_name=layer.get("name"),
-                layer_index=layer_index,
-                object_name=object_name,
-                object_id=object_id,
-            )
+        report(
+            "loader_assumption",
+            "width",
+            f"{prefix} width must be greater than zero because handleObjectLayer() divides x by width.",
         )
     if height is not None and height <= 0:
-        issues.append(
-            map_validation_issue(
-                path,
-                "loader_assumption",
-                f"{prefix} height must be greater than zero because handleObjectLayer() divides y by height.",
-                field="height",
-                layer_name=layer.get("name"),
-                layer_index=layer_index,
-                object_name=object_name,
-                object_id=object_id,
-            )
+        report(
+            "loader_assumption",
+            "height",
+            f"{prefix} height must be greater than zero because handleObjectLayer() divides y by height.",
         )
 
     if width and tile_width and width != tile_width:
-        issues.append(
-            map_validation_issue(
-                path,
-                "loader_assumption",
-                f"{prefix} width must match map tilewidth ({tile_width}) because the engine maps object pixels to tile coords via width.",
-                field="width",
-                layer_name=layer.get("name"),
-                layer_index=layer_index,
-                object_name=object_name,
-                object_id=object_id,
-            )
+        report(
+            "loader_assumption",
+            "width",
+            f"{prefix} width must match map tilewidth ({tile_width}) because the engine maps object "
+            "pixels to tile coords via width.",
         )
     if height and tile_height and height != tile_height:
-        issues.append(
-            map_validation_issue(
-                path,
-                "loader_assumption",
-                f"{prefix} height must match map tileheight ({tile_height}) because the engine maps object pixels to tile coords via height.",
-                field="height",
-                layer_name=layer.get("name"),
-                layer_index=layer_index,
-                object_name=object_name,
-                object_id=object_id,
-            )
+        report(
+            "loader_assumption",
+            "height",
+            f"{prefix} height must match map tileheight ({tile_height}) because the engine maps "
+            "object pixels to tile coords via height.",
         )
 
     if width and height and x_pos is not None and y_pos is not None:
@@ -4434,27 +4386,18 @@ def validate_tiled_object(obj, path, issues, warnings, *, layer, layer_index, ti
                 map_validation_issue(
                     path,
                     "warning",
-                    f"{prefix} is placed at pixel coords ({x_pos}, {y_pos}) that do not align to whole width/height steps; the loader will truncate with integer division.",
+                    f"{prefix} is placed at pixel coords ({x_pos}, {y_pos}) that do not align to "
+                    "whole width/height steps; the loader will truncate with integer division.",
                     field="x/y",
-                    layer_name=layer.get("name"),
-                    layer_index=layer_index,
-                    object_name=object_name,
-                    object_id=object_id,
+                    **location,
                 )
             )
 
     if obj.get("rotation", 0) not in (0, 0.0):
-        issues.append(
-            map_validation_issue(
-                path,
-                "loader_assumption",
-                f"{prefix} uses rotation, but the engine ignores object rotation when loading map objects.",
-                field="rotation",
-                layer_name=layer.get("name"),
-                layer_index=layer_index,
-                object_name=object_name,
-                object_id=object_id,
-            )
+        report(
+            "loader_assumption",
+            "rotation",
+            f"{prefix} uses rotation, but the engine ignores object rotation when loading map objects.",
         )
 
     unsupported_fields = {
@@ -4469,315 +4412,167 @@ def validate_tiled_object(obj, path, issues, warnings, *, layer, layer_index, ti
     }
     for field, reason in unsupported_fields.items():
         if field in obj:
-            issues.append(
-                map_validation_issue(
-                    path,
-                    "loader_assumption",
-                    f"{prefix} uses '{field}', but {reason}",
-                    field=field,
-                    layer_name=layer.get("name"),
-                    layer_index=layer_index,
-                    object_name=object_name,
-                    object_id=object_id,
-                )
-            )
+            report("loader_assumption", field, f"{prefix} uses '{field}', but {reason}")
 
-    properties = get_legacy_properties(
-        obj,
-        path,
-        issues,
-        scope=prefix,
-        required=False,
-        layer_name=layer.get("name"),
-        layer_index=layer_index,
-        object_name=object_name,
-        object_id=object_id,
-    )
-    if properties is None:
-        return
+    get_legacy_properties(obj, path, issues, scope=prefix, **location)
 
 
 def validate_tiled_layer(
     layer, path, issues, warnings, *, layer_index, map_width, map_height, tile_width, tile_height, tileproperties
 ):
     layer_name = layer.get("name")
+    location = {"layer_index": layer_index, "layer_name": layer_name}
+    report = mapIssueReporter(path, issues, **location)
     layer_type = layer.get("type")
     prefix = f"layer {layer_name or layer_index}"
 
     if not isinstance(layer_type, str):
-        issues.append(
-            map_validation_issue(
-                path,
-                "tiled_semantics",
-                f"{prefix} must define string field 'type'.",
-                field="type",
-                layer_name=layer_name,
-                layer_index=layer_index,
-            )
-        )
+        report("tiled_semantics", "type", f"{prefix} must define string field 'type'.")
         return
 
     if layer_type not in SUPPORTED_TILED_LAYER_TYPES:
-        issues.append(
-            map_validation_issue(
-                path,
-                "loader_assumption",
-                f"{prefix} uses unsupported layer type '{layer_type}'. The engine only handles tilelayer and objectgroup.",
-                field="type",
-                layer_name=layer_name,
-                layer_index=layer_index,
-            )
+        report(
+            "loader_assumption",
+            "type",
+            f"{prefix} uses unsupported layer type '{layer_type}'. The engine only handles tilelayer and objectgroup.",
         )
         return
 
     for field in ("x", "y"):
         if layer.get(field, 0) not in (0, 0.0):
-            issues.append(
-                map_validation_issue(
-                    path,
-                    "loader_assumption",
-                    f"{prefix} has non-zero {field} offset, but CMapLoader ignores layer offsets.",
-                    field=field,
-                    layer_name=layer_name,
-                    layer_index=layer_index,
-                )
+            report(
+                "loader_assumption",
+                field,
+                f"{prefix} has non-zero {field} offset, but CMapLoader ignores layer offsets.",
             )
 
-    properties = get_legacy_properties(
-        layer,
-        path,
-        issues,
-        scope=prefix,
-        required=True,
-        layer_name=layer_name,
-        layer_index=layer_index,
-    )
+    properties = get_legacy_properties(layer, path, issues, scope=prefix, required=True, **location)
     if properties is None:
         return
 
-    require_engine_int_string(
-        properties,
-        "level",
-        path,
-        issues,
-        scope=prefix,
-        layer_name=layer_name,
-        layer_index=layer_index,
-    )
+    require_engine_int_string(properties, "level", path, issues, scope=prefix, **location)
 
     if layer_type == "tilelayer":
         if "default" not in properties or not isinstance(properties.get("default"), str):
-            issues.append(
-                map_validation_issue(
-                    path,
-                    "loader_assumption",
-                    f"{prefix} must define string property 'default' because CMapLoader uses it as the fallback tile id.",
-                    field="default",
-                    layer_name=layer_name,
-                    layer_index=layer_index,
-                )
+            report(
+                "loader_assumption",
+                "default",
+                f"{prefix} must define string property 'default' because CMapLoader uses it as the fallback tile id.",
             )
 
         if "outOfBounds" in properties and not isinstance(properties.get("outOfBounds"), str):
-            issues.append(
-                map_validation_issue(
-                    path,
-                    "loader_assumption",
-                    f"{prefix} property 'outOfBounds' must be a string because CMapLoader uses it as the out-of-bounds tile id.",
-                    field="outOfBounds",
-                    layer_name=layer_name,
-                    layer_index=layer_index,
-                )
+            report(
+                "loader_assumption",
+                "outOfBounds",
+                f"{prefix} property 'outOfBounds' must be a string because CMapLoader uses it as the "
+                "out-of-bounds tile id.",
             )
 
         for key in ("xBound", "yBound"):
-            require_engine_int_string(
-                properties,
-                key,
-                path,
-                issues,
-                scope=prefix,
-                layer_name=layer_name,
-                layer_index=layer_index,
-            )
+            require_engine_int_string(properties, key, path, issues, scope=prefix, **location)
 
         for key in ("wrapX", "wrapY"):
             if key in properties and not is_loader_bool(properties[key]):
-                issues.append(
-                    map_validation_issue(
-                        path,
-                        "loader_assumption",
-                        f"{prefix} property '{key}' must be bool, integer, or 'true'/'false'/'1'/'0' because read_bool_property() only supports those forms.",
-                        field=key,
-                        layer_name=layer_name,
-                        layer_index=layer_index,
-                    )
+                report(
+                    "loader_assumption",
+                    key,
+                    f"{prefix} property '{key}' must be bool, integer, or 'true'/'false'/'1'/'0' "
+                    "because read_bool_property() only supports those forms.",
                 )
 
         if "chunks" in layer or layer.get("infinite") is True:
-            issues.append(
-                map_validation_issue(
-                    path,
-                    "loader_assumption",
-                    f"{prefix} uses chunked or infinite tile data, but handleTileLayer() only reads flat layer['data'].",
-                    field="chunks",
-                    layer_name=layer_name,
-                    layer_index=layer_index,
-                )
+            report(
+                "loader_assumption",
+                "chunks",
+                f"{prefix} uses chunked or infinite tile data, but handleTileLayer() only reads flat layer['data'].",
             )
 
         if "encoding" in layer or "compression" in layer:
-            issues.append(
-                map_validation_issue(
-                    path,
-                    "loader_assumption",
-                    f"{prefix} uses encoded or compressed tile data, but handleTileLayer() expects a raw integer array.",
-                    field="data",
-                    layer_name=layer_name,
-                    layer_index=layer_index,
-                )
+            report(
+                "loader_assumption",
+                "data",
+                f"{prefix} uses encoded or compressed tile data, but handleTileLayer() expects a raw integer array.",
             )
 
         width = layer.get("width")
         height = layer.get("height")
         if not is_integral_json_number(width) or int(width) <= 0:
-            issues.append(
-                map_validation_issue(
-                    path,
-                    "tiled_semantics",
-                    f"{prefix} must define positive integer 'width'.",
-                    field="width",
-                    layer_name=layer_name,
-                    layer_index=layer_index,
-                )
-            )
+            report("tiled_semantics", "width", f"{prefix} must define positive integer 'width'.")
             width = None
         else:
             width = int(width)
         if not is_integral_json_number(height) or int(height) <= 0:
-            issues.append(
-                map_validation_issue(
-                    path,
-                    "tiled_semantics",
-                    f"{prefix} must define positive integer 'height'.",
-                    field="height",
-                    layer_name=layer_name,
-                    layer_index=layer_index,
-                )
-            )
+            report("tiled_semantics", "height", f"{prefix} must define positive integer 'height'.")
             height = None
         else:
             height = int(height)
 
         if width is not None and height is not None and (width != map_width or height != map_height):
-            issues.append(
-                map_validation_issue(
-                    path,
-                    "tiled_semantics",
-                    f"{prefix} has dimensions {width}x{height}, but fixed-size Tiled tile layers should match the map dimensions {map_width}x{map_height}.",
-                    field="width",
-                    layer_name=layer_name,
-                    layer_index=layer_index,
-                )
+            report(
+                "tiled_semantics",
+                "width",
+                f"{prefix} has dimensions {width}x{height}, but fixed-size Tiled tile layers should "
+                f"match the map dimensions {map_width}x{map_height}.",
             )
 
         data = layer.get("data")
         if not isinstance(data, list):
-            issues.append(
-                map_validation_issue(
-                    path,
-                    "loader_assumption",
-                    f"{prefix} must use a raw integer 'data' array because handleTileLayer() indexes layer['data'] directly.",
-                    field="data",
-                    layer_name=layer_name,
-                    layer_index=layer_index,
-                )
+            report(
+                "loader_assumption",
+                "data",
+                f"{prefix} must use a raw integer 'data' array because handleTileLayer() indexes "
+                "layer['data'] directly.",
             )
             return
 
         if width is not None and height is not None and len(data) != width * height:
-            issues.append(
-                map_validation_issue(
-                    path,
-                    "tiled_semantics",
-                    f"{prefix} data length {len(data)} does not match width * height ({width * height}) for a finite tile layer.",
-                    field="data",
-                    layer_name=layer_name,
-                    layer_index=layer_index,
-                )
+            report(
+                "tiled_semantics",
+                "data",
+                f"{prefix} data length {len(data)} does not match width * height ({width * height}) "
+                "for a finite tile layer.",
             )
 
         for cell_index, gid in enumerate(data):
             if not is_integral_json_number(gid) or int(gid) < 0:
-                issues.append(
-                    map_validation_issue(
-                        path,
-                        "loader_assumption",
-                        f"{prefix} data[{cell_index}] must be a non-negative integer GID.",
-                        field="data",
-                        layer_name=layer_name,
-                        layer_index=layer_index,
-                    )
-                )
+                report("loader_assumption", "data", f"{prefix} data[{cell_index}] must be a non-negative integer GID.")
                 continue
 
             gid = int(gid)
             if gid == 0:
                 continue
             if gid & TILED_FLIP_FLAG_MASK:
-                issues.append(
-                    map_validation_issue(
-                        path,
-                        "loader_assumption",
-                        f"{prefix} data[{cell_index}] uses flipped/rotated global tile ID flags, but handleTileLayer() never clears Tiled flip bits.",
-                        field="data",
-                        layer_name=layer_name,
-                        layer_index=layer_index,
-                    )
+                report(
+                    "loader_assumption",
+                    "data",
+                    f"{prefix} data[{cell_index}] uses flipped/rotated global tile ID flags, but "
+                    "handleTileLayer() never clears Tiled flip bits.",
                 )
                 continue
 
             tile = tileproperties.get(str(gid - 1))
             if not isinstance(tile, dict) or not isinstance(tile.get("type"), str):
-                issues.append(
-                    map_validation_issue(
-                        path,
-                        "loader_assumption",
-                        f"{prefix} data[{cell_index}] resolves to local tile id {gid - 1}, but tilesets[0].tileproperties[{gid - 1!r}].type is missing.",
-                        field="tilesets[0].tileproperties",
-                        layer_name=layer_name,
-                        layer_index=layer_index,
-                    )
+                report(
+                    "loader_assumption",
+                    "tilesets[0].tileproperties",
+                    f"{prefix} data[{cell_index}] resolves to local tile id {gid - 1}, but "
+                    f"tilesets[0].tileproperties[{gid - 1!r}].type is missing.",
                 )
 
         return
 
     objects = layer.get("objects")
     if not isinstance(objects, list):
-        issues.append(
-            map_validation_issue(
-                path,
-                "loader_assumption",
-                f"{prefix} must define an 'objects' array because handleObjectLayer() iterates layer['objects'].",
-                field="objects",
-                layer_name=layer_name,
-                layer_index=layer_index,
-            )
+        report(
+            "loader_assumption",
+            "objects",
+            f"{prefix} must define an 'objects' array because handleObjectLayer() iterates layer['objects'].",
         )
         return
 
     for obj in objects:
         if not isinstance(obj, dict):
-            issues.append(
-                map_validation_issue(
-                    path,
-                    "tiled_semantics",
-                    f"{prefix} contains a non-object entry in 'objects'.",
-                    field="objects",
-                    layer_name=layer_name,
-                    layer_index=layer_index,
-                )
-            )
+            report("tiled_semantics", "objects", f"{prefix} contains a non-object entry in 'objects'.")
             continue
         validate_tiled_object(
             obj,
@@ -4794,64 +4589,37 @@ def validate_tiled_layer(
 def validate_map_json_tiled_compatibility(path):
     issues = []
     warnings = []
+    report = mapIssueReporter(path, issues)
 
     try:
         data = json.loads(path.read_text())
     except json.JSONDecodeError as exc:
-        issues.append(
-            map_validation_issue(
-                path,
-                "invalid_json",
-                f"Invalid JSON: {exc.msg} at line {exc.lineno}, column {exc.colno}.",
-            )
-        )
+        report("invalid_json", None, f"Invalid JSON: {exc.msg} at line {exc.lineno}, column {exc.colno}.")
         return issues, warnings
 
     if not isinstance(data, dict):
-        issues.append(map_validation_issue(path, "tiled_semantics", "Root document must be a JSON object."))
+        report("tiled_semantics", None, "Root document must be a JSON object.")
         return issues, warnings
 
     if data.get("type") != "map":
-        issues.append(
-            map_validation_issue(
-                path,
-                "tiled_semantics",
-                "Root field 'type' must be 'map' for Tiled/TMX-compatible map data.",
-                field="type",
-            )
-        )
+        report("tiled_semantics", "type", "Root field 'type' must be 'map' for Tiled/TMX-compatible map data.")
 
     if data.get("orientation") not in (None, "orthogonal"):
-        issues.append(
-            map_validation_issue(
-                path,
-                "loader_assumption",
-                "Only orthogonal maps are supported by the current loader assumptions.",
-                field="orientation",
-            )
+        report(
+            "loader_assumption", "orientation", "Only orthogonal maps are supported by the current loader assumptions."
         )
 
     if data.get("infinite") is True:
-        issues.append(
-            map_validation_issue(
-                path,
-                "loader_assumption",
-                "Infinite maps are valid Tiled data, but the current loader does not support chunked layers.",
-                field="infinite",
-            )
+        report(
+            "loader_assumption",
+            "infinite",
+            "Infinite maps are valid Tiled data, but the current loader does not support chunked layers.",
         )
 
     for field in ("width", "height", "tilewidth", "tileheight"):
         value = data.get(field)
         if not is_integral_json_number(value) or int(value) <= 0:
-            issues.append(
-                map_validation_issue(
-                    path,
-                    "tiled_semantics",
-                    f"Root field '{field}' must be a positive integer.",
-                    field=field,
-                )
-            )
+            report("tiled_semantics", field, f"Root field '{field}' must be a positive integer.")
 
     map_width = int(data.get("width", 0)) if is_integral_json_number(data.get("width")) else None
     map_height = int(data.get("height", 0)) if is_integral_json_number(data.get("height")) else None
@@ -4866,68 +4634,40 @@ def validate_map_json_tiled_compatibility(path):
 
     layers = data.get("layers")
     if not isinstance(layers, list):
-        issues.append(
-            map_validation_issue(
-                path,
-                "tiled_semantics",
-                "Root field 'layers' must be an array.",
-                field="layers",
-            )
-        )
+        report("tiled_semantics", "layers", "Root field 'layers' must be an array.")
         return issues, warnings
 
     tilesets = data.get("tilesets")
     if not isinstance(tilesets, list) or not tilesets:
-        issues.append(
-            map_validation_issue(
-                path,
-                "loader_assumption",
-                "The current loader requires one embedded tileset at tilesets[0].",
-                field="tilesets",
-            )
-        )
+        report("loader_assumption", "tilesets", "The current loader requires one embedded tileset at tilesets[0].")
         return issues, warnings
 
     if len(tilesets) != 1:
-        issues.append(
-            map_validation_issue(
-                path,
-                "loader_assumption",
-                f"The current loader only consumes tilesets[0], so maps must not define multiple tilesets (found {len(tilesets)}).",
-                field="tilesets",
-            )
+        report(
+            "loader_assumption",
+            "tilesets",
+            "The current loader only consumes tilesets[0], so maps must not define multiple "
+            f"tilesets (found {len(tilesets)}).",
         )
 
     first_tileset = tilesets[0]
     if not isinstance(first_tileset, dict):
-        issues.append(
-            map_validation_issue(
-                path,
-                "tiled_semantics",
-                "tilesets[0] must be an object.",
-                field="tilesets[0]",
-            )
-        )
+        report("tiled_semantics", "tilesets[0]", "tilesets[0] must be an object.")
         return issues, warnings
 
     if first_tileset.get("source"):
-        issues.append(
-            map_validation_issue(
-                path,
-                "loader_assumption",
-                "External TSX/JSON tilesets are not supported because CMapLoader only reads embedded tilesets[0].tileproperties.",
-                field="tilesets[0].source",
-            )
+        report(
+            "loader_assumption",
+            "tilesets[0].source",
+            "External TSX/JSON tilesets are not supported because CMapLoader only reads embedded "
+            "tilesets[0].tileproperties.",
         )
 
     if first_tileset.get("firstgid") != 1:
-        issues.append(
-            map_validation_issue(
-                path,
-                "loader_assumption",
-                "The loader assumes the first tileset starts at gid 1 and never remaps by firstgid.",
-                field="tilesets[0].firstgid",
-            )
+        report(
+            "loader_assumption",
+            "tilesets[0].firstgid",
+            "The loader assumes the first tileset starts at gid 1 and never remaps by firstgid.",
         )
 
     tileproperties = first_tileset.get("tileproperties")
@@ -4936,20 +4676,12 @@ def validate_map_json_tiled_compatibility(path):
             "The loader requires legacy tilesets[0].tileproperties. Modern Tiled exports store per-tile metadata in "
             "tilesets[0].tiles[]."
         )
-        issues.append(map_validation_issue(path, "loader_assumption", message, field="tilesets[0].tileproperties"))
+        report("loader_assumption", "tilesets[0].tileproperties", message)
         tileproperties = {}
 
     for layer_index, layer in enumerate(layers):
         if not isinstance(layer, dict):
-            issues.append(
-                map_validation_issue(
-                    path,
-                    "tiled_semantics",
-                    "Each layer entry must be an object.",
-                    field="layers",
-                    layer_index=layer_index,
-                )
-            )
+            report("tiled_semantics", "layers", "Each layer entry must be an object.", layer_index=layer_index)
             continue
         validate_tiled_layer(
             layer,
@@ -19165,7 +18897,7 @@ class GameTest(unittest.TestCase):
         }
         return issues_by_file == {}, json.dumps(log, indent=2, sort_keys=True)
 
-    def test_map_json_tiled_compatibility_allows_default_entry_coordinates(self):
+    def validateInlineTiledLayers(self, layers):
         TEST_OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
         map_data = {
             "type": "map",
@@ -19174,33 +18906,8 @@ class GameTest(unittest.TestCase):
             "height": 1,
             "tilewidth": 40,
             "tileheight": 40,
-            "layers": [
-                {
-                    "type": "tilelayer",
-                    "name": "ground",
-                    "width": 1,
-                    "height": 1,
-                    "x": 0,
-                    "y": 0,
-                    "properties": {
-                        "level": "0",
-                        "default": "0",
-                        "xBound": "1",
-                        "yBound": "1",
-                    },
-                    "data": [1],
-                }
-            ],
-            "tilesets": [
-                {
-                    "firstgid": 1,
-                    "tileproperties": {
-                        "0": {
-                            "type": "grass",
-                        }
-                    },
-                }
-            ],
+            "layers": layers,
+            "tilesets": [{"firstgid": 1, "tileproperties": {"0": {"type": "grass"}}}],
         }
 
         class InlineMapPath:
@@ -19210,10 +18917,42 @@ class GameTest(unittest.TestCase):
             def relative_to(self, root):
                 return Path("inline/map.json")
 
-        issues, warnings = validate_map_json_tiled_compatibility(InlineMapPath())
+        return validate_map_json_tiled_compatibility(InlineMapPath())
 
-        self.assertEqual([], issues)
-        self.assertEqual([], warnings)
+    def test_map_json_tiled_compatibility_allows_default_entry_coordinates(self):
+        ground = {
+            "type": "tilelayer",
+            "name": "ground",
+            "width": 1,
+            "height": 1,
+            "x": 0,
+            "y": 0,
+            "properties": {"level": "0", "default": "0", "xBound": "1", "yBound": "1"},
+            "data": [1],
+        }
+        self.assertEqual(([], []), self.validateInlineTiledLayers([ground]))
+
+    def testTiledDiagnosticsKeepMapLayerAndObjectLocationsSeparate(self):
+        actor = {"id": 0, "name": "", "type": "npc", "x": 1, "y": 0, "width": 40, "height": 40, "rotation": 45}
+        layer = {"name": "actors", "type": "objectgroup", "properties": {"level": "bad"}, "objects": [actor]}
+        issues, warnings = self.validateInlineTiledLayers([None, layer])
+
+        self.assertEqual(["layers", "level", "rotation"], [issue["field"] for issue in issues])
+        self.assertEqual(["x/y"], [warning["field"] for warning in warnings])
+        self.assertEqual(
+            ["tiled_semantics", "loader_assumption", "loader_assumption", "warning"],
+            [entry["category"] for entry in issues + warnings],
+        )
+        path = str(Path("inline/map.json"))
+        locations = [
+            {key: value for key, value in entry.items() if key not in {"category", "field", "message"}}
+            for entry in issues + warnings
+        ]
+        layer_location = {"path": path, "layer_name": "actors", "layer_index": 1}
+        object_location = {**layer_location, "object_name": "", "object_id": 0}
+        self.assertEqual(
+            [{"path": path, "layer_index": 0}, layer_location, object_location, object_location], locations
+        )
 
     @game_test
     def test_plugin_load_function(self):
