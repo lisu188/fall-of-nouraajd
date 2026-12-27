@@ -117,11 +117,12 @@ cmake_args=(
     -DCMAKE_C_COMPILER="${CC}"
     -DCMAKE_CXX_COMPILER="${CXX}"
     "${cmake_launcher_args[@]}"
-    # Keep debug data beside the objects so the BOOK08 fixture can copy the
-    # instrumented runtime within its 512 MiB limit.
     "-DCMAKE_CXX_FLAGS=--coverage -gsplit-dwarf"
     -DCMAKE_EXE_LINKER_FLAGS=--coverage
-    -DCMAKE_SHARED_LINKER_FLAGS=--coverage
+    # Split DWARF alone left 725 MiB of shared objects for a 512 MiB private fixture.
+    # Drop link-time symbols from the core and Python module. gcov reads the object-side .gcno and .gcda files.
+    "-DCMAKE_SHARED_LINKER_FLAGS=--coverage -Wl,--strip-all"
+    "-DCMAKE_MODULE_LINKER_FLAGS=--coverage -Wl,--strip-all"
 )
 if [[ "${COVERAGE_FRESH_CONFIGURE:-0}" == "1" ]]; then
     cmake_args=(--fresh "${cmake_args[@]}")
@@ -224,6 +225,7 @@ run_phase "build _game, for_unit_tests, and performance_guard_tests" \
     python3 scripts/build_metrics.py run --phase compile --cache-tool ccache \
     --build-dir "${BUILD_DIR}" --output "${REPORT_DIR}/build-metrics/compile.json" -- \
     cmake --build "${BUILD_DIR}" --target _game for_unit_tests performance_guard_tests -j"${COVERAGE_JOBS}"
+find "${BUILD_DIR}" -maxdepth 1 -type f \( -name '*.so' -o -name '*.so.*' \) -printf '[coverage runtime] %f %s bytes\n'
 run_phase "coverage data cleanup" find "${BUILD_DIR}" -name '*.gcda' -delete
 run_phase "ctest" ctest --test-dir "${BUILD_DIR}" --output-on-failure
 run_phase "python test suite" run_python_coverage_tests
