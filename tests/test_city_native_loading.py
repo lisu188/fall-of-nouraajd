@@ -672,205 +672,25 @@ class CityNativeLoadingRuntimeTest(unittest.TestCase):
             self.assertEqual(sorted(values), values, key)
 
     def testBook08NativeUseChangesOwnedBaseAndFreshCompositionOnce(self):
-        self.runBook08Child(
-            """
-            import json
-            import os
-            from pathlib import Path
-
-            if not __debug__:
-                raise AssertionError('Native BOOK08 assertions require an unoptimized child')
-            def decode(value):
-                return json.loads(value.removeprefix('city-json:'))
-            def numeric(value, key):
-                return game.CGameObject.getNumericProperty(value, key)
-            def objectProperty(value, key):
-                return game.CGameObject.getObjectProperty(value, key)
-            def inventory(owner):
-                return {item.getName(): item for item in owner.getItems()}
-            def equipment(owner):
-                return {slot: item for slot, item in owner.getEquipped().items() if item is not None}
-            def sameObjects(actual, expected):
-                return actual.keys() == expected.keys() and all(actual[key] is expected[key] for key in actual)
-            stat_keys = ('strength', 'agility', 'stamina', 'intelligence', 'armor', 'block', 'dmgMin', 'dmgMax',
-                'attack', 'hit', 'crit', 'fireResist', 'frostResist', 'normalResist', 'thunderResist',
-                'shadowResist', 'damage')
-            def stats(value):
-                return {key: numeric(value, key) for key in stat_keys}
-            def resources(owner):
-                active_map = game.CMapObject.getMap(owner)
-                return tuple(numeric(owner, key) for key in ('hp', 'mana', 'gold', 'exp')) + tuple(
-                    numeric(active_map, key) for key in ('plugin_cityStanding', 'plugin_cityReputation'))
-            def use(owner, item):
-                game.set_logger_sink('stderr')
-                try:
-                    owner.useItem(item)
-                    for unused in range(3):
-                        loop.run()
-                finally:
-                    game.set_logger_sink('disabled')
-
-            fixture_root = Path(os.environ['GAME_BUILD_DIR']).resolve(strict=True)
-            config_path = Path(game.CResourcesProvider.getInstance().getPath('maps/baldursGate/config.json'))
-            assert config_path.resolve(strict=True) == (fixture_root / 'maps/baldursGate/config.json').resolve(strict=True), (
-                'BOOK08 must use the explicit, fresh private initial-config fixture', str(config_path))
-            initial = json.loads(config_path.read_text(encoding='utf8'))['cityClock']['properties']
-            assert initial['plugin_cityPoisonSourceEnabled'] is True, 'Source poison must be enabled before map creation'
-            assert initial['plugin_cityBook08NativeConversionEnabled'] is True, 'BOOK08 must be enabled before map creation'
-            instance = game.CGameLoader.loadGame()
-            try:
-                game.CGameLoader.startGameWithPlayer(instance, 'baldursGate', 'Warrior', 'wandererRace')
-                loop.run()
-                world = instance.getMap()
-                player = world.getPlayer()
-                clock = world.getObjectByName('cityClock')
-                assert player.isAlive() and player.getGame() is instance
-                assert clock.getBoolProperty('plugin_cityPoisonSourceEnabled')
-                assert clock.getBoolProperty('plugin_cityBook08NativeConversionEnabled')
-                clock.poisonInitializeSource()
-                state = decode(clock.getStringProperty('plugin_cityPoisonSourceState'))
-                assert state['sourceVersion'] == 1 and state['receipts']['sourceInitialization']['status'] == 'complete'
-                definitions = decode(clock.getStringProperty('poisonSourceDefinitions'))
-                rows = [row for row in definitions['initialActors'] if row['resource'] == 'CHANTH']
-                assert len(rows) == 1
-                donor = world.getObjectByName(rows[0]['id'])
-                assert donor is not None and donor.getGame() is instance and donor.isAlive()
-                donor_before = inventory(donor)
-                books = [item for item in donor_before.values() if item.getStringProperty('plugin_citySourceItem') == 'BOOK08']
-                assert len(books) == 1, 'The actual initialized CHANTH must own exactly one original BOOK08'
-                book = books[0]
-                book_name = book.getName()
-                assert book.getTypeId() == 'cityItemBook08' and book.getGame() is instance
-                assert numeric(book, 'plugin_cityQuantity') == 1 and numeric(book, 'plugin_citySourceFlags') == 0
-                assert decode(book.getStringProperty('plugin_cityCharges')) == [0, 0, 0]
-                assert book.getBoolProperty('plugin_cityUnidentified')
-                assert book.getBoolProperty('plugin_cityAbilitiesPending')
-                assert not book.getBoolProperty('plugin_cityBook08Consumed')
-                donor.removeQuestItem(lambda candidate: candidate is book)
-                player.addItem(book)
-                assert inventory(player)[book_name] is book
-                assert sameObjects(inventory(donor), {key: value for key, value in donor_before.items() if value is not book})
-                race = objectProperty(player, 'race')
-                assert player.getRaceId() == 'wandererRace'
-                assert game.CGameObject.getTypeId(race) == 'wandererRace'
-                assert numeric(objectProperty(race, 'baseStats'), 'intelligence') == 1
-                assert player.getItemAtSlot('2') is None
-                without_helmet = numeric(player.getStats(), 'intelligence')
-                helmet = instance.createObject('CHelmet')
-                assert isinstance(helmet, game.CHelmet) and helmet.getGame() is instance
-                game.CGameObject.setStringProperty(helmet, 'name', 'book08-native-helmet-' + str(os.getpid()))
-                numeric_bonus = objectProperty(helmet, 'bonus')
-                game.CGameObject.setNumericProperty(numeric_bonus, 'intelligence', 4)
-                player.addItem(helmet)
-                player.equipItem('2', helmet)
-                assert player.getItemAtSlot('2') is helmet
-                assert numeric(player.getStats(), 'intelligence') == without_helmet + 4
-                player.setHp(player.getHpMax())
-                player.setMana(player.getManaMax())
-                assert player.getHp() == player.getHpMax() and player.getMana() == player.getManaMax()
-                base = objectProperty(player, 'baseStats')
-                base_before = stats(base)
-                base_main_stat = base.getStringProperty('mainStat')
-                cached = player.getStats()
-                composed_before = stats(cached)
-                composed_main_stat = cached.getStringProperty('mainStat')
-                resources_before = resources(player)
-                inventory_before = inventory(player)
-                equipped_before = equipment(player)
-                state_before = decode(clock.getStringProperty('plugin_cityPoisonSourceState'))
-                assert not any(key.startswith('book08Use:') for key in state_before['receipts'])
-                print('book08-native-admitted ' + json.dumps({
-                    'item': book_name, 'itemType': book.getType(), 'sourceActor': rows[0]['id'],
-                    'sourceVersion': state_before['sourceVersion'], 'raceIntelligence': 1, 'equipmentIntelligence': 4,
-                    'storedCharges': [0, 0, 0], 'baseIntelligence': base_before['intelligence'],
-                    'composedIntelligence': composed_before['intelligence'],
-                    'hp': player.getHp(), 'hpMax': player.getHpMax(), 'mana': player.getMana(),
-                    'manaMax': player.getManaMax()}, sort_keys=True), flush=True)
-                book.setBoolProperty('plugin_cityUnidentified', False)
-                clock.setBoolProperty('plugin_cityBook08NativeConversionEnabled', False)
-                use(player, book)
-                assert stats(base) == base_before and stats(player.getStats()) == composed_before
-                assert sameObjects(inventory(player), inventory_before) and sameObjects(equipment(player), equipped_before)
-                assert resources(player) == resources_before
-                assert not book.getBoolProperty('plugin_cityBook08Consumed')
-                assert decode(book.getStringProperty('plugin_cityCharges')) == [0, 0, 0]
-                assert decode(clock.getStringProperty('plugin_cityPoisonSourceState')) == state_before
-                book.setBoolProperty('plugin_cityUnidentified', True)
-                clock.setBoolProperty('plugin_cityBook08NativeConversionEnabled', True)
-                use(player, book)
-                assert stats(base) == base_before, 'An unidentified BOOK08 must not alter base stats'
-                assert sameObjects(inventory(player), inventory_before) and resources(player) == resources_before
-                assert decode(clock.getStringProperty('plugin_cityPoisonSourceState')) == state_before
-                assert decode(book.getStringProperty('plugin_cityCharges')) == [0, 0, 0]
-                book.setBoolProperty('plugin_cityUnidentified', False)
-                use(player, book)
-                print('book08-native-effect ' + json.dumps({
-                    'baseBefore': base_before['intelligence'], 'baseAfter': numeric(base, 'intelligence'),
-                    'composedBefore': composed_before['intelligence'],
-                    'composedAfter': numeric(player.getStats(), 'intelligence'),
-                    'ownedAfter': any(item is book for item in player.getItems()),
-                    'consumedAfter': book.getBoolProperty('plugin_cityBook08Consumed')}, sort_keys=True), flush=True)
-                assert numeric(base, 'intelligence') == base_before['intelligence'] + 1, (
-                    'BOOK08 native use must increment owned base Intelligence exactly once')
-                expected_base = dict(base_before, intelligence=base_before['intelligence'] + 1)
-                expected_composed = dict(composed_before, intelligence=composed_before['intelligence'] + 1)
-                assert objectProperty(player, 'baseStats') is base and stats(base) == expected_base
-                assert base.getStringProperty('mainStat') == base_main_stat
-                assert stats(cached) == composed_before and stats(player.getStats()) == expected_composed
-                assert player.getStats().getStringProperty('mainStat') == composed_main_stat
-                assert resources(player) == resources_before
-                assert sameObjects(inventory(player), {key: value for key, value in inventory_before.items() if value is not book})
-                assert sameObjects(equipment(player), equipped_before)
-                assert book.getBoolProperty('plugin_cityBook08Consumed')
-                assert decode(book.getStringProperty('plugin_cityCharges')) == [0, 0, 0]
-                assert book.getBoolProperty('plugin_cityAbilitiesPending')
-                state_after = decode(clock.getStringProperty('plugin_cityPoisonSourceState'))
-                receipt_key = 'book08Use:' + book_name
-                receipt = state_after['receipts'][receipt_key]
-                assert receipt == {
-                    'status': 'complete', 'item': book_name, 'owner': player.getName(), 'chargeBefore': 1,
-                    'storedChargesBefore': [0, 0, 0], 'chargePolicy': 'ordinaryBook08SingleUse',
-                    'sourceEffect': 'BOOK08.ITM:effect0', 'conversion': 'ownedBaseIntelligencePlusOne',
-                    'baseBefore': base_before['intelligence'], 'composedBefore': composed_before['intelligence'],
-                    'steps': ['singleEffectiveChargeReserved', 'permanentOwnedBaseIntelligence', 'actualUsedInstanceRemoved']}
-                expected_state = json.loads(json.dumps(state_before))
-                expected_state['receipts'][receipt_key] = receipt
-                assert state_after == expected_state, 'BOOK08 must not grant unrelated quest progress or rewards'
-                player.equipItem('2', None)
-                assert numeric(player.getStats(), 'intelligence') == composed_before['intelligence'] - 4 + 1
-                player.equipItem('2', helmet)
-                assert player.getItemAtSlot('2') is helmet and stats(player.getStats()) == expected_composed
-                for unused in range(3):
-                    loop.run()
-                assert instance.getMap() is world and stats(player.getStats()) == expected_composed
-                # Reintroduce only the same spent instance as an explicit adversarial unit fixture.
-                player.addItem(book)
-                for clear_spent_marker in (False, True):
-                    if clear_spent_marker:
-                        book.setBoolProperty('plugin_cityBook08Consumed', False)
-                    use(player, book)
-                    assert stats(base) == expected_base and stats(player.getStats()) == expected_composed
-                    assert inventory(player)[book_name] is book and resources(player) == resources_before
-                    assert decode(book.getStringProperty('plugin_cityCharges')) == [0, 0, 0]
-                    assert decode(clock.getStringProperty('plugin_cityPoisonSourceState')) == state_after
-                assert sameObjects(equipment(player), equipped_before)
-                print('book08-native-use-once passed', flush=True)
-            finally:
-                instance.getContext().shutdown()
-            """,
-            return_stderr=True,
-            expected_marker="book08-native-use-once passed",
-        )
+        self.runBook08Use("once", "book08-native-use-once passed")
 
     def testBook08SpentStateSurvivesNativeSaveReload(self):
-        self.runBook08Child(
-            """
+        self.runBook08Use("spent", "book08-native-spent-save-reload passed")
+
+    def testBook08UnspentSubclassSurvivesNativeSaveReloadThenUses(self):
+        self.runBook08Use("unspent", "book08-native-unspent-save-reload-use passed")
+
+    def runBook08Use(self, scenario, expected_marker):
+        code = "scenario = " + repr(scenario) + "\n" + textwrap.dedent(r"""
             import json
             import os
+            import time
             from pathlib import Path
 
             if not __debug__:
                 raise AssertionError('Native BOOK08 assertions require an unoptimized child')
+            assert scenario in ('once', 'spent', 'unspent')
+
             def decode(value):
                 return json.loads(value.removeprefix('city-json:'))
             def numeric(value, key):
@@ -901,6 +721,31 @@ class CityNativeLoadingRuntimeTest(unittest.TestCase):
                 finally:
                     game.set_logger_sink('disabled')
 
+            def saveAndReload():
+                slot = 'city-book08-' + scenario + '-' + str(os.getpid()) + '-' + str(time.time_ns())
+                assert game.CMapLoader.saveWithResult(world, slot), 'Actual native BOOK08 save must succeed'
+                restored = game.CGameLoader.loadGame()
+                instances.append(restored)
+                game.CGameLoader.loadSavedGame(restored, slot)
+                loop.run()
+                saved_world = restored.getMap()
+                saved_player = saved_world.getPlayer()
+                saved_clock = saved_world.getObjectByName('cityClock')
+                saved_donor = saved_world.getObjectByName(rows[0]['id'])
+                assert saved_world.getStringProperty('mapName') == 'baldursGate'
+                assert saved_player.getGame() is restored and saved_player.isAlive()
+                assert saved_clock.getBoolProperty('plugin_cityPoisonSourceEnabled')
+                assert saved_clock.getBoolProperty('plugin_cityBook08NativeConversionEnabled')
+                assert saved_player.getRaceId() == 'wandererRace'
+                assert game.CGameObject.getTypeId(objectProperty(saved_player, 'race')) == 'wandererRace'
+                assert numeric(objectProperty(objectProperty(saved_player, 'race'), 'baseStats'), 'intelligence') == 1
+                assert saved_player.getItemAtSlot('2').getName() == helmet.getName()
+                assert numeric(objectProperty(saved_player.getItemAtSlot('2'), 'bonus'), 'intelligence') == 4
+                assert saved_donor is not None and saved_donor.getGame() is restored
+                assert sorted(inventory(saved_donor)) == sorted(key for key, value in donor_before.items() if value is not book)
+                assert not any(item.getStringProperty('plugin_citySourceItem') == 'BOOK08' for item in saved_donor.getItems())
+                return restored, saved_world, saved_player, saved_clock
+
             fixture_root = Path(os.environ['GAME_BUILD_DIR']).resolve(strict=True)
             config_path = Path(game.CResourcesProvider.getInstance().getPath('maps/baldursGate/config.json'))
             assert config_path.resolve(strict=True) == (fixture_root / 'maps/baldursGate/config.json').resolve(strict=True), (
@@ -909,11 +754,8 @@ class CityNativeLoadingRuntimeTest(unittest.TestCase):
             assert initial['plugin_cityPoisonSourceEnabled'] is True, 'Source poison must be enabled before map creation'
             assert initial['plugin_cityBook08NativeConversionEnabled'] is True, 'BOOK08 must be enabled before map creation'
 
-            import time
-            slot = 'city-book08-spent-' + str(os.getpid()) + '-' + str(time.time_ns())
-            restored = None
-            completed = False
             instance = game.CGameLoader.loadGame()
+            instances = [instance]
             try:
                 game.CGameLoader.startGameWithPlayer(instance, 'baldursGate', 'Warrior', 'wandererRace')
                 loop.run()
@@ -982,6 +824,37 @@ class CityNativeLoadingRuntimeTest(unittest.TestCase):
                     'composedIntelligence': composed_before['intelligence'],
                     'hp': player.getHp(), 'hpMax': player.getHpMax(), 'mana': player.getMana(),
                     'manaMax': player.getManaMax()}, sort_keys=True), flush=True)
+
+                if scenario == 'unspent':
+                    expected_class = type(book).__name__
+                    assert expected_class == 'BaldursGateUnderstandingTome', 'Fresh AFTER tome must be the actual registered subclass'
+                    unspent_name = book.getName()
+                    unspent_source_fields = (
+                        book.getStringProperty('plugin_citySourceItem'), numeric(book, 'plugin_cityQuantity'),
+                        numeric(book, 'plugin_citySourceFlags'), book.getBoolProperty('plugin_cityUnidentified'),
+                        book.getBoolProperty('plugin_cityAbilitiesPending'))
+                    restored, saved_world, saved_player, saved_clock = saveAndReload()
+                    assert stats(objectProperty(saved_player, 'baseStats')) == base_before
+                    assert stats(saved_player.getStats()) == composed_before and resources(saved_player) == resources_before
+                    assert decode(saved_clock.getStringProperty('plugin_cityPoisonSourceState')) == state_before
+                    assert sorted(inventory(saved_player)) == sorted(inventory_before)
+                    restored_books = [item for item in saved_player.getItems() if item.getName() == unspent_name]
+                    assert len(restored_books) == 1
+                    saved_book = restored_books[0]
+                    assert saved_book is not book and saved_book.getGame() is restored
+                    assert type(saved_book).__name__ == expected_class and saved_book.getTypeId() == 'cityItemBook08'
+                    assert decode(saved_book.getStringProperty('plugin_cityCharges')) == [0, 0, 0]
+                    assert not saved_book.getBoolProperty('plugin_cityBook08Consumed')
+                    assert (saved_book.getStringProperty('plugin_citySourceItem'), numeric(saved_book, 'plugin_cityQuantity'),
+                            numeric(saved_book, 'plugin_citySourceFlags'), saved_book.getBoolProperty('plugin_cityUnidentified'),
+                            saved_book.getBoolProperty('plugin_cityAbilitiesPending')) == unspent_source_fields
+                    world, player, clock, book = saved_world, saved_player, saved_clock, saved_book
+                    helmet = player.getItemAtSlot('2')
+                    base = objectProperty(player, 'baseStats')
+                    cached = player.getStats()
+                    inventory_before = inventory(player)
+                    equipped_before = equipment(player)
+
                 book.setBoolProperty('plugin_cityUnidentified', False)
                 clock.setBoolProperty('plugin_cityBook08NativeConversionEnabled', False)
                 use(player, book)
@@ -1038,295 +911,48 @@ class CityNativeLoadingRuntimeTest(unittest.TestCase):
                 assert player.getItemAtSlot('2') is helmet and stats(player.getStats()) == expected_composed
                 for unused in range(3):
                     loop.run()
-                assert instance.getMap() is world and stats(player.getStats()) == expected_composed
+                assert instances[-1].getMap() is world and stats(player.getStats()) == expected_composed
 
-                assert game.CMapLoader.saveWithResult(world, slot), 'Actual native BOOK08 save must succeed'
-                restored = game.CGameLoader.loadGame()
-                game.CGameLoader.loadSavedGame(restored, slot)
-                loop.run()
-                saved_world = restored.getMap()
-                saved_player = saved_world.getPlayer()
-                saved_clock = saved_world.getObjectByName('cityClock')
-                saved_donor = saved_world.getObjectByName(rows[0]['id'])
-                assert saved_world.getStringProperty('mapName') == 'baldursGate'
-                assert saved_player.getGame() is restored and saved_player.isAlive()
-                assert saved_clock.getBoolProperty('plugin_cityPoisonSourceEnabled')
-                assert saved_clock.getBoolProperty('plugin_cityBook08NativeConversionEnabled')
-                assert saved_player.getRaceId() == 'wandererRace'
-                assert game.CGameObject.getTypeId(objectProperty(saved_player, 'race')) == 'wandererRace'
-                assert numeric(objectProperty(objectProperty(saved_player, 'race'), 'baseStats'), 'intelligence') == 1
-                assert saved_player.getItemAtSlot('2').getName() == helmet.getName()
-                assert numeric(objectProperty(saved_player.getItemAtSlot('2'), 'bonus'), 'intelligence') == 4
-                assert saved_donor is not None and saved_donor.getGame() is restored
-                assert sorted(inventory(saved_donor)) == sorted(key for key, value in donor_before.items() if value is not book)
-                assert not any(item.getStringProperty('plugin_citySourceItem') == 'BOOK08' for item in saved_donor.getItems())
-
-                assert stats(objectProperty(saved_player, 'baseStats')) == expected_base
-                assert stats(saved_player.getStats()) == expected_composed
-                assert objectProperty(saved_player, 'baseStats').getStringProperty('mainStat') == base_main_stat
-                assert resources(saved_player) == resources_before
-                assert sorted(inventory(saved_player)) == sorted(key for key, value in inventory_before.items() if value is not book)
-                assert sorted((slot_id, item.getName()) for slot_id, item in equipment(saved_player).items()) == sorted(
-                    (slot_id, item.getName()) for slot_id, item in equipped_before.items())
-                assert not any(item.getStringProperty('plugin_citySourceItem') == 'BOOK08' for item in saved_player.getItems())
-                assert decode(saved_clock.getStringProperty('plugin_cityPoisonSourceState')) == state_after
-                # The retained spent original is the sole replay fixture; no new tome or charge is minted.
-                assert book.getGame() is instance and book.getBoolProperty('plugin_cityBook08Consumed')
-                assert decode(book.getStringProperty('plugin_cityCharges')) == [0, 0, 0]
-                print('book08-native-spent-reload ' + json.dumps({
-                    'baseIntelligence': numeric(objectProperty(saved_player, 'baseStats'), 'intelligence'),
-                    'composedIntelligence': numeric(saved_player.getStats(), 'intelligence'),
-                    'bookOwned': False, 'receipt': decode(saved_clock.getStringProperty('plugin_cityPoisonSourceState'))[
-                        'receipts'][receipt_key]}, sort_keys=True), flush=True)
-                completed = True
-                print('book08-native-spent-save-reload passed', flush=True)
-
+                if scenario == 'once':
+                    # Reintroduce only the same spent instance as an explicit adversarial unit fixture.
+                    player.addItem(book)
+                    for clear_spent_marker in (False, True):
+                        if clear_spent_marker:
+                            book.setBoolProperty('plugin_cityBook08Consumed', False)
+                        use(player, book)
+                        assert stats(base) == expected_base and stats(player.getStats()) == expected_composed
+                        assert inventory(player)[book_name] is book and resources(player) == resources_before
+                        assert decode(book.getStringProperty('plugin_cityCharges')) == [0, 0, 0]
+                        assert decode(clock.getStringProperty('plugin_cityPoisonSourceState')) == state_after
+                    assert sameObjects(equipment(player), equipped_before)
+                    print('book08-native-use-once passed', flush=True)
+                elif scenario == 'spent':
+                    restored, saved_world, saved_player, saved_clock = saveAndReload()
+                    assert stats(objectProperty(saved_player, 'baseStats')) == expected_base
+                    assert stats(saved_player.getStats()) == expected_composed
+                    assert objectProperty(saved_player, 'baseStats').getStringProperty('mainStat') == base_main_stat
+                    assert resources(saved_player) == resources_before
+                    assert sorted(inventory(saved_player)) == sorted(key for key, value in inventory_before.items() if value is not book)
+                    assert sorted((slot_id, item.getName()) for slot_id, item in equipment(saved_player).items()) == sorted(
+                        (slot_id, item.getName()) for slot_id, item in equipped_before.items())
+                    assert not any(item.getStringProperty('plugin_citySourceItem') == 'BOOK08' for item in saved_player.getItems())
+                    assert decode(saved_clock.getStringProperty('plugin_cityPoisonSourceState')) == state_after
+                    # The retained spent original is the sole replay fixture; no new tome or charge is minted.
+                    assert book.getGame() is instance and book.getBoolProperty('plugin_cityBook08Consumed')
+                    assert decode(book.getStringProperty('plugin_cityCharges')) == [0, 0, 0]
+                    print('book08-native-spent-reload ' + json.dumps({
+                        'baseIntelligence': numeric(objectProperty(saved_player, 'baseStats'), 'intelligence'),
+                        'composedIntelligence': numeric(saved_player.getStats(), 'intelligence'),
+                        'bookOwned': False, 'receipt': decode(saved_clock.getStringProperty('plugin_cityPoisonSourceState'))[
+                            'receipts'][receipt_key]}, sort_keys=True), flush=True)
+                    print('book08-native-spent-save-reload passed', flush=True)
+                else:
+                    print('book08-native-unspent-save-reload-use passed', flush=True)
             finally:
-                if restored is not None:
-                    restored.getContext().shutdown()
-                instance.getContext().shutdown()
-            """,
-            return_stderr=True,
-            expected_marker="book08-native-spent-save-reload passed",
-        )
-
-    def testBook08UnspentSubclassSurvivesNativeSaveReloadThenUses(self):
-        self.runBook08Child(
-            """
-            import json
-            import os
-            from pathlib import Path
-
-            if not __debug__:
-                raise AssertionError('Native BOOK08 assertions require an unoptimized child')
-            def decode(value):
-                return json.loads(value.removeprefix('city-json:'))
-            def numeric(value, key):
-                return game.CGameObject.getNumericProperty(value, key)
-            def objectProperty(value, key):
-                return game.CGameObject.getObjectProperty(value, key)
-            def inventory(owner):
-                return {item.getName(): item for item in owner.getItems()}
-            def equipment(owner):
-                return {slot: item for slot, item in owner.getEquipped().items() if item is not None}
-            def sameObjects(actual, expected):
-                return actual.keys() == expected.keys() and all(actual[key] is expected[key] for key in actual)
-            stat_keys = ('strength', 'agility', 'stamina', 'intelligence', 'armor', 'block', 'dmgMin', 'dmgMax',
-                'attack', 'hit', 'crit', 'fireResist', 'frostResist', 'normalResist', 'thunderResist',
-                'shadowResist', 'damage')
-            def stats(value):
-                return {key: numeric(value, key) for key in stat_keys}
-            def resources(owner):
-                active_map = game.CMapObject.getMap(owner)
-                return tuple(numeric(owner, key) for key in ('hp', 'mana', 'gold', 'exp')) + tuple(
-                    numeric(active_map, key) for key in ('plugin_cityStanding', 'plugin_cityReputation'))
-            def use(owner, item):
-                game.set_logger_sink('stderr')
-                try:
-                    owner.useItem(item)
-                    for unused in range(3):
-                        loop.run()
-                finally:
-                    game.set_logger_sink('disabled')
-
-            fixture_root = Path(os.environ['GAME_BUILD_DIR']).resolve(strict=True)
-            config_path = Path(game.CResourcesProvider.getInstance().getPath('maps/baldursGate/config.json'))
-            assert config_path.resolve(strict=True) == (fixture_root / 'maps/baldursGate/config.json').resolve(strict=True), (
-                'BOOK08 must use the explicit, fresh private initial-config fixture', str(config_path))
-            initial = json.loads(config_path.read_text(encoding='utf8'))['cityClock']['properties']
-            assert initial['plugin_cityPoisonSourceEnabled'] is True, 'Source poison must be enabled before map creation'
-            assert initial['plugin_cityBook08NativeConversionEnabled'] is True, 'BOOK08 must be enabled before map creation'
-
-            import time
-            slot = 'city-book08-unspent-' + str(os.getpid()) + '-' + str(time.time_ns())
-            restored = None
-            completed = False
-            instance = game.CGameLoader.loadGame()
-            try:
-                game.CGameLoader.startGameWithPlayer(instance, 'baldursGate', 'Warrior', 'wandererRace')
-                loop.run()
-                world = instance.getMap()
-                player = world.getPlayer()
-                clock = world.getObjectByName('cityClock')
-                assert player.isAlive() and player.getGame() is instance
-                assert clock.getBoolProperty('plugin_cityPoisonSourceEnabled')
-                assert clock.getBoolProperty('plugin_cityBook08NativeConversionEnabled')
-                clock.poisonInitializeSource()
-                state = decode(clock.getStringProperty('plugin_cityPoisonSourceState'))
-                assert state['sourceVersion'] == 1 and state['receipts']['sourceInitialization']['status'] == 'complete'
-                definitions = decode(clock.getStringProperty('poisonSourceDefinitions'))
-                rows = [row for row in definitions['initialActors'] if row['resource'] == 'CHANTH']
-                assert len(rows) == 1
-                donor = world.getObjectByName(rows[0]['id'])
-                assert donor is not None and donor.getGame() is instance and donor.isAlive()
-                donor_before = inventory(donor)
-                books = [item for item in donor_before.values() if item.getStringProperty('plugin_citySourceItem') == 'BOOK08']
-                assert len(books) == 1, 'The actual initialized CHANTH must own exactly one original BOOK08'
-                book = books[0]
-                book_name = book.getName()
-                assert book.getTypeId() == 'cityItemBook08' and book.getGame() is instance
-                assert numeric(book, 'plugin_cityQuantity') == 1 and numeric(book, 'plugin_citySourceFlags') == 0
-                assert decode(book.getStringProperty('plugin_cityCharges')) == [0, 0, 0]
-                assert book.getBoolProperty('plugin_cityUnidentified')
-                assert book.getBoolProperty('plugin_cityAbilitiesPending')
-                assert not book.getBoolProperty('plugin_cityBook08Consumed')
-                donor.removeQuestItem(lambda candidate: candidate is book)
-                player.addItem(book)
-                assert inventory(player)[book_name] is book
-                assert sameObjects(inventory(donor), {key: value for key, value in donor_before.items() if value is not book})
-                race = objectProperty(player, 'race')
-                assert player.getRaceId() == 'wandererRace'
-                assert game.CGameObject.getTypeId(race) == 'wandererRace'
-                assert numeric(objectProperty(race, 'baseStats'), 'intelligence') == 1
-                assert player.getItemAtSlot('2') is None
-                without_helmet = numeric(player.getStats(), 'intelligence')
-                helmet = instance.createObject('CHelmet')
-                assert isinstance(helmet, game.CHelmet) and helmet.getGame() is instance
-                game.CGameObject.setStringProperty(helmet, 'name', 'book08-native-helmet-' + str(os.getpid()))
-                numeric_bonus = objectProperty(helmet, 'bonus')
-                game.CGameObject.setNumericProperty(numeric_bonus, 'intelligence', 4)
-                player.addItem(helmet)
-                player.equipItem('2', helmet)
-                assert player.getItemAtSlot('2') is helmet
-                assert numeric(player.getStats(), 'intelligence') == without_helmet + 4
-                player.setHp(player.getHpMax())
-                player.setMana(player.getManaMax())
-                assert player.getHp() == player.getHpMax() and player.getMana() == player.getManaMax()
-                base = objectProperty(player, 'baseStats')
-                base_before = stats(base)
-                base_main_stat = base.getStringProperty('mainStat')
-                cached = player.getStats()
-                composed_before = stats(cached)
-                composed_main_stat = cached.getStringProperty('mainStat')
-                resources_before = resources(player)
-                inventory_before = inventory(player)
-                equipped_before = equipment(player)
-                state_before = decode(clock.getStringProperty('plugin_cityPoisonSourceState'))
-                assert not any(key.startswith('book08Use:') for key in state_before['receipts'])
-                print('book08-native-admitted ' + json.dumps({
-                    'item': book_name, 'itemType': book.getType(), 'sourceActor': rows[0]['id'],
-                    'sourceVersion': state_before['sourceVersion'], 'raceIntelligence': 1, 'equipmentIntelligence': 4,
-                    'storedCharges': [0, 0, 0], 'baseIntelligence': base_before['intelligence'],
-                    'composedIntelligence': composed_before['intelligence'],
-                    'hp': player.getHp(), 'hpMax': player.getHpMax(), 'mana': player.getMana(),
-                    'manaMax': player.getManaMax()}, sort_keys=True), flush=True)
-
-                expected_class = type(book).__name__
-                assert expected_class == 'BaldursGateUnderstandingTome', 'Fresh AFTER tome must be the actual registered subclass'
-                unspent_name = book.getName()
-                unspent_source_fields = (
-                    book.getStringProperty('plugin_citySourceItem'), numeric(book, 'plugin_cityQuantity'),
-                    numeric(book, 'plugin_citySourceFlags'), book.getBoolProperty('plugin_cityUnidentified'),
-                    book.getBoolProperty('plugin_cityAbilitiesPending'))
-
-                assert game.CMapLoader.saveWithResult(world, slot), 'Actual native BOOK08 save must succeed'
-                restored = game.CGameLoader.loadGame()
-                game.CGameLoader.loadSavedGame(restored, slot)
-                loop.run()
-                saved_world = restored.getMap()
-                saved_player = saved_world.getPlayer()
-                saved_clock = saved_world.getObjectByName('cityClock')
-                saved_donor = saved_world.getObjectByName(rows[0]['id'])
-                assert saved_world.getStringProperty('mapName') == 'baldursGate'
-                assert saved_player.getGame() is restored and saved_player.isAlive()
-                assert saved_clock.getBoolProperty('plugin_cityPoisonSourceEnabled')
-                assert saved_clock.getBoolProperty('plugin_cityBook08NativeConversionEnabled')
-                assert saved_player.getRaceId() == 'wandererRace'
-                assert game.CGameObject.getTypeId(objectProperty(saved_player, 'race')) == 'wandererRace'
-                assert numeric(objectProperty(objectProperty(saved_player, 'race'), 'baseStats'), 'intelligence') == 1
-                assert saved_player.getItemAtSlot('2').getName() == helmet.getName()
-                assert numeric(objectProperty(saved_player.getItemAtSlot('2'), 'bonus'), 'intelligence') == 4
-                assert saved_donor is not None and saved_donor.getGame() is restored
-                assert sorted(inventory(saved_donor)) == sorted(key for key, value in donor_before.items() if value is not book)
-                assert not any(item.getStringProperty('plugin_citySourceItem') == 'BOOK08' for item in saved_donor.getItems())
-
-                assert stats(objectProperty(saved_player, 'baseStats')) == base_before
-                assert stats(saved_player.getStats()) == composed_before and resources(saved_player) == resources_before
-                assert decode(saved_clock.getStringProperty('plugin_cityPoisonSourceState')) == state_before
-                assert sorted(inventory(saved_player)) == sorted(inventory_before)
-                restored_books = [item for item in saved_player.getItems() if item.getName() == unspent_name]
-                assert len(restored_books) == 1
-                saved_book = restored_books[0]
-                assert saved_book is not book and saved_book.getGame() is restored
-                assert type(saved_book).__name__ == expected_class and saved_book.getTypeId() == 'cityItemBook08'
-                assert decode(saved_book.getStringProperty('plugin_cityCharges')) == [0, 0, 0]
-                assert not saved_book.getBoolProperty('plugin_cityBook08Consumed')
-                assert (saved_book.getStringProperty('plugin_citySourceItem'), numeric(saved_book, 'plugin_cityQuantity'),
-                        numeric(saved_book, 'plugin_citySourceFlags'), saved_book.getBoolProperty('plugin_cityUnidentified'),
-                        saved_book.getBoolProperty('plugin_cityAbilitiesPending')) == unspent_source_fields
-                world, player, clock, book = saved_world, saved_player, saved_clock, saved_book
-                helmet = player.getItemAtSlot('2')
-                base = objectProperty(player, 'baseStats')
-                cached = player.getStats()
-                inventory_before = inventory(player)
-                equipped_before = equipment(player)
-                book.setBoolProperty('plugin_cityUnidentified', False)
-                clock.setBoolProperty('plugin_cityBook08NativeConversionEnabled', False)
-                use(player, book)
-                assert stats(base) == base_before and stats(player.getStats()) == composed_before
-                assert sameObjects(inventory(player), inventory_before) and sameObjects(equipment(player), equipped_before)
-                assert resources(player) == resources_before
-                assert not book.getBoolProperty('plugin_cityBook08Consumed')
-                assert decode(book.getStringProperty('plugin_cityCharges')) == [0, 0, 0]
-                assert decode(clock.getStringProperty('plugin_cityPoisonSourceState')) == state_before
-                book.setBoolProperty('plugin_cityUnidentified', True)
-                clock.setBoolProperty('plugin_cityBook08NativeConversionEnabled', True)
-                use(player, book)
-                assert stats(base) == base_before and sameObjects(inventory(player), inventory_before)
-                assert decode(clock.getStringProperty('plugin_cityPoisonSourceState')) == state_before
-                book.setBoolProperty('plugin_cityUnidentified', False)
-                use(player, book)
-                print('book08-native-effect ' + json.dumps({
-                    'baseBefore': base_before['intelligence'], 'baseAfter': numeric(base, 'intelligence'),
-                    'composedBefore': composed_before['intelligence'],
-                    'composedAfter': numeric(player.getStats(), 'intelligence'),
-                    'ownedAfter': any(item is book for item in player.getItems()),
-                    'consumedAfter': book.getBoolProperty('plugin_cityBook08Consumed')}, sort_keys=True), flush=True)
-                assert numeric(base, 'intelligence') == base_before['intelligence'] + 1, (
-                    'BOOK08 native use must increment owned base Intelligence exactly once')
-                expected_base = dict(base_before, intelligence=base_before['intelligence'] + 1)
-                expected_composed = dict(composed_before, intelligence=composed_before['intelligence'] + 1)
-                assert objectProperty(player, 'baseStats') is base and stats(base) == expected_base
-                assert base.getStringProperty('mainStat') == base_main_stat
-                assert stats(cached) == composed_before and stats(player.getStats()) == expected_composed
-                assert player.getStats().getStringProperty('mainStat') == composed_main_stat
-                assert resources(player) == resources_before
-                assert sameObjects(inventory(player), {key: value for key, value in inventory_before.items() if value is not book})
-                assert sameObjects(equipment(player), equipped_before)
-                assert book.getBoolProperty('plugin_cityBook08Consumed')
-                assert decode(book.getStringProperty('plugin_cityCharges')) == [0, 0, 0]
-                assert book.getBoolProperty('plugin_cityAbilitiesPending')
-                state_after = decode(clock.getStringProperty('plugin_cityPoisonSourceState'))
-                receipt_key = 'book08Use:' + book_name
-                receipt = state_after['receipts'][receipt_key]
-                assert receipt == {
-                    'status': 'complete', 'item': book_name, 'owner': player.getName(), 'chargeBefore': 1,
-                    'storedChargesBefore': [0, 0, 0], 'chargePolicy': 'ordinaryBook08SingleUse',
-                    'sourceEffect': 'BOOK08.ITM:effect0', 'conversion': 'ownedBaseIntelligencePlusOne',
-                    'baseBefore': base_before['intelligence'], 'composedBefore': composed_before['intelligence'],
-                    'steps': ['singleEffectiveChargeReserved', 'permanentOwnedBaseIntelligence', 'actualUsedInstanceRemoved']}
-                expected_state = json.loads(json.dumps(state_before))
-                expected_state['receipts'][receipt_key] = receipt
-                assert state_after == expected_state, 'BOOK08 must not grant unrelated quest progress or rewards'
-                player.equipItem('2', None)
-                assert numeric(player.getStats(), 'intelligence') == composed_before['intelligence'] - 4 + 1
-                player.equipItem('2', helmet)
-                assert player.getItemAtSlot('2') is helmet and stats(player.getStats()) == expected_composed
-                for unused in range(3):
-                    loop.run()
-                assert restored.getMap() is world and stats(player.getStats()) == expected_composed
-
-                completed = True
-                print('book08-native-unspent-save-reload-use passed', flush=True)
-
-            finally:
-                if restored is not None:
-                    restored.getContext().shutdown()
-                instance.getContext().shutdown()
-            """,
-            return_stderr=True,
-            expected_marker="book08-native-unspent-save-reload-use passed",
-        )
+                for current in reversed(instances):
+                    current.getContext().shutdown()
+            """)
+        self.runBook08Child(code, return_stderr=True, expected_marker=expected_marker)
 
     def runBook08HandInOrder(self, order):
         """Native components in the existing private initial-config fixture; no public source activation."""
@@ -1733,6 +1359,17 @@ class CityNativeLoadingRuntimeTest(unittest.TestCase):
 
 
 class CityNativeLoadingSourceTest(unittest.TestCase):
+    BOOK08_PROGRAMS = (
+        ("testBook08NativeUseChangesOwnedBaseAndFreshCompositionOnce", "book08-native-use-once passed"),
+        ("testBook08SpentStateSurvivesNativeSaveReload", "book08-native-spent-save-reload passed"),
+        (
+            "testBook08UnspentSubclassSurvivesNativeSaveReloadThenUses",
+            "book08-native-unspent-save-reload-use passed",
+        ),
+        ("testBook08NativeUseBeforeHandInBlocksBookEntryAfterSave", "book08-native-useBeforeHandIn passed"),
+        ("testBook08NativeHandInBeforeUsePreservesBookAndRewardAfterSave", "book08-native-handInBeforeUse passed"),
+    )
+
     def book08ParentAcceptanceFixture(self, method_name, marker, mode):
         from contextlib import redirect_stderr, redirect_stdout
         import io
@@ -1809,16 +1446,7 @@ class CityNativeLoadingSourceTest(unittest.TestCase):
             )
 
     def testBook08AllFiveParentCallbackRejectionsRetainOwnedFixtureAndSave(self):
-        for method, marker in (
-            ("testBook08NativeUseChangesOwnedBaseAndFreshCompositionOnce", "book08-native-use-once passed"),
-            ("testBook08SpentStateSurvivesNativeSaveReload", "book08-native-spent-save-reload passed"),
-            (
-                "testBook08UnspentSubclassSurvivesNativeSaveReloadThenUses",
-                "book08-native-unspent-save-reload-use passed",
-            ),
-            ("testBook08NativeUseBeforeHandInBlocksBookEntryAfterSave", "book08-native-useBeforeHandIn passed"),
-            ("testBook08NativeHandInBeforeUsePreservesBookAndRewardAfterSave", "book08-native-handInBeforeUse passed"),
-        ):
+        for method, marker in self.BOOK08_PROGRAMS:
             with self.subTest(method=method):
                 self.book08ParentAcceptanceFixture(method, marker, "callback")
 
@@ -1835,16 +1463,7 @@ class CityNativeLoadingSourceTest(unittest.TestCase):
         import io
         from contextlib import redirect_stdout
 
-        for method, marker in (
-            ("testBook08NativeUseChangesOwnedBaseAndFreshCompositionOnce", "book08-native-use-once passed"),
-            ("testBook08SpentStateSurvivesNativeSaveReload", "book08-native-spent-save-reload passed"),
-            (
-                "testBook08UnspentSubclassSurvivesNativeSaveReloadThenUses",
-                "book08-native-unspent-save-reload-use passed",
-            ),
-            ("testBook08NativeUseBeforeHandInBlocksBookEntryAfterSave", "book08-native-useBeforeHandIn passed"),
-            ("testBook08NativeHandInBeforeUsePreservesBookAndRewardAfterSave", "book08-native-handInBeforeUse passed"),
-        ):
+        for method, marker in self.BOOK08_PROGRAMS:
             with self.subTest(method=method):
                 case = CityNativeLoadingRuntimeTest(method)
                 programs = []
