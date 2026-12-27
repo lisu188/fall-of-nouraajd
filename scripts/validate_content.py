@@ -15,6 +15,7 @@ import json
 import math
 import re
 import sys
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -1863,6 +1864,36 @@ class ContentValidator:
                 elif not (self.repo_root / "res" / "maps" / map_name).is_dir():
                     self._issue(path, location, f'plugin scope references unknown map "{map_name}"')
 
+    def _loadReportInputs(self) -> None:
+        self._collect_engine_classes()
+        self._collect_plugin_classes()
+        self._load_global_configs()
+
+    def _entriesOfType(
+        self,
+        entries: dict[str, ConfigEntry],
+        base_class: str,
+        *,
+        visible: dict[str, ConfigEntry] | None = None,
+    ) -> Iterator[tuple[str, ConfigEntry, str]]:
+        """Resolve types in the caller's reference scope while iterating the requested entries."""
+        if visible is None:
+            visible = entries
+        for key, entry in entries.items():
+            if not isinstance(entry.data, dict):
+                continue
+            class_name = self._effective_object_class(entry.data, visible)
+            if isinstance(class_name, str) and self._class_inherits_from(class_name, base_class):
+                yield key, entry, class_name
+
+    @staticmethod
+    def _missingArchetypes(entry: ConfigEntry) -> tuple[str, ...]:
+        """Each template must declare its own archetypes, even when its class comes from a ref."""
+        properties = entry.data.get("properties")
+        if not isinstance(properties, dict):
+            return CREATURE_REQUIRED_ARCHETYPE_PROPERTIES
+        return tuple(name for name in CREATURE_REQUIRED_ARCHETYPE_PROPERTIES if name not in properties)
+
     def inventory_creature_overrides(self) -> list[CreatureOverride]:
         """Enumerate every map-local creature reference that overrides template behavior.
 
@@ -1871,9 +1902,7 @@ class ContentValidator:
         to guard a later creature-template migration against losing map-local
         behavior (controllers, quest-item carriers, npc dressing).
         """
-        self._collect_engine_classes()
-        self._collect_plugin_classes()
-        self._load_global_configs()
+        self._loadReportInputs()
         self._load_maps()
         overrides: list[CreatureOverride] = []
         for context in self.map_contexts:
@@ -1893,20 +1922,10 @@ class ContentValidator:
         i.e. those that getAllSubTypes("CCreature") would enumerate for random
         encounters -- are also reported separately so encounter code can exclude them.
         """
-        self._collect_engine_classes()
-        self._collect_plugin_classes()
-        self._load_global_configs()
-        visible = dict(self.global_entries)
+        self._loadReportInputs()
         players: list[str] = []
         monsters: list[str] = []
-        for key, entry in self.global_entries.items():
-            if not isinstance(entry.data, dict):
-                continue
-            class_name = self._effective_object_class(entry.data, visible)
-            if not isinstance(class_name, str):
-                continue
-            if not (class_name == CREATURE_BASE_CLASS or self._class_inherits_from(class_name, CREATURE_BASE_CLASS)):
-                continue
+        for key, _, class_name in self._entriesOfType(self.global_entries, CREATURE_BASE_CLASS):
             if self._class_inherits_from(class_name, PLAYER_BASE_CLASS):
                 players.append(key)
             else:
@@ -1922,42 +1941,15 @@ class ContentValidator:
         )
 
     def report_unmigrated_creatures(self) -> list[UnmigratedCreature]:
-        """List production CCreature/CPlayer configs missing race and/or creatureClass.
+        """List missing creature archetypes by config id, including exempt templates.
 
-        Resolves each global config's effective engine class (following ``ref`` chains)
-        and selects those whose class is, or inherits from, ``CCreature`` -- which also
-        covers ``CPlayer`` templates since CPlayer derives from CCreature.  For each such
-        config it inspects the ``properties`` block for the archetype reference
-        properties ``race`` (CREATURE_RACE_PROPERTY) and ``creatureClass``
-        (CREATURE_CLASS_REFERENCE_PROPERTY) and records whichever are absent.  This is a
-        read-only report: it shares the validation class-resolution machinery but never
-        emits validation issues or changes exit status, so the normal validation run --
-        which today would flag every still-unmigrated creature -- stays green.  Results
-        are sorted by config id for deterministic output, and each missing-property list
-        is itself sorted ("creatureClass" before "race").
+        This inventory runs independently of the migration switch. It sorts missing
+        property names alphabetically and never turns a report entry into an issue.
         """
-        self._collect_engine_classes()
-        self._collect_plugin_classes()
-        self._load_global_configs()
-        visible = dict(self.global_entries)
+        self._loadReportInputs()
         unmigrated: list[UnmigratedCreature] = []
-        for key, entry in self.global_entries.items():
-            if not isinstance(entry.data, dict):
-                continue
-            class_name = self._effective_object_class(entry.data, visible)
-            if not isinstance(class_name, str):
-                continue
-            if not (class_name == CREATURE_BASE_CLASS or self._class_inherits_from(class_name, CREATURE_BASE_CLASS)):
-                continue
-            properties = entry.data.get("properties")
-            properties = properties if isinstance(properties, dict) else {}
-            missing = tuple(
-                sorted(
-                    name
-                    for name in (CREATURE_CLASS_REFERENCE_PROPERTY, CREATURE_RACE_PROPERTY)
-                    if name not in properties
-                )
-            )
+        for key, entry, _ in self._entriesOfType(self.global_entries, CREATURE_BASE_CLASS):
+            missing = tuple(sorted(self._missingArchetypes(entry)))
             if missing:
                 unmigrated.append(UnmigratedCreature(config_id=key, path=self._rel(entry.path), missing=missing))
         return sorted(unmigrated, key=lambda creature: (creature.config_id, creature.path))
@@ -1973,9 +1965,7 @@ class ContentValidator:
         checks keep validating green during the compatibility phase.  Results are
         sorted for deterministic output.
         """
-        self._collect_engine_classes()
-        self._collect_plugin_classes()
-        self._load_global_configs()
+        self._loadReportInputs()
         self._load_maps()
         legacy: list[LegacyClassCheck] = []
         for context in self.map_contexts:
@@ -3950,14 +3940,7 @@ class ContentValidator:
         template-id name strings.
         """
         ids: set[str] = set()
-        for key, entry in visible.items():
-            if not isinstance(entry.data, dict):
-                continue
-            class_name = self._effective_object_class(entry.data, visible)
-            if not isinstance(class_name, str):
-                continue
-            if class_name != PLAYER_BASE_CLASS and not self._class_inherits_from(class_name, PLAYER_BASE_CLASS):
-                continue
+        for key, entry, _ in self._entriesOfType(visible, PLAYER_BASE_CLASS):
             ids.add(key)
             explicit = self._effective_property_value(entry.data, PLAYER_CLASS_ID_PROPERTY, visible)
             if isinstance(explicit, str) and explicit:
@@ -4675,17 +4658,7 @@ class ContentValidator:
         Non-player-selectable races are ignored because they never enter the menu.
         """
         labels: dict[str, list[ConfigEntry]] = {}
-        for key, entry in self.global_entries.items():
-            if not isinstance(entry.data, dict):
-                continue
-            class_name = self._effective_object_class(entry.data, visible)
-            if not isinstance(class_name, str):
-                continue
-            if not (
-                class_name == CREATURE_RACE_BASE_CLASS
-                or self._class_inherits_from(class_name, CREATURE_RACE_BASE_CLASS)
-            ):
-                continue
+        for key, entry, _ in self._entriesOfType(self.global_entries, CREATURE_RACE_BASE_CLASS, visible=visible):
             selectable = self._effective_property_value(entry.data, CREATURE_RACE_PLAYER_SELECTABLE_PROPERTY, visible)
             if selectable is not True:
                 continue
@@ -4707,50 +4680,27 @@ class ContentValidator:
                 )
 
     def _validate_required_production_archetypes(self, visible: dict[str, ConfigEntry]) -> None:
-        """Require every production creature to declare race AND creatureClass post-migration.
+        """After migration, report each missing creature archetype at its own property path.
 
-        Once the archetype migration is declared complete, no production CCreature/CPlayer
-        config may silently remain on the legacy path: each must declare both its race
-        (CREATURE_RACE_PROPERTY) and its class (CREATURE_CLASS_REFERENCE_PROPERTY) reference
-        property in its ``properties`` block.  Production creatures are the global
-        res/config entries whose effective engine class is, or inherits from, CCreature
-        (which also covers CPlayer, since CPlayer derives from CCreature) -- the exact same
-        resolution the read-only report_unmigrated_creatures() inventory uses.  Every
-        missing archetype across all production creatures is reported in a single run, with
-        one issue per absent property naming the precise ``configId.properties.<prop>`` path.
-
-        Enforcement is gated behind ``self.archetype_migration_complete`` so the rule is
-        fully inert on pre-migration content: while the switch is False (the default today)
-        nothing is emitted, keeping the standard validation green.  When the switch is on, a
-        creature exempted in the reviewed exception manifest (by exact path AND key) is not
-        flagged -- the manifest is intended for low-level test fixtures only.
+        Only an exact file and config key from the reviewed exception manifest can
+        exempt a template. The migration switch leaves legacy content valid by default.
         """
         if not self.archetype_migration_complete:
             return
         exempt_keys = {(exception.path, exception.key) for exception in self.archetype_migration_exceptions}
-        for key, entry in self.global_entries.items():
-            if not isinstance(entry.data, dict):
-                continue
-            class_name = self._effective_object_class(entry.data, visible)
-            if not isinstance(class_name, str):
-                continue
-            if not (class_name == CREATURE_BASE_CLASS or self._class_inherits_from(class_name, CREATURE_BASE_CLASS)):
-                continue
+        for key, entry, class_name in self._entriesOfType(self.global_entries, CREATURE_BASE_CLASS, visible=visible):
             if (self._rel(entry.path), key) in exempt_keys:
                 continue
-            properties = entry.data.get("properties")
-            properties = properties if isinstance(properties, dict) else {}
             properties_location = append_field(key, "properties")
-            for property_name in CREATURE_REQUIRED_ARCHETYPE_PROPERTIES:
-                if property_name not in properties:
-                    self._issue(
-                        entry.path,
-                        append_field(properties_location, property_name),
-                        f'production creature "{key}" (class "{class_name}") must declare archetype '
-                        f'property "{property_name}" after archetype migration; legacy creatures without '
-                        f"race/creatureClass are no longer allowed unless listed in the reviewed archetype "
-                        f"exception manifest",
-                    )
+            for property_name in self._missingArchetypes(entry):
+                self._issue(
+                    entry.path,
+                    append_field(properties_location, property_name),
+                    f'production creature "{key}" (class "{class_name}") must declare archetype '
+                    f'property "{property_name}" after archetype migration; legacy creatures without '
+                    f"race/creatureClass are no longer allowed unless listed in the reviewed archetype "
+                    f"exception manifest",
+                )
 
     def _effective_property_value(
         self,
