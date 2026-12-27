@@ -11,7 +11,7 @@ from tests.gameplay_branch_types import RouteCase
 from tests.gameplay_routes_waypoints import verifyWaypointPublication
 from tests.gameplay_branch_journals import verifyJournals
 from tests.gameplay_routes_services import collectedScrollRetreat, marketAttempt, ownedIdentities, readSignpost
-from tests.gameplay_routes_potions import preparePotionStock, requirePotionConsumptions
+from tests.gameplay_routes_potions import consumePotionsAtDeficits, preparePotionStock, requirePotionConsumptions
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -410,10 +410,10 @@ def testMarket(d, purchased, earned_items=()):
         d.test.assertLess(d.gold(), price)
     gold_before = d.gold()
     stock_before = {value["__handle__"] for value in d.call(market, "getItems")}
-    owned_before = {value["__handle__"] for value in d.call(d.player, "getItems")}
+    owned_before = ownedIdentities(d)
     accepted = d.call(market, "sellItem", d.player, item)
     stock_after = {value["__handle__"] for value in d.call(market, "getItems")}
-    owned_after = {value["__handle__"] for value in d.call(d.player, "getItems")}
+    owned_after = ownedIdentities(d)
     d.check(
         "test.market.purchased" if purchased else "test.market.insufficientGold",
         accepted == purchased
@@ -427,6 +427,34 @@ def testMarket(d, purchased, earned_items=()):
     )
 
 
+def fightTestEncounter(d):
+    names = hostiles(d)
+    healthy = d.call(d.player, "getHp") == d.call(d.player, "getHpMax")
+    armor = None
+    # Winning a lone duel can heal the player on level-up. Start it unarmored
+    # at full health so a potion still requires a genuine combat injury.
+    if healthy and len(names) == 1 and "test.potion.life.used" not in d.branches:
+        armor = d.call(d.player, "getEquipped").get("3")
+        if armor:
+            d.call(d.player, "equipItem", "3", None)
+            d.test.assertEqual(d.call(d.player, "getHpMax"), d.call(d.player, "getHp"))
+
+    # Approach a northern scout from inland to fight it before the heavier patrol
+    # reaches us via the map edge. A scout to the south needs the direct route.
+    names.sort(key=lambda actor: d.call(d.object(actor), "getHpMax"))
+    if len(names) > 1 and d.coords(d.object(names[0]))[1] < d.coords()[1]:
+        d.navigateTo("initializationProbe")
+    for name in names:
+        if d.object(name, required=False):
+            d.fight(name)
+            consumePotionsAtDeficits(d, categories=("life",))
+    d.test.assertFalse(hostiles(d), "The test-map encounter must be over before collecting the chest")
+    requirePotionConsumptions(d, categories=("life",))
+    if armor:
+        d.call(d.player, "equipItem", "3", armor)
+        d.test.assertEqual(armor["__handle__"], d.call(d.player, "getEquipped")["3"]["__handle__"])
+
+
 def testMap(d):
     d.startMap("test")
     d.tick()
@@ -436,23 +464,30 @@ def testMap(d):
     from tests.narrative_walkthrough import authoredRegion
 
     positions, walkable = authoredRegion("test")
-    reserved = {positions[name] for name in ("chest", "groundHole", "teleporter1", "teleporter2", "teleporter3")}
-    for _step, arrival in shortestRoute(walkable - reserved, TransitRoutes(), d.coords(), positions["market1"]):
+    transfers = {positions[name] for name in ("groundHole", "teleporter1", "teleporter2", "teleporter3")}
+    surface = walkable - transfers
+    market_road = surface - {positions["chest"]}
+    for _, arrival in shortestRoute(market_road, TransitRoutes(), d.coords(), positions["market1"]):
         d.navigateCoords(arrival)
         d.test.assertFalse(d.call(d.object("chest"), "getBoolProperty", "looted"))
     testMarket(d, False)
-    owned_before_loot = {value["__handle__"] for value in d.call(d.player, "getItems")}
+    owned_before_loot = ownedIdentities(d)
     d.navigateTo("chaosSword")
     d.check("test.item.pickup", d.count("ChaosSword") >= 1)
-    earned_items = {value["__handle__"] for value in d.call(d.player, "getItems")} - owned_before_loot
+    earned_items = ownedIdentities(d) - owned_before_loot
+    # Retrace the market road to buy supplies before meeting the northern patrol.
+    outbound = shortestRoute(market_road, TransitRoutes(), positions["market1"], d.coords())
+    for _, arrival in reversed(outbound[:-1]):
+        d.navigateCoords(arrival)
     testMarket(d, True, earned_items)
-    clearHostiles(d)
-    d.navigateTo("chest")
+    fightTestEncounter(d)
+    # A direct approach from the last fight can take the one-way drop before the chest.
+    for _, arrival in shortestRoute(surface, TransitRoutes(), d.coords(), positions["chest"]):
+        d.navigateCoords(arrival)
     d.check("test.chest.first", d.call(d.object("chest"), "getBoolProperty", "looted"))
     gold_before = d.gold()
     d.revisit("chest")
     d.check("test.chest.repeat", d.gold() == gold_before)
-    requirePotionConsumptions(d, categories=("life",))
     target = mapObjects("test")["teleporter2"]
     d.navigateTo("teleporter1")
     d.check("test.teleporter.first", d.coords() == target)

@@ -7,7 +7,7 @@ from collections import namedtuple
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from tests.gameplay_routes_waypoints import captureWaypointCreation, verifyWaypointPublication, waypointDefinitions
 from tests.hook_flow_support import installHookFlows
@@ -161,3 +161,45 @@ class GameplayWaypointPublicationTest(unittest.TestCase):
         with self.assertRaises(AssertionError):
             verifyWaypointPublication(driver)
         self.assertFalse(driver.credited)
+
+    def testMarketAndChestApproachesAvoidEarlyCombatAndTheOneWayDrop(self):
+        from tests import gameplay_routes_maps as routes
+        from tests.castle_walkthrough import TransitRoutes, shortestRoute
+        from tests.narrative_walkthrough import authoredRegion
+
+        positions, walkable = authoredRegion("test")
+        driver = Mock(test=self)
+        driver.coords.return_value = positions["market1"]
+        driver.call.side_effect = lambda handle, method, *args: 1 if method == "getTurn" else []
+        driver.count.return_value = 1
+        visited = []
+
+        class ReachedChest(Exception):
+            pass
+
+        def walk(target):
+            for _, arrival in shortestRoute(walkable, TransitRoutes(), driver.coords(), target):
+                self.assertNotEqual(positions["groundHole"], arrival)
+                visited.append(arrival)
+                driver.coords.return_value = arrival
+                if arrival == positions["chest"]:
+                    raise ReachedChest
+
+        def finishCombat(d):
+            # Wayfarer meets OctoBogz at (5, 5) on the direct return without supplies.
+            self.assertNotIn((5, 5, 0), visited)
+            self.assertIn(positions["chaosSword"], visited)
+            self.assertEqual(positions["market1"], d.coords())
+            d.coords.return_value = (24, 3, 0)  # Warrior's last fight, northeast of the hole.
+
+        driver.navigateTo.side_effect = lambda name: walk(positions[name])
+        driver.navigateCoords.side_effect = walk
+        with (
+            patch.object(routes, "verifyWaypointPublication"),
+            patch.object(routes, "hostiles", return_value=["enemy"]),
+            patch.object(routes, "testMarket", side_effect=lambda *args: walk(positions["market1"])),
+            patch.object(routes, "fightTestEncounter", side_effect=finishCombat) as combat,
+            self.assertRaises(ReachedChest),
+        ):
+            routes.testMap(driver)
+        combat.assert_called_once_with(driver)
