@@ -34,6 +34,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include <set>
 #include <string>
 #include <typeindex>
+#include <unordered_map>
 #include <vector>
 
 namespace {
@@ -113,6 +114,13 @@ void test_vstd_container_and_pointer_helpers() {
     expect_true(values == std::vector<int>({2, 6}), "erase should remove the first comparator match");
     vstd::erase_if(values, [](int value) { return value == 2; });
     expect_true(values == std::vector<int>({6}), "erase_if should remove the first predicate match");
+
+    const Coords tile{3, 5, 0};
+    const Coords neighbor{4, 5, 0};
+    std::unordered_multimap<Coords, std::string> occupants{{tile, "chest"}, {tile, "coin"}, {neighbor, "sign"}};
+    vstd::erase_if(occupants, [&](const auto &entry) { return entry.first == tile; });
+    expect_true(occupants.count(tile) == 1 && occupants.count(neighbor) == 1,
+                "erasing one map object should preserve the other occupants of its tile and neighboring tiles");
 
     std::vector<int> indexed{10, 20, 30};
     const std::vector<int> const_indexed{40, 50};
