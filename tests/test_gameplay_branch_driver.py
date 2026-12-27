@@ -1542,23 +1542,23 @@ class GameplayBranchDriverTest(unittest.TestCase):
     def testOrdinaryAdjacentCellIsNotAPortalArrival(self):
         driver = self.driver()
         for arrival in ((4, 5, 0), (5, 5, 0), (6, 5, 0)):
-            self.assertFalse(driver._traversedTarget((5, 5, 0), arrival))
+            self.assertFalse(driver._traversedTarget((5, 4, 0), (5, 5, 0), arrival))
         driver._rawCall.assert_not_called()
 
     def testPortalArrivalRequiresAuthoredNavigationEdge(self):
         driver = self.driver()
         driver._coordinateHandle = Mock(return_value={"__handle__": "point"})
         driver._rawCall.return_value = [(5, 5, 1), (20, 8, 0)]
-        self.assertTrue(driver._traversedTarget((5, 5, 0), (5, 5, 1)))
-        self.assertTrue(driver._traversedTarget((5, 5, 0), (20, 8, 0)))
+        self.assertTrue(driver._traversedTarget((5, 4, 0), (5, 5, 0), (5, 5, 1)))
+        self.assertTrue(driver._traversedTarget((5, 4, 0), (5, 5, 0), (20, 8, 0)))
         driver._rawCall.return_value = []
-        self.assertFalse(driver._traversedTarget((5, 5, 0), (20, 8, 0)))
+        self.assertFalse(driver._traversedTarget((5, 4, 0), (5, 5, 0), (20, 8, 0)))
 
     def testPositiveMovementCostDoesNotProveAuthoredRelocation(self):
         driver = self.driver()
         driver._coordinateHandle = lambda coords: {"__handle__": "point", "coords": tuple(coords)}
         driver._rawCall.side_effect = lambda handle, method, *args: (7 if method == "lookupNavigationStepCost" else [])
-        self.assertFalse(driver._traversedTarget((5, 5, 0), (20, 8, 0)))
+        self.assertFalse(driver._traversedTarget((5, 4, 0), (5, 5, 0), (20, 8, 0)))
         with self.assertRaisesRegex(AssertionError, "Unexpected unauthored relocation"):
             driver._validateMovement((5, 5, 0), (20, 8, 0))
         with self.assertRaisesRegex(AssertionError, "Unexpected unauthored relocation"):
@@ -1750,8 +1750,8 @@ class GameplayBranchDriverTest(unittest.TestCase):
         driver._rawCall.assert_not_called()
         driver._rawCall.side_effect = lambda handle, method, *args: ([arrival] if args[0]["coords"] == entrance else [])
         driver._validateMovement(origin, arrival)
-        self.assertTrue(driver._traversedTarget(entrance, arrival))
-        self.assertFalse(driver._traversedTarget(arrival, entrance))
+        self.assertTrue(driver._traversedTarget(origin, entrance, arrival))
+        self.assertFalse(driver._traversedTarget((20, 7, 1), arrival, entrance))
         driver._rawCall.side_effect = lambda handle, method, *args: [
             (args[0]["coords"][0] + 1, args[0]["coords"][1], args[0]["coords"][2])
         ]
@@ -2001,6 +2001,47 @@ class GameplayBranchDriverTest(unittest.TestCase):
                 self.assertEqual(budget, driver.steps)
                 self.assertEqual(1, sum(call.args[1] == "setTarget" for call in driver._rawCall.call_args_list))
 
+    def testApproachingAWrappedBorderIsNotAPortalCrossing(self):
+        target, border, start = (0, 0, 0), (0, 25, 0), (0, 24, 0)
+        landing = (16, 3, 0)
+        for navigation in ("coordinates", "object"):
+            for destination in (target, landing):
+                with self.subTest(navigation=navigation, destination=destination):
+                    driver = self.driver()
+                    actor, controller = ({"__handle__": name} for name in ("target", "controller"))
+                    steps = iter((border, destination))
+                    position = list(start)
+                    driver.object = Mock(return_value=actor)
+                    driver.coords = lambda handle=None: target if handle == actor else tuple(position)
+                    driver._coordinateHandle = lambda coords: {"__handle__": "point", "coords": tuple(coords)}
+                    neighbors = {start: [border], border: [start, target], target: [border, landing]}
+
+                    def rawCall(owner, method, *args):
+                        if method == "getNavigationNeighbors":
+                            return neighbors[args[0]["coords"]]
+                        if method == "getCoords":
+                            return {"__handle__": "targetCoords", "coords": target}
+                        if method == "getBoolProperty":
+                            return False
+                        if method == "getController":
+                            return controller
+                        if method == "setTarget":
+                            self.assertEqual(target, args[-1]["coords"])
+                            return None
+                        self.fail((owner, method, args))
+
+                    def advance():
+                        position[:] = next(steps)
+
+                    driver._rawCall.side_effect = rawCall
+                    driver.tick = Mock(side_effect=advance)
+                    if navigation == "coordinates":
+                        driver.navigateCoords(target, limit=2)
+                    else:
+                        driver.navigateTo("target")
+                    self.assertEqual(destination, driver.coords())
+                    self.assertEqual(2, driver.steps)
+
     def testNavigateCoordsKeepsFinalTickMapAndAuthoredPortalTransitions(self):
         for map_changed in (False, True):
             with self.subTest(map_changed=map_changed):
@@ -2028,7 +2069,7 @@ class GameplayBranchDriverTest(unittest.TestCase):
                 if map_changed:
                     driver._traversedTarget.assert_not_called()
                 else:
-                    driver._traversedTarget.assert_called_once_with((1, 0, 0), (10, 0, 1))
+                    driver._traversedTarget.assert_called_once_with((0, 0, 0), (1, 0, 0), (10, 0, 1))
 
     def testDiagonalConnectorCombatRestorationCannotCountAsActualTraversal(self):
         from tests.castle_walkthrough import authoredMap
