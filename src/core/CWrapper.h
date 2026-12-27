@@ -26,6 +26,22 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 namespace py = pybind11;
 
+namespace wrapper_detail {
+template <typename Callback, typename Fallback> auto invoke(Callback callback, Fallback fallback) {
+    try {
+        return callback();
+    } catch (const py::error_already_set &) {
+        PYTHON_LOG;
+        PyErr_Clear();
+        return fallback();
+    }
+}
+
+template <typename Callback> void invoke(Callback callback) {
+    invoke(callback, [] {});
+}
+} // namespace wrapper_detail
+
 template <fn::PythonWrapperBase T> class CWrapper : public T {
     V_META_NAMED(CWrapper<T>, T, std::string("CWrapper<") + T::static_meta()->name() + ">", vstd::meta::empty())
 
@@ -33,48 +49,23 @@ template <fn::PythonWrapperBase T> class CWrapper : public T {
     using T::T;
 
     void onEnter(std::shared_ptr<CGameEvent> event) override final {
-        try {
-            PYBIND11_OVERRIDE(void, T, onEnter, event);
-        } catch (const py::error_already_set &) {
-            PYTHON_LOG;
-            PyErr_Clear();
-        }
+        wrapper_detail::invoke([&] { PYBIND11_OVERRIDE(void, T, onEnter, event); });
     }
 
     void onTurn(std::shared_ptr<CGameEvent> event) override final {
-        try {
-            PYBIND11_OVERRIDE(void, T, onTurn, event);
-        } catch (const py::error_already_set &) {
-            PYTHON_LOG;
-            PyErr_Clear();
-        }
+        wrapper_detail::invoke([&] { PYBIND11_OVERRIDE(void, T, onTurn, event); });
     }
 
     void onCreate(std::shared_ptr<CGameEvent> event) override final {
-        try {
-            PYBIND11_OVERRIDE(void, T, onCreate, event);
-        } catch (const py::error_already_set &) {
-            PYTHON_LOG;
-            PyErr_Clear();
-        }
+        wrapper_detail::invoke([&] { PYBIND11_OVERRIDE(void, T, onCreate, event); });
     }
 
     void onDestroy(std::shared_ptr<CGameEvent> event) override final {
-        try {
-            PYBIND11_OVERRIDE(void, T, onDestroy, event);
-        } catch (const py::error_already_set &) {
-            PYTHON_LOG;
-            PyErr_Clear();
-        }
+        wrapper_detail::invoke([&] { PYBIND11_OVERRIDE(void, T, onDestroy, event); });
     }
 
     void onLeave(std::shared_ptr<CGameEvent> event) override final {
-        try {
-            PYBIND11_OVERRIDE(void, T, onLeave, event);
-        } catch (const py::error_already_set &) {
-            PYTHON_LOG;
-            PyErr_Clear();
-        }
+        wrapper_detail::invoke([&] { PYBIND11_OVERRIDE(void, T, onLeave, event); });
     }
 };
 
@@ -85,32 +76,17 @@ template <> class CWrapper<CInteraction> : public CInteraction {
     using CInteraction::CInteraction;
 
     int getCommittedManaRefund(std::shared_ptr<CCreature> caster) override final {
-        try {
-            PYBIND11_OVERRIDE(int, CInteraction, getCommittedManaRefund, caster);
-        } catch (const py::error_already_set &) {
-            PYTHON_LOG;
-            PyErr_Clear();
-            return 0;
-        }
+        return wrapper_detail::invoke(
+            [&]() -> int { PYBIND11_OVERRIDE(int, CInteraction, getCommittedManaRefund, caster); }, [] { return 0; });
     }
 
     void performAction(std::shared_ptr<CCreature> first, std::shared_ptr<CCreature> second) override final {
-        try {
-            PYBIND11_OVERRIDE(void, CInteraction, performAction, first, second);
-        } catch (const py::error_already_set &) {
-            PYTHON_LOG;
-            PyErr_Clear();
-        }
+        wrapper_detail::invoke([&] { PYBIND11_OVERRIDE(void, CInteraction, performAction, first, second); });
     }
 
     bool configureEffect(std::shared_ptr<CEffect> effect) override final {
-        try {
-            PYBIND11_OVERRIDE(bool, CInteraction, configureEffect, effect);
-        } catch (const py::error_already_set &) {
-            PYTHON_LOG;
-            PyErr_Clear();
-            return false;
-        }
+        return wrapper_detail::invoke([&]() -> bool { PYBIND11_OVERRIDE(bool, CInteraction, configureEffect, effect); },
+                                      [] { return false; });
     }
 };
 
@@ -121,12 +97,7 @@ template <> class CWrapper<CEffect> : public CEffect {
     using CEffect::CEffect;
 
     void onEffect() override final {
-        try {
-            PYBIND11_OVERRIDE(void, CEffect, onEffect);
-        } catch (const py::error_already_set &) {
-            PYTHON_LOG;
-            PyErr_Clear();
-        }
+        wrapper_detail::invoke([this] { PYBIND11_OVERRIDE(void, CEffect, onEffect); });
     }
 };
 
@@ -137,12 +108,7 @@ template <> class CWrapper<CTile> : public CTile {
     using CTile::CTile;
 
     void onStep(std::shared_ptr<CCreature> creature) override final {
-        try {
-            PYBIND11_OVERRIDE(void, CTile, onStep, creature);
-        } catch (const py::error_already_set &) {
-            PYTHON_LOG;
-            PyErr_Clear();
-        }
+        wrapper_detail::invoke([&] { PYBIND11_OVERRIDE(void, CTile, onStep, creature); });
     }
 };
 
@@ -153,12 +119,7 @@ template <> class CWrapper<CPotion> : public CPotion {
     using CPotion::CPotion;
 
     void onUse(std::shared_ptr<CGameEvent> event) override final {
-        try {
-            PYBIND11_OVERRIDE(void, CPotion, onUse, event);
-        } catch (const py::error_already_set &) {
-            PYTHON_LOG;
-            PyErr_Clear();
-        }
+        wrapper_detail::invoke([&] { PYBIND11_OVERRIDE(void, CPotion, onUse, event); });
     }
 };
 
@@ -169,22 +130,12 @@ template <> class CWrapper<CScroll> : public CScroll {
     using CScroll::CScroll;
 
     void onUse(std::shared_ptr<CGameEvent> event) override final {
-        try {
-            PYBIND11_OVERRIDE(void, CScroll, onUse, event);
-        } catch (const py::error_already_set &) {
-            PYTHON_LOG;
-            PyErr_Clear();
-        }
+        wrapper_detail::invoke([&] { PYBIND11_OVERRIDE(void, CScroll, onUse, event); });
     }
 
     bool isDisposable() override final {
-        try {
-            PYBIND11_OVERRIDE(bool, CScroll, isDisposable);
-        } catch (const py::error_already_set &) {
-            PYTHON_LOG;
-            PyErr_Clear();
-            return false;
-        }
+        return wrapper_detail::invoke([this]() -> bool { PYBIND11_OVERRIDE(bool, CScroll, isDisposable); },
+                                      [] { return false; });
     }
 };
 
@@ -195,12 +146,7 @@ template <> class CWrapper<CTrigger> : public CTrigger {
     using CTrigger::CTrigger;
 
     void trigger(std::shared_ptr<CGameObject> object, std::shared_ptr<CGameEvent> event) override final {
-        try {
-            PYBIND11_OVERRIDE(void, CTrigger, trigger, object, event);
-        } catch (const py::error_already_set &) {
-            PYTHON_LOG;
-            PyErr_Clear();
-        }
+        wrapper_detail::invoke([&] { PYBIND11_OVERRIDE(void, CTrigger, trigger, object, event); });
     }
 };
 
@@ -211,61 +157,31 @@ template <> class CWrapper<CQuest> : public CQuest {
     using CQuest::CQuest;
 
     bool isCompleted() override final {
-        try {
-            PYBIND11_OVERRIDE(bool, CQuest, isCompleted);
-        } catch (const py::error_already_set &) {
-            PYTHON_LOG;
-            PyErr_Clear();
-            return false;
-        }
+        return wrapper_detail::invoke([this]() -> bool { PYBIND11_OVERRIDE(bool, CQuest, isCompleted); },
+                                      [] { return false; });
     }
 
     void onComplete() override final {
-        try {
-            PYBIND11_OVERRIDE(void, CQuest, onComplete);
-        } catch (const py::error_already_set &) {
-            PYTHON_LOG;
-            PyErr_Clear();
-        }
+        wrapper_detail::invoke([this] { PYBIND11_OVERRIDE(void, CQuest, onComplete); });
     }
 
     void captureJournal(bool completed) override final {
-        try {
-            PYBIND11_OVERRIDE(void, CQuest, captureJournal, completed);
-        } catch (const py::error_already_set &) {
-            PYTHON_LOG;
-            PyErr_Clear();
-        }
+        wrapper_detail::invoke([&] { PYBIND11_OVERRIDE(void, CQuest, captureJournal, completed); });
     }
 
     std::string getObjective() override final {
-        try {
-            PYBIND11_OVERRIDE(std::string, CQuest, getObjective);
-        } catch (const py::error_already_set &) {
-            PYTHON_LOG;
-            PyErr_Clear();
-            return CQuest::getObjective();
-        }
+        return wrapper_detail::invoke([this]() -> std::string { PYBIND11_OVERRIDE(std::string, CQuest, getObjective); },
+                                      [this] { return CQuest::getObjective(); });
     }
 
     std::string getReward() override final {
-        try {
-            PYBIND11_OVERRIDE(std::string, CQuest, getReward);
-        } catch (const py::error_already_set &) {
-            PYTHON_LOG;
-            PyErr_Clear();
-            return CQuest::getReward();
-        }
+        return wrapper_detail::invoke([this]() -> std::string { PYBIND11_OVERRIDE(std::string, CQuest, getReward); },
+                                      [this] { return CQuest::getReward(); });
     }
 
     std::string getHint() override final {
-        try {
-            PYBIND11_OVERRIDE(std::string, CQuest, getHint);
-        } catch (const py::error_already_set &) {
-            PYTHON_LOG;
-            PyErr_Clear();
-            return CQuest::getHint();
-        }
+        return wrapper_detail::invoke([this]() -> std::string { PYBIND11_OVERRIDE(std::string, CQuest, getHint); },
+                                      [this] { return CQuest::getHint(); });
     }
 };
 
@@ -276,22 +192,12 @@ template <> class CWrapper<CDialog> : public CDialog {
     using CDialog::CDialog;
 
     void invokeAction(std::string action) override final {
-        try {
-            PYBIND11_OVERRIDE(void, CDialog, invokeAction, action);
-        } catch (const py::error_already_set &) {
-            PYTHON_LOG;
-            PyErr_Clear();
-        }
+        wrapper_detail::invoke([&] { PYBIND11_OVERRIDE(void, CDialog, invokeAction, action); });
     }
 
     bool invokeCondition(std::string condition) override final {
-        try {
-            PYBIND11_OVERRIDE(bool, CDialog, invokeCondition, condition);
-        } catch (const py::error_already_set &) {
-            PYTHON_LOG;
-            PyErr_Clear();
-            return true;
-        }
+        return wrapper_detail::invoke([&]() -> bool { PYBIND11_OVERRIDE(bool, CDialog, invokeCondition, condition); },
+                                      [] { return true; });
     }
 };
 
@@ -311,29 +217,14 @@ class CWrapper<T> : public T {
     using T::T;
 
     void onEquip(std::shared_ptr<CGameEvent> event) override final {
-        try {
-            PYBIND11_OVERRIDE(void, T, onEquip, event);
-        } catch (const py::error_already_set &) {
-            PYTHON_LOG;
-            PyErr_Clear();
-        }
+        wrapper_detail::invoke([&] { PYBIND11_OVERRIDE(void, T, onEquip, event); });
     }
 
     void onUnequip(std::shared_ptr<CGameEvent> event) override final {
-        try {
-            PYBIND11_OVERRIDE(void, T, onUnequip, event);
-        } catch (const py::error_already_set &) {
-            PYTHON_LOG;
-            PyErr_Clear();
-        }
+        wrapper_detail::invoke([&] { PYBIND11_OVERRIDE(void, T, onUnequip, event); });
     }
 
     void onUse(std::shared_ptr<CGameEvent> event) override final {
-        try {
-            PYBIND11_OVERRIDE(void, T, onUse, event);
-        } catch (const py::error_already_set &) {
-            PYTHON_LOG;
-            PyErr_Clear();
-        }
+        wrapper_detail::invoke([&] { PYBIND11_OVERRIDE(void, T, onUse, event); });
     }
 };
