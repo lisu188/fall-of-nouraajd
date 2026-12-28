@@ -800,23 +800,50 @@ def load(self, context):
                 if hasItems(owner, requirement):
                     return
 
-    def transferPossession(owner, recipient, item):
-        if item not in owner.getItems() or item in recipient.getItems():
+    def inventoryBinding(dialog):
+        ref = flowGame(dialog.getGame())
+        epoch = dialog.getGame().getMapBindingEpoch()
+        game_map, player, actor = world(dialog), hero(dialog), dialog.actor()
+
+        def current():
+            game = ref.resolve()
+            return bool(
+                game
+                and dialog.getGame() is game
+                and game.getMapBindingEpoch() == epoch
+                and game.getMap() is game_map
+                and game_map.getPlayer() is player
+                and dialog.actor() is actor
+                and dialog.canInteract()
+            )
+
+        return current
+
+    def transferPossession(owner, recipient, item, *, current=None, sale=False):
+        if not item or (owner and item not in owner.getItems()) or item in recipient.getItems():
             return False
         moved = False
         try:
-            owner.removeQuestItem(lambda candidate: candidate is item)
-            if item in owner.getItems():
-                return False
+            if owner:
+                if sale:
+                    owner.removeItem(lambda candidate: candidate is item, False)
+                else:
+                    owner.removeQuestItem(lambda candidate: candidate is item)
+                if item in owner.getItems() or (current and not current()):
+                    return False
             recipient.addItem(item)
-            moved = item in recipient.getItems() and item not in owner.getItems()
+            moved = bool(
+                item in recipient.getItems()
+                and (not owner or item not in owner.getItems())
+                and (not current or current())
+            )
             return moved
         finally:
             # Inventory callbacks may refuse a change or raise after changing the bag.
             if not moved:
                 if item in recipient.getItems():
                     recipient.removeQuestItem(lambda candidate: candidate is item)
-                if item not in recipient.getItems() and item not in owner.getItems():
+                if owner and item not in recipient.getItems() and item not in owner.getItems():
                     owner.addItem(item)
 
     def takeItems(owner, requirement, recipient=None):
@@ -3237,7 +3264,7 @@ def load(self, context):
             effects = outcome.get("effects", {})
             if key == "rescueEltan" and outcome_key == "carry":
                 # This item is the objective itself. An optional reward may already have been stolen.
-                if not transferPossession(self.actor(), hero(self), self.eltanBody()):
+                if not transferPossession(self.actor(), hero(self), self.eltanBody(), current=inventoryBinding(self)):
                     return False
                 effects = dict(effects, items=[item for item in effects["items"] if item["item"] != "MISC55"])
             if key == "rescueEltan" and outcome_key == "complete":
@@ -3793,51 +3820,45 @@ def load(self, context):
                 "\n".join(rows) or "No carried belongings.",
             )
 
+        def canStealItem(self, item):
+            return not item.getBoolProperty("plugin_cityUnstealable") and not item.getBoolProperty(
+                "plugin_cityUndroppable"
+            )
+
         def canPickpocket(self):
             return (
                 self.canInteract()
                 and isinstance(self.actor(), CCreature)
-                and bool(
-                    [
-                        item
-                        for item in self.actor().getItems()
-                        if not item.getBoolProperty("plugin_cityUnstealable")
-                        and not item.getBoolProperty("plugin_cityUndroppable")
-                    ]
-                )
+                and any(self.canStealItem(item) for item in self.actor().getItems())
             )
 
         @resumableHook
         def pickPocket(self):
             if not self.canPickpocket():
                 return False
-            owner = self.actor()
-            available = [
-                item
-                for item in owner.getItems()
-                if not item.getBoolProperty("plugin_cityUnstealable")
-                and not item.getBoolProperty("plugin_cityUndroppable")
-            ]
+            current = inventoryBinding(self)
+            owner, player = self.actor(), hero(self)
+            available = [item for item in owner.getItems() if self.canStealItem(item)]
             rows = [
                 {"id": item.getName(), "label": item.getStringProperty("label") or sourceCode(item)}
                 for item in available
             ]
             selected = yield uiRequest("choose", flowGame(self.getGame()), "Pick a pocket", rows, "Attempt theft")
             item = firstMatch((item for item in available if item.getName() == selected), None)
-            if not item or not self.canInteract() or item not in owner.getItems():
+            if not item or not current() or item not in owner.getItems() or not self.canStealItem(item):
                 return False
-            freezeHistory(self)
             threshold = owner.getNumericProperty("plugin_cityTheftAgility") or 16
             if hero(self).getStats().getNumericProperty("agility") < threshold or owner.getBoolProperty(
                 "plugin_cityUnavoidableDetection"
             ):
+                freezeHistory(self)
                 crime(self, owner)
                 return False
             if clock(self).getBoolProperty("plugin_cityPoisonSourceEnabled") and sourceCode(item) == "POTN47":
-                clock(self).transferPoisonSourceItem(owner, hero(self), item)
-            else:
-                owner.removeQuestItem(lambda candidate: candidate == item)
-                hero(self).addItem(item)
+                clock(self).transferPoisonSourceItem(owner, player, item)
+            elif not transferPossession(owner, player, item, current=lambda: current() and self.canStealItem(item)):
+                return False
+            freezeHistory(self)
             item.setBoolProperty("plugin_cityStolen", True)
             world(self).setBoolProperty("plugin_cityTheft_" + owner.getName(), True)
             return True
@@ -5263,7 +5284,8 @@ def load(self, context):
         def takeCompanionItem(self):
             if not self.canInteract() or self.actor() not in companions(self):
                 return False
-            owner = self.actor()
+            current = inventoryBinding(self)
+            owner, player = self.actor(), hero(self)
             available = [item for item in owner.getItems() if not item.getBoolProperty("plugin_cityUndroppable")]
             rows = [
                 {"id": item.getName(), "label": item.getStringProperty("label") or sourceCode(item)}
@@ -5271,11 +5293,11 @@ def load(self, context):
             ]
             selected = yield uiRequest("choose", flowGame(self.getGame()), "Companion belongings", rows, "Take")
             item = firstMatch((item for item in available if item.getName() == selected), None)
-            if not item or item not in owner.getItems():
-                return False
-            owner.removeQuestItem(lambda candidate: candidate == item)
-            hero(self).addItem(item)
-            return True
+
+            def allowed():
+                return current() and owner in companions(self) and not item.getBoolProperty("plugin_cityUndroppable")
+
+            return bool(item and allowed() and transferPossession(owner, player, item, current=allowed))
 
         def recordHistory(self, key, value):
             if self.getStringProperty("actorId") != "cityStart" or not self.canInteract():
@@ -5635,12 +5657,25 @@ def load(self, context):
             if hero(self).getGold() < price:
                 notify(self, "You do not have enough gold.")
                 return False
-            freezeHistory(self)
+            current = inventoryBinding(self)
+            player = hero(self)
+
+            def allowed():
+                return (
+                    current()
+                    and self.canStoreAction(store_id, 1)
+                    and world(self).getNumericProperty(sold_key) == sold
+                    and player.getGold() >= price
+                    and self.store(store_id).get("stock", []) == stock
+                )
+
             item = makeSourceItem(self, row)
             if row.get("infinite"):
                 item.setBoolProperty("plugin_cityUnidentified", False)
-            hero(self).addGold(-price)
-            hero(self).addItem(item)
+            if not transferPossession(None, player, item, current=allowed):
+                return False
+            freezeHistory(self)
+            player.addGold(-price)
             world(self).setNumericProperty(sold_key, sold + 1)
             return True
 
@@ -5758,6 +5793,13 @@ def load(self, context):
             world(self).setStringProperty("plugin_cityLastService", spell)
             return True
 
+        def tradeQuote(self, item):
+            return (
+                item.getNumericProperty("plugin_cityValue"),
+                item.getNumericProperty("plugin_cityStackSize"),
+                quantity(item),
+            )
+
         @resumableHook
         def sell(self):
             store_id = self.getStringProperty("sourceStore") or (
@@ -5765,34 +5807,44 @@ def load(self, context):
             )
             if not self.canStoreAction(store_id, 2):
                 return False
-            player = hero(self)
+            current = inventoryBinding(self)
+            player, owner = hero(self), self.actor()
             store = self.store(store_id)
-            available = [
-                item
-                for item in player.getItems()
-                if item.getBoolProperty("plugin_cityTradeable")
-                and not item.getBoolProperty("plugin_cityUndroppable")
-                and not item.hasTag("quest")
-                and item.getNumericProperty("plugin_cityItemType") in store.get("purchased_types", [])
-                and (not item.getBoolProperty("plugin_cityStolen") or store.get("flags", 0) & 4096)
-            ]
+
+            def eligible(item):
+                return (
+                    item.getBoolProperty("plugin_cityTradeable")
+                    and not item.getBoolProperty("plugin_cityUndroppable")
+                    and not item.hasTag("quest")
+                    and item.getNumericProperty("plugin_cityItemType") in store.get("purchased_types", [])
+                    and (not item.getBoolProperty("plugin_cityStolen") or store.get("flags", 0) & 4096)
+                )
+
+            available = [item for item in player.getItems() if eligible(item)]
+            quotes = {item.getName(): self.tradeQuote(item) for item in available}
             rows = [
                 {"id": item.getName(), "label": item.getStringProperty("label") or sourceCode(item)}
                 for item in available
             ]
             selected = yield uiRequest("choose", flowGame(self.getGame()), "Sell a possession", rows, "Sell")
             item = firstMatch((item for item in available if item.getName() == selected), None)
-            if not item or item not in player.getItems():
+
+            def allowed():
+                return (
+                    current()
+                    and self.canStoreAction(store_id, 2)
+                    and self.store(store_id) == store
+                    and eligible(item)
+                    and self.tradeQuote(item) == quotes[selected]
+                )
+
+            if not item or not allowed():
                 return False
-            value = max(0, item.getNumericProperty("plugin_cityValue"))
-            if item.getNumericProperty("plugin_cityStackSize") > 1:
-                value *= quantity(item)
-            price = value * self.store(store_id).get("buy_markup", 50) // 100
+            value, stack_size, count = quotes[selected]
+            price = max(0, value) * (count if stack_size > 1 else 1) * store.get("buy_markup", 50) // 100
+            if not transferPossession(player, owner, item, current=allowed, sale=True):
+                return False
             freezeHistory(self)
-            player.removeItem(lambda candidate: candidate == item, False)
-            if item in player.getItems():
-                return False
-            self.actor().addItem(item)
             item.setBoolProperty("plugin_citySoldToStore", True)
             player.addGold(price)
             return True
@@ -5829,26 +5881,36 @@ def load(self, context):
             )
             if not self.canStoreAction(store_id, 1):
                 return False
-            owner = self.actor()
+            current = inventoryBinding(self)
+            owner, player = self.actor(), hero(self)
+            store = self.store(store_id)
             available = [item for item in owner.getItems() if item.getBoolProperty("plugin_citySoldToStore")]
+            quotes = {item.getName(): self.tradeQuote(item) for item in available}
             rows = [
                 {"id": item.getName(), "label": item.getStringProperty("label") or sourceCode(item)}
                 for item in available
             ]
             selected = yield uiRequest("choose", flowGame(self.getGame()), "Buy back belongings", rows, "Buy back")
             item = firstMatch((item for item in available if item.getName() == selected), None)
-            if not item or item not in owner.getItems():
+            if not item or not current():
                 return False
-            value = max(0, item.getNumericProperty("plugin_cityValue"))
-            if item.getNumericProperty("plugin_cityStackSize") > 1:
-                value *= quantity(item)
-            price = max(1, value * self.store(store_id).get("sell_markup", 100) // 100)
-            if hero(self).getGold() < price:
+            value, stack_size, count = quotes[selected]
+            price = max(1, max(0, value) * (count if stack_size > 1 else 1) * store.get("sell_markup", 100) // 100)
+
+            def allowed():
+                return (
+                    current()
+                    and self.canStoreAction(store_id, 1)
+                    and self.store(store_id) == store
+                    and item.getBoolProperty("plugin_citySoldToStore")
+                    and self.tradeQuote(item) == quotes[selected]
+                    and player.getGold() >= price
+                )
+
+            if not allowed() or not transferPossession(owner, player, item, current=allowed):
                 return False
             freezeHistory(self)
-            owner.removeQuestItem(lambda candidate: candidate == item)
-            hero(self).addGold(-price)
-            hero(self).addItem(item)
+            player.addGold(-price)
             item.setBoolProperty("plugin_citySoldToStore", False)
             return True
 
