@@ -2001,6 +2001,7 @@ class BaldursGateCityRoutesTest(unittest.TestCase):
             for tileset in document["tilesets"]
             for index, row in tileset["tileproperties"].items()
         }
+        tile_names[0] = ground["properties"]["default"]
         tile_recipes = json.loads((ROOT / "res/config/tiles.json").read_text(encoding="utf-8"))
         tile_recipes.update(routes.documents()["config"])
         cells = {

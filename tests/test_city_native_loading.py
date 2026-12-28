@@ -449,6 +449,13 @@ class CityNativeLoadingRuntimeTest(unittest.TestCase):
                         for point in ((x, y, z), (x + width - 1, y + height - 1, z)):
                             assert world.getViewAreaAt(game.Coords(*point)) == expected, (code, point)
                 verifyViewAreas(world, clock)
+                # Getting a wall in unused atlas space must promote a real, persistent native tile.
+                for level in range(5):
+                    point = game.Coords(223, 191, level)
+                    assert not world.canStep(point)
+                    tile = world.getTile(223, 191, level)
+                    assert tile.getTypeId() == 'cityWallTile' and world.getTile(223, 191, level) is tile
+                    tile.setNumericProperty('plugin_cityPaddingVisit', level + 1)
                 def snapshot(actor):
                     owned = {id(item): item for item in (*actor.getItems(), *actor.getEquipped().values()) if item}
                     return sorted(
@@ -475,6 +482,11 @@ class CityNativeLoadingRuntimeTest(unittest.TestCase):
                 saved_actor = saved_world.getObjectByName('cityAr0300Actor29')
                 saved_clock = saved_world.getObjectByName('cityClock')
                 verifyViewAreas(saved_world, saved_clock)
+                for level in range(5):
+                    tile = saved_world.getTile(223, 191, level)
+                    assert tile.getTypeId() == 'cityWallTile'
+                    assert tile.getNumericProperty('plugin_cityPaddingVisit') == level + 1
+                    assert not saved_world.canStep(game.Coords(223, 191, level))
                 assert saved_actor.getStringProperty('sourceInventory') == inventory
                 assert saved_clock.getStringProperty('questDefinitions') == definitions
                 assert saved_world.getStringProperty('plugin_cityStartingProfile') == profile
