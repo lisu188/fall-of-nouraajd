@@ -438,35 +438,42 @@ void testTypedCodecWorkIsBoundedPerOperation() {
     constexpr int operation_count = 512;
     auto work = std::make_shared<Work>();
     auto copies = std::make_shared<std::size_t>(0);
-    std::size_t decodeCopies = 0;
-    CTypes::registerJsonCodec<CopyTrackedValue>(
-        [work](const CopyTrackedValue &value) -> CSerializationResult<json> {
-            ++work->encodes;
-            return json(value.number);
-        },
-        [work, copies](const std::shared_ptr<CGame> &, const json &document) -> CSerializationResult<CopyTrackedValue> {
-            ++work->decodes;
-            return CopyTrackedValue{document.get<int>(), copies};
-        });
+    auto encode = [work](const CopyTrackedValue &value) -> CSerializationResult<json> {
+        ++work->encodes;
+        return json(value.number);
+    };
+    auto decode = [work, copies](const std::shared_ptr<CGame> &,
+                                 const json &document) -> CSerializationResult<CopyTrackedValue> {
+        ++work->decodes;
+        return CopyTrackedValue{document.get<int>(), copies};
+    };
+    CTypes::registerJsonCodec<CopyTrackedValue>(encode, decode);
+    CTypedJsonCodec<CopyTrackedValue> direct(encode, decode);
+    auto unpack = [](std::any &&value) { return std::any_cast<CopyTrackedValue>(std::move(value)); };
     const auto registered = CTypes::codecCount();
-    for (int index = 0; index < operation_count; ++index) {
-        auto encoded = CSerialization::serializeExpected(CopyTrackedValue{index, copies});
-        expect_true(encoded.has_value(), "bounded typed codec workload must serialize");
-        if (!encoded) {
-            continue;
+    for (bool useDirect : {false, true}) {
+        *work = {};
+        std::size_t decodeCopies = 0;
+        for (int index = 0; index < operation_count; ++index) {
+            const CopyTrackedValue input{index, copies};
+            auto encoded = useDirect ? direct.serialize(input) : CSerialization::serializeExpected(input);
+            expect_true(encoded.has_value(), "bounded typed codec workload must serialize");
+            if (!encoded)
+                continue;
+            const auto beforeDecode = *copies;
+            auto decoded = useDirect ? direct.deserialize(nullptr, *encoded).transform(unpack)
+                                     : CSerialization::deserializeExpected<CopyTrackedValue>(nullptr, *encoded);
+            decodeCopies += *copies - beforeDecode;
+            expect_true(decoded && decoded->number == index, "bounded typed codec workload must round-trip");
         }
-        const auto beforeDecode = *copies;
-        auto decoded = CSerialization::deserializeExpected<CopyTrackedValue>(nullptr, *encoded);
-        decodeCopies += *copies - beforeDecode;
-        expect_true(decoded && decoded->number == index, "bounded typed codec workload must round-trip");
+        std::cout << "Typed JSON codec work: operations=" << operation_count << " encodes=" << work->encodes
+                  << " decodes=" << work->decodes << " registry=" << CTypes::codecCount()
+                  << " decodeCopies=" << decodeCopies << " decodeCopyBudget=0 direct=" << useDirect << '\n';
+        expect_true(work->encodes == operation_count && work->decodes == operation_count,
+                    "one codec invocation is permitted per encode/decode operation");
+        expect_true(CTypes::codecCount() == registered, "codec execution must never mutate registry entries");
+        expect_true(decodeCopies == 0, "owned decoded values must reach the caller without payload copies");
     }
-    std::cout << "Typed JSON codec work: operations=" << operation_count << " encodes=" << work->encodes
-              << " decodes=" << work->decodes << " registry=" << CTypes::codecCount()
-              << " decodeCopies=" << decodeCopies << " decodeCopyBudget=0\n";
-    expect_true(work->encodes == operation_count && work->decodes == operation_count,
-                "one codec invocation is permitted per encode/decode operation");
-    expect_true(CTypes::codecCount() == registered, "codec execution must never mutate registry entries");
-    expect_true(decodeCopies == 0, "owned decoded values must reach the caller without payload copies");
 }
 
 void testOwnedPropertyAndCollectionValuesHaveZeroCopies() {

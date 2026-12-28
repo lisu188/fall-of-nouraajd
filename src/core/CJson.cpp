@@ -385,10 +385,7 @@ bool json::is_string() const { return std::holds_alternative<std::string>(data);
 
 bool json::is_boolean() const { return std::holds_alternative<bool>(data); }
 
-bool json::is_number() const {
-    return std::holds_alternative<std::int64_t>(data) || std::holds_alternative<std::uint64_t>(data) ||
-           std::holds_alternative<double>(data);
-}
+bool json::is_number() const { return is_number_integer() || std::holds_alternative<double>(data); }
 
 bool json::is_number_integer() const {
     return std::holds_alternative<std::int64_t>(data) || std::holds_alternative<std::uint64_t>(data);
@@ -405,30 +402,31 @@ std::size_t json::size() const {
     if (const auto array = arrayPtr()) {
         return array->size();
     }
-    if (is_string()) {
-        return std::get<std::string>(data).size();
+    if (const auto *text = std::get_if<std::string>(&data)) {
+        return text->size();
     }
     return 0;
 }
 
 std::size_t json::count(const std::string &key) const { return contains(key) ? 1 : 0; }
 
-bool json::contains(const std::string &key) const {
-    const auto object = objectPtr();
-    return object != nullptr && object->find(key) != object->end();
+const json *json::findMember(const std::string &key) const {
+    const auto *object = objectPtr();
+    if (!object)
+        return nullptr;
+    const auto it = object->find(key);
+    return it == object->end() ? nullptr : &it->second;
 }
+
+bool json::contains(const std::string &key) const { return findMember(key) != nullptr; }
 
 json &json::operator[](const std::string &key) { return ensureObject()[key]; }
 
 json &json::operator[](const char *key) { return (*this)[std::string(key == nullptr ? "" : key)]; }
 
 const json &json::operator[](const std::string &key) const {
-    const auto object = objectPtr();
-    if (object == nullptr) {
-        return nullValue();
-    }
-    auto iter = object->find(key);
-    return iter == object->end() ? nullValue() : iter->second;
+    const auto *member = findMember(key);
+    return member ? *member : nullValue();
 }
 
 const json &json::operator[](const char *key) const { return (*this)[std::string(key == nullptr ? "" : key)]; }
@@ -457,10 +455,7 @@ const json &json::operator[](std::size_t index) const {
     return (*array)[index];
 }
 
-json &json::at(const std::string &key) {
-    auto &object = ensureObject();
-    return object.at(key);
-}
+json &json::at(const std::string &key) { return ensureObject().at(key); }
 
 const json &json::at(const std::string &key) const {
     const auto object = objectPtr();

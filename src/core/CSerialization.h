@@ -24,10 +24,14 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include <chrono>
 #include <cstdint>
 #include <expected>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <stdexcept>
+#include <type_traits>
 #include <unordered_map>
+#include <utility>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -101,8 +105,8 @@ class CSerializationWriteContext {
       public:
         PropertyScope(CSerializationWriteContext &context, std::string property, std::string type = {});
         ~PropertyScope();
-        PropertyScope(const PropertyScope &) = delete;
-        PropertyScope &operator=(const PropertyScope &) = delete;
+        PropertyScope(const PropertyScope &) = delete("Only one scope can restore the property path");
+        PropertyScope &operator=(const PropertyScope &) = delete("Only one scope can restore the property path");
 
       private:
         CSerializationWriteContext &context;
@@ -145,8 +149,8 @@ class CSerializationReadContext {
         PropertyScope(CSerializationReadContext &context, std::string property, std::string type = {},
                       bool index = false);
         ~PropertyScope();
-        PropertyScope(const PropertyScope &) = delete;
-        PropertyScope &operator=(const PropertyScope &) = delete;
+        PropertyScope(const PropertyScope &) = delete("Only one scope can restore the property path");
+        PropertyScope &operator=(const PropertyScope &) = delete("Only one scope can restore the property path");
 
       private:
         CSerializationReadContext &context;
@@ -194,20 +198,17 @@ namespace fn {
 template <typename T>
 concept JsonCodecValue = std::same_as<T, clean_t<T>> && std::copy_constructible<T>;
 
-template <typename F, typename T>
-concept JsonEncoderFor =
-    std::copy_constructible<F> &&
-    (std::is_invocable_r_v<CSerializationResult<json>, F &, const T &, CSerializationWriteContext &> ||
-     (!std::invocable<F &, const T &, CSerializationWriteContext &> &&
-      std::is_invocable_r_v<CSerializationResult<json>, F &, const T &>));
+template <typename F, typename Result, typename Context, typename... Args>
+concept JsonCallback = std::copy_constructible<F> &&
+                       (std::is_invocable_r_v<CSerializationResult<Result>, F &, const Args &..., Context &> ||
+                        (!std::invocable<F &, const Args &..., Context &> &&
+                         std::is_invocable_r_v<CSerializationResult<Result>, F &, const Args &...>));
 
 template <typename F, typename T>
-concept JsonDecoderFor =
-    std::copy_constructible<F> &&
-    (std::is_invocable_r_v<CSerializationResult<T>, F &, const std::shared_ptr<CGame> &, const json &,
-                           CSerializationReadContext &> ||
-     (!std::invocable<F &, const std::shared_ptr<CGame> &, const json &, CSerializationReadContext &> &&
-      std::is_invocable_r_v<CSerializationResult<T>, F &, const std::shared_ptr<CGame> &, const json &>));
+concept JsonEncoderFor = JsonCallback<F, json, CSerializationWriteContext, T>;
+
+template <typename F, typename T>
+concept JsonDecoderFor = JsonCallback<F, T, CSerializationReadContext, std::shared_ptr<CGame>, json>;
 
 template <typename T>
 concept GameObjectPointer = SharedPtr<T> && std::convertible_to<clean_t<T>, std::shared_ptr<CGameObject>>;
@@ -233,6 +234,9 @@ concept GameObjectReadMap = MapLike<T> && std::same_as<typename clean_t<T>::key_
                             GameObjectReadPointer<typename clean_t<T>::mapped_type>;
 
 template <typename T>
+concept GameObjectInput = GameObjectReadPointer<T> || GameObjectReadSet<T> || GameObjectReadMap<T>;
+
+template <typename T>
 concept JsonRepresentation = std::same_as<T, json> || std::same_as<T, std::shared_ptr<json>>;
 
 template <typename T>
@@ -246,8 +250,9 @@ template <typename Context> class CSerializationOperation {
   public:
     explicit CSerializationOperation(Context &context) : context(context), root(context.begin()) {}
     ~CSerializationOperation() { context.end(); }
-    CSerializationOperation(const CSerializationOperation &) = delete;
-    CSerializationOperation &operator=(const CSerializationOperation &) = delete;
+    CSerializationOperation(const CSerializationOperation &) = delete("Each operation must end exactly once");
+    CSerializationOperation &
+    operator=(const CSerializationOperation &) = delete("Each operation must end exactly once");
     bool isRoot() const noexcept { return root; }
 
   private:
@@ -330,9 +335,35 @@ inline CSerializationResult<std::any> CSerializerBase::deserialize(const std::sh
 }
 
 namespace serialization_detail {
-template <fn::JsonCodecValue T, typename Encode, typename Decode>
-    requires fn::JsonEncoderFor<Encode, T> && fn::JsonDecoderFor<Decode, T>
-class CConcreteJsonCodec final : public CSerializerBase {
+using ObjectPtr = std::shared_ptr<CGameObject>;
+using ObjectSet = std::set<ObjectPtr>;
+using ObjectMap = std::map<std::string, ObjectPtr>;
+
+template <typename T>
+concept ObjectValue = std::same_as<T, ObjectPtr> || std::same_as<T, ObjectSet> || std::same_as<T, ObjectMap>;
+
+// A codec can return a diagnostic or throw one. Both paths use the same result.
+template <typename F> auto codecResult(F &&operation) {
+    return serializationResult(std::forward<F>(operation)).and_then(std::identity{});
+}
+
+template <typename Result, typename F, typename Context, typename... Args>
+CSerializationResult<Result> invokeCodec(F &callback, Context &context, const Args &...args) {
+    if constexpr (std::invocable<F &, const Args &..., Context &>) {
+        return std::invoke(callback, args..., context);
+    } else {
+        return std::invoke(callback, args...);
+    }
+}
+
+template <typename T>
+using Encoder = std::function<CSerializationResult<json>(const T &, CSerializationWriteContext &)>;
+template <typename T>
+using Decoder =
+    std::function<CSerializationResult<T>(const std::shared_ptr<CGame> &, const json &, CSerializationReadContext &)>;
+
+template <fn::JsonCodecValue T, fn::JsonEncoderFor<T> Encode = Encoder<T>, fn::JsonDecoderFor<T> Decode = Decoder<T>>
+class CConcreteJsonCodec : public CSerializerBase {
   public:
     CConcreteJsonCodec(Encode encode, Decode decode) : encoder(std::move(encode)), decoder(std::move(decode)) {}
 
@@ -340,162 +371,77 @@ class CConcreteJsonCodec final : public CSerializerBase {
     using CSerializerBase::serialize;
 
     CSerializationResult<json> serialize(const std::any &object, CSerializationWriteContext &context) const final {
-        auto result = serializationResult([&]() -> CSerializationResult<json> {
-            const auto &value = std::any_cast<const T &>(object);
-            if constexpr (std::invocable<Encode &, const T &, CSerializationWriteContext &>) {
-                return std::invoke(encoder, value, context);
-            } else {
-                return std::invoke(encoder, value);
-            }
-        });
-        return result ? std::move(*result) : CSerializationResult<json>(std::unexpected(std::move(result.error())));
+        return codecResult([&] { return invokeCodec<json>(encoder, context, std::any_cast<const T &>(object)); });
     }
 
     CSerializationResult<std::any> deserialize(const std::shared_ptr<CGame> &game, const json &object,
                                                CSerializationReadContext &context) const final {
-        auto call = serializationResult([&]() -> CSerializationResult<T> {
-            if constexpr (std::invocable<Decode &, const std::shared_ptr<CGame> &, const json &,
-                                         CSerializationReadContext &>) {
-                return std::invoke(decoder, game, object, context);
-            } else {
-                return std::invoke(decoder, game, object);
-            }
+        return codecResult([&] { return invokeCodec<T>(decoder, context, game, object); }).transform([](T &&value) {
+            return std::any(std::move(value));
         });
-        if (!call) {
-            return std::unexpected(std::move(call.error()));
-        }
-        auto &result = *call;
-        if (!result) {
-            return std::unexpected(std::move(result.error()));
-        }
-        return std::any(std::move(*result));
     }
 
   private:
     mutable Encode encoder;
     mutable Decode decoder;
 };
-}
+} // namespace serialization_detail
 
-template <fn::JsonCodecValue T> class CTypedJsonCodec final : public CSerializerBase {
+// Direct users can name the codec by value type alone. The registry stores the concrete callbacks instead.
+template <fn::JsonCodecValue T> class CTypedJsonCodec final : public serialization_detail::CConcreteJsonCodec<T> {
   public:
-    using Encoder = std::function<CSerializationResult<json>(const T &, CSerializationWriteContext &)>;
-    using Decoder = std::function<CSerializationResult<T>(const std::shared_ptr<CGame> &, const json &,
-                                                          CSerializationReadContext &)>;
+    using Encoder = serialization_detail::Encoder<T>;
+    using Decoder = serialization_detail::Decoder<T>;
 
-    template <typename Encode, typename Decode>
-        requires fn::JsonEncoderFor<Encode, T> && fn::JsonDecoderFor<Decode, T>
+    template <fn::JsonEncoderFor<T> Encode, fn::JsonDecoderFor<T> Decode>
     CTypedJsonCodec(Encode encode, Decode decode)
-        : encoder([encode = std::move(encode)](
-                      const T &value, CSerializationWriteContext &context) mutable -> CSerializationResult<json> {
-              if constexpr (std::invocable<Encode &, const T &, CSerializationWriteContext &>) {
-                  return std::invoke(encode, value, context);
-              } else {
-                  return std::invoke(encode, value);
-              }
-          }),
-          decoder([decode = std::move(decode)](const std::shared_ptr<CGame> &game, const json &document,
-                                               CSerializationReadContext &context) mutable -> CSerializationResult<T> {
-              if constexpr (std::invocable<Decode &, const std::shared_ptr<CGame> &, const json &,
-                                           CSerializationReadContext &>) {
-                  return std::invoke(decode, game, document, context);
-              } else {
-                  return std::invoke(decode, game, document);
-              }
-          }) {}
-
-    using CSerializerBase::deserialize;
-    using CSerializerBase::serialize;
-
-    CSerializationResult<json> serialize(const std::any &object, CSerializationWriteContext &context) const final {
-        auto result = serializationResult([&]() { return encoder(std::any_cast<const T &>(object), context); });
-        return result ? std::move(*result) : CSerializationResult<json>(std::unexpected(std::move(result.error())));
-    }
-
-    CSerializationResult<std::any> deserialize(const std::shared_ptr<CGame> &game, const json &object,
-                                               CSerializationReadContext &context) const final {
-        auto call = serializationResult([&]() { return decoder(game, object, context); });
-        if (!call) {
-            return std::unexpected(std::move(call.error()));
-        }
-        auto &result = *call;
-        if (!result) {
-            return std::unexpected(std::move(result.error()));
-        }
-        return std::any(std::move(*result));
-    }
-
-  private:
-    Encoder encoder;
-    Decoder decoder;
+        : serialization_detail::CConcreteJsonCodec<T>(
+              [encode = std::move(encode)](const T &value, CSerializationWriteContext &context) mutable {
+                  return serialization_detail::invokeCodec<json>(encode, context, value);
+              },
+              [decode = std::move(decode)](const std::shared_ptr<CGame> &game, const json &object,
+                                           CSerializationReadContext &context) mutable {
+                  return serialization_detail::invokeCodec<T>(decode, context, game, object);
+              }) {}
 };
 
 template <typename Serialized, typename Deserialized> class CSerializerFunction {
+    using Object = serialization_detail::ObjectPtr;
+    template <typename T>
+    using Collection =
+        std::conditional_t<fn::SetLike<T>, serialization_detail::ObjectSet, serialization_detail::ObjectMap>;
+
   public:
     template <typename T = Serialized, typename V = Deserialized>
-        requires std::same_as<T, std::shared_ptr<json>> && fn::GameObjectPointer<V>
-    static T serialize(V deserialized) {
-        return CSerializerFunction<T, std::shared_ptr<CGameObject>>::serialize(deserialized);
+        requires std::same_as<T, std::shared_ptr<json>> &&
+                 (fn::GameObjectPointer<V> || fn::GameObjectSet<V> || fn::GameObjectMap<V>)
+    static T serialize(V value) {
+        if constexpr (fn::GameObjectPointer<V>) {
+            return CSerializerFunction<T, Object>::serialize(value);
+        } else {
+            return CSerializerFunction<T, Collection<V>>::serialize(vstd::cast<Collection<V>>(value));
+        }
     }
 
-    template <typename T = Serialized, typename V = Deserialized>
-        requires std::same_as<T, std::shared_ptr<json>> && fn::GameObjectReadPointer<V>
-    static V deserialize(std::shared_ptr<CGame> map, T serialized) {
-        return std::dynamic_pointer_cast<typename V::element_type>(
-            CSerializerFunction<T, std::shared_ptr<CGameObject>>::deserialize(map, serialized));
+    template <typename T = Serialized, fn::GameObjectInput V = Deserialized>
+        requires std::same_as<T, std::shared_ptr<json>>
+    static V deserialize(std::shared_ptr<CGame> game, T document) {
+        CSerializationReadContext context;
+        return deserialize<T, V>(std::move(game), std::move(document), context);
     }
 
-    template <typename T = Serialized, typename V = Deserialized>
-        requires std::same_as<T, std::shared_ptr<json>> && fn::GameObjectReadPointer<V>
-    static V deserialize(std::shared_ptr<CGame> map, T serialized, CSerializationReadContext &context) {
-        return std::dynamic_pointer_cast<typename V::element_type>(
-            CSerializerFunction<T, std::shared_ptr<CGameObject>>::deserialize(map, serialized, context));
-    }
-
-    template <typename T = Serialized, typename V = Deserialized>
-        requires std::same_as<T, std::shared_ptr<json>> && fn::GameObjectSet<V>
-    static T serialize(V deserialized) {
-        return CSerializerFunction<T, std::set<std::shared_ptr<CGameObject>>>::serialize(
-            vstd::cast<std::set<std::shared_ptr<CGameObject>>>(deserialized));
-    }
-
-    template <typename T = Serialized, typename V = Deserialized>
-        requires std::same_as<T, std::shared_ptr<json>> && fn::GameObjectReadSet<V>
-    static V deserialize(std::shared_ptr<CGame> map, T serialized) {
-        return vstd::cast<V>(
-            CSerializerFunction<T, std::set<std::shared_ptr<CGameObject>>>::deserialize(map, serialized));
-    }
-
-    template <typename T = Serialized, typename V = Deserialized>
-        requires std::same_as<T, std::shared_ptr<json>> && fn::GameObjectReadSet<V>
-    static V deserialize(std::shared_ptr<CGame> map, T serialized, CSerializationReadContext &context) {
-        return vstd::cast<V>(
-            CSerializerFunction<T, std::set<std::shared_ptr<CGameObject>>>::deserialize(map, serialized, context));
-    }
-
-    template <typename T = Serialized, typename V = Deserialized>
-        requires std::same_as<T, std::shared_ptr<json>> && fn::GameObjectMap<V>
-    static T serialize(V deserialized) {
-        return CSerializerFunction<T, std::map<std::string, std::shared_ptr<CGameObject>>>::serialize(
-            vstd::cast<std::map<std::string, std::shared_ptr<CGameObject>>>(deserialized));
-    }
-
-    template <typename T = Serialized, typename V = Deserialized>
-        requires std::same_as<T, std::shared_ptr<json>> && fn::GameObjectReadMap<V>
-    static V deserialize(std::shared_ptr<CGame> map, T serialized) {
-        return vstd::cast<V>(
-            CSerializerFunction<T, std::map<std::string, std::shared_ptr<CGameObject>>>::deserialize(map, serialized));
-    }
-
-    template <typename T = Serialized, typename V = Deserialized>
-        requires std::same_as<T, std::shared_ptr<json>> && fn::GameObjectReadMap<V>
-    static V deserialize(std::shared_ptr<CGame> map, T serialized, CSerializationReadContext &context) {
-        return vstd::cast<V>(CSerializerFunction<T, std::map<std::string, std::shared_ptr<CGameObject>>>::deserialize(
-            map, serialized, context));
+    template <typename T = Serialized, fn::GameObjectInput V = Deserialized>
+        requires std::same_as<T, std::shared_ptr<json>>
+    static V deserialize(std::shared_ptr<CGame> game, T document, CSerializationReadContext &context) {
+        if constexpr (fn::GameObjectReadPointer<V>) {
+            return std::dynamic_pointer_cast<typename V::element_type>(
+                CSerializerFunction<T, Object>::deserialize(game, document, context));
+        } else {
+            return vstd::cast<V>(CSerializerFunction<T, Collection<V>>::deserialize(game, document, context));
+        }
     }
 };
 
-// inline this functions
 extern std::set<std::shared_ptr<CGameObject>> array_deserialize(const std::shared_ptr<CGame> &map,
                                                                 const std::shared_ptr<json> &object);
 
@@ -541,45 +487,21 @@ extern std::shared_ptr<CSerializerBase> game_object_set_serializer();
 
 extern std::shared_ptr<CSerializerBase> game_object_map_serializer();
 
-template <> class CSerializerFunction<std::shared_ptr<json>, std::shared_ptr<CGameObject>> {
+template <serialization_detail::ObjectValue T> class CSerializerFunction<std::shared_ptr<json>, T> {
   public:
-    static std::shared_ptr<json> serialize(const std::shared_ptr<CGameObject> &object);
+    static std::shared_ptr<json> serialize(const T &value);
 
-    static std::shared_ptr<CGameObject> deserialize(const std::shared_ptr<CGame> &map,
-                                                    const std::shared_ptr<json> &config);
-    static std::shared_ptr<CGameObject> deserialize(const std::shared_ptr<CGame> &map,
-                                                    const std::shared_ptr<json> &config,
-                                                    CSerializationReadContext &context);
-};
+    static T deserialize(const std::shared_ptr<CGame> &game, const std::shared_ptr<json> &document) {
+        CSerializationReadContext context;
+        return deserialize(game, document, context);
+    }
 
-template <> class CSerializerFunction<std::shared_ptr<json>, std::map<std::string, std::shared_ptr<CGameObject>>> {
-  public:
-    static std::shared_ptr<json> serialize(const std::map<std::string, std::shared_ptr<CGameObject>> &object);
-
-    static std::map<std::string, std::shared_ptr<CGameObject>> deserialize(const std::shared_ptr<CGame> &map,
-                                                                           const std::shared_ptr<json> &object);
-    static std::map<std::string, std::shared_ptr<CGameObject>> deserialize(const std::shared_ptr<CGame> &map,
-                                                                           const std::shared_ptr<json> &object,
-                                                                           CSerializationReadContext &context);
-};
-
-template <> class CSerializerFunction<std::shared_ptr<json>, std::set<std::shared_ptr<CGameObject>>> {
-  public:
-    static std::shared_ptr<json> serialize(const std::set<std::shared_ptr<CGameObject>> &set);
-
-    static std::set<std::shared_ptr<CGameObject>> deserialize(const std::shared_ptr<CGame> &map,
-                                                              const std::shared_ptr<json> &object);
-    static std::set<std::shared_ptr<CGameObject>> deserialize(const std::shared_ptr<CGame> &map,
-                                                              const std::shared_ptr<json> &object,
-                                                              CSerializationReadContext &context);
+    static T deserialize(const std::shared_ptr<CGame> &game, const std::shared_ptr<json> &document,
+                         CSerializationReadContext &context);
 };
 
 class CSerialization {
     static std::shared_ptr<const CSerializerBase> serializer(std::type_index type);
-
-    template <typename Deserialized> static std::shared_ptr<const CSerializerBase> serializer() {
-        return serializer(std::type_index(typeid(Deserialized)));
-    }
 
     template <typename Context>
     static void completeError(CSerializationError &error, const Context &context, const std::string &fallbackType) {
@@ -597,6 +519,22 @@ class CSerialization {
         }
     }
 
+    template <typename Result, typename Context>
+    static CSerializationResult<Result> withCodec(std::type_index type, Context &context, auto operation) {
+        auto codec = serializer(type);
+        if (!codec) {
+            CSerializationError error{
+                CSerializationErrorCode::MissingCodec, {}, {}, {}, "No JSON codec registered for type"};
+            completeError(error, context, type.name());
+            return std::unexpected(std::move(error));
+        }
+        CSerializationOperation scope(context);
+        auto result = serialization_detail::codecResult([&] { return operation(*codec, scope.isRoot()); });
+        if (!result)
+            completeError(result.error(), context, type.name());
+        return result;
+    }
+
   public:
     template <typename T>
     static CSerializationResult<json> serializeExpected(const T &object, const std::string &source = {}) {
@@ -606,26 +544,12 @@ class CSerialization {
 
     template <typename T>
     static CSerializationResult<json> serializeExpected(const T &object, CSerializationWriteContext &context) {
-        auto codec = serializer<T>();
-        if (!codec) {
-            CSerializationError error{
-                CSerializationErrorCode::MissingCodec, {}, {}, {}, "No JSON codec registered for type"};
-            completeError(error, context, typeid(T).name());
-            return std::unexpected(std::move(error));
-        }
-        CSerializationOperation scope(context);
-        auto call = serializationResult([&]() {
-            auto result = codec->serialize(std::any(object), context);
-            if (result && scope.isRoot()) {
-                context.finish(*result);
-            }
-            return result;
+        return withCodec<json>(typeid(T), context, [&](const CSerializerBase &codec, bool root) {
+            auto encoded = codec.serialize(std::any(object), context);
+            if (encoded && root)
+                context.finish(*encoded);
+            return encoded;
         });
-        auto result = call ? std::move(*call) : CSerializationResult<json>(std::unexpected(std::move(call.error())));
-        if (!result) {
-            completeError(result.error(), context, typeid(T).name());
-        }
-        return result;
     }
 
     template <typename T>
@@ -638,36 +562,19 @@ class CSerialization {
     template <typename T>
     static CSerializationResult<T> deserializeExpected(const std::shared_ptr<CGame> &game, const json &document,
                                                        CSerializationReadContext &context) {
-        auto codec = serializer<T>();
-        if (!codec) {
-            CSerializationError error{
-                CSerializationErrorCode::MissingCodec, {}, {}, {}, "No JSON codec registered for type"};
-            completeError(error, context, typeid(T).name());
-            return std::unexpected(std::move(error));
-        }
-        CSerializationOperation scope(context);
-        auto converted = serializationResult([&]() -> T {
+        return withCodec<T>(typeid(T), context, [&](const CSerializerBase &codec, bool root) {
             const auto &payload = context.prepare(game, document);
-            auto value = serializationValueOrThrow(codec->deserialize(game, payload, context));
-            if (scope.isRoot()) {
-                context.finish(game);
-            }
-            return vstd::any_cast<T>(std::move(value));
+            return codec.deserialize(game, payload, context).transform([&](std::any &&value) -> T {
+                if (root)
+                    context.finish(game);
+                return vstd::any_cast<T>(std::move(value));
+            });
         });
-        if (!converted) {
-            completeError(converted.error(), context, typeid(T).name());
-        }
-        return converted;
     }
 
     class StrictScope : public CSerializationReadContext {
       public:
         explicit StrictScope(std::string source = {}) : CSerializationReadContext(true, std::move(source)) {}
-
-        StrictScope(const StrictScope &) = delete;
-        StrictScope &operator=(const StrictScope &) = delete;
-        StrictScope(StrictScope &&) = delete;
-        StrictScope &operator=(StrictScope &&) = delete;
     };
 
     template <fn::JsonRepresentation Serialized, typename Deserialized>
@@ -774,23 +681,9 @@ class CSerialization {
 
     static std::type_index getGenericPropertyType(const json *object);
 
-    static void setArrayProperty(const std::shared_ptr<CGameObject> &object, std::type_index property,
-                                 const std::string &key, const json &value, CSerializationReadContext &context);
-
-    static void setObjectProperty(const std::shared_ptr<CGameObject> &object, std::type_index property,
-                                  const std::string &key, const json &value, CSerializationReadContext &context);
-
-    static void setStringProperty(const std::shared_ptr<CGameObject> &object, const std::string &key,
-                                  const std::string &value, CSerializationReadContext &context);
-
-    static void setNumericProperty(const std::shared_ptr<CGameObject> &object, const std::string &key, int value,
-                                   CSerializationReadContext &context);
-
-    static void setBooleanProperty(const std::shared_ptr<CGameObject> &object, const std::string &key, bool value,
-                                   CSerializationReadContext &context);
+    static void setPropertyValue(const std::shared_ptr<CGameObject> &object, const std::string &key, const json &value,
+                                 CSerializationReadContext &context);
 
     static void setOtherProperty(std::type_index deserializedId, const std::shared_ptr<CGameObject> &object,
                                  const std::string &key, const json &value, CSerializationReadContext &context);
-
-    static bool isString(const std::shared_ptr<CGameObject> &object, const std::string &key);
 };

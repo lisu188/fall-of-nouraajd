@@ -27,106 +27,64 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "core/CTypes.h"
 #include "core/CWrapper.h"
 
-#include <algorithm>
+#include <concepts>
 #include <functional>
-#include <iterator>
+#include <ranges>
 
 namespace {
-template <typename Value> std::set<Value> json_array_to_set(const json &object) {
-    std::set<Value> values;
-    std::ranges::transform(object, std::inserter(values, values.end()),
-                           [](const json &value) { return value.get<Value>(); });
-    return values;
-}
-
-CTags json_array_to_tags(const json &object) {
-    CTags tags;
-    std::ranges::for_each(object,
-                          [&tags](const json &value) { tags.insert(CTags::fromString(value.get<std::string>())); });
-    return tags;
-}
-
-template <typename Value> json set_to_json_array(const std::set<Value> &values) {
-    auto arr = json::array();
-    for (const auto &value : values) {
-        arr[arr.size()] = value;
-    }
-    return arr;
-}
-
-json tags_to_json_array(const CTags &tags) {
-    auto arr = json::array();
-    for (CTag tag : tags) {
-        arr[arr.size()] = std::string(CTags::toString(tag));
-    }
-    return arr;
-}
-
-template <typename Value> std::map<std::string, Value> json_object_to_string_key_map(const json &object) {
-    std::map<std::string, Value> values;
-    for (auto [key, value] : object.items()) {
-        values.emplace(key, value.template get<Value>());
-    }
-    return values;
-}
-
-template <typename Value> std::map<int, Value> json_object_to_int_key_map(const json &object) {
-    std::map<int, Value> values;
-    for (auto [key, value] : object.items()) {
-        if (key.empty()) {
-            vstd::logger::warning("Skipping empty integer map key");
-            continue;
-        }
-        auto parsed = vstd::to_int(key);
-        if (!parsed.second) {
-            vstd::logger::warning("Skipping invalid integer map key:", key);
-            continue;
-        }
-        values.emplace(parsed.first, value.template get<Value>());
-    }
-    return values;
-}
-
-template <typename Key, typename Value, typename KeySerializer>
-json map_to_json_object(const std::map<Key, Value> &values, KeySerializer key_serializer) {
-    json object;
-    for (const auto &[key, value] : values) {
-        object[key_serializer(key)] = value;
-    }
-    return object;
-}
-
 template <typename T>
 concept PrimitiveJsonScalar = std::same_as<T, int> || std::same_as<T, std::string>;
 
+template <typename Values, typename Project = std::identity>
+json toJsonArray(const Values &values, Project project = {}) {
+    auto array = json::array();
+    for (const auto &value : values)
+        array[array.size()] = project(value);
+    return array;
+}
+
 template <PrimitiveJsonScalar Value> void registerSetValueCodec() {
     CTypes::registerJsonType<std::set<Value>>(
-        [](const std::set<Value> &values) { return set_to_json_array(values); },
-        [](const std::shared_ptr<CGame> &, const json &object) { return json_array_to_set<Value>(object); });
+        [](const std::set<Value> &values) { return toJsonArray(values); },
+        [](const std::shared_ptr<CGame> &, const json &array) {
+            return array | std::views::transform([](const json &value) { return value.get<Value>(); }) |
+                   std::ranges::to<std::set<Value>>();
+        });
 }
 
 template <PrimitiveJsonScalar Key, PrimitiveJsonScalar Value> void registerMapValueCodec() {
-    CTypes::registerJsonType<std::map<Key, Value>>(
-        [](const std::map<Key, Value> &values) {
-            if constexpr (std::same_as<Key, std::string>) {
-                return map_to_json_object(values, std::identity{});
-            } else {
-                return map_to_json_object(values, [](int key) { return vstd::str(key); });
+    using Map = std::map<Key, Value>;
+    CTypes::registerJsonType<Map>(
+        [](const Map &values) {
+            json object; // Empty maps have historically serialized as null.
+            for (const auto &[key, value] : values) {
+                if constexpr (std::same_as<Key, int>)
+                    object[vstd::str(key)] = value;
+                else
+                    object[key] = value;
             }
+            return object;
         },
         [](const std::shared_ptr<CGame> &, const json &object) {
-            if constexpr (std::same_as<Key, std::string>) {
-                return json_object_to_string_key_map<Value>(object);
-            } else {
-                return json_object_to_int_key_map<Value>(object);
+            Map values;
+            for (const auto &[key, value] : object.items()) {
+                if constexpr (std::same_as<Key, std::string>) {
+                    values.emplace(key, value.get<Value>());
+                } else if (key.empty()) {
+                    vstd::logger::warning("Skipping empty integer map key");
+                } else if (const auto [number, valid] = vstd::to_int(key); valid) {
+                    values.emplace(number, value.get<Value>());
+                } else {
+                    vstd::logger::warning("Skipping invalid integer map key:", key);
+                }
             }
+            return values;
         });
 }
 
 void registerCustomValueTypes() {
-    auto list_string_deserialize =
-        [](const std::shared_ptr<CGame> &, const json &object,
-           CSerializationReadContext &context) -> CSerializationResult<std::list<std::string>> {
+    auto readStringList = [](const std::shared_ptr<CGame> &, const json &object,
+                             CSerializationReadContext &context) -> CSerializationResult<std::list<std::string>> {
         if (!object.is_array()) {
             return std::unexpected(CSerializationError{CSerializationErrorCode::TypeMismatch, context.source(),
                                                        context.path(), context.objectType(),
@@ -146,22 +104,17 @@ void registerCustomValueTypes() {
         return values;
     };
 
-    auto list_string_serialize = [](const std::list<std::string> &values) {
-        auto array = json::array();
-        for (const auto &value : values)
-            array[array.size()] = value;
-        return array;
-    };
-
-    auto tags_deserialize = [](const std::shared_ptr<CGame> &, const json &object) {
-        return json_array_to_tags(object);
-    };
-
-    auto tags_serialize = [](const CTags &tags) { return tags_to_json_array(tags); };
-
     registerSetValueCodec<std::string>();
-    CTypes::registerJsonType<std::list<std::string>>(list_string_serialize, list_string_deserialize);
-    CTypes::registerJsonType<CTags>(tags_serialize, tags_deserialize);
+    CTypes::registerJsonType<std::list<std::string>>(
+        [](const std::list<std::string> &values) { return toJsonArray(values); }, readStringList);
+    CTypes::registerJsonType<CTags>(
+        [](const CTags &tags) { return toJsonArray(tags, [](CTag tag) { return std::string(CTags::toString(tag)); }); },
+        [](const std::shared_ptr<CGame> &, const json &array) {
+            CTags tags;
+            for (const auto &value : array)
+                tags.insert(CTags::fromString(value.get<std::string>()));
+            return tags;
+        });
     registerSetValueCodec<int>();
     registerMapValueCodec<std::string, std::string>();
     registerMapValueCodec<std::string, int>();
