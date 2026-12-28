@@ -18,8 +18,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #pragma once
 
 #include "CGamePanel.h"
-
-#include <vector>
+#include "gui/CTextParagraphs.h"
 
 // TODO: unify with CTextWidget
 class CGameTextPanel : public CGamePanel {
@@ -46,12 +45,7 @@ class CGameTextPanel : public CGamePanel {
     double measuredTextScale = 0;
     std::shared_ptr<SDL_Rect> bodyRect;
     std::shared_ptr<SDL_Rect> continueRect;
-    struct Paragraph {
-        std::string text;
-        int y;
-        int height;
-    };
-    std::vector<Paragraph> paragraphs;
+    TextLayout::Paragraphs paragraphs;
 
     void measureContent(const std::shared_ptr<CGui> &gui, int width, int height);
     void fitContent(const std::shared_ptr<CGui> &gui) override;

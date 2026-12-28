@@ -23,7 +23,6 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "gui/CUiTheme.h"
 
 #include <algorithm>
-#include <sstream>
 
 std::string CGameTextPanel::getText() { return text; }
 
@@ -42,22 +41,9 @@ void CGameTextPanel::measureContent(const std::shared_ptr<CGui> &gui, int width,
         paragraphs.clear();
         auto textManager = gui->getTextManager();
         const int lineHeight = textManager->measureText("Ag", width).second;
-        std::istringstream lines(text);
-        std::string line;
-        while (std::getline(lines, line)) {
-            std::size_t offset = 0;
-            do {
-                auto end = std::min(offset + 1024, line.size());
-                while (end < line.size() && end > offset && (static_cast<unsigned char>(line[end]) & 0xc0) == 0x80) {
-                    --end;
-                }
-                const auto part = line.substr(offset, end - offset);
-                const int paragraphHeight = std::max(lineHeight, textManager->measureText(part, width).second);
-                paragraphs.push_back({part, contentHeight, paragraphHeight});
-                contentHeight += paragraphHeight;
-                offset = end;
-            } while (offset < line.size());
-        }
+        TextLayout::appendParagraphs(paragraphs, text, contentHeight, [&](const std::string &chunk) {
+            return std::max(lineHeight, textManager->measureText(chunk, width).second);
+        });
         measuredWidth = width;
         measuredScale = gui->getUiScale();
         measuredTextScale = gui->getTextScale();

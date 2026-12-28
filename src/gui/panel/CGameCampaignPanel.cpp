@@ -25,7 +25,6 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "gui/object/CWidget.h"
 
 #include <algorithm>
-#include <sstream>
 
 bool CGameCampaignPanel::awaitDismissal() {
     return gui_async::run(this->ptr<CGameCampaignPanel>(), awaitDismissalAsync());
@@ -152,22 +151,9 @@ void CGameCampaignPanel::renderBody(std::shared_ptr<CGui> gui, std::shared_ptr<S
         paragraphs.clear();
         bodyHeight = art.inset;
         const int lineHeight = gui->getTextManager()->measureText("Ag", textRect->w, "dialogue").second;
-        std::istringstream lines(body);
-        std::string line;
-        while (std::getline(lines, line)) {
-            std::size_t offset = 0;
-            do {
-                auto end = std::min(offset + 1024, line.size());
-                while (end < line.size() && end > offset && (static_cast<unsigned char>(line[end]) & 0xc0) == 0x80)
-                    --end;
-                const auto part = line.substr(offset, end - offset);
-                const int height =
-                    std::max(lineHeight, gui->getTextManager()->measureText(part, textRect->w, "dialogue").second);
-                paragraphs.push_back({part, bodyHeight, height});
-                bodyHeight += height;
-                offset = end;
-            } while (offset < line.size());
-        }
+        TextLayout::appendParagraphs(paragraphs, body, bodyHeight, [&](const std::string &chunk) {
+            return std::max(lineHeight, gui->getTextManager()->measureText(chunk, textRect->w, "dialogue").second);
+        });
         measuredWidth = textRect->w;
         measuredTextScale = gui->getTextScale();
         measuredInset = art.inset;

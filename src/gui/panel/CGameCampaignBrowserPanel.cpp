@@ -20,12 +20,12 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "gui/CGuiTasks.h"
 #include "gui/CLayout.h"
 #include "gui/CTextManager.h"
+#include "gui/CTextParagraphs.h"
 #include "gui/CUiTheme.h"
 #include "gui/CUiArtwork.h"
 
 #include <algorithm>
 #include <cstdlib>
-#include <sstream>
 #include <stdexcept>
 
 namespace {
@@ -766,29 +766,18 @@ void CGameCampaignBrowserPanel::renderDetail(std::shared_ptr<CGui> gui, std::sha
         detailParagraphs.clear();
         int y = artwork.inset;
         const int lineHeight = gui->getTextManager()->measureText("Ag", textRect->w, "body").second;
-        std::istringstream lines(detailText);
-        std::string line;
-        while (std::getline(lines, line)) {
-            if ((compactLayout || characterChoices) && line.empty()) {
+        TextLayout::forEachChunk(detailText, [&](std::string part) {
+            if ((compactLayout || characterChoices) && part.empty()) {
                 y += sectionGap;
-                continue;
+                return;
             }
-            std::size_t offset = 0;
-            do {
-                auto end = std::min(offset + 1024, line.size());
-                while (end < line.size() && end > offset && (static_cast<unsigned char>(line[end]) & 0xc0) == 0x80)
-                    --end;
-                const auto part = line.substr(offset, end - offset);
-                const bool heading =
-                    selectedIndex >= 0 && detailParagraphs.empty() && part.starts_with(options[selectedIndex].label);
-                const auto role = heading ? "heading" : "body";
-                const int height =
-                    std::max(lineHeight, gui->getTextManager()->measureText(part, textRect->w, role).second);
-                detailParagraphs.push_back({part, y, height, heading});
-                y += height;
-                offset = end;
-            } while (offset < line.size());
-        }
+            const bool heading =
+                selectedIndex >= 0 && detailParagraphs.empty() && part.starts_with(options[selectedIndex].label);
+            const auto role = heading ? "heading" : "body";
+            const int height = std::max(lineHeight, gui->getTextManager()->measureText(part, textRect->w, role).second);
+            detailParagraphs.push_back({std::move(part), y, height, heading});
+            y += height;
+        });
         detailMeasuredWidth = textRect->w;
         detailMeasuredTextScale = gui->getTextScale();
         detailMeasuredInset = artwork.inset;

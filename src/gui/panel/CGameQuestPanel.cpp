@@ -29,7 +29,6 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "object/CQuest.h"
 
 #include <algorithm>
-#include <sstream>
 
 namespace {
 void append_quest_line(std::string &text, const std::shared_ptr<CQuest> &quest, bool completed) {
@@ -137,28 +136,9 @@ void CGameQuestPanel::refreshScrollLayout(const std::shared_ptr<CGui> &gui) {
     if (paragraphLayoutDirty || paragraphWidth != width) {
         paragraphs.clear();
         contentHeight = 0;
-        std::istringstream lines(cachedQuestText);
-        std::string line;
-        while (std::getline(lines, line)) {
-            // Keep each texture below the text manager's byte limit; long journals
-            // must remain readable even when their combined text exceeds that limit.
-            constexpr std::size_t chunkSize = 1024;
-            std::size_t offset = 0;
-            do {
-                auto end = std::min(offset + chunkSize, line.size());
-                while (end < line.size() && end > offset && (static_cast<unsigned char>(line[end]) & 0xc0) == 0x80) {
-                    --end;
-                }
-                if (end == offset) {
-                    end = std::min(offset + chunkSize, line.size());
-                }
-                auto chunk = line.substr(offset, end - offset);
-                const int height = measureParagraphHeight(textManager, chunk, width);
-                paragraphs.push_back({std::move(chunk), contentHeight, height});
-                contentHeight += height;
-                offset = end;
-            } while (offset < line.size());
-        }
+        TextLayout::appendParagraphs(paragraphs, cachedQuestText, contentHeight, [&](const std::string &chunk) {
+            return measureParagraphHeight(textManager, chunk, width);
+        });
         paragraphWidth = width;
         paragraphLayoutDirty = false;
     }

@@ -18,8 +18,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #pragma once
 
 #include "CGamePanel.h"
-
-#include <vector>
+#include "gui/CTextParagraphs.h"
 
 class CGameQuestionPanel : public CGamePanel {
     V_META(CGameQuestionPanel, CGamePanel,
@@ -75,12 +74,7 @@ class CGameQuestionPanel : public CGamePanel {
     std::string confirmLabel = "Confirm";
     std::string cancelLabel = "Cancel";
     bool focusedAnswer = false;
-    struct Paragraph {
-        std::string text;
-        int y;
-        int height;
-    };
-    std::vector<Paragraph> paragraphs;
+    TextLayout::Paragraphs paragraphs;
     int measuredWidth = 0;
     double measuredScale = 0;
     double measuredTextScale = 0;

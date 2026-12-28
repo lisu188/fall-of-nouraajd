@@ -24,7 +24,6 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "gui/object/CWidget.h"
 
 #include <algorithm>
-#include <sstream>
 
 std::string CGameQuestionPanel::getQuestion() { return question; }
 
@@ -144,22 +143,9 @@ void CGameQuestionPanel::renderQuestion(std::shared_ptr<CGui> gui, std::shared_p
         paragraphs.clear();
         contentHeight = 0;
         const int lineHeight = std::max(1, textManager->measureText("Ag", width).second);
-        std::istringstream lines(question);
-        std::string line;
-        while (std::getline(lines, line)) {
-            std::size_t offset = 0;
-            do {
-                auto end = std::min(offset + 1024, line.size());
-                while (end < line.size() && end > offset && (static_cast<unsigned char>(line[end]) & 0xc0) == 0x80) {
-                    --end;
-                }
-                const auto chunk = line.substr(offset, end - offset);
-                const int height = std::max(lineHeight, textManager->measureText(chunk, width).second);
-                paragraphs.push_back({chunk, contentHeight, height});
-                contentHeight += height;
-                offset = end;
-            } while (offset < line.size());
-        }
+        TextLayout::appendParagraphs(paragraphs, question, contentHeight, [&](const std::string &chunk) {
+            return std::max(lineHeight, textManager->measureText(chunk, width).second);
+        });
     }
     if (contentHeight > viewport->h) {
         const std::string label = "Scroll or PgUp / PgDn to review";
