@@ -3411,6 +3411,158 @@ class BaldursGateCityContentTest(unittest.TestCase):
         self.assertEqual((1, 30000), (wand["quantity"], wand["price"]))
         self.assertEqual([5, 4, 3], wand["charges"])
 
+    def pendingInventoryAction(self, action):
+        model = CityModel(agility=18)
+        actor = model.actor("Black Lily", sourceStore="STOBLACK")
+        model.clock.setStringProperty(
+            "storeDefinitions", json.dumps({"STOBLACK": RELOCATION_SOURCE["stores"]["STOBLACK"]})
+        )
+        if action == "takeCompanionItem":
+            model.clock.setStringProperty("plugin_cityRoster", json.dumps([actor.getName()]))
+            model.clock.setObjectProperty("plugin_cityCompanion_" + actor.getName(), actor)
+        source, target = (model.player, actor) if action == "sell" else (actor, model.player)
+        item = model.item(
+            "DART02",
+            source,
+            plugin_citySoldToStore=action == "buyBack",
+            plugin_cityTradeable=True,
+            plugin_cityValue=8,
+            plugin_cityItemType=24,
+            plugin_cityStackSize=80,
+            plugin_cityQuantity=5,
+        )
+        dialog = model.dialog(actor)
+        flow = getattr(dialog, action + "Flow")()
+        next(flow)
+        return model, actor, source, target, item, flow
+
+    def assertInventoryUnchanged(self, model, actor, source, target, item, *, sold):
+        self.assertIn(item, source.items)
+        self.assertNotIn(item, target.items)
+        self.assertEqual(100, model.player.getGold())
+        self.assertEqual(5, item.getNumericProperty("plugin_cityQuantity"))
+        self.assertEqual(sold, item.getBoolProperty("plugin_citySoldToStore"))
+        self.assertFalse(item.getBoolProperty("plugin_cityStolen"))
+        self.assertFalse(model.game_map.getBoolProperty("plugin_cityTheft_" + actor.getName()))
+        self.assertFalse(model.game_map.getBoolProperty("plugin_cityHistoryFrozen"))
+
+    def testPendingInventoryActionsRejectStaleActorsSessionsAndPermissions(self):
+        for action in ("sell", "buyBack", "pickPocket", "takeCompanionItem"):
+            for mutation in ("left", "replaced", "walked", "rebound", "item", "permission"):
+                with self.subTest(action=action, mutation=mutation):
+                    model, actor, source, target, item, flow = self.pendingInventoryAction(action)
+                    if mutation in ("left", "replaced"):
+                        model.game_map.removeObject(actor)
+                        if mutation == "replaced":
+                            replacement = model.actor("Black Lily", sourceStore="STOBLACK")
+                            model.game_map.removeObject(replacement)
+                            replacement.name = actor.getName()
+                            model.game_map.addObject(replacement)
+                            self.assertIs(replacement, model.game_map.getObjectByName(actor.getName()))
+                    elif mutation == "walked":
+                        model.player.moveTo(20, 25, 0)
+                    elif mutation == "rebound":
+                        model.map_binding_epoch += 1
+                    elif mutation == "item":
+                        item.setBoolProperty("plugin_cityUndroppable", True)
+                        if action == "buyBack":
+                            item.setBoolProperty("plugin_citySoldToStore", False)
+                    elif action == "takeCompanionItem":
+                        model.clock.setStringProperty("plugin_cityRoster", "[]")
+                    elif action == "pickPocket":
+                        item.setBoolProperty("plugin_cityUnstealable", True)
+                    else:
+                        model.clock.setStringProperty("storeDefinitions", "{}")
+                    with self.assertRaises(StopIteration) as finished:
+                        flow.send(item.getName())
+                    self.assertFalse(finished.exception.value)
+                    self.assertInventoryUnchanged(
+                        model, actor, source, target, item, sold=action == "buyBack" and mutation != "item"
+                    )
+
+    def testInventoryTransfersCommitOnlyAfterChangingBothBags(self):
+        for action in ("sell", "buyBack", "pickPocket", "takeCompanionItem"):
+            for failure in ("refuseRemoval", "refuseDelivery", "interrupt", "rebind"):
+                with self.subTest(action=action, failure=failure):
+                    model, actor, source, target, item, flow = self.pendingInventoryAction(action)
+                    add = target.addItem
+
+                    def deliver(value):
+                        if failure == "refuseDelivery":
+                            return
+                        add(value)
+                        if failure == "interrupt":
+                            raise RuntimeError("interrupted inventory callback")
+                        model.map_binding_epoch += 1
+
+                    if failure == "refuseRemoval":
+                        name = "removeItem" if action == "sell" else "removeQuestItem"
+                        refusal = patch.object(source, name, return_value=None)
+                    else:
+                        refusal = patch.object(target, "addItem", side_effect=deliver)
+                    with refusal:
+                        if failure == "interrupt":
+                            with self.assertRaisesRegex(RuntimeError, "interrupted inventory callback"):
+                                flow.send(item.getName())
+                        else:
+                            with self.assertRaises(StopIteration) as finished:
+                                flow.send(item.getName())
+                            self.assertFalse(finished.exception.value)
+                    self.assertInventoryUnchanged(model, actor, source, target, item, sold=action == "buyBack")
+                    model.choice = item.getName()
+                    self.assertTrue(getattr(model.dialog(actor), action)())
+                    self.assertNotIn(item, source.items)
+                    self.assertIn(item, target.items)
+                    self.assertEqual({"sell": 120, "buyBack": 20}.get(action, 100), model.player.getGold())
+
+    def testPendingTradeRejectsChangedStackOrPrice(self):
+        for action in ("sell", "buyBack"):
+            for field in ("plugin_cityQuantity", "plugin_cityValue"):
+                with self.subTest(action=action, field=field):
+                    model, actor, source, target, item, flow = self.pendingInventoryAction(action)
+                    item.setNumericProperty(field, 3)
+                    with self.assertRaises(StopIteration) as finished:
+                        flow.send(item.getName())
+                    self.assertFalse(finished.exception.value)
+                    self.assertIn(item, source.items)
+                    self.assertNotIn(item, target.items)
+                    self.assertEqual(100, model.player.getGold())
+                    self.assertEqual(3, item.getNumericProperty(field))
+                    self.assertFalse(model.game_map.getBoolProperty("plugin_cityHistoryFrozen"))
+
+    def testFiniteStockRefusalOrInterruptionPreservesGoldAndRetry(self):
+        for failure in ("silent", "interrupt", "rebind"):
+            with self.subTest(failure=failure):
+                model = CityModel()
+                actor = model.actor("Merchant", sourceStore="SHOP")
+                dialog = model.dialog(actor)
+                store = {"flags": 1, "stock": [{"item": "DART02", "stock": 1, "price": 15, "quantity": 5}]}
+                model.clock.setStringProperty("storeDefinitions", json.dumps({"SHOP": store}))
+                add = model.player.addItem
+
+                def deliver(item):
+                    if failure == "silent":
+                        return
+                    add(item)
+                    if failure == "interrupt":
+                        raise RuntimeError("interrupted purchase")
+                    model.map_binding_epoch += 1
+
+                with patch.object(model.player, "addItem", side_effect=deliver):
+                    if failure == "interrupt":
+                        with self.assertRaisesRegex(RuntimeError, "interrupted purchase"):
+                            dialog.buyStock("SHOP", 0)
+                    else:
+                        self.assertFalse(dialog.buyStock("SHOP", 0))
+                self.assertEqual([], model.player.items)
+                self.assertEqual(100, model.player.getGold())
+                self.assertEqual(0, model.game_map.getNumericProperty("plugin_cityStockSold_SHOP_0"))
+                self.assertFalse(model.game_map.getBoolProperty("plugin_cityHistoryFrozen"))
+                self.assertTrue(dialog.buyStock("SHOP", 0))
+                self.assertFalse(dialog.buyStock("SHOP", 0))
+                self.assertEqual(85, model.player.getGold())
+                self.assertEqual(1, len(model.player.items))
+
     def testStackSaleAndBuybackPayForSameActualFiveDarts(self):
         model = CityModel()
         merchant = model.actor("Black Lily", sourceStore="STOBLACK")
