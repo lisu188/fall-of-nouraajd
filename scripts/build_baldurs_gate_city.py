@@ -1183,7 +1183,9 @@ def compileCity(source, quests=None):
         )
     width, height, atlas = layoutAreas(areas)
     levels = {region[2] for region in atlas.values()}
-    tiles = {z: [12] * (width * height) for z in levels}
+    # Tile ID zero leaves unused atlas padding to the layer's blocked cityWallTile default.
+    # Every cell inside an area, including every authored wall, is assigned explicitly below.
+    tiles = {z: [0] * (width * height) for z in levels}
     objects = {z: [] for z in levels}
     occupied, adaptations, actor_definitions = set(), [], []
     config = {
@@ -1229,7 +1231,7 @@ def compileCity(source, quests=None):
         while queue:
             current = queue.popleft()
             cx, cy, cz = current
-            if tiles[cz][cy * width + cx] != 12 and (not reserve or current not in occupied):
+            if tiles[cz][cy * width + cx] not in (0, 12) and (not reserve or current not in occupied):
                 if reserve:
                     occupied.add(current)
                 if current != initial:
@@ -1828,7 +1830,7 @@ def compileCity(source, quests=None):
                     x <= nxt[0] < x + w
                     and y <= nxt[1] < y + h
                     and nxt not in visited
-                    and tiles[z][nxt[1] * width + nxt[0]] != 12
+                    and tiles[z][nxt[1] * width + nxt[0]] not in (0, 12)
                 ):
                     visited.add(nxt)
                     queue.append(nxt)

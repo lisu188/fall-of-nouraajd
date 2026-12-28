@@ -298,6 +298,7 @@ class BaldursGateCityEnvironmentTest(unittest.TestCase):
         dialogs = builder.compileDialogs(self.config, readJson(ROOT / "tests/fixtures/baldurs_gate_city_quests.json"))
         for name, field, value in (
             ("cityStreetTile", "canStep", False),
+            ("cityWallTile", "canStep", True),
             ("cityWallTile", "tileType", "water"),
             ("cityWallTile", "movementCost", 7),
             ("cityAr0200Portal13", "targetX", -999),
@@ -308,6 +309,11 @@ class BaldursGateCityEnvironmentTest(unittest.TestCase):
             config = deepcopy(self.config)
             config[name]["properties"][field] = value
             with self.subTest(name=name, field=field):
+                if name == "cityWallTile":
+                    # The blocked fallback is checked before the normalized gameplay digest is built.
+                    with self.assertRaisesRegex(ValueError, "Unreviewed city material fallback"):
+                        withoutAppearance(self.document, config, self.geometry, dialogs)
+                    continue
                 self.assertNotEqual(
                     GAMEPLAY_SHA256,
                     digest(withoutAppearance(self.document, config, self.geometry, dialogs)),
@@ -383,6 +389,10 @@ class BaldursGateCityEnvironmentTest(unittest.TestCase):
             "walkAppearance",
             "blockedAppearance",
             "outside",
+            "materializedPadding",
+            "missingAreaTile",
+            "walkableDefault",
+            "walkableOutOfBounds",
             "class",
             "canStep",
             "tileType",
@@ -402,6 +412,14 @@ class BaldursGateCityEnvironmentTest(unittest.TestCase):
                 layer["data"][index] = 12
             elif mutation == "outside":
                 layer["data"][0] = 26
+            elif mutation == "materializedPadding":
+                layer["data"][expected[1].index(0)] = 12
+            elif mutation == "missingAreaTile":
+                layer["data"][expected[1].index(12)] = 0
+            elif mutation == "walkableDefault":
+                layer["properties"]["default"] = "cityStreetTile"
+            elif mutation == "walkableOutOfBounds":
+                layer["properties"]["outOfBounds"] = "cityStreetTile"
             elif mutation == "class":
                 config[name]["class"] = "RoadTile"
             elif mutation == "image":
@@ -424,6 +442,7 @@ class BaldursGateCityEnvironmentTest(unittest.TestCase):
             for layer in document["layers"]
             if layer["type"] == "tilelayer"
             for gid in set(layer["data"])
+            if gid != 0
         }
         self.assertEqual(set(REVIEWED_TILE_ASSETS), materials)
         self.assertEqual(0, document["tilesets"][0]["columns"])

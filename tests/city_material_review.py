@@ -107,7 +107,8 @@ def reviewedMaterialCells():
     if len(assignments) != 212 or set(assignments) != set(source["areas"]):
         raise ValueError("Reviewed material decisions do not cover every declared area")
     old_cells = {level: [12] * (224 * 192) for level in range(5)}
-    expected = deepcopy(old_cells)
+    # Only the unassigned background differs in storage. Keep the dense baseline for the frozen masks.
+    expected = {level: [0] * len(cells) for level, cells in old_cells.items()}
     gids = {(base, material): gid for gid, (base, material) in enumerate(REVIEWED_VARIANTS, 13)}
     gids.update({(6, "streetCobble"): 6, (12, "stoneWall"): 12})
     for area_id, facts in source["areas"].items():
@@ -193,6 +194,12 @@ def normalizeFloorMaterials(document, config, geometry):
         if layer["type"] != "tilelayer":
             continue
         level = int(layer["properties"]["level"])
+        if (
+            layer["properties"].get("default") != "cityWallTile"
+            or layer["properties"].get("outOfBounds") != "cityWallTile"
+            or config.get("cityWallTile") != BASES[12]
+        ):
+            raise ValueError("Unreviewed city material fallback")
         if level in observed or layer["data"] != expected[level]:
             raise ValueError("Unreviewed city material cell assignment: " + str(level))
         observed.add(level)

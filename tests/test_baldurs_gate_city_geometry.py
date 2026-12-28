@@ -182,6 +182,24 @@ class BaldursGateCityGeometryTest(unittest.TestCase):
             self.assertIn("sourceInventory", row["properties"], name)
             self.assertIn("sourceItemSlots", row["properties"], name)
 
+    def testOnlyUnusedAtlasPaddingIsLeftToTheNativeBlockedFallback(self):
+        occupied = set()
+        for region in self.atlas.values():
+            x, y, z, width, height = region["bounds"]
+            occupied.update((col, row, z) for row in range(y, y + height) for col in range(x, x + width))
+        placed = {
+            (i % self.width, i // self.width, z)
+            for z, layer in self.tile_layers.items()
+            for i, gid in enumerate(layer["data"])
+            if gid != 0
+        }
+        self.assertEqual(84406, len(placed), "Only authored area cells should create persistent terrain objects")
+        self.assertEqual(occupied, placed)
+        self.assertEqual(130634, self.width * self.height * len(self.tile_layers) - len(placed))
+        for layer in self.tile_layers.values():
+            self.assertEqual(self.tile_types[12], layer["properties"]["default"])
+            self.assertIs(False, self.resources[layer["properties"]["default"]]["properties"]["canStep"])
+
     def testTileLayersDeclareNativeBoundsAndBlockedFallback(self):
         for layer in self.document["layers"]:
             if layer["type"] != "tilelayer":
@@ -239,7 +257,7 @@ class BaldursGateCityGeometryTest(unittest.TestCase):
         if z not in self.tile_layers or not (0 <= x < self.width and 0 <= y < self.height):
             return False
         gid = self.tile_layers[z]["data"][y * self.width + x]
-        tile_id = self.tile_types[gid]
+        tile_id = self.tile_layers[z]["properties"]["default"] if gid == 0 else self.tile_types[gid]
         return self.resources[tile_id]["properties"].get("canStep", False)
 
     def rawPosition(self, area_id, source_point):
