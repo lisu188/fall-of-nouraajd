@@ -76,6 +76,11 @@ def projectReviewedCityChanges(config):
     definitions = json.loads(clock["questDefinitions"].removeprefix("city-json:"))
     if clock["questDefinitions"] != "city-json:" + json.dumps(definitions, separators=(",", ":")):
         raise ValueError("Noncanonical city quest encoding")
+    (rescue_quest,) = (row for row in definitions["quests"] if row["id"] == "rescueEltan")
+    (carry,) = (row for row in rescue_quest["outcomes"] if row["id"] == "carry")
+    if carry["at"] != [{"label": "Duke Eltan", "area": "AR0608", "creature": "DELTAN2"}]:
+        raise ValueError("The rescue item must belong to the return visit")
+    del carry["at"][0]["creature"]
     (quest,) = (row for row in definitions["quests"] if row["id"] == "eltanIronThrone")
     # Pin the complete source-backed DELTAN quest from 68562e8d before undoing its two report paths.
     if digest(quest) != "2efbf4166fc93499f2c95d6c85bc93ae3c48ab8a733b49ed1011705a5b42c72f":

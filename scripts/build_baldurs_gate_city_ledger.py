@@ -1124,7 +1124,7 @@ def buildLedger(
                 gaps.append(
                     "Guide-supported selected choice; original DLG branch completeness and native outcome evidence pending."
                 )
-            add(
+            entry = add(
                 f"quest:{row['id']}:{choice_id}",
                 "questChoice",
                 [evidence(f"/quests/{index}", fingerprint(row), quest=True)],
@@ -1149,6 +1149,24 @@ def buildLedger(
                 gaps=gaps,
                 urls=row.get("sources", []),
             )
+            if row["id"] == "rescueEltan" and choice_id in ("carry", "complete"):
+                content = "tests.test_baldurs_gate_city_content.BaldursGateCityContentTest."
+                route = "tests.test_baldurs_gate_city_routes.BaldursGateCityRoutesTest."
+                entry["testStatus"]["nativeCases"] = [f"baldurs-gate-quest-rescueEltan-{choice_id}_Warrior"]
+                if choice_id == "carry":
+                    entry["testStatus"]["modelTests"] = [
+                        content + "testEltanBodyBelongsOnlyToTheReturnVisitActor",
+                        content + "testEltanOldSaveRemovesOnlyMisassignedQuestStockAndKeepsTheRealTransfer",
+                        content + "testEltanCarryRequiresTheActualTransferAndCanRetryAfterFailure",
+                        content + "testEltanStolenBodyCannotBeCarriedTwiceOrBlockAnExistingDelivery",
+                        route + "testEltanCarryRouteVerifiesSourceItemAndReload",
+                    ]
+                else:
+                    entry["testStatus"]["modelTests"] = [
+                        content + "testEltanDeliveryConsumesActualCarriedBodyBeforeJournalYieldAndPaysOnce",
+                        content + "testOldCompletedEltanDeliverySnapshotIsNotRepaidOrRetroactivelyPurged",
+                        route + "testEltanDeliveryRouteMeasuresActualInputAndRecipientBagsAcrossReload",
+                    ]
 
     if tamoko is not None:
         entries.extend(buildTamokoObligations(tamoko, config, script, tamoko_routes))

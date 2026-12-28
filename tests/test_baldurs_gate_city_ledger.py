@@ -1716,6 +1716,20 @@ class BaldursGateCityLedgerFixtureTest(unittest.TestCase):
             self.assertEqual(["baldurs-gate-voleta-maze-warning_Warrior"], row["testStatus"]["nativeCases"])
             self.assertEqual("pending", row["testStatus"]["native"])
 
+    def testEltanOwnershipLedgerBindsTheActualDonorAndDeliveryRoutes(self):
+        rows = {row["id"]: row for row in self.ledger["entries"]}
+        for choice, target in (("carry", "cityAr0608ScriptActorDeltan2"), ("complete", "cityAr0702Actor1")):
+            row = rows["quest:rescueEltan:" + choice]
+            self.assertEqual([target], row["implementation"]["targets"])
+            proof = row["testStatus"]
+            self.assertEqual(["baldurs-gate-quest-rescueEltan-" + choice + "_Warrior"], proof["nativeCases"])
+            self.assertEqual("pending", proof["native"])
+            loader = unittest.TestLoader()
+            self.assertTrue(proof["modelTests"])
+            for test in proof["modelTests"]:
+                self.assertEqual(1, loader.loadTestsFromName(test).countTestCases())
+            self.assertEqual([], loader.errors)
+
     def testSavedLedgerCoversEverySourceObligationAndMatchesCurrentInputs(self):
         self.assertEqual(
             expectedIds(

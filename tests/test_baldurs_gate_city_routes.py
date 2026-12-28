@@ -3696,14 +3696,47 @@ class BaldursGateCityRoutesTest(unittest.TestCase):
         self.assertTrue(driver.contact_acknowledged)
         self.assertEqual((26, 151, 0), driver.position)
 
+    def testEltanCarryRouteVerifiesSourceItemAndReload(self):
+        for mutation in (None, "duplicated", "replaced", "missingFlag"):
+            with self.subTest(mutation=mutation):
+                if mutation:
+                    with self.assertRaises(AssertionError):
+                        self.eltanRouteModel("carry", mutation)
+                else:
+                    model, _, duke, reads, reloads = self.eltanRouteModel("carry")
+                    self.assertEqual(["city-quest-rescueEltan-carry"], reloads)
+                    for owner in (duke, model.player):
+                        for index in (0, 1):
+                            self.assertIn((owner.getName(), index), reads)
+
     def testEltanDeliveryRouteMeasuresActualInputAndRecipientBagsAcrossReload(self):
+        model, harbor, _, reads, reloads = self.eltanRouteModel("complete")
+        self.assertEqual(["city-quest-rescueEltan-complete"], reloads)
+        self.assertIn((harbor.getName(), 0), reads)
+        self.assertIn((harbor.getName(), 1), reads)
+        self.assertEqual(2500, model.player.getNumericProperty("exp"))
+
+    def eltanRouteModel(self, outcome, mutation=None):
         from types import SimpleNamespace
         from unittest.mock import patch
         from tests.test_baldurs_gate_city_content import BaldursGateCityContentTest
 
         fixture = BaldursGateCityContentTest()
-        model, harbor, _duke, _rashad = fixture.eltanDeliveryModel()
+        delivery = outcome == "complete"
+        model, harbor, duke, rashad = fixture.eltanDeliveryModel(carry=delivery)
+        if not delivery:
+            model.kill(rashad)
         reads, reloads = [], []
+
+        def reload(key):
+            reloads.append(key)
+            if mutation == "duplicated":
+                model.item("MISC55", duke)
+            elif mutation == "replaced":
+                model.player.removeQuestItem(lambda item: item.getStringProperty("plugin_citySourceItem") == "MISC55")
+                model.item("MISC55", model.player).name = "replacement"
+            elif mutation == "missingFlag":
+                model.game_map.setBoolProperty("plugin_cityFlag_eltanCarried", False)
 
         def call(owner, method, *args):
             if method == "getItems":
@@ -3732,7 +3765,8 @@ class BaldursGateCityRoutesTest(unittest.TestCase):
             condition=lambda dialog_id, action: getattr(
                 model.dialog(model.game_map.getObjectByName(dialog_id.removesuffix("Dialog"))), action
             )(),
-            saveAndReload=lambda key: reloads.append(key),
+            saveAndReload=reload,
+            game_map=model.game_map,
             check=lambda *_args, **_kwargs: None,
         )
         planner = routes.QuestRoute(driver)
@@ -3740,14 +3774,13 @@ class BaldursGateCityRoutesTest(unittest.TestCase):
         self.assertTrue(
             callable(getattr(routes, "eltanBodyHoldings", None)), "The MCP delivery ownership witness is missing"
         )
-        self.assertEqual((1, 0), routes.eltanBodyHoldings(driver, harbor.getName()))
+        if delivery:
+            self.assertEqual((1, 0), routes.eltanBodyHoldings(driver, harbor.getName()))
         with patch.object(routes, "start"), patch.object(routes, "QuestRoute", return_value=planner):
-            routes.questRoute(driver, "rescueEltan", "complete")
-        self.assertEqual(["city-quest-rescueEltan-complete"], reloads)
-        self.assertEqual((0, 0), routes.eltanBodyHoldings(driver, harbor.getName()))
-        self.assertIn((harbor.getName(), 0), reads)
-        self.assertIn((harbor.getName(), 1), reads)
-        self.assertEqual(2500, model.player.getNumericProperty("exp"))
+            routes.questRoute(driver, "rescueEltan", outcome)
+        if delivery:
+            self.assertEqual((0, 0), routes.eltanBodyHoldings(driver, harbor.getName()))
+        return model, harbor, duke, reads, reloads
 
     def alatosBetrayalRouteModel(self, mutation=None):
         from contextlib import ExitStack

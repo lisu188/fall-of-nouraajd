@@ -1479,6 +1479,11 @@ class QuestRoute:
             delivery_before = (
                 eltanBodyHoldings(self.d, name) if key == "rescueEltan" and outcome["id"] == "complete" else None
             )
+            carried = (
+                eltanCarryItem(self.d, name, carried=False)
+                if key == "rescueEltan" and outcome["id"] == "carry"
+                else None
+            )
 
             if key == "alatosTheft" and outcome["id"] == "complete":
                 self.alatos_betrayal = captureAlatosBetrayal(self.d, self, outcome)
@@ -1499,6 +1504,8 @@ class QuestRoute:
                     assassinsExposed=self.d.flag("plugin_cityFlag_assassinsExposed"),
                     eltanSafe=self.d.flag("plugin_cityFlag_eltanSafe"),
                 )
+            if carried is not None:
+                self.d.test.assertEqual(carried, eltanCarryItem(self.d, name, carried=True))
             if delivery_before is not None:
                 self.d.test.assertEqual(
                     (delivery_before[0] - 1, delivery_before[1]),
@@ -1970,14 +1977,30 @@ def tamokoFinalTopology(d, *, identity, choices, outcome_key, ordinary_reaction=
     d.check("baldursGate.tamoko.final." + identity, True, **receipt)
 
 
-def eltanBodyHoldings(d, harbor_name):
+def eltanCarryItem(d, name, *, carried):
+    duke = d.object(name)
+    d.test.assertEqual("DELTAN2", d.call(duke, "getStringProperty", "sourceCreature"))
+    d.test.assertEqual(carried, d.flag("plugin_cityFlag_eltanCarried"))
+    d.test.assertEqual((1, 0) if carried else (0, 1), eltanBodyHoldings(d, name))
+    owner = d.player if carried else duke
+    (item,) = [
+        item
+        for item in d.call(owner, "getItems")
+        if d.call(item, "getStringProperty", "plugin_citySourceItem") == "MISC55"
+    ]
+    identity = d.call(item, "getName")
+    d.test.assertTrue(identity)
+    return identity
+
+
+def eltanBodyHoldings(d, actor_name):
     return tuple(
         sum(
             max(1, d.call(item, "getNumericProperty", "plugin_cityQuantity"))
             for item in d.call(owner, "getItems")
             if d.call(item, "getStringProperty", "plugin_citySourceItem") == "MISC55"
         )
-        for owner in (d.player, d.object(harbor_name))
+        for owner in (d.player, d.object(actor_name))
     )
 
 
@@ -2012,6 +2035,7 @@ def questRoute(d, key, outcome_key, *, item_first=False):
     prefix = "baldursGate.quest." + key + "." + outcome_key
     before = resources(d)
     delivery_after = eltanBodyHoldings(d, name) if key == "rescueEltan" and outcome_key == "complete" else None
+    carried = eltanCarryItem(d, name, carried=True) if key == "rescueEltan" and outcome_key == "carry" else None
     if key == "petrineRing":
         journal = cityJournalText(d, "cityPetrineRingQuest", completed=True)
         objective, hint, reward = journal
@@ -2030,6 +2054,9 @@ def questRoute(d, key, outcome_key, *, item_first=False):
     if key == "sarevokFinale":
         assertTempleVictory(d)
         d.test.assertEqual(before, resources(d))
+    if carried is not None:
+        d.test.assertEqual(carried, eltanCarryItem(d, name, carried=True), "Reload replaced the carried rescue item")
+        d.test.assertEqual(before, resources(d))
     if delivery_after is not None:
         d.test.assertEqual(
             delivery_after, eltanBodyHoldings(d, name), "Reload must preserve consumed Eltan body ownership"
@@ -2047,6 +2074,7 @@ def questRoute(d, key, outcome_key, *, item_first=False):
         state(d, key) == ("completed" if result.get("terminal", True) and not row.get("repeatable") else "active"),
         sourceId="quest:" + key + ":" + outcome_key,
         itemBeforeAccept=item_first,
+        **({"carriedItem": carried} if carried is not None else {}),
         **betrayal,
     )
     if not outcome.get("effects", {}).get("finale") and d.object(name, required=False):
