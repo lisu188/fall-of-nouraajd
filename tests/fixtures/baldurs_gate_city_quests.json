@@ -2551,7 +2551,8 @@
           "at": [
             {
               "label": "Duke Eltan",
-              "area": "AR0608"
+              "area": "AR0608",
+              "creature": "DELTAN2"
             }
           ],
           "conditions": {

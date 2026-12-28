@@ -300,7 +300,9 @@ def beforeEltanReports(duke_dialog, rescue_dialog):
     duke, rescue = copy.deepcopy((duke_dialog, rescue_dialog))
     first = duke["properties"]["states"][0]["properties"]["options"]
     sick = rescue["properties"]["states"][0]["properties"]["options"]
-    if len(first) != 9 or first[2:4] != [
+    if len(first) != 8 or duke["properties"].get("questIds") != "cityEltanIronThroneQuest":
+        raise ValueError("The first visit cannot grant the rescue objective")
+    if first[2:4] != [
         report(2, "Report that Rieltar has taken the evidence to Candlekeep.", "Complete"),
         report(3, "Report Tuth’s invitation to meet the Iron Throne leaders at Candlekeep.", "Invitation"),
     ]:
@@ -313,6 +315,10 @@ def beforeEltanReports(duke_dialog, rescue_dialog):
             if type(number) is not int or number != index:
                 raise ValueError("Eltan's dialogue option numbering changed")
 
+    if sick[1]["properties"].get("action") != "questRescueEltanCarry":
+        raise ValueError("The return visit must retain the carry action")
+    duke["properties"]["questIds"] = "cityEltanIronThroneQuest,cityRescueEltanQuest"
+    first.insert(4, copy.deepcopy(sick[1]))
     first[2]["properties"]["text"] = "Complete: Eltan: investigate the Iron Throne"
     del first[3]
     rescue["properties"]["questIds"] = "cityEltanIronThroneQuest,cityRescueEltanQuest"
@@ -1424,6 +1430,7 @@ class DialogueContentTest(unittest.TestCase):
             (0, 2, "text", "Different evidence"),
             (0, 3, "condition", "always"),
             (0, 3, "action", "questEltanIronThroneComplete"),
+            (1, 1, "action", "questEltanIronThroneComplete"),
             (1, 1, "number", True),
         ):
             changed = copy.deepcopy(pair)

@@ -3673,6 +3673,130 @@ class BaldursGateCityContentTest(unittest.TestCase):
             self.assertNotIn(body, duke.items)
         return model, harbor, duke, rashad
 
+    def testEltanBodyBelongsOnlyToTheReturnVisitActor(self):
+        model = CityModel(agility=18)
+        config = json.loads((ROOT / "res/maps/baldursGate/config.json").read_text(encoding="utf-8"))
+        model.resources.update(config)
+        healthy = model.createObject("cityAr0608ScriptActorDeltan")
+        model.game_map.addObject(healthy)
+        model.clock.initializeActor(healthy)
+
+        def bodies(owner):
+            return [item for item in owner.getItems() if item.getStringProperty("plugin_citySourceItem") == "MISC55"]
+
+        self.assertEqual([], bodies(healthy))
+        first = config["cityAr0608ScriptActorDeltanDialog"]["properties"]
+        self.assertEqual("cityEltanIronThroneQuest", first["questIds"])
+        self.assertNotIn(
+            "questRescueEltanCarry",
+            [option["properties"].get("action") for option in first["states"][0]["properties"]["options"]],
+        )
+        model.game_map.setNumericProperty("plugin_cityPhase", 7)
+        sick = model.createObject("cityAr0608ScriptActorDeltan2")
+        model.game_map.addObject(sick)
+        model.clock.initializeActor(sick)
+        (body,) = bodies(sick)
+        model.choice = body.getName()
+        self.assertTrue(model.dialog(sick).pickPocket())
+        self.assertEqual([body], bodies(model.player))
+        model.clock.initializeActor(sick)
+        self.assertEqual([], bodies(sick))
+        self.assertEqual([], bodies(healthy))
+
+    def useLegacyEltanSelector(self, model):
+        document = json.loads(json.dumps(DOCUMENT))
+        quest = next(row for row in document["quests"] if row["id"] == "rescueEltan")
+        carry = next(row for row in quest["outcomes"] if row["id"] == "carry")
+        carry["at"] = [{"label": "Duke Eltan", "area": "AR0608"}]
+        model.clock.setStringProperty("questDefinitions", json.dumps(document))
+
+    def testEltanOldSaveRemovesOnlyMisassignedQuestStockAndKeepsTheRealTransfer(self):
+        for later, picked in ((False, False), (False, True), (True, False), (True, True)):
+            with self.subTest(later=later, picked=picked):
+                model, harbor, sick, rashad = self.eltanDeliveryModel(carry=False)
+                healthy = model.actor("Duke Eltan", "AR0608", sourceCreature="DELTAN")
+                self.useLegacyEltanSelector(model)
+                body = next(item for item in sick.items if item.getStringProperty("plugin_citySourceItem") == "MISC55")
+                if later:
+                    model.game_map.removeObject(healthy)
+                    model.clock.setObjectProperty("plugin_cityParked_" + healthy.getName(), healthy)
+                    model.clock.setStringProperty("plugin_cityParkedActors", json.dumps([healthy.getName()]))
+                    if picked:
+                        model.kill(rashad)
+                        self.assertTrue(model.dialog(sick).questRescueEltanCarry())
+                else:
+                    model.game_map.setNumericProperty("plugin_cityPhase", 5)
+                    model.game_map.removeObject(sick)
+                source = model.player if picked and not later else healthy
+                spurious = model.item("MISC55", source, plugin_cityQuestRewardStock=True)
+                if later and not picked:
+                    # In this save the player took the erroneous copy before leaving the first visit.
+                    healthy.removeQuestItem(lambda item: item is spurious)
+                    model.player.addItem(spurious)
+                    source = model.player
+                retained = model.item("BOOK68", healthy)
+                unrelated = model.item("MISC55", healthy)
+                with patch.object(type(model.clock), "ensureCitySourceKillXp", return_value=True):
+                    list(model.clock.resumeAfterVerifiedLoadFlow())
+                    list(model.clock.resumeAfterVerifiedLoadFlow())
+                self.assertNotIn(spurious, source.items)
+                self.assertIn(retained, healthy.items)
+                self.assertIn(unrelated, healthy.items)
+                updated = decodeCityData(model.clock.getStringProperty("questDefinitions"))
+                rescue = next(row for row in updated["quests"] if row["id"] == "rescueEltan")
+                outcome = next(row for row in rescue["outcomes"] if row["id"] == "carry")
+                self.assertEqual("DELTAN2", outcome["at"][0]["creature"])
+                if later:
+                    self.assertIn(body, model.player.items if picked else sick.items)
+                    self.assertEqual(picked, model.game_map.getBoolProperty("plugin_cityFlag_eltanCarried"))
+
+    def testEltanCarryRequiresTheActualTransferAndCanRetryAfterFailure(self):
+        for failure in ("refusedRemoval", "refusedDelivery", "interruptedDelivery"):
+            with self.subTest(failure=failure):
+                model, harbor, duke, rashad = self.eltanDeliveryModel(carry=False)
+                model.kill(rashad)
+                dialog = model.dialog(duke)
+                body = next(item for item in duke.items if item.getStringProperty("plugin_citySourceItem") == "MISC55")
+                before = model.player.getGold(), model.player.getNumericProperty("exp")
+                if failure == "refusedRemoval":
+                    refusal = patch.object(duke, "removeQuestItem", return_value=None)
+                elif failure == "refusedDelivery":
+                    refusal = patch.object(model.player, "addItem", return_value=None)
+                else:
+                    refusal = patch.object(model.player, "addItem", side_effect=RuntimeError("delivery interrupted"))
+                with refusal:
+                    if failure == "interruptedDelivery":
+                        with self.assertRaisesRegex(RuntimeError, "delivery interrupted"):
+                            dialog.questRescueEltanCarry()
+                    else:
+                        self.assertFalse(dialog.questRescueEltanCarry())
+                self.assertIn(body, duke.items)
+                self.assertNotIn(body, model.player.items)
+                self.assertFalse(model.game_map.getBoolProperty("plugin_cityFlag_eltanCarried"))
+                self.assertEqual(before, (model.player.getGold(), model.player.getNumericProperty("exp")))
+                self.assertTrue(dialog.canQuestRescueEltanCarry())
+                self.assertTrue(dialog.questRescueEltanCarry())
+                self.assertFalse(dialog.canQuestRescueEltanCarry())
+                self.assertNotIn(body, duke.items)
+                self.assertIn(body, model.player.items)
+                self.assertTrue(model.dialog(harbor).questRescueEltanComplete())
+                self.assertEqual(before[1] + 2500, model.player.getNumericProperty("exp"))
+
+    def testEltanStolenBodyCannotBeCarriedTwiceOrBlockAnExistingDelivery(self):
+        model, harbor, duke, rashad = self.eltanDeliveryModel(carry=False)
+        model.kill(rashad)
+        body = next(item for item in duke.items if item.getStringProperty("plugin_citySourceItem") == "MISC55")
+        model.player.stats.setNumericProperty("agility", 18)
+        model.choice = body.getName()
+        dialog = model.dialog(duke)
+        self.assertTrue(dialog.pickPocket())
+        self.assertFalse(dialog.canQuestRescueEltanCarry())
+        self.assertFalse(dialog.questRescueEltanCarry())
+        self.assertFalse(model.game_map.getBoolProperty("plugin_cityFlag_eltanCarried"))
+        self.assertTrue(model.dialog(harbor).questRescueEltanComplete())
+        self.assertEqual(2500, model.player.getNumericProperty("exp"))
+        self.assertNotIn(body, model.player.items)
+
     def testEltanDeliveryConsumesActualCarriedBodyBeforeJournalYieldAndPaysOnce(self):
         model, harbor, _duke, _rashad = self.eltanDeliveryModel()
         body = next(item for item in model.player.items if item.getStringProperty("plugin_citySourceItem") == "MISC55")
@@ -3814,6 +3938,12 @@ class BaldursGateCityContentTest(unittest.TestCase):
             before, (model.player.getGold(), model.player.getNumericProperty("exp"), model.player.items, harbor.items)
         )
         self.assertIn(body, harbor.items)
+        self.useLegacyEltanSelector(model)
+        with patch.object(type(model.clock), "ensureCitySourceKillXp", return_value=True):
+            list(model.clock.resumeAfterVerifiedLoadFlow())
+        self.assertIn(body, harbor.items)
+        self.assertFalse(model.dialog(harbor).questRescueEltanComplete())
+        self.assertEqual(saved["xp"], model.player.getNumericProperty("exp"))
 
     def testConsumedEltanInputDoesNotChangeDefaultQuestItemTransfers(self):
         model = CityModel(intelligence=12)

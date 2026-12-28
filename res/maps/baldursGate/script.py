@@ -800,6 +800,25 @@ def load(self, context):
                 if hasItems(owner, requirement):
                     return
 
+    def transferPossession(owner, recipient, item):
+        if item not in owner.getItems() or item in recipient.getItems():
+            return False
+        moved = False
+        try:
+            owner.removeQuestItem(lambda candidate: candidate is item)
+            if item in owner.getItems():
+                return False
+            recipient.addItem(item)
+            moved = item in recipient.getItems() and item not in owner.getItems()
+            return moved
+        finally:
+            # Inventory callbacks may refuse a change or raise after changing the bag.
+            if not moved:
+                if item in recipient.getItems():
+                    recipient.removeQuestItem(lambda candidate: candidate is item)
+                if item not in recipient.getItems() and item not in owner.getItems():
+                    owner.addItem(item)
+
     def takeItems(owner, requirement, recipient=None):
         if not hasItems(owner, requirement):
             return False
@@ -3171,6 +3190,12 @@ def load(self, context):
             notify(self, row["title"] + " is recorded in your journal.")
             return True
 
+        def eltanBody(self):
+            actor = self.actor()
+            if not actor or actor.getStringProperty("sourceCreature") != "DELTAN2":
+                return None
+            return firstMatch((item for item in actor.getItems() if sourceCode(item) == "MISC55"), None)
+
         def canQuestOutcome(self, key, outcome_key):
             # Old saves may still contain the label-based finale outcome. Only the death trigger owns it.
             if key == "sarevokFinale":
@@ -3193,6 +3218,8 @@ def load(self, context):
             outcome = firstMatch((entry for entry in row["outcomes"] if entry["id"] == outcome_key), None)
             if not outcome or not any(matches(self.actor(), selector) for selector in outcome.get("at", row["givers"])):
                 return False
+            if key == "rescueEltan" and outcome_key == "carry" and self.eltanBody() is None:
+                return False
             if key == "fentenShells" and outcome_key == "complete":
                 return not self.actor().getBoolProperty("plugin_cityFentenTrading") and bool(self.fentenShellLot())
             return applyCondition(self, outcome.get("conditions", {})) and not world(self).getBoolProperty(
@@ -3208,6 +3235,11 @@ def load(self, context):
             row = quest(self, key)
             outcome = firstMatch(entry for entry in row["outcomes"] if entry["id"] == outcome_key)
             effects = outcome.get("effects", {})
+            if key == "rescueEltan" and outcome_key == "carry":
+                # This item is the objective itself. An optional reward may already have been stolen.
+                if not transferPossession(self.actor(), hero(self), self.eltanBody()):
+                    return False
+                effects = dict(effects, items=[item for item in effects["items"] if item["item"] != "MISC55"])
             if key == "rescueEltan" and outcome_key == "complete":
                 # Retained quest definitions from older saves also require the audited body disposal.
                 effects = dict(
@@ -9740,6 +9772,7 @@ def load(self, context):
                 return
             self.restoreInteriorLabels()
             restoreNadineQuest(self)
+            self.restoreEltanStock()
             if currentArea(self) == "AR0111":
                 self.settleDucalCaptive()
             self.restoreLegacyItemNames()
@@ -9762,6 +9795,57 @@ def load(self, context):
             if False:
                 yield None
 
+        def inventoryHolders(self):
+            game_map = world(self)
+            player = game_map.getPlayer()
+            holders = set(game_map.getObjects())
+            holders.add(player)
+            for prefix, names in (
+                ("plugin_cityParked_", read(self, "plugin_cityParkedActors", [])),
+                ("plugin_cityCompanion_", read(self, "plugin_cityRoster", [])),
+                ("plugin_cityCorpse_", read(game_map, "plugin_cityDeaths", {})),
+            ):
+                for name in names:
+                    retained = optionalObjectProperty(self, prefix + name)
+                    if retained:
+                        holders.add(retained)
+            return holders
+
+        def restoreEltanStock(self):
+            document = read(self, "questDefinitions", {})
+            rows = document.get("quests", []) if isinstance(document, dict) else document
+            rescue = firstMatch((row for row in rows if row["id"] == "rescueEltan"), None)
+            if not rescue:
+                return
+            carry = firstMatch((row for row in rescue["outcomes"] if row["id"] == "carry"), None)
+            if not carry or carry.get("at") != [{"label": "Duke Eltan", "area": "AR0608"}]:
+                return
+
+            # Only the later actor can supply the body. Older records used the shared display name.
+            game_map = world(self)
+            before_return = (game_map.getNumericProperty("plugin_cityPhase") or 5) < 7
+            done = game_map.getBoolProperty("plugin_cityFlag_eltanSafe")
+            stock = [
+                (owner, item)
+                for owner in self.inventoryHolders()
+                if isinstance(owner, CCreature) or owner is hero(self)
+                for item in owner.getItems()
+                if sourceCode(item) == "MISC55" and item.getBoolProperty("plugin_cityQuestRewardStock")
+            ]
+            sick = {"area": "AR0608", "creature": "DELTAN2"}
+            still_held = any(matches(owner, sick) for owner, _ in stock)
+            for owner, item in stock:
+                if matches(owner, sick):
+                    continue
+                healthy = matches(owner, {"area": "AR0608", "creature": "DELTAN"})
+                # A completed legacy delivery may still have the real item at the harbor.
+                if healthy or (not done and (before_return or still_held)):
+                    owner.removeQuestItem(lambda candidate: candidate is item)
+                    if item in owner.getItems():
+                        return
+            carry["at"][0]["creature"] = "DELTAN2"
+            write(self, "questDefinitions", document)
+
         def restoreLegacyItemNames(self):
             if self.getBoolProperty("plugin_cityItemNamesCurrent"):
                 return
@@ -9777,20 +9861,8 @@ def load(self, context):
                     labels[code] = template.getStringProperty("label")
                 item.setStringProperty("label", labels[code])
 
-            game_map = world(self)
-            player = game_map.getPlayer()
-            holders = set(game_map.getObjects())
-            holders.add(player)
-            for prefix, names in (
-                ("plugin_cityParked_", read(self, "plugin_cityParkedActors", [])),
-                ("plugin_cityCompanion_", read(self, "plugin_cityRoster", [])),
-                ("plugin_cityCorpse_", read(game_map, "plugin_cityDeaths", {})),
-            ):
-                for name in names:
-                    retained = optionalObjectProperty(self, prefix + name)
-                    if retained:
-                        holders.add(retained)
-            for obj in holders:
+            player = hero(self)
+            for obj in self.inventoryHolders():
                 if obj is player or isinstance(obj, CCreature):
                     for item in possessions(obj):
                         restore(item)
