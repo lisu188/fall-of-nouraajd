@@ -36,8 +36,10 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include <limits>
 #include <mutex>
 #include <stdexcept>
+#include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 #include <vhex.h>
 
@@ -757,11 +759,24 @@ std::shared_ptr<json> primitiveValuesConfig(const std::shared_ptr<CGameObject> &
     return CJsonUtil::clone(&(*values)["values"]);
 }
 
-template <typename T> bool isPrimitiveMapWrapper() {
-    const auto type = std::type_index(typeid(T));
-    return type == std::type_index(typeid(CMapStringString)) || type == std::type_index(typeid(CMapStringInt)) ||
-           type == std::type_index(typeid(CMapIntString)) || type == std::type_index(typeid(CMapIntInt));
-}
+// Only a registered wrapper for this exact pointer type can consume the property.
+template <typename... Wrappers> struct PrimitiveWrappers {
+    template <typename Visit> static auto lookup(std::type_index property, Visit visit) {
+        using Result = std::invoke_result_t<Visit, std::type_identity<Wrappers...[0]>>;
+        Result result{};
+        auto match = [&]<typename T>(std::type_identity<T> tag) {
+            if (property != typeid(std::shared_ptr<T>) || !CTypes::isPrimitiveType<T>())
+                return false;
+            result = visit(tag);
+            return true;
+        };
+        static_cast<void>((match(std::type_identity<Wrappers>{}) || ...));
+        return result;
+    }
+};
+
+using CollectionWrappers =
+    PrimitiveWrappers<CListString, CListInt, CMapStringString, CMapStringInt, CMapIntString, CMapIntInt>;
 
 template <typename T> bool isCompatiblePrimitiveObjectConfig(const std::shared_ptr<CGame> &game, const json *value) {
     std::string class_name;
@@ -780,75 +795,30 @@ template <typename T> bool isCompatiblePrimitiveObjectConfig(const std::shared_p
     return type && CSerializationConstructionGuard::metadata(type)->inherits(T::static_meta()->name());
 }
 
-template <typename T> bool shouldKeepPrimitiveObjectConfig(const std::shared_ptr<CGame> &game, const json *value) {
-    if (!CJsonUtil::isObject(value)) {
-        return false;
-    }
-    return !isPrimitiveMapWrapper<T>() || value->contains("properties") ||
-           isCompatiblePrimitiveObjectConfig<T>(game, value);
-}
-
-template <typename T>
 std::shared_ptr<json> primitiveObjectConfig(const std::shared_ptr<CGame> &game, std::type_index property,
                                             const json *value) {
-    if (property != std::type_index(typeid(std::shared_ptr<T>)) || !CTypes::isPrimitiveType<T>() ||
-        shouldKeepPrimitiveObjectConfig<T>(game, value)) {
-        return nullptr;
-    }
+    return CollectionWrappers::lookup(property, [&]<typename T>(std::type_identity<T>) -> std::shared_ptr<json> {
+        // In a flattened map "ref" and "class" can be ordinary keys. Only preserve genuine object configs.
+        using Values = decltype(std::declval<T &>().getValues());
+        if (CJsonUtil::isObject(value) && (!fn::MapLike<Values> || value->contains("properties") ||
+                                           isCompatiblePrimitiveObjectConfig<T>(game, value)))
+            return nullptr;
 
-    auto config = std::make_shared<json>();
-    (*config)["class"] = T::static_meta()->name();
-    (*config)["properties"]["values"] = *value;
-    return config;
-}
-
-std::shared_ptr<json> primitiveObjectConfig(const std::shared_ptr<CGame> &game, std::type_index property,
-                                            const json *value) {
-    if (auto config = primitiveObjectConfig<CListString>(game, property, value)) {
+        auto config = std::make_shared<json>();
+        (*config)["class"] = T::static_meta()->name();
+        (*config)["properties"]["values"] = *value;
         return config;
-    }
-    if (auto config = primitiveObjectConfig<CListInt>(game, property, value)) {
-        return config;
-    }
-    if (auto config = primitiveObjectConfig<CMapStringString>(game, property, value)) {
-        return config;
-    }
-    if (auto config = primitiveObjectConfig<CMapStringInt>(game, property, value)) {
-        return config;
-    }
-    if (auto config = primitiveObjectConfig<CMapIntString>(game, property, value)) {
-        return config;
-    }
-    return primitiveObjectConfig<CMapIntInt>(game, property, value);
-}
-
-// The registered primitive wrappers (CList*/CMap*) all expose their value through a "values"
-// collection (a std::set or std::map). A flattened primitive therefore always deserializes from a
-// JSON array or object; a bare scalar can never be a valid flattened form for such a property.
-bool isPrimitiveCollectionValueType(std::type_index valueType) {
-    return valueType != std::type_index(typeid(int)) && valueType != std::type_index(typeid(std::string)) &&
-           valueType != std::type_index(typeid(bool));
-}
-
-template <typename T> bool isPrimitiveCollectionPointer(std::type_index property) {
-    if (property != std::type_index(typeid(std::shared_ptr<T>)) || !CTypes::isPrimitiveType<T>()) {
-        return false;
-    }
-    auto valueType = CTypes::primitiveValueType<T>();
-    return valueType && isPrimitiveCollectionValueType(*valueType);
+    });
 }
 
 bool isPrimitiveCollectionPointer(std::type_index property) {
-    return isPrimitiveCollectionPointer<CListString>(property) || isPrimitiveCollectionPointer<CListInt>(property) ||
-           isPrimitiveCollectionPointer<CMapStringString>(property) ||
-           isPrimitiveCollectionPointer<CMapStringInt>(property) ||
-           isPrimitiveCollectionPointer<CMapIntString>(property) || isPrimitiveCollectionPointer<CMapIntInt>(property);
+    return CollectionWrappers::lookup(property, []<typename T>(std::type_identity<T>) {
+        const auto value = CTypes::primitiveValueType<T>();
+        return value && *value != typeid(int) && *value != typeid(std::string) && *value != typeid(bool);
+    });
 }
 
-// Guards scalar-to-collection coercion for primitive-wrapper properties. Returns true when the
-// scalar has been handled (rejected) and the caller must not attempt the underlying scalar
-// assignment. In strict mode an incompatible scalar raises a specific error; otherwise it is
-// skipped so the property keeps its default value instead of being silently mis-typed.
+// Strict reads reject a scalar for a collection. Permissive reads keep the property's default.
 bool rejectScalarForPrimitiveCollection(std::type_index property, const std::string &key,
                                         CSerializationReadContext &context) {
     if (!isPrimitiveCollectionPointer(property)) {
@@ -864,67 +834,55 @@ bool rejectScalarForPrimitiveCollection(std::type_index property, const std::str
     return true;
 }
 
-class CGameObjectPointerSerializer : public CSerializerBase {
+using serialization_detail::ObjectMap;
+using serialization_detail::ObjectPtr;
+using serialization_detail::ObjectSet;
+
+template <typename T> using ObjectReader = T(const std::shared_ptr<CGame> &, const json *, CSerializationReadContext &);
+template <typename T> using ObjectWriter = std::shared_ptr<json>(const T &, CSerializationWriteContext &);
+
+template <typename T, ObjectWriter<T> *write, ObjectReader<T> *read>
+class CGameObjectSerializer final : public CSerializerBase {
   public:
-    CSerializationResult<json> serialize(const std::any &object, CSerializationWriteContext &context) const final {
+    CSerializationResult<json> serialize(const std::any &object, CSerializationWriteContext &context) const override {
         return serializationResult([&]() -> json {
-            auto encoded = object_serialize(vstd::any_cast<std::shared_ptr<CGameObject>>(object), context);
+            auto encoded = write(vstd::any_cast<T>(object), context);
             return std::move(*encoded);
         });
     }
 
     CSerializationResult<std::any> deserialize(const std::shared_ptr<CGame> &game, const json &object,
-                                               CSerializationReadContext &context) const final {
-        return serializationResult([&]() -> std::any { return object_deserialize(game, &object, context); });
+                                               CSerializationReadContext &context) const override {
+        return serializationResult([&]() -> std::any { return read(game, &object, context); });
     }
 };
 
-class CGameObjectSetSerializer : public CSerializerBase {
-  public:
-    CSerializationResult<json> serialize(const std::any &object, CSerializationWriteContext &context) const final {
-        return serializationResult([&]() -> json {
-            auto encoded = array_serialize(vstd::any_cast<std::set<std::shared_ptr<CGameObject>>>(object), context);
-            return std::move(*encoded);
-        });
-    }
-
-    CSerializationResult<std::any> deserialize(const std::shared_ptr<CGame> &game, const json &object,
-                                               CSerializationReadContext &context) const final {
-        return serializationResult([&]() -> std::any { return array_deserialize(game, &object, context); });
-    }
-};
-
-class CGameObjectMapSerializer : public CSerializerBase {
-  public:
-    CSerializationResult<json> serialize(const std::any &object, CSerializationWriteContext &context) const final {
-        return serializationResult([&]() -> json {
-            auto encoded =
-                map_serialize(vstd::any_cast<std::map<std::string, std::shared_ptr<CGameObject>>>(object), context);
-            return std::move(*encoded);
-        });
-    }
-
-    CSerializationResult<std::any> deserialize(const std::shared_ptr<CGame> &game, const json &object,
-                                               CSerializationReadContext &context) const final {
-        return serializationResult([&]() -> std::any { return map_deserialize(game, &object, context); });
-    }
-};
-
+// Only the outer read owns graph preparation and finalization. Nested reads share its context.
+template <typename T>
+T readDocument(const std::shared_ptr<CGame> &game, const std::shared_ptr<json> &document,
+               CSerializationReadContext &context, ObjectReader<T> *read) {
+    CSerializationOperation scope(context);
+    const auto *payload = scope.isRoot() && document ? &context.prepare(game, *document) : document.get();
+    auto result = read(game, payload, context);
+    if (scope.isRoot())
+        context.finish(game);
+    return result;
+}
 } // namespace
 
 std::shared_ptr<CSerializerBase> game_object_pointer_serializer() {
-    static auto serializer = std::make_shared<CGameObjectPointerSerializer>();
-    return serializer;
+    static auto codec = std::make_shared<CGameObjectSerializer<ObjectPtr, object_serialize, object_deserialize>>();
+    return codec;
 }
 
 std::shared_ptr<CSerializerBase> game_object_set_serializer() {
-    static auto serializer = std::make_shared<CGameObjectSetSerializer>();
-    return serializer;
+    static auto codec = std::make_shared<CGameObjectSerializer<ObjectSet, array_serialize, array_deserialize>>();
+    return codec;
 }
 
 std::shared_ptr<CSerializerBase> game_object_map_serializer() {
-    static auto serializer = std::make_shared<CGameObjectMapSerializer>();
-    return serializer;
+    static auto codec = std::make_shared<CGameObjectSerializer<ObjectMap, map_serialize, map_deserialize>>();
+    return codec;
 }
 
 void CSerialization::setProperty(const std::shared_ptr<CGameObject> &object, const std::string &key,
@@ -945,17 +903,7 @@ void CSerialization::setProperty(const std::shared_ptr<CGameObject> &object, con
     const auto &value = operation.isRoot() ? context.prepare(object->getGame(), document) : document;
     CSerializationReadContext::PropertyScope propertyScope(context, key,
                                                            CSerializationConstructionGuard::typeName(object));
-    if (value.is_boolean()) {
-        setBooleanProperty(object, key, value.get<bool>(), context);
-    } else if (value.is_number()) {
-        setNumericProperty(object, key, value.get<int>(), context);
-    } else if (value.is_string()) {
-        setStringProperty(object, key, value.get<std::string>(), context);
-    } else if (value.is_array()) {
-        setArrayProperty(object, getProperty(object, key), key, value, context);
-    } else if (value.is_object()) {
-        setObjectProperty(object, getProperty(object, key), key, value, context);
-    }
+    setPropertyValue(object, key, value, context);
     if (operation.isRoot())
         context.finish(object->getGame());
     CSerializationConstructionGuard::check();
@@ -968,74 +916,51 @@ std::type_index CSerialization::getProperty(const std::shared_ptr<CGameObject> &
     return type;
 }
 
-void CSerialization::setArrayProperty(const std::shared_ptr<CGameObject> &object, std::type_index property,
-                                      const std::string &key, const json &value, CSerializationReadContext &context) {
-    if (auto config = primitiveObjectConfig(object->getGame(), property, &value)) {
-        context.keepDocument(config);
-        setOtherProperty(property, object, key, *config, context);
-        return;
-    }
-    setOtherProperty(property != V_VOID ? property : std::type_index(typeid(std::set<std::shared_ptr<CGameObject>>)),
-                     object, key, value, context);
-}
-
-void CSerialization::setObjectProperty(const std::shared_ptr<CGameObject> &object, std::type_index property,
-                                       const std::string &key, const json &value, CSerializationReadContext &context) {
-    if (auto config = primitiveObjectConfig(object->getGame(), property, &value)) {
-        context.keepDocument(config);
-        setOtherProperty(property, object, key, *config, context);
-        return;
-    }
-    setOtherProperty(property != V_VOID ? property : getGenericPropertyType(&value), object, key, value, context);
-}
-
-void CSerialization::setNumericProperty(const std::shared_ptr<CGameObject> &object, const std::string &key, int value,
-                                        CSerializationReadContext &context) {
-    const auto property = getProperty(object, key);
-    if (property == std::type_index(typeid(std::string)))
-        CSerializationConstructionGuard::callback([&] { object->setStringProperty(key, vstd::str(value)); });
-    else if (!rejectScalarForPrimitiveCollection(property, key, context))
-        CSerializationConstructionGuard::callback([&] { object->setNumericProperty(key, value); });
-}
-
-void CSerialization::setBooleanProperty(const std::shared_ptr<CGameObject> &object, const std::string &key, bool value,
-                                        CSerializationReadContext &context) {
-    const auto property = getProperty(object, key);
-    if (property == std::type_index(typeid(std::string)))
-        CSerializationConstructionGuard::callback([&] { object->setStringProperty(key, vstd::str(value)); });
-    else if (!rejectScalarForPrimitiveCollection(property, key, context))
-        CSerializationConstructionGuard::callback([&] { object->setBoolProperty(key, value); });
-}
-
-void CSerialization::setStringProperty(const std::shared_ptr<CGameObject> &object, const std::string &key,
-                                       const std::string &value, CSerializationReadContext &context) {
-    const auto property = getProperty(object, key);
-    auto coerced = coerceStringProperty(property, value);
-    if (std::holds_alternative<std::string>(coerced)) {
-        if (!rejectScalarForPrimitiveCollection(property, key, context))
-            CSerializationConstructionGuard::callback(
-                [&] { object->setStringProperty(key, std::get<std::string>(coerced)); });
-    } else if (std::holds_alternative<int>(coerced)) {
-        setNumericProperty(object, key, std::get<int>(coerced), context);
-    } else if (std::holds_alternative<bool>(coerced)) {
-        setBooleanProperty(object, key, std::get<bool>(coerced), context);
-    } else if (std::holds_alternative<std::shared_ptr<json>>(coerced)) {
-        auto document = std::get<std::shared_ptr<json>>(coerced);
-        context.keepDocument(document);
-        if (document->is_array()) {
-            setArrayProperty(object, getProperty(object, key), key, *document, context);
-        } else if (document->is_object()) {
-            setObjectProperty(object, getProperty(object, key), key, *document, context);
-        } else if (document->is_boolean()) {
-            setBooleanProperty(object, key, document->get<bool>(), context);
-        } else if (document->is_number()) {
-            setNumericProperty(object, key, document->get<int>(), context);
+void CSerialization::setPropertyValue(const std::shared_ptr<CGameObject> &object, const std::string &key,
+                                      const json &value, CSerializationReadContext &context) {
+    auto setScalar = [&]<typename T>(T scalar) {
+        const auto property = getProperty(object, key);
+        if (property == typeid(std::string)) {
+            CSerializationConstructionGuard::callback([&] { object->setStringProperty(key, vstd::str(scalar)); });
+        } else if (!rejectScalarForPrimitiveCollection(property, key, context)) {
+            CSerializationConstructionGuard::callback([&] {
+                if constexpr (std::same_as<T, bool>)
+                    object->setBoolProperty(key, scalar);
+                else
+                    object->setNumericProperty(key, scalar);
+            });
         }
-    }
-}
+    };
 
-bool CSerialization::isString(const std::shared_ptr<CGameObject> &object, const std::string &key) {
-    return getProperty(object, key) == std::type_index(typeid(std::string));
+    if (value.is_boolean()) {
+        setScalar(value.get<bool>());
+    } else if (value.is_number()) {
+        setScalar(value.get<int>());
+    } else if (value.is_string()) {
+        const auto property = getProperty(object, key);
+        auto coerced = coerceStringProperty(property, value.get<std::string>());
+        if (auto *text = std::get_if<std::string>(&coerced)) {
+            if (!rejectScalarForPrimitiveCollection(property, key, context))
+                CSerializationConstructionGuard::callback([&] { object->setStringProperty(key, *text); });
+        } else if (auto *number = std::get_if<int>(&coerced)) {
+            setScalar(*number);
+        } else if (auto *flag = std::get_if<bool>(&coerced)) {
+            setScalar(*flag);
+        } else if (auto *document = std::get_if<std::shared_ptr<json>>(&coerced)) {
+            context.keepDocument(*document);
+            setPropertyValue(object, key, **document, context);
+        }
+    } else if (value.is_array() || value.is_object()) {
+        auto property = getProperty(object, key);
+        if (auto config = primitiveObjectConfig(object->getGame(), property, &value)) {
+            context.keepDocument(config);
+            setOtherProperty(property, object, key, *config, context);
+            return;
+        }
+        if (property == V_VOID)
+            property = value.is_array() ? std::type_index(typeid(ObjectSet)) : getGenericPropertyType(&value);
+        setOtherProperty(property, object, key, value, context);
+    }
 }
 
 void CSerialization::setOtherProperty(std::type_index deserializedId, const std::shared_ptr<CGameObject> &object,
@@ -1202,14 +1127,7 @@ std::shared_ptr<CGameObject> object_deserialize(const std::shared_ptr<CGame> &ga
 
 std::shared_ptr<CGameObject> object_deserialize(const std::shared_ptr<CGame> &game, const std::shared_ptr<json> &config,
                                                 CSerializationReadContext &context) {
-    CSerializationOperation scope(context);
-    const json *payload = config.get();
-    if (scope.isRoot() && config)
-        payload = &context.prepare(game, *config);
-    auto object = object_deserialize(game, payload, context);
-    if (scope.isRoot())
-        context.finish(game);
-    return object;
+    return readDocument<ObjectPtr>(game, config, context, object_deserialize);
 }
 
 std::shared_ptr<CGameObject> object_deserialize(const std::shared_ptr<CGame> &game, const json *config,
@@ -1397,13 +1315,7 @@ std::shared_ptr<json> map_serialize(const std::map<std::string, std::shared_ptr<
 std::map<std::string, std::shared_ptr<CGameObject>> map_deserialize(const std::shared_ptr<CGame> &game,
                                                                     const std::shared_ptr<json> &document) {
     CSerializationReadContext context;
-    CSerializationOperation scope(context);
-    const json *payload = document.get();
-    if (document)
-        payload = &context.prepare(game, *document);
-    auto result = map_deserialize(game, payload, context);
-    context.finish(game);
-    return result;
+    return readDocument<ObjectMap>(game, document, context, map_deserialize);
 }
 
 std::map<std::string, std::shared_ptr<CGameObject>>
@@ -1458,13 +1370,7 @@ std::shared_ptr<json> array_serialize(const std::set<std::shared_ptr<CGameObject
 std::set<std::shared_ptr<CGameObject>> array_deserialize(const std::shared_ptr<CGame> &game,
                                                          const std::shared_ptr<json> &document) {
     CSerializationReadContext context;
-    CSerializationOperation scope(context);
-    const json *payload = document.get();
-    if (document)
-        payload = &context.prepare(game, *document);
-    auto result = array_deserialize(game, payload, context);
-    context.finish(game);
-    return result;
+    return readDocument<ObjectSet>(game, document, context, array_deserialize);
 }
 
 std::set<std::shared_ptr<CGameObject>> array_deserialize(const std::shared_ptr<CGame> &game, const json *document,
@@ -1512,71 +1418,35 @@ std::set<std::shared_ptr<CGameObject>> array_deserialize(const std::shared_ptr<C
 
 std::type_index CSerialization::getGenericPropertyType(const json *document) {
     if (CJsonUtil::isObject(document))
-        return std::type_index(typeid(std::shared_ptr<CGameObject>));
+        return typeid(ObjectPtr);
     if (CJsonUtil::isMap(document))
-        return std::type_index(typeid(std::map<std::string, std::shared_ptr<CGameObject>>));
+        return typeid(ObjectMap);
     vstd::logger::warning("Unable to determine JSON property type; treating as object pointer");
-    return std::type_index(typeid(std::shared_ptr<CGameObject>));
+    return typeid(ObjectPtr);
 }
 
-std::shared_ptr<json> CSerializerFunction<std::shared_ptr<json>, std::set<std::shared_ptr<CGameObject>>>::serialize(
-    const std::set<std::shared_ptr<CGameObject>> &objects) {
-    return array_serialize(objects);
+template <serialization_detail::ObjectValue T>
+std::shared_ptr<json> CSerializerFunction<std::shared_ptr<json>, T>::serialize(const T &value) {
+    if constexpr (fn::SetLike<T>)
+        return array_serialize(value);
+    else if constexpr (fn::MapLike<T>)
+        return map_serialize(value);
+    else
+        return object_serialize(value);
 }
 
-std::set<std::shared_ptr<CGameObject>>
-CSerializerFunction<std::shared_ptr<json>, std::set<std::shared_ptr<CGameObject>>>::deserialize(
-    const std::shared_ptr<CGame> &game, const std::shared_ptr<json> &document) {
-    return array_deserialize(game, document);
+template <serialization_detail::ObjectValue T>
+T CSerializerFunction<std::shared_ptr<json>, T>::deserialize(const std::shared_ptr<CGame> &game,
+                                                             const std::shared_ptr<json> &document,
+                                                             CSerializationReadContext &context) {
+    if constexpr (fn::SetLike<T>)
+        return readDocument<T>(game, document, context, array_deserialize);
+    else if constexpr (fn::MapLike<T>)
+        return readDocument<T>(game, document, context, map_deserialize);
+    else
+        return object_deserialize(game, document, context);
 }
 
-std::set<std::shared_ptr<CGameObject>>
-CSerializerFunction<std::shared_ptr<json>, std::set<std::shared_ptr<CGameObject>>>::deserialize(
-    const std::shared_ptr<CGame> &game, const std::shared_ptr<json> &document, CSerializationReadContext &context) {
-    CSerializationOperation scope(context);
-    const json *payload = document.get();
-    if (scope.isRoot() && document)
-        payload = &context.prepare(game, *document);
-    auto result = array_deserialize(game, payload, context);
-    if (scope.isRoot())
-        context.finish(game);
-    return result;
-}
-
-std::shared_ptr<json>
-CSerializerFunction<std::shared_ptr<json>, std::map<std::string, std::shared_ptr<CGameObject>>>::serialize(
-    const std::map<std::string, std::shared_ptr<CGameObject>> &objects) {
-    return map_serialize(objects);
-}
-
-std::map<std::string, std::shared_ptr<CGameObject>>
-CSerializerFunction<std::shared_ptr<json>, std::map<std::string, std::shared_ptr<CGameObject>>>::deserialize(
-    const std::shared_ptr<CGame> &game, const std::shared_ptr<json> &document) {
-    return map_deserialize(game, document);
-}
-
-std::map<std::string, std::shared_ptr<CGameObject>>
-CSerializerFunction<std::shared_ptr<json>, std::map<std::string, std::shared_ptr<CGameObject>>>::deserialize(
-    const std::shared_ptr<CGame> &game, const std::shared_ptr<json> &document, CSerializationReadContext &context) {
-    CSerializationOperation scope(context);
-    const json *payload = document.get();
-    if (scope.isRoot() && document)
-        payload = &context.prepare(game, *document);
-    auto result = map_deserialize(game, payload, context);
-    if (scope.isRoot())
-        context.finish(game);
-    return result;
-}
-
-std::shared_ptr<CGameObject> CSerializerFunction<std::shared_ptr<json>, std::shared_ptr<CGameObject>>::deserialize(
-    const std::shared_ptr<CGame> &game, const std::shared_ptr<json> &document) {
-    return object_deserialize(game, document);
-}
-std::shared_ptr<CGameObject> CSerializerFunction<std::shared_ptr<json>, std::shared_ptr<CGameObject>>::deserialize(
-    const std::shared_ptr<CGame> &game, const std::shared_ptr<json> &document, CSerializationReadContext &context) {
-    return object_deserialize(game, document, context);
-}
-std::shared_ptr<json> CSerializerFunction<std::shared_ptr<json>, std::shared_ptr<CGameObject>>::serialize(
-    const std::shared_ptr<CGameObject> &object) {
-    return object_serialize(object);
-}
+template class CSerializerFunction<std::shared_ptr<json>, ObjectPtr>;
+template class CSerializerFunction<std::shared_ptr<json>, ObjectSet>;
+template class CSerializerFunction<std::shared_ptr<json>, ObjectMap>;

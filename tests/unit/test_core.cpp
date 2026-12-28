@@ -75,6 +75,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include <future>
 #include <latch>
 #include <limits>
+#include <list>
 #include <map>
 #include <memory>
 #include <optional>
@@ -723,6 +724,15 @@ void test_json_parse_dump_and_type_helpers() {
     }
     expect_true(non_array_threw, "array at() should reject non-array values");
     expect_runtime_error([&]() { parsed["name"].get<int>(); }, "integer get should reject string values");
+    expect_true(json(-1).get<unsigned long>() == std::numeric_limits<unsigned long>::max() &&
+                    json(42ull).get<long>() == 42 && json(-7).get<double>() == -7.0 &&
+                    parsed["array"][1].get<double>() == static_cast<double>(18446744073709551615ull),
+                "signed and unsigned storage should convert to every supported numeric representation");
+    expect_true(constructed.value("double", 17u) == 17u && parsed["array"].value("name", 3) == 3,
+                "fractional values and non-object lookups should preserve the typed fallback");
+    expect_runtime_error([&] { parsed["array"][2].get<unsigned int>(); }, "integer access must reject fractions");
+    expect_runtime_error([&] { parsed["array"][3].get<double>(); }, "double access must reject booleans");
+    expect_runtime_error([&] { parsed["array"][1].get<bool>(); }, "boolean access must reject numbers");
 }
 
 void test_sdl_raii_alias_owns_surface() {
@@ -975,6 +985,20 @@ void test_reviewed_value_wrappers_have_explicit_primitive_metadata() {
     expect_true(!CTypes::isPrimitiveType<CScript>(), "single-property CScript should not be primitive by shape");
     expect_true(!CTypes::primitiveValueType<CScript>().has_value(), "CScript should not have primitive value metadata");
     expect_true(!CTypes::isPrimitiveType<CStats>(), "multi-property value-like objects should not be primitive");
+}
+
+void testPrimitiveCollectionJsonShapes() {
+    expect_true(CSerialization::serialize<json>(std::map<std::string, int>{}).is_null() &&
+                    CSerialization::serialize<json>(std::map<int, std::string>{}).is_null(),
+                "empty string and integer maps should retain their null representation");
+    expect_true(CSerialization::serialize<json>(std::set<int>{}).dump() == "[]" &&
+                    CSerialization::serialize<json>(std::list<std::string>{}).dump() == "[]" &&
+                    CSerialization::serialize<json>(CTags{}).dump() == "[]",
+                "empty sets, ordered lists and tags should remain arrays");
+    const auto entries = json{{"", 1}, {"invalid", 2}, {"-3", 3}, {"7", 4}, {"19", 5}, {"23tail", 6}};
+    const auto result = CSerialization::deserializeExpected<std::map<int, int>>(nullptr, entries);
+    expect_true(result && *result == std::map<int, int>{{7, 4}, {19, 5}},
+                "integer map keys must contain only digits, with no sign or trailing text");
 }
 
 void test_nested_primitive_wrappers_serialize_direct_values_and_round_trip() {
@@ -5344,6 +5368,7 @@ int main() {
                      test_map_domain_signals_emit_for_tile_and_object_changes);
     runDiagnosedCase("test_reviewed_value_wrappers_have_explicit_primitive_metadata",
                      test_reviewed_value_wrappers_have_explicit_primitive_metadata);
+    runDiagnosedCase("testPrimitiveCollectionJsonShapes", testPrimitiveCollectionJsonShapes);
     runDiagnosedCase("test_nested_primitive_wrappers_serialize_direct_values_and_round_trip",
                      test_nested_primitive_wrappers_serialize_direct_values_and_round_trip);
     runDiagnosedCase("test_legacy_and_flattened_primitive_wrappers_deserialize_and_reject_scalars",

@@ -17,18 +17,23 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 #pragma once
 
+#include <concepts>
 #include <cstdint>
 #include <initializer_list>
 #include <map>
 #include <stdexcept>
 #include <string>
 #include <string_view>
-#include <type_traits>
 #include <variant>
 #include <vector>
 
 namespace game::json_detail {
 class Decoder;
+
+template <typename T>
+concept Number =
+    std::same_as<T, int> || std::same_as<T, unsigned int> || std::same_as<T, long> || std::same_as<T, unsigned long> ||
+    std::same_as<T, long long> || std::same_as<T, unsigned long long> || std::same_as<T, double>;
 }
 
 class json {
@@ -96,68 +101,38 @@ class json {
     array_t::const_iterator cend() const;
 
     template <typename T> T value(const std::string &key, T fallback) const {
-        if (!contains(key)) {
+        const auto *member = findMember(key);
+        if (!member) {
             return fallback;
         }
         try {
-            return (*this)[key].template get<T>();
+            return member->get<T>();
         } catch (const std::exception &) {
             return fallback;
         }
     }
 
     template <typename T> T get() const {
-        if constexpr (std::is_same_v<T, std::string>) {
-            if (!is_string()) {
-                throw std::runtime_error("json value is not a string");
-            }
-            return std::get<std::string>(data);
-        } else if constexpr (std::is_same_v<T, bool>) {
-            if (!is_boolean()) {
-                throw std::runtime_error("json value is not a boolean");
-            }
-            return std::get<bool>(data);
-        } else if constexpr (std::is_same_v<T, int>) {
-            auto value = get<long long>();
-            return static_cast<int>(value);
-        } else if constexpr (std::is_same_v<T, long>) {
-            auto value = get<long long>();
-            return static_cast<long>(value);
-        } else if constexpr (std::is_same_v<T, long long>) {
-            if (std::holds_alternative<std::int64_t>(data)) {
-                return static_cast<long long>(std::get<std::int64_t>(data));
-            }
-            if (std::holds_alternative<std::uint64_t>(data)) {
-                return static_cast<long long>(std::get<std::uint64_t>(data));
-            }
-            throw std::runtime_error("json value is not an integer");
-        } else if constexpr (std::is_same_v<T, unsigned int>) {
-            auto value = get<unsigned long long>();
-            return static_cast<unsigned int>(value);
-        } else if constexpr (std::is_same_v<T, unsigned long>) {
-            auto value = get<unsigned long long>();
-            return static_cast<unsigned long>(value);
-        } else if constexpr (std::is_same_v<T, unsigned long long>) {
-            if (std::holds_alternative<std::uint64_t>(data)) {
-                return static_cast<unsigned long long>(std::get<std::uint64_t>(data));
-            }
-            if (std::holds_alternative<std::int64_t>(data)) {
-                return static_cast<unsigned long long>(std::get<std::int64_t>(data));
-            }
-            throw std::runtime_error("json value is not an unsigned integer");
-        } else if constexpr (std::is_same_v<T, double>) {
-            if (std::holds_alternative<double>(data)) {
-                return std::get<double>(data);
-            }
-            if (std::holds_alternative<std::int64_t>(data)) {
-                return static_cast<double>(std::get<std::int64_t>(data));
-            }
-            if (std::holds_alternative<std::uint64_t>(data)) {
-                return static_cast<double>(std::get<std::uint64_t>(data));
-            }
-            throw std::runtime_error("json value is not numeric");
+        if constexpr (std::same_as<T, std::string> || std::same_as<T, bool>) {
+            if (const auto *value = std::get_if<T>(&data))
+                return *value;
+            throw std::runtime_error(std::same_as<T, bool> ? "json value is not a boolean"
+                                                           : "json value is not a string");
         } else {
-            static_assert(!sizeof(T), "unsupported json::get<T>() type");
+            static_assert(game::json_detail::Number<T>, "unsupported json::get<T>() type");
+            if (const auto *value = std::get_if<std::int64_t>(&data))
+                return static_cast<T>(*value);
+            if (const auto *value = std::get_if<std::uint64_t>(&data))
+                return static_cast<T>(*value);
+            if constexpr (std::same_as<T, double>) {
+                if (const auto *value = std::get_if<double>(&data))
+                    return *value;
+                throw std::runtime_error("json value is not numeric");
+            } else if constexpr (std::unsigned_integral<T>) {
+                throw std::runtime_error("json value is not an unsigned integer");
+            } else {
+                throw std::runtime_error("json value is not an integer");
+            }
         }
     }
 
@@ -173,6 +148,7 @@ class json {
 
     object_t &ensureObject();
     array_t &ensureArray();
+    const json *findMember(const std::string &key) const;
     const object_t *objectPtr() const;
     const array_t *arrayPtr() const;
     static const json &nullValue();
