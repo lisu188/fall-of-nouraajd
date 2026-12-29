@@ -3,7 +3,7 @@
 
 from copy import deepcopy
 import json
-from types import SimpleNamespace
+from types import FunctionType, SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
@@ -43,6 +43,10 @@ class OctobogzFixtureDiagnosticsTest(unittest.TestCase):
         ):
             harness.completeOctobogzFixture(game_map)
         self.assertEqual(record, installed_failure.exception.args[0])
+        isolated = FunctionType(harness.completeOctobogzFixture.__code__, {"json": json, "pump_event_loop": Mock()})
+        with self.assertRaises(AssertionError) as isolated_failure:
+            isolated(game_map)
+        self.assertEqual(record, isolated_failure.exception.args[0])
         game_map.removeObject.assert_not_called()
 
     def testPendingFailurePreservesRegistryAndReportsAllPlacementCellsAndActorIdentity(self):
