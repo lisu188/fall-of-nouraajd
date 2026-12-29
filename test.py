@@ -5948,16 +5948,20 @@ class GameTest(unittest.TestCase):
             cycle.append(cycle)
             return weakref.ref(pending)
 
-        abandoned = abandonSession()
-        # Finalizing an older game can pump shared work. Collect it before observing this session's queue.
+        # Finalizing an unrelated game can pump the shared event loop. Drain those
+        # sessions before posting even the first callback whose cancellation we check.
         gc.collect()
+        abandoned = abandonSession()
+        gc.collect()
+        self.assertIsNone(abandoned(), "the previous session must release its cancelled callback")
+        self.assertEqual([], calls, "the abandoned session must cancel its queued work before execution")
+
         callback = Callback()
         lifetime = weakref.ref(callback)
         owner.post(callback)
         del callback
         gc.collect()
         self.assertIsNotNone(lifetime(), "queued work must own its Python callback")
-        self.assertIsNone(abandoned(), "the previous session must release its cancelled callback")
         owner.getContext().shutdown()
         for _ in range(8):
             loop.run()
