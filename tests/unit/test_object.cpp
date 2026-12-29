@@ -4320,7 +4320,6 @@ void test_proc_restores_clamp_positive_percentages_away_from_full_restore_sentin
     expect_true(creature->getMana() == 7, "addManaProc(0) must keep the restore-to-full sentinel behavior");
 }
 
-
 void testConfiguredAliasChainsReportTheConstructibleClassAndCurrentSubtypes() {
     auto game = game_with_registered_types();
     auto objects = game->getObjectHandler();
