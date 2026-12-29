@@ -7,6 +7,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "gui/CTextManager.h"
 #include "gui/CTextParagraphs.h"
+#include "gui/CTextScroll.h"
 #include "gui/CUiTheme.h"
 
 #include <algorithm>
@@ -42,12 +43,8 @@ class Layout {
     const std::vector<Paragraph> &getParagraphs() const { return paragraphs; }
 
     void draw(const std::shared_ptr<CGui> &gui, const std::shared_ptr<SDL_Rect> &viewport, int offset) const {
-        auto paragraph =
-            std::lower_bound(paragraphs.begin(), paragraphs.end(), offset,
-                             [](const Paragraph &value, int top) { return value.y + value.height <= top; });
-        for (; paragraph != paragraphs.end() && paragraph->y < offset + viewport->h; ++paragraph) {
-            gui->getTextManager()->drawTextScrolled(paragraph->text, viewport, paragraph->y - offset);
-        }
+        for (const auto &row : TextLayout::visibleParagraphs(paragraphs, offset, viewport->h))
+            gui->getTextManager()->drawTextScrolled(row.text, viewport, row.y - offset);
     }
 
   private:
@@ -106,23 +103,16 @@ class ScrollView {
 
     bool wheel(const std::shared_ptr<SDL_Rect> &origin, int x, int y, int wheelY) {
         const SDL_Point point{x + (origin ? origin->x : 0), y + (origin ? origin->y : 0)};
-        if (!SDL_PointInRect(&point, &viewport))
-            return false;
-        scrollBy(-72LL * wheelY);
-        return true;
+        return TextLayout::ScrollRange{offset, maximum}.wheelInside(viewport, point, wheelY);
     }
 
     bool page(SDL_EventType type, SDL_Keycode key) {
         if (type != SDL_EVENT_KEY_DOWN || (key != SDLK_PAGEUP && key != SDLK_PAGEDOWN))
             return false;
-        const int step = std::max(1, viewport.h - 24);
-        scrollBy(key == SDLK_PAGEUP ? -step : step);
-        return true;
+        return TextLayout::ScrollRange{offset, maximum}.handleKey(key, std::max(1, viewport.h - 24));
     }
 
   private:
-    void scrollBy(long long delta) { offset = static_cast<int>(std::clamp<long long>(offset + delta, 0, maximum)); }
-
     Layout layout;
     SDL_Rect viewport{};
     int offset = 0;

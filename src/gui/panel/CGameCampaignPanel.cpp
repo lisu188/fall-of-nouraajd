@@ -20,6 +20,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "gui/CGuiTasks.h"
 #include "gui/CLayout.h"
 #include "gui/CTextManager.h"
+#include "gui/CTextScroll.h"
 #include "gui/CUiArtwork.h"
 #include "gui/CUiTheme.h"
 #include "gui/object/CWidget.h"
@@ -55,11 +56,7 @@ void CGameCampaignPanel::setBody(std::string value) {
 }
 
 std::string CGameCampaignPanel::getVisibleBodyText() const {
-    std::string visible;
-    for (const auto &paragraph : paragraphs)
-        if (paragraph.y + paragraph.height > bodyOffset && paragraph.y < bodyOffset + viewportHeight)
-            visible += paragraph.text + "\n";
-    return visible;
+    return TextLayout::visibleText(paragraphs, bodyOffset, viewportHeight);
 }
 
 void CGameCampaignPanel::setArtwork(std::string value) {
@@ -161,10 +158,9 @@ void CGameCampaignPanel::renderBody(std::shared_ptr<CGui> gui, std::shared_ptr<S
     bodyOffset = std::clamp(bodyOffset, 0, std::max(0, bodyHeight - viewportHeight));
     UiArtwork::draw(gui, image, art.image, *viewport, compact ? bodyOffset : 0);
     const int top = !compact && image ? std::max(0, (viewportHeight - bodyHeight) / 2) : 0;
-    for (const auto &paragraph : paragraphs)
-        if (paragraph.y + paragraph.height > bodyOffset && paragraph.y < bodyOffset + viewportHeight)
-            gui->getTextManager()->drawTextStyled(paragraph.text, textRect, "dialogue", UiTheme::Text, false,
-                                                  top + paragraph.y - bodyOffset);
+    for (const auto &row : TextLayout::visibleParagraphs(paragraphs, bodyOffset, viewportHeight))
+        gui->getTextManager()->drawTextStyled(row.text, textRect, "dialogue", UiTheme::Text, false,
+                                              top + row.y - bodyOffset);
     if (bodyHeight > viewportHeight) {
         gui->getTextManager()->drawTextStyled("Scroll to read more  |  Page Up / Page Down",
                                               CUtil::rect(rect->x, rect->y + viewportHeight, rect->w, hintHeight),
@@ -184,15 +180,9 @@ bool CGameCampaignPanel::keyboardEvent(std::shared_ptr<CGui> gui, SDL_EventType 
         if (key == SDLK_RETURN || key == SDLK_KP_ENTER || key == SDLK_SPACE ||
             (key == SDLK_ESCAPE && actionLabel == "Continue")) {
             clickAction(gui);
-        } else if (key == SDLK_UP || key == SDLK_PAGEUP) {
-            bodyOffset = std::max(0, bodyOffset - (key == SDLK_UP ? 48 : std::max(48, viewportHeight - 48)));
-        } else if (key == SDLK_DOWN || key == SDLK_PAGEDOWN) {
-            bodyOffset = std::min(std::max(0, bodyHeight - viewportHeight),
-                                  bodyOffset + (key == SDLK_DOWN ? 48 : std::max(48, viewportHeight - 48)));
-        } else if (key == SDLK_HOME) {
-            bodyOffset = 0;
-        } else if (key == SDLK_END) {
-            bodyOffset = std::max(0, bodyHeight - viewportHeight);
+        } else {
+            const TextLayout::ScrollRange scroll{bodyOffset, std::max(0, bodyHeight - viewportHeight)};
+            scroll.handleKey(key, std::max(48, viewportHeight - 48), 48);
         }
     }
     return true;
@@ -200,6 +190,6 @@ bool CGameCampaignPanel::keyboardEvent(std::shared_ptr<CGui> gui, SDL_EventType 
 
 bool CGameCampaignPanel::mouseWheelEvent(std::shared_ptr<CGui> gui, SDL_EventType type, int x, int y, int wheelX,
                                          int wheelY) {
-    bodyOffset = std::clamp(bodyOffset - wheelY * 48, 0, std::max(0, bodyHeight - viewportHeight));
+    TextLayout::ScrollRange{bodyOffset, std::max(0, bodyHeight - viewportHeight)}.scrollWheel(wheelY, 48);
     return true;
 }

@@ -36,6 +36,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "gui/CSdlResources.h"
 #include "gui/CTextManager.h"
 #include "gui/CTextParagraphs.h"
+#include "gui/CTextScroll.h"
 #include "gui/CTextureCache.h"
 #include "gui/panel/CGameCampaignBrowserPanel.h"
 #include "gui/panel/CGameCharacterPanel.h"
@@ -702,6 +703,24 @@ void testParagraphMeasurementWork() {
                     paragraphs[1].text == "\xe2\x80\x94" && paragraphs[2].text.empty() && paragraphs[3].text == "end" &&
                     paragraphs[0].y == 7 && paragraphs[3].y == 30 && y == 40,
                 "measure each UTF-8 chunk and blank line once, preserving the initial inset and final height");
+    expect_true(TextLayout::visibleText(paragraphs, 17, 13) == "\xe2\x80\x94\n\n" &&
+                    TextLayout::visibleText(paragraphs, 29, 2) == "\nend\n" &&
+                    TextLayout::visibleText(paragraphs, 40, 20).empty(),
+                "include partially visible rows and exclude rows touching only the viewport edges");
+}
+
+void testTextScrollInput() {
+    int offset = 12;
+    const TextLayout::ScrollRange scroll{offset, 60};
+    expect_true(!scroll.handleKey(SDLK_UP, 40) && !scroll.handleKey(SDLK_DOWN, 40) && offset == 12,
+                "reserve arrows for selection when the reader has no line step");
+    expect_true(scroll.handleKey(SDLK_UP, 40, 9) && offset == 3 && scroll.handleKey(SDLK_PAGEDOWN, 40) && offset == 43,
+                "line and page keys must use the panel's own steps");
+    expect_true(scroll.handleKey(SDLK_END, 40) && offset == 60 && scroll.handleKey(SDLK_HOME, 40) && offset == 0,
+                "the end and home keys must span the full range");
+    expect_true(scroll.wheelInside({2, 4, 8, 8}, {2, 4}, -1000000000) && offset == 60 &&
+                    !scroll.wheelInside({2, 4, 8, 8}, {10, 4}, 1) && offset == 60,
+                "clamp large wheel deltas and leave input beyond the viewport unhandled");
 }
 
 void test_detail_layout_draws_only_visible_cached_paragraphs() {
@@ -720,6 +739,8 @@ void test_detail_layout_draws_only_visible_cached_paragraphs() {
     const auto coldLoads = textManager->getTextureLoadCount();
     layout.draw(gui, viewport, bottom);
     const auto visibleLoads = textManager->getTextureLoadCount() - coldLoads;
+    const auto visible = TextLayout::visibleParagraphs(layout.getParagraphs(), bottom, viewport->h);
+    expect_true(visible.size() == visibleLoads, "each visible row must produce exactly one load on a cold frame");
     expect_true(visibleLoads > 0 && visibleLoads <= 16,
                 "scrolling to a long detail ending must load only the visible paragraphs");
     const auto warmLoads = textManager->getTextureLoadCount();
@@ -1394,6 +1415,7 @@ void run_render_context_performance_tests() {
     testCharacterPreviewReusesPortraitAndText();
     testJournalReusesVisibleLinesAndScrollHint();
     testParagraphMeasurementWork();
+    testTextScrollInput();
     test_detail_layout_draws_only_visible_cached_paragraphs();
     test_reward_receipt_draws_only_visible_cached_rows();
     testCharacterAbilityDetailsReuseTexturesAndRefreshAvailability();

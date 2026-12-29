@@ -25,6 +25,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "gui/CLayout.h"
 #include "gui/CGuiTasks.h"
 #include "gui/CTextManager.h"
+#include "gui/CTextScroll.h"
 #include "gui/CUiTheme.h"
 #include "gui/object/CWidget.h"
 #include "object/CDialog.h"
@@ -317,12 +318,8 @@ void CGameDialogPanel::renderObject(std::shared_ptr<CGui> gui, std::shared_ptr<S
         UiTheme::rule(gui, {questRect->x, questRect->y - UiTheme::scaled(gui, 6), questRect->w, 1});
         textManager->drawTextStyled("Current objective\n" + questContext, questRect, "body", UiTheme::Muted);
     }
-    for (const auto &paragraph : paragraphs) {
-        if (paragraph.y + paragraph.height > bodyScroll && paragraph.y < bodyScroll + bodyRect->h) {
-            textManager->drawTextStyled(paragraph.text, bodyRect, "dialogue", UiTheme::Text, false,
-                                        paragraph.y - bodyScroll);
-        }
-    }
+    for (const auto &row : TextLayout::visibleParagraphs(paragraphs, bodyScroll, bodyRect->h))
+        textManager->drawTextStyled(row.text, bodyRect, "dialogue", UiTheme::Text, false, row.y - bodyScroll);
     if (footerRect) {
         footerRect->x = bodyRect->x;
         footerRect->y = rect->y + rect->h - footerRect->h - UiTheme::scaled(gui, 24);
@@ -516,24 +513,11 @@ bool CGameDialogPanel::keyboardEvent(std::shared_ptr<CGui> gui, SDL_EventType ty
         reload();
         return true;
     }
-    if (key == SDLK_PAGEUP || key == SDLK_PAGEDOWN || key == SDLK_HOME || key == SDLK_END || readingHistory ||
-        readingObjective) {
-        const int step = bodyRect ? std::max(1, bodyRect->h - UiTheme::scaled(gui, 24)) : 100;
-        if (key == SDLK_HOME)
-            bodyScroll = 0;
-        if (key == SDLK_END)
-            bodyScroll = bodyMaximum;
-        if (key == SDLK_PAGEUP)
-            bodyScroll -= step;
-        if (key == SDLK_PAGEDOWN)
-            bodyScroll += step;
-        if ((readingHistory || readingObjective) && key == SDLK_UP)
-            bodyScroll -= UiTheme::scaled(gui, 32);
-        if ((readingHistory || readingObjective) && key == SDLK_DOWN)
-            bodyScroll += UiTheme::scaled(gui, 32);
-        bodyScroll = std::clamp(bodyScroll, 0, bodyMaximum);
+    const bool reading = readingHistory || readingObjective;
+    const int page = bodyRect ? std::max(1, bodyRect->h - UiTheme::scaled(gui, 24)) : 100;
+    const auto line = reading ? std::optional{UiTheme::scaled(gui, 32)} : std::nullopt;
+    if (TextLayout::ScrollRange{bodyScroll, bodyMaximum}.handleKey(key, page, line) || reading)
         return true;
-    }
     auto options = getCurrentOptions();
     if (key == SDLK_UP || key == SDLK_DOWN) {
         if (!options.empty()) {
@@ -555,10 +539,10 @@ bool CGameDialogPanel::keyboardEvent(std::shared_ptr<CGui> gui, SDL_EventType ty
 bool CGameDialogPanel::mouseWheelEvent(std::shared_ptr<CGui> gui, SDL_EventType, int, int y, int, int wheelY) {
     if (readingHistory || readingObjective ||
         y < getShellHeaderHeight(gui) + UiTheme::scaled(gui, 16) + (bodyRect ? bodyRect->h : 0)) {
-        bodyScroll = std::clamp(bodyScroll - wheelY * UiTheme::scaled(gui, 64), 0, bodyMaximum);
+        TextLayout::ScrollRange{bodyScroll, bodyMaximum}.scrollWheel(wheelY, UiTheme::scaled(gui, 64));
     } else {
-        choiceStart =
-            std::clamp(choiceStart - wheelY, 0, std::max(0, static_cast<int>(getCurrentOptions().size()) - 1));
+        const int maximum = std::max(0, static_cast<int>(getCurrentOptions().size()) - 1);
+        TextLayout::ScrollRange{choiceStart, maximum}.scrollWheel(wheelY, 1);
         reload();
     }
     return true;

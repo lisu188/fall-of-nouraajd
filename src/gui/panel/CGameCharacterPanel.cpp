@@ -20,6 +20,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "core/CMap.h"
 #include "gui/CDetailViewport.h"
 #include "gui/CTextManager.h"
+#include "gui/CTextScroll.h"
 #include "gui/CUiArtwork.h"
 #include "gui/CUiTheme.h"
 #include "gui/CLayout.h"
@@ -340,29 +341,16 @@ void CGameCharacterPanel::renderAbilityDetails(std::shared_ptr<CGui> gui, std::s
 
 bool CGameCharacterPanel::mouseWheelEvent(std::shared_ptr<CGui> gui, SDL_EventType type, int x, int y, int wheelX,
                                           int wheelY) {
-    auto origin = getLayout() ? getLayout()->getRect(this->ptr<CGameGraphicsObject>()) : nullptr;
-    SDL_Point point{x + (origin ? origin->x : 0), y + (origin ? origin->y : 0)};
-    if (SDL_PointInRect(&point, &sheetViewport)) {
-        sheetOffset =
-            static_cast<int>(std::clamp(static_cast<long long>(sheetOffset) - static_cast<long long>(wheelY) * 72, 0LL,
-                                        static_cast<long long>(sheetMaximum)));
-        return true;
-    }
-    if (SDL_PointInRect(&point, &abilityViewport)) {
-        abilityOffset =
-            static_cast<int>(std::clamp(static_cast<long long>(abilityOffset) - static_cast<long long>(wheelY) * 72,
-                                        0LL, static_cast<long long>(abilityMaximum)));
-        return true;
-    }
-    return false;
+    auto origin = getSelfRect();
+    const SDL_Point point{x + (origin ? origin->x : 0), y + (origin ? origin->y : 0)};
+    return TextLayout::ScrollRange{sheetOffset, sheetMaximum}.wheelInside(sheetViewport, point, wheelY) ||
+           TextLayout::ScrollRange{abilityOffset, abilityMaximum}.wheelInside(abilityViewport, point, wheelY);
 }
 
 bool CGameCharacterPanel::keyboardEvent(std::shared_ptr<CGui> gui, SDL_EventType type, SDL_Keycode key) {
     if (type == SDL_EVENT_KEY_DOWN && (key == SDLK_PAGEUP || key == SDLK_PAGEDOWN)) {
-        sheetOffset = std::clamp(sheetOffset + (key == SDLK_PAGEUP ? -1 : 1) * std::max(1, sheetViewport.h - 24), 0,
-                                 sheetMaximum);
-        abilityOffset = std::clamp(abilityOffset + (key == SDLK_PAGEUP ? -1 : 1) * std::max(1, abilityViewport.h - 24),
-                                   0, abilityMaximum);
+        TextLayout::ScrollRange{sheetOffset, sheetMaximum}.handleKey(key, std::max(1, sheetViewport.h - 24));
+        TextLayout::ScrollRange{abilityOffset, abilityMaximum}.handleKey(key, std::max(1, abilityViewport.h - 24));
         return true;
     }
     return CGamePanel::keyboardEvent(gui, type, key);

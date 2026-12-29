@@ -125,8 +125,6 @@ class CGameQuestPanel : public CGamePanel {
 
     void refreshTextCache(const std::shared_ptr<CGui> &gui);
 
-    void scrollBy(long long delta);
-
     TextLayout::Paragraphs paragraphs;
     int paragraphWidth = -1;
     int contentHeight = 0;

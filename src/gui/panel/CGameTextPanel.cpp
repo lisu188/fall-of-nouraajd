@@ -20,6 +20,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "gui/CGui.h"
 #include "gui/CLayout.h"
 #include "gui/CTextManager.h"
+#include "gui/CTextScroll.h"
 #include "gui/CUiTheme.h"
 
 #include <algorithm>
@@ -48,7 +49,7 @@ void CGameTextPanel::measureContent(const std::shared_ptr<CGui> &gui, int width,
         measuredScale = gui->getUiScale();
         measuredTextScale = gui->getTextScale();
     } else if (!paragraphs.empty()) {
-        contentHeight = paragraphs.back().y + paragraphs.back().height;
+        contentHeight = paragraphs.back().bottom();
     }
     scrollMaximum = std::max(0, contentHeight - height);
     scrollOffset = std::clamp(scrollOffset, 0, scrollMaximum);
@@ -62,7 +63,7 @@ void CGameTextPanel::fitContent(const std::shared_ptr<CGui> &gui) {
     const int padding = UiTheme::scaled(gui, 24);
     const int textWidth = std::max(1, width - 2 * padding);
     measureContent(gui, textWidth, 0);
-    const int body = paragraphs.empty() ? 0 : paragraphs.back().y + paragraphs.back().height;
+    const int body = paragraphs.empty() ? 0 : paragraphs.back().bottom();
     const auto label = getCloseable() ? "Continue | PgUp / PgDn to read" : "Please wait | PgUp / PgDn to read";
     const int button = std::max(UiTheme::scaled(gui, 44),
                                 gui->getTextManager()->measureText(label, std::max(1, textWidth - padding)).second +
@@ -91,12 +92,8 @@ void CGameTextPanel::renderObject(std::shared_ptr<CGui> gui, std::shared_ptr<SDL
     if (centered && scrollMaximum == 0 && text.size() <= 1024) {
         textManager->drawTextStyled(text, viewport, "body", UiTheme::Text, true);
     } else {
-        for (const auto &paragraph : paragraphs) {
-            if (paragraph.y + paragraph.height > scrollOffset && paragraph.y < scrollOffset + viewport->h) {
-                textManager->drawTextStyled(paragraph.text, viewport, "body", UiTheme::Text, false,
-                                            paragraph.y - scrollOffset);
-            }
-        }
+        for (const auto &row : TextLayout::visibleParagraphs(paragraphs, scrollOffset, viewport->h))
+            textManager->drawTextStyled(row.text, viewport, "body", UiTheme::Text, false, row.y - scrollOffset);
     }
     auto button = CUtil::rect(rect->x + padding, rect->y + rect->h - padding - buttonHeight, width, buttonHeight);
     continueRect = closeable ? button : nullptr;
@@ -123,40 +120,18 @@ bool CGameTextPanel::keyboardEvent(std::shared_ptr<CGui> gui, SDL_EventType type
     if (type != SDL_EVENT_KEY_DOWN) {
         return true;
     }
-    switch (key) {
-    case SDLK_SPACE:
-    case SDLK_RETURN:
-    case SDLK_ESCAPE:
+    if (key == SDLK_SPACE || key == SDLK_RETURN || key == SDLK_ESCAPE) {
         if (getCloseable())
             close();
-        break;
-    case SDLK_UP:
-        scrollOffset -= UiTheme::scaled(gui, 32);
-        break;
-    case SDLK_DOWN:
-        scrollOffset += UiTheme::scaled(gui, 32);
-        break;
-    case SDLK_PAGEUP:
-        scrollOffset -= UiTheme::scaled(gui, 240);
-        break;
-    case SDLK_PAGEDOWN:
-        scrollOffset += UiTheme::scaled(gui, 240);
-        break;
-    case SDLK_HOME:
-        scrollOffset = 0;
-        break;
-    case SDLK_END:
-        scrollOffset = scrollMaximum;
-        break;
-    default:
-        break;
+    } else {
+        TextLayout::ScrollRange{scrollOffset, scrollMaximum}.handleKey(key, UiTheme::scaled(gui, 240),
+                                                                       UiTheme::scaled(gui, 32));
     }
-    scrollOffset = std::clamp(scrollOffset, 0, scrollMaximum);
     return true;
 }
 
 bool CGameTextPanel::mouseWheelEvent(std::shared_ptr<CGui> gui, SDL_EventType, int, int, int, int wheelY) {
-    scrollOffset = std::clamp(scrollOffset - wheelY * UiTheme::scaled(gui, 64), 0, scrollMaximum);
+    TextLayout::ScrollRange{scrollOffset, scrollMaximum}.scrollWheel(wheelY, UiTheme::scaled(gui, 64));
     return true;
 }
 
