@@ -434,23 +434,34 @@ def finishRitualAndSiege(d, outcome, activation="anchor"):
     d.check("ritual.arrival", d.flag("ritual_initialized") and set(RITUAL_QUESTS) <= set(d.questNames()))
     verifyJournals(d)
     verifyInactiveRitualCaves(d)
-    d.navigateTo("ritualWitness")
+    positions, walkable = authoredRegion("ritual")
+    anchors = {positions[name] for name in ("anchorNorth", "anchorCrypt", "anchorSanctum")}
+    prerequisite_cells = walkable - anchors - {positions["sanctumThreshold"]}
+    d.navigateTo("ritualWitness", allowed_cells=prerequisite_cells)
     d.select("chapelWarningDialog", "ENTRY", 0)
-    d.navigateTo("chapelRecords")
+    d.navigateTo("chapelRecords", allowed_cells=prerequisite_cells)
     d.check("ritual.records", d.object("chapelRecords") is not None)
     d.test.assertFalse(d.condition("capturedSoulDialog", "can_free_captive"))
-    d.check("ritual.captive.locked", d.condition("capturedSoulDialog", "need_more_work"))
+    started, destroyed = d.flag("ritual_started"), d.number("anchors_destroyed_count")
+    d.check(
+        "ritual.captive.locked",
+        d.condition("capturedSoulDialog", "need_more_work") and not started and destroyed == 0,
+        ritualStarted=started,
+        anchorsDestroyed=destroyed,
+    )
     if activation == "threshold":
-        positions, walkable = authoredRegion("ritual")
-        for name in ("anchorNorth", "anchorCrypt", "anchorSanctum"):
-            walkable.discard(positions[name])
         from tests.castle_walkthrough import TransitRoutes
 
-        for _step, arrival in shortestRoute(walkable, TransitRoutes(), d.coords(), positions["sanctumThreshold"]):
+        for _step, arrival in shortestRoute(
+            walkable - anchors, TransitRoutes(), d.coords(), positions["sanctumThreshold"]
+        ):
             d.navigateCoords(arrival)
-        d.check("ritual.activation.threshold", d.flag("ritual_started") and d.number("anchors_destroyed_count") == 0)
+        started, destroyed = d.flag("ritual_started"), d.number("anchors_destroyed_count")
+        d.check(
+            "ritual.activation.threshold", started and destroyed == 0, ritualStarted=started, anchorsDestroyed=destroyed
+        )
     else:
-        d.navigateTo("anchorNorth")
+        d.navigateTo("anchorNorth", allowed_cells=prerequisite_cells | {positions["anchorNorth"]})
         d.check("ritual.activation.anchor", d.flag("ritual_started") and d.flag("anchor_north_destroyed"))
     d.test.assertTrue(d.flag("ritual_active"))
     if outcome == "bad":
