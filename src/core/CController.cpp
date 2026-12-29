@@ -868,9 +868,7 @@ std::shared_ptr<CItem> CMonsterFightController::getLeastPowerfulItemWithTag(std:
     auto cmp = [](const std::shared_ptr<CItem> &a, const std::shared_ptr<CItem> &b) {
         return a->getPower() < b->getPower();
     };
-    auto pred = [tag](const std::shared_ptr<CItem> &it) {
-        return it->hasTag(tag);
-    };
+    auto pred = [tag](const std::shared_ptr<CItem> &it) { return it->hasTag(tag); };
     std::set<std::shared_ptr<CItem>> items = cr->getItems();
     auto rng = items | std::views::filter(pred);
     auto max = std::ranges::min_element(rng, cmp);
@@ -928,9 +926,7 @@ std::shared_ptr<CInteraction> CMonsterFightController::selectInteraction(std::sh
     auto pFunction = [](const std::shared_ptr<CInteraction> &it) {
         return !it->hasTag(CTag::Buff) && !it->getBoolProperty("enemySignature");
     };
-    auto pFunction2 = [me](const std::shared_ptr<CInteraction> &it) {
-        return it->getManaCost() <= me->getMana();
-    };
+    auto pFunction2 = [me](const std::shared_ptr<CInteraction> &it) { return it->getManaCost() <= me->getMana(); };
     // Exclude every self-routing interaction (a Buff-tagged effect or an explicit selfTarget) from
     // offensive selection: those are handled by the self-target pass above, so a self-heal or self-buff
     // never leaks into the offensive ranking (where, crediting only its incidental hit, it could tie a
@@ -1300,6 +1296,7 @@ void CPlayerFightController::start(std::shared_ptr<CCreature> me, std::shared_pt
     controlledCreature = me;
     auto context = map->getGame()->getContext();
     encounterGeneration = context->captureTransitionGeneration();
+    encounterBinding = map->getGame()->getMapBindingEpoch();
     hasEncounterGeneration = true;
     fightPanel = me->getGame()->createObject<CGameFightPanel>("fightPanel");
     fightPanel->resetCancellation();
@@ -1334,30 +1331,20 @@ vstd::task<bool> CPlayerFightController::controlAsync(std::shared_ptr<CCreature>
         cancelled = true;
         co_return false;
     }
-    bool used = false;
-    auto gui = me->getMap()->getGame()->getGui();
-    if (!gui) {
-        cancelled = true;
+    const auto stop = co_await vstd::thisTaskStopToken();
+    auto panel = fightPanel;
+    auto choice = co_await panel->selectActionAsync();
+    const auto canAct = [&] {
+        return !stop.stop_requested() && fightPanel == panel && !hasCancelledContext(me) &&
+               panel->canCommit(me, choice) && me->getMap()->getObjectByName(choice.target->getName()) == choice.target;
+    };
+    if (!canAct()) {
+        if (fightPanel == panel)
+            cancelled = true;
         co_return false;
     }
-
-    // TODO: what about mana cost?
-    auto panel = fightPanel;
-    auto target = panel && panel->getEnemy() ? panel->getEnemy() : opponent;
-    if (panel && target) {
-        auto action = co_await panel->selectInteractionAsync();
-        if (fightPanel != panel || panel->isCancelled() || hasCancelledContext(me)) {
-            cancelled = true;
-            co_return false;
-        }
-        if (action) {
-            me->useAction(action, target);
-            used = true;
-        }
-    } else {
-        cancelled = true;
-    }
-    co_return used;
+    me->useAction(choice.action, choice.target);
+    co_return true;
 }
 
 void CPlayerFightController::end(std::shared_ptr<CCreature> me, std::shared_ptr<CCreature> opponent) {
@@ -1411,7 +1398,7 @@ bool CPlayerFightController::hasCancelledContext(std::shared_ptr<CCreature> me) 
     }
 
     auto game = me->getGame();
-    if (!game || game->getMap() != startedMap) {
+    if (!game || game->getMap() != startedMap || game->getMapBindingEpoch() != encounterBinding) {
         return true;
     }
     auto context = game->getContext();

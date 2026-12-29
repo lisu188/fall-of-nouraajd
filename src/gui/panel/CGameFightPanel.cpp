@@ -111,6 +111,8 @@ CListView::collection_pointer CGameFightPanel::interactionsCollection(std::share
 
 void CGameFightPanel::interactionsCallback(std::shared_ptr<CGui> gui, int index,
                                            std::shared_ptr<CGameObject> _newSelection) {
+    if (inputLocked())
+        return;
     auto newSelection = vstd::cast<CInteraction>(_newSelection);
     auto player = active_player(gui);
     selected = player ? newSelection : nullptr;
@@ -134,6 +136,8 @@ CListView::collection_pointer CGameFightPanel::itemsCollection(std::shared_ptr<C
 }
 
 void CGameFightPanel::itemsCallback(std::shared_ptr<CGui> gui, int index, std::shared_ptr<CGameObject> _newSelection) {
+    if (inputLocked())
+        return;
     auto newSelection = vstd::cast<CItem>(_newSelection);
     auto player = active_player(gui);
     if (!player) {
@@ -176,20 +180,12 @@ void CGameFightPanel::renderObject(std::shared_ptr<CGui> gui, std::shared_ptr<SD
 
 void CGameFightPanel::updateActionAvailability(const std::shared_ptr<CGui> &gui) {
     auto player = active_player(gui);
-    auto action = selected.lock();
-    auto target = enemy.lock();
-    bool available = false;
-    if (!cancelled && player && action && target && target->isAlive() && action->getManaCost() <= player->getMana()) {
-        const auto actions = player->getEffectiveInteractions();
-        available = std::any_of(actions.begin(), actions.end(), [action](const auto &candidate) {
-            return CGameObject::sameInstance(candidate, action);
-        });
-    }
+    const bool ready = !inputLocked() && !usingItem && !cancelled;
+    const bool available = ready && canCommit(player, {selected.lock(), enemy.lock()});
     ManagementActions::updateButtons(
         this->ptr<CGameGraphicsObject>(),
         {{"executeSelectedAction", available},
-         {"useSelectedItem",
-          !cancelled && !usingItem && ManagementActions::itemUseReason(player, selectedItem.lock()).empty()}});
+         {"useSelectedItem", ready && ManagementActions::itemUseReason(player, selectedItem.lock()).empty()}});
 }
 
 bool CGameFightPanel::mouseEvent(std::shared_ptr<CGui> gui, SDL_EventType type, int button, int x, int y) {
@@ -211,6 +207,13 @@ std::shared_ptr<CInteraction> CGameFightPanel::selectInteraction() {
 
 vstd::task<std::shared_ptr<CInteraction>> CGameFightPanel::selectInteractionAsync() {
     return [](std::shared_ptr<CGameFightPanel> self) -> vstd::task<std::shared_ptr<CInteraction>> {
+        auto choice = co_await self->selectActionAsync();
+        co_return choice.action;
+    }(this->ptr<CGameFightPanel>());
+}
+
+vstd::task<CGameFightPanel::Choice> CGameFightPanel::selectActionAsync() {
+    return [](std::shared_ptr<CGameFightPanel> self) -> vstd::task<Choice> {
         auto loop = vstd::event_loop<>::instance();
         if (!loop->isMainThread()) {
             co_await vstd::post(loop);
@@ -228,7 +231,7 @@ vstd::task<std::shared_ptr<CInteraction>> CGameFightPanel::selectInteractionAsyn
         gui.reset();
         try {
             auto ready = [=]() {
-                if (self->finalSelected.lock()) {
+                if (self->confirmed.action) {
                     return true;
                 }
                 if (self->isCancelled()) {
@@ -259,8 +262,7 @@ vstd::task<std::shared_ptr<CInteraction>> CGameFightPanel::selectInteractionAsyn
             self->cancel();
             throw;
         }
-        auto ret = self->finalSelected.lock();
-        self->finalSelected.reset();
+        auto ret = std::exchange(self->confirmed, Choice{});
         self->selected.reset();
         self->refreshEncounterViews();
         co_return ret;
@@ -271,7 +273,7 @@ bool CGameFightPanel::isCancelled() const { return cancelled; }
 
 void CGameFightPanel::cancel() {
     cancelled = true;
-    finalSelected.reset();
+    confirmed = {};
     selected.reset();
     selectedItem.reset();
 }
@@ -339,8 +341,10 @@ CListView::collection_pointer CGameFightPanel::enemiesCollection(std::shared_ptr
 
 void CGameFightPanel::enemiesCallback(std::shared_ptr<CGui> gui, int index,
                                       std::shared_ptr<CGameObject> _newSelection) {
+    if (inputLocked())
+        return;
     auto newSelection = vstd::cast<CCreature>(_newSelection);
-    if (newSelection && newSelection->isAlive()) {
+    if (newSelection && newSelection->isAlive() && std::ranges::contains(enemies, newSelection)) {
         enemy = newSelection;
         refreshEncounterViews();
     }
@@ -422,7 +426,19 @@ void CGameFightPanel::renderSelectionDetails(std::shared_ptr<CGui> gui, std::sha
         details.render(gui, rect, getSelectionDetails(gui));
 }
 
+bool CGameFightPanel::canCommit(const std::shared_ptr<CCreature> &actor, const Choice &choice) const {
+    const auto &[action, target] = choice;
+    if (cancelled || !actor || !actor->isAlive() || !action || !target || !target->isAlive() ||
+        action->getManaCost() < 0 || action->getManaCost() > actor->getMana() || target != enemy.lock() ||
+        !std::ranges::contains(enemies, target))
+        return false;
+    return std::ranges::any_of(actor->getEffectiveInteractions(),
+                               [&](const auto &candidate) { return CGameObject::sameInstance(candidate, action); });
+}
+
 void CGameFightPanel::executeSelectedAction(std::shared_ptr<CGui> gui) {
+    if (inputLocked() || usingItem)
+        return;
     auto player = active_player(gui);
     auto action = selected.lock();
     auto target = enemy.lock();
@@ -441,7 +457,8 @@ void CGameFightPanel::executeSelectedAction(std::shared_ptr<CGui> gui) {
         actionMessage = "Not enough mana.";
         return;
     }
-    finalSelected = action;
+    confirmed = {action, target};
+    updateActionAvailability(gui);
     actionMessage.clear();
     details.reset();
 }
@@ -453,7 +470,7 @@ void CGameFightPanel::useSelectedItem(std::shared_ptr<CGui> gui) {
                          if (!loop->isMainThread()) {
                              co_await vstd::post(loop);
                          }
-                         if (std::exchange(self->usingItem, true))
+                         if (self->inputLocked() || std::exchange(self->usingItem, true))
                              co_return;
                          const CScopeExit release([self] { self->usingItem = false; });
                          const ManagementActions::ActionOwner owner(gui);

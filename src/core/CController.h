@@ -157,6 +157,7 @@ class CPlayerFightController : public CFightController {
     std::weak_ptr<CMap> encounterMap;
     std::weak_ptr<CCreature> controlledCreature;
     std::uint64_t encounterGeneration = 0;
+    std::uint64_t encounterBinding = 0;
     bool hasEncounterGeneration = false;
     bool cancelled = false;
 

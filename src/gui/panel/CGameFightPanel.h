@@ -50,6 +50,15 @@ class CGameFightPanel : public CGamePanel {
 
     void renderObject(std::shared_ptr<CGui> gui, std::shared_ptr<SDL_Rect> rect, int frameTime) override;
 
+    struct Choice {
+        std::shared_ptr<CInteraction> action;
+        std::shared_ptr<CCreature> target;
+    };
+
+    vstd::task<Choice> selectActionAsync();
+
+    bool canCommit(const std::shared_ptr<CCreature> &actor, const Choice &choice) const;
+
     std::shared_ptr<CInteraction> selectInteraction();
 
     vstd::task<std::shared_ptr<CInteraction>> selectInteractionAsync();
@@ -94,7 +103,8 @@ class CGameFightPanel : public CGamePanel {
     std::weak_ptr<CInteraction> selected;
     bool usingItem = false;
     std::weak_ptr<CItem> selectedItem;
-    std::weak_ptr<CInteraction> finalSelected;
+    Choice confirmed;
+    bool inputLocked() const { return confirmed.action != nullptr; }
     bool cancelled = false;
     std::string actionMessage;
     std::weak_ptr<CGamePanel> combatLogReader;
