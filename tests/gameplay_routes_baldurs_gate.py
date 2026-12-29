@@ -105,8 +105,19 @@ def pathBetween(start_area, destination, connections, allowed):
 
 def blocksCityTransit(definition):
     kind = definition.get("class")
+    if kind == "BaldursGateContainer":
+        properties = definition.get("properties", {})
+        # The exit cuts off Black Lily's counter. Walk over the adjacent container
+        # and dismiss its panel with Escape in the presented turn, without taking anything.
+        return not (
+            properties.get("sourceContainer") == "AR0153#container9"
+            and properties.get("canStep") is True
+            and properties.get("locked") is False
+            and properties.get("trapped") is False
+            and properties.get("sourceScript") == ""
+        )
     if kind != "CCreature":
-        return kind in {"BaldursGateContainer", "BaldursGateDoor", "BaldursGateRegion"}
+        return kind in {"BaldursGateDoor", "BaldursGateRegion"}
     properties = definition["properties"]
     # Every cardinal approach to the temple crosses a passable bat. The presented turn
     # dismisses its incidental panel with Escape while still walking through the cell.
