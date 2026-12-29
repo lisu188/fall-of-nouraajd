@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 import ast
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -77,10 +78,16 @@ class DesktopReleaseToolchainTest(unittest.TestCase):
         )
         self.assertNotIn("build-essential cmake ", desktop)
         self.assertNotIn("CMAKE_CXX_STANDARD=23", desktop)
-        cmake = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
-        self.assertIn("set(CMAKE_CXX_STANDARD 26)", cmake)
-        self.assertIn("set(CMAKE_CXX_STANDARD_REQUIRED ON)", cmake)
-        self.assertIn("set(CMAKE_CXX_EXTENSIONS OFF)", cmake)
+
+    def testDesktopAndStandaloneJsonRequireCxx26(self):
+        for path in ("CMakeLists.txt", "tests/json/CMakeLists.txt"):
+            with self.subTest(path=path):
+                cmake = (ROOT / path).read_text(encoding="utf-8")
+                self.assertIn("set(CMAKE_CXX_STANDARD 26)", cmake)
+                self.assertIn("set(CMAKE_CXX_STANDARD_REQUIRED ON)", cmake)
+                self.assertIn("set(CMAKE_CXX_EXTENSIONS OFF)", cmake)
+                self.assertIn("cmake/RequireCxx26.cmake)", cmake)
+                self.assertEqual({"26"}, set(re.findall(r"cxx_std_(\d+)", cmake)))
 
     def testTaggedDesktopReleaseBuildsValidatesAndPackagesTheConfiguredTree(self):
         desktop = self.desktopJob()

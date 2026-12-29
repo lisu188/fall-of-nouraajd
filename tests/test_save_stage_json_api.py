@@ -6,10 +6,11 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import tempfile
 import unittest
+
+from tests.json_probe import checkJsonSyntax, jsonCompiler
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -89,40 +90,21 @@ class SaveStageJsonApiSourceTest(unittest.TestCase):
         self.assertEqual(set(), calls - methods, "Save diagnostics must use the actual repository JSON API")
 
     def testControllerSnapshotWalkCompilesAgainstActualJsonHeader(self):
-        if os.name != "posix":
-            self.skipTest("Header-only syntax regression requires a POSIX C++ compiler")
-        compiler = shutil.which("c++") or shutil.which("g++") or shutil.which("clang++")
-        if not compiler:
-            self.skipTest("No C++ compiler is available for the header-only syntax regression")
-        result = subprocess.run(
-            [compiler, "-std=c++23", "-fsyntax-only", "-x", "c++", "-", "-I" + str(ROOT / "src")],
-            input=controllerSnapshotProbeSource(),
-            text=True,
-            capture_output=True,
-            timeout=30,
-        )
-        self.assertEqual(0, result.returncode, result.stderr[-1800:])
+        checkJsonSyntax(self, controllerSnapshotProbeSource())
 
 
 @unittest.skipUnless(os.environ.get("GAME_RUN_SAVE_JSON_API_PROBE") == "1", "Tiny native JSON probe is opt-in")
 class SaveStageJsonApiNativeProbeTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        if os.name != "posix":
-            raise unittest.SkipTest("The isolated GNU/Clang link probe requires a POSIX compiler")
-        compiler = shutil.which("c++") or shutil.which("g++") or shutil.which("clang++")
-        if not compiler:
-            raise unittest.SkipTest("No C++ compiler is available for the isolated JSON probe")
         cls.temporary = tempfile.TemporaryDirectory(prefix="nouraajd-save-json-api-")
         cls.addClassCleanup(cls.temporary.cleanup)
         cls.executable = Path(cls.temporary.name) / "save-json-api"
         command = [
-            compiler,
-            "-std=c++23",
+            *jsonCompiler(),
             "-O0",
             "-ffunction-sections",
             "-fdata-sections",
-            "-I" + str(ROOT / "src"),
             "-I" + str(ROOT / "third_party/simdjson"),
             "-x",
             "c++",
