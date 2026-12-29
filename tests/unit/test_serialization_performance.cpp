@@ -45,6 +45,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include <array>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 #include <iostream>
 #include <map>
@@ -480,8 +481,18 @@ void testOwnedPropertyAndCollectionValuesHaveZeroCopies() {
     constexpr int entries = 32;
     auto copies = std::make_shared<std::size_t>(0);
     auto decodes = std::make_shared<std::size_t>(0);
+    struct Payload {
+        std::uintptr_t address = 0;
+        std::size_t encodes = 0;
+    };
+    auto payload = std::make_shared<Payload>();
     CTypes::registerJsonType<CopyTrackedValue>(
-        [](const CopyTrackedValue &value) { return json{{"number", value.number}}; },
+        [payload](const CopyTrackedValue &value) {
+            json document{{"number", value.number}};
+            payload->address = reinterpret_cast<std::uintptr_t>(&document.at("number"));
+            ++payload->encodes;
+            return document;
+        },
         [copies, decodes](const std::shared_ptr<CGame> &, const json &document) {
             ++*decodes;
             return CopyTrackedValue{document.at("number").get<int>(), copies};
@@ -497,6 +508,20 @@ void testOwnedPropertyAndCollectionValuesHaveZeroCopies() {
                 "decoded custom properties must be stored with one codec call and zero payload copies");
     expect_true(object->getProperty<CopyTrackedValue>("tracked").number == entries - 1,
                 "the owned custom setter chain must preserve the final decoded value");
+
+    std::size_t transfers = 0;
+    auto checkPayload = [&](const json &entry) {
+        const auto &number = entry.at("properties").at("tracked").at("number");
+        expect_true(number.get<int>() == entries - 1, "each writer must preserve the tracked value");
+        transfers += reinterpret_cast<std::uintptr_t>(&number) == payload->address;
+    };
+    checkPayload(*object_serialize(object));
+    checkPayload(array_serialize({object})->at(0));
+    checkPayload(map_serialize({{"probe", object}})->at("probe"));
+    std::cout << "[performance] reflected JSON encodes=" << payload->encodes << " transfers=" << transfers
+              << " expected=3 copyBudget=0\n";
+    expect_true(payload->encodes == 3 && transfers == 3,
+                "object, array and map writers must retain the nodes produced by the property codec");
 
     CTypes::register_type_metadata<OwnedCollectionProbe, CGameObject>();
     auto list = std::make_shared<OwnedCollectionProbe>();
