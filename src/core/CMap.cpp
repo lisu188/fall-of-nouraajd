@@ -1376,6 +1376,24 @@ bool CMap::addObjectWithoutEvents(const std::shared_ptr<CMapObject> &mapObject) 
     return true;
 }
 
+void CMap::eraseObjectCoordinate(const std::string &registeredName, Coords coords) {
+    const auto matches = [&](const auto &entry) {
+        recordCoordinateLookupProbe();
+        return entry.second == registeredName;
+    };
+    if (mapObjectsCache.size() == mapObjects.size()) {
+        const auto [first, last] = mapObjectsCache.equal_range(normalizeCoords(coords));
+        const auto entry = std::find_if(first, last, matches);
+        if (entry != last) {
+            mapObjectsCache.erase(entry);
+            return;
+        }
+    }
+    // A stale position or an extra entry can arise from an out-of-order movement notification.
+    // Preserve the registered name's cleanup even when the caller's coordinates no longer match.
+    std::erase_if(mapObjectsCache, matches);
+}
+
 void CMap::removeObject(const std::shared_ptr<CMapObject> &mapObject) {
     if (auto game = getGame()) {
         game_async::wait(game->getContext()->spawnTask(removeObjectAsync(mapObject)),
@@ -1403,10 +1421,9 @@ vstd::task<void> CMap::removeObjectAsync(std::shared_ptr<CMapObject> mapObject) 
         if (registered == map->mapObjects.end() || registered->second != object) {
             co_return;
         }
-        const auto registeredName = registered->first;
         map->invalidateObjectSnapshot();
+        map->eraseObjectCoordinate(registered->first, object->getCoords());
         map->mapObjects.erase(registered);
-        vstd::erase_if(map->mapObjectsCache, [&registeredName](auto entry) { return entry.second == registeredName; });
         map->bumpNavigationRevision();
         if (!object->getCanStep()) {
             map->routingChanged(object->getCoords());
@@ -1472,16 +1489,17 @@ bool CMap::removeObjectWithoutEvents(const std::shared_ptr<CMapObject> &mapObjec
         return false;
     }
 
-    auto map_object_it = std::ranges::find_if(mapObjects, [&](const auto &entry) { return entry.second == mapObject; });
+    auto map_object_it = mapObjects.find(mapObject->getName());
+    if (map_object_it == mapObjects.end() || map_object_it->second != mapObject)
+        map_object_it = std::ranges::find_if(mapObjects, [&](const auto &entry) { return entry.second == mapObject; });
     if (map_object_it == mapObjects.end()) {
         return false;
     }
 
-    const auto registeredName = map_object_it->first;
     const auto coords = mapObject->getCoords();
     invalidateObjectSnapshot();
+    eraseObjectCoordinate(map_object_it->first, coords);
     mapObjects.erase(map_object_it);
-    vstd::erase_if(mapObjectsCache, [&registeredName](auto it) { return it.second == registeredName; });
     mapObject->clearOwningMap(this->ptr<CMap>());
     bumpNavigationRevision();
     if (!mapObject->getCanStep())
