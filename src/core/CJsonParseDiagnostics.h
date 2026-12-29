@@ -32,6 +32,7 @@ struct ParseDiagnostics {
     std::size_t objectInsertions = 0;
     std::size_t temporaryContexts = 0;
     std::size_t retainedCapacity = 0;
+    std::size_t literalWrites = 0;
 };
 
 ParseDiagnostics parseDiagnostics() noexcept;
