@@ -178,8 +178,11 @@ class ArtifactSetRuntime:
             slot = player.getSlotWithItem(item)
             if slot:
                 player.equipItem(slot, None)
-        for piece_id in definition["pieces"]:
-            player.removeItem(lambda held, target=piece_id: held.getTypeId() == target, True)
+        inventory = player.getItems()
+        if any(item not in inventory for item in piece_items):
+            return False
+        for item in piece_items:
+            player.removeItem(lambda held, target=item: held is target, True)
 
         player.addItem(combined)
         primary_slot = self._primary_slot(game_instance, combined)
@@ -190,20 +193,23 @@ class ArtifactSetRuntime:
     def disassemble(self, game_instance, player, combined_item):
         """Break a combined artifact back into its pieces. Returns True on success."""
         definition = self.set_for_combined(combined_item.getTypeId())
-        if definition is None:
+        if definition is None or not player.hasItem(lambda held: held is combined_item):
             return False
-        slot = player.getSlotWithItem(combined_item)
-        if slot:
-            # A cursed combined artifact cannot leave its slot, so it cannot be split.
-            if combined_item.hasTag(CURSED_TAG):
-                return False
-            player.equipItem(slot, None)
-        combined_name = combined_item.getName()
-        player.removeItem(lambda held, target=combined_name: held.getName() == target, True)
-        for piece_id in definition["pieces"]:
-            piece = game_instance.getObjectHandler().createObject(game_instance, piece_id)
-            if piece is not None:
-                player.addItem(piece)
+        if player.hasEquipped(combined_item) and combined_item.hasTag(CURSED_TAG):
+            return False
+
+        handler = game_instance.getObjectHandler()
+        pieces = [handler.createObject(game_instance, piece_id) for piece_id in definition["pieces"]]
+        if any(piece is None for piece in pieces):
+            return False
+
+        if player.hasEquipped(combined_item):
+            player.equipItem(player.getSlotWithItem(combined_item), None)
+        if combined_item not in player.getItems():
+            return False
+        player.removeItem(lambda held: held is combined_item, True)
+        for piece in pieces:
+            player.addItem(piece)
         return True
 
     @staticmethod
@@ -292,7 +298,7 @@ def offerDisassemblyFlow(combined_item, player):
     options = [disassemble_option, DECLINE_DISASSEMBLE]
     show_choice = getattr(handler, "showChoice", None)
     if callable(show_choice):
-        cursed = bool(player.getSlotWithItem(combined_item)) and combined_item.hasTag(CURSED_TAG)
+        cursed = player.hasEquipped(combined_item) and combined_item.hasTag(CURSED_TAG)
         choices = [
             {
                 "id": definition["id"],
