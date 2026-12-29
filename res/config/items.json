@@ -436,7 +436,7 @@
   "ArmorOfTheDamned": {
     "class": "CompoundArmor",
     "properties": {
-      "animation": "images/items/armors/leatherarmor",
+      "animation": "images/items/armors/armorOfTheDamned",
       "bonus": {
         "class": "CStats",
         "properties": {
@@ -470,7 +470,7 @@
   "DragonFatherWrath": {
     "class": "CompoundArmor",
     "properties": {
-      "animation": "images/items/armors/platearmor",
+      "animation": "images/items/armors/dragonFatherWrath",
       "bonus": {
         "class": "CStats",
         "properties": {
