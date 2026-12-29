@@ -18,6 +18,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #pragma once
 
 #include "CGamePanel.h"
+#include "gui/CTextParagraphs.h"
 
 #include <vector>
 
@@ -67,12 +68,7 @@ class CGameDialogPanel : public CGamePanel {
     std::string bodyText;
     std::string questContext;
     std::vector<std::string> historyText;
-    struct Paragraph {
-        std::string text;
-        int y;
-        int height;
-    };
-    std::vector<Paragraph> paragraphs;
+    TextLayout::Paragraphs paragraphs;
     std::shared_ptr<SDL_Rect> bodyRect;
     std::shared_ptr<SDL_Rect> questRect;
     std::shared_ptr<SDL_Rect> footerRect;

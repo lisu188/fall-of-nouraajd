@@ -89,6 +89,9 @@ class CGamePanel : public CGameGraphicsObject {
     void applySessionGeometry(const std::shared_ptr<CGui> &gui);
 
   protected:
+    // Base CGameGraphicsObject::getRect() is private; resolve this panel's own rectangle through its layout.
+    std::shared_ptr<SDL_Rect> getSelfRect();
+
     virtual void fitContent(const std::shared_ptr<CGui> &) {}
 
     // Claims resize-handle presses (and the matching release while a resize is active) before child
@@ -117,9 +120,6 @@ class CGamePanel : public CGameGraphicsObject {
     // the live resize (current origin) and session-geometry re-apply (stored origin), so both clamp
     // identically.
     ResizeBounds getResizeBounds(int originX, int originY);
-
-    // Base CGameGraphicsObject::getRect() is private; resolve this panel's own rectangle through its layout.
-    std::shared_ptr<SDL_Rect> getSelfRect();
 
     // The parent's rectangle, or an empty rect when the panel has no parent (or no parent layout).
     std::shared_ptr<SDL_Rect> getParentRect();

@@ -93,10 +93,7 @@ class CGameTradePanel : public CGamePanel {
 
   private:
     void updateActionAvailability(const std::shared_ptr<CGui> &gui);
-    DetailViewport::Layout detailLayout;
-    int detailsOffset = 0;
-    int detailsMaximum = 0;
-    SDL_Rect detailsViewport{};
+    DetailViewport::ScrollView details;
     std::shared_ptr<CMarket> market;
     std::list<std::weak_ptr<CItem>> selectedInventory;
     std::list<std::weak_ptr<CItem>> selectedMarket;

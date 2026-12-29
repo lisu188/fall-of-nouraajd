@@ -227,23 +227,9 @@ void CGameDialogPanel::reload() {
     const auto texts =
         readingHistory ? historyText : std::vector<std::string>{readingObjective ? questContext : bodyText};
     for (const auto &text : texts) {
-        std::istringstream lines(text);
-        std::string line;
-        while (std::getline(lines, line)) {
-            std::size_t offset = 0;
-            do {
-                auto end = std::min(offset + 1024, line.size());
-                while (end < line.size() && end > offset && (static_cast<unsigned char>(line[end]) & 0xc0) == 0x80) {
-                    --end;
-                }
-                const auto chunk = line.substr(offset, end - offset);
-                const int height =
-                    std::max(lineHeight, gui->getTextManager()->measureText(chunk, width, "dialogue").second);
-                paragraphs.push_back({chunk, contentHeight, height});
-                contentHeight += height;
-                offset = end;
-            } while (offset < line.size());
-        }
+        TextLayout::appendParagraphs(paragraphs, text, contentHeight, [&](const std::string &chunk) {
+            return std::max(lineHeight, gui->getTextManager()->measureText(chunk, width, "dialogue").second);
+        });
         if (readingHistory)
             contentHeight += UiTheme::scaled(gui, 20);
     }

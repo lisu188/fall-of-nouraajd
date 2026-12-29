@@ -18,7 +18,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #pragma once
 
 #include "CGamePanel.h"
-#include <vector>
+#include "gui/CTextParagraphs.h"
 
 // Blocking campaign presentation screen: a title band, a body text
 // area, and one action button (BEGIN / CONTINUE / RETURN). Enter, Space, or the
@@ -77,12 +77,7 @@ class CGameCampaignPanel : public CGamePanel {
     void fitContent(const std::shared_ptr<CGui> &gui) override;
 
   private:
-    struct Paragraph {
-        std::string text;
-        int y;
-        int height;
-    };
-    std::vector<Paragraph> paragraphs;
+    TextLayout::Paragraphs paragraphs;
     int measuredWidth = 0;
     double measuredTextScale = 0;
     int measuredInset = -1;

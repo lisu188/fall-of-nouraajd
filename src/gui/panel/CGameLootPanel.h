@@ -51,10 +51,7 @@ class CGameLootPanel : public CGamePanel {
 
   private:
     void fitContent(const std::shared_ptr<CGui> &gui) override;
-    DetailViewport::Layout detailLayout;
-    int detailsOffset = 0;
-    int detailsMaximum = 0;
-    SDL_Rect detailsViewport{};
+    DetailViewport::ScrollView details;
     std::set<std::shared_ptr<CItem>> items;
     std::shared_ptr<CCreature> creature;
 

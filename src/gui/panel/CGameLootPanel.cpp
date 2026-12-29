@@ -24,7 +24,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 void CGameLootPanel::setItems(const std::set<std::shared_ptr<CItem>> &_items) {
     items = _items;
-    detailsOffset = 0;
+    details.reset();
 }
 
 CListView::collection_pointer CGameLootPanel::itemsCollection(const std::shared_ptr<CGui> &gui) {
@@ -34,18 +34,11 @@ CListView::collection_pointer CGameLootPanel::itemsCollection(const std::shared_
 std::set<std::shared_ptr<CItem>> CGameLootPanel::getItems() { return items; }
 
 bool CGameLootPanel::keyboardEvent(std::shared_ptr<CGui> gui, SDL_EventType type, SDL_Keycode i) {
-    if (type == SDL_EVENT_KEY_DOWN && (i == SDLK_PAGEUP || i == SDLK_PAGEDOWN)) {
-        detailsOffset = std::clamp(detailsOffset + (i == SDLK_PAGEUP ? -1 : 1) * std::max(1, detailsViewport.h - 24), 0,
-                                   detailsMaximum);
+    if (type == SDL_EVENT_KEY_DOWN && (i == SDLK_RETURN || i == SDLK_KP_ENTER)) {
+        close();
         return true;
     }
-    if (type == SDL_EVENT_KEY_DOWN) {
-        if (i == SDLK_RETURN || i == SDLK_KP_ENTER) {
-            close();
-            return true;
-        }
-    }
-    return CGamePanel::keyboardEvent(gui, type, i);
+    return details.page(type, i) || CGamePanel::keyboardEvent(gui, type, i);
 }
 
 std::string CGameLootPanel::getRewardsText() const {
@@ -69,11 +62,11 @@ void CGameLootPanel::fitContent(const std::shared_ptr<CGui> &gui) {
     const int padding = UiTheme::scaled(gui, 24);
     const int width = std::min(gui->getWidth() * 94 / 100, UiTheme::scaled(gui, 820));
     getLayout()->setRuntimeW(width);
-    detailLayout.update(gui, getRewardsText(), std::max(1, width - 2 * padding));
+    const int textHeight = details.measure(gui, getRewardsText(), std::max(1, width - 2 * padding));
     const int button =
         std::max(UiTheme::scaled(gui, 40),
                  gui->getTextManager()->measureText("Continue", 0, "plate").second + UiTheme::scaled(gui, 16));
-    const int height = getShellHeaderHeight(gui) + detailLayout.getContentHeight() + button + padding * 3;
+    const int height = getShellHeaderHeight(gui) + textHeight + button + padding * 3;
     getLayout()->setRuntimeH(std::min(gui->getHeight() * 94 / 100, height));
 }
 
@@ -114,16 +107,8 @@ void CGameLootPanel::renderObject(std::shared_ptr<CGui> gui, std::shared_ptr<SDL
 }
 
 void CGameLootPanel::renderRewards(std::shared_ptr<CGui> gui, std::shared_ptr<SDL_Rect> rect, int frameTime) {
-    if (gui && rect) {
-        const auto text = getRewardsText();
-        detailLayout.update(gui, text, rect->w);
-        const auto content = DetailViewport::contentRect(gui, rect, detailLayout.getContentHeight());
-        detailsViewport = *content;
-        detailsMaximum = std::max(0, detailLayout.getContentHeight() - content->h);
-        detailsOffset = std::clamp(detailsOffset, 0, detailsMaximum);
-        detailLayout.draw(gui, content, detailsOffset);
-        DetailViewport::drawScrollHint(gui, rect, content, detailsOffset, detailsMaximum);
-    }
+    if (gui && rect)
+        details.render(gui, rect, getRewardsText());
 }
 
 void CGameLootPanel::collectRewards(std::shared_ptr<CGui> gui) { close(); }
@@ -134,13 +119,5 @@ void CGameLootPanel::setCreature(const std::shared_ptr<CCreature> &_creature) { 
 
 bool CGameLootPanel::mouseWheelEvent(std::shared_ptr<CGui> gui, SDL_EventType type, int x, int y, int wheelX,
                                      int wheelY) {
-    auto origin = getLayout() ? getLayout()->getRect(this->ptr<CGameGraphicsObject>()) : nullptr;
-    SDL_Point point{x + (origin ? origin->x : 0), y + (origin ? origin->y : 0)};
-    if (!SDL_PointInRect(&point, &detailsViewport)) {
-        return false;
-    }
-    detailsOffset =
-        static_cast<int>(std::clamp(static_cast<long long>(detailsOffset) - static_cast<long long>(wheelY) * 72, 0LL,
-                                    static_cast<long long>(detailsMaximum)));
-    return true;
+    return details.wheel(getSelfRect(), x, y, wheelY);
 }
