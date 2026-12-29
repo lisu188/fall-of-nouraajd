@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "description": "All 193 game PNGs reviewed. Alpha masking preserves original RGB artwork and dimensions; optional separately reviewed Lanczos downsampling makes 50 oversized cutouts 512x512. Original source and alpha-stage provenance remain recorded.",
+  "description": "All 195 game PNGs reviewed. Alpha masking preserves original RGB artwork and dimensions. Separately reviewed Lanczos downsampling makes 50 oversized cutouts 512x512. Original source and alpha-stage provenance remain recorded.",
   "images": [
     {
       "path": "ambient/brazier.png",
@@ -1101,6 +1101,26 @@
       "metadataSha256": "2ede37d76fcc5ec163b3754911d5bb44b3de2d2f2730bd9150b8d143c0699a62"
     },
     {
+      "path": "items/armors/armorOfTheDamned.png",
+      "size": [
+        1254,
+        1254
+      ],
+      "sourceSha256": "dd79bebbe9341e2b6d92960fbe6f7108f1b36014f72e3acfb8763b2bdf8394be",
+      "rgbSha256": "15b616d416205c363c68ba8758b6479ffac2f253e78ca73bfb6025fb4b450bd8",
+      "policy": {
+        "action": "preserve",
+        "reason": "Original compound armor with a transparent background and antialiased edges."
+      },
+      "resultSha256": "dd79bebbe9341e2b6d92960fbe6f7108f1b36014f72e3acfb8763b2bdf8394be",
+      "sourceBytes": 2002704,
+      "resultBytes": 2002704,
+      "transparentPixels": 711738,
+      "partialPixels": 860520,
+      "metadataSha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "rgbaSha256": "30fe4435a3fdd865c6658fd834f1ac3000f0530886453d231a173df619aff938"
+    },
+    {
       "path": "items/armors/chestplateofnorth.png",
       "size": [
         1024,
@@ -1114,6 +1134,26 @@
       },
       "resultSha256": "f3dd67427e4f4ce89a67e33b7b3e74a4f08bd329e7b857f5ddf679a877c4a5a7",
       "metadataSha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a"
+    },
+    {
+      "path": "items/armors/dragonFatherWrath.png",
+      "size": [
+        1254,
+        1254
+      ],
+      "sourceSha256": "f2563cdcd19cc22117ccccc2346f493bc4456880b08aa3d128fc90df5021860f",
+      "rgbSha256": "8e92c6952bef49462ced4aab92bf2d1715a18aff2fdfc0612101525f953c2207",
+      "policy": {
+        "action": "preserve",
+        "reason": "Original compound armor with a transparent background and antialiased edges."
+      },
+      "resultSha256": "f2563cdcd19cc22117ccccc2346f493bc4456880b08aa3d128fc90df5021860f",
+      "sourceBytes": 1711406,
+      "resultBytes": 1711406,
+      "transparentPixels": 841607,
+      "partialPixels": 730483,
+      "metadataSha256": "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
+      "rgbaSha256": "86716da54d6b777f4f3da3975e674f42373fd90cf47529c95b786590cb961757"
     },
     {
       "path": "items/armors/leatherarmor.png",
