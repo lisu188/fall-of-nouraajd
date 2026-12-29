@@ -3295,12 +3295,15 @@ def inventoryUi(d, *, failed=False):
 
 def tradeUi(d):
     start(d)
+    d.enableIsolatedGui()
     name, store_id = "cityAr0153Actor5", "STOBLACK"
+    arrival = resources(d)
     QuestRoute(d).contact(name)
+    d.test.assertEqual(arrival, resources(d), "Walking past the guild container must not change the player's resources")
     owner = d.object(name)
     store = read(d, d.object("cityClock"), "storeDefinitions", {})[store_id]
     before_names = set(itemInstances(d, d.player))
-    d.choose(name + "Dialog", "buyStoreStoblack1")
+    purchase = d.chooseUi(name + "Dialog", "buyStoreStoblack1", immediate=True, page="stock0")
     purchased = itemInstances(d, d.player)
     added = set(purchased) - before_names
     d.test.assertEqual(1, len(added))
@@ -3312,6 +3315,7 @@ def tradeUi(d):
     sale_price, buy_price = base * store["buy_markup"] // 100, max(1, base * store["sell_markup"] // 100)
     d.test.assertEqual((20, 80), (sale_price, buy_price), "The source five-dart bundle must keep its exact price")
     before, before_owner = resources(d), set(itemInstances(d, owner))
+    d.test.assertEqual((arrival[0] - buy_price, arrival[1], arrival[2] + Counter({"DART02": 5})), before)
     d.saveAndReload("city-before-native-sale")
     witness = d.chooseUi(name + "Dialog", "sell", selected_id=selected)
     owner = d.object(name)
@@ -3326,7 +3330,14 @@ def tradeUi(d):
     d.saveAndReload("city-after-native-sale")
     d.test.assertEqual(after_sale, resources(d))
     d.test.assertIn(selected, itemInstances(d, d.object(name)))
-    d.check("baldursGate.trade.nativeSell", True, nativePanel=witness, item=selected, goldDelta=sale_price)
+    d.check(
+        "baldursGate.trade.nativeSell",
+        True,
+        purchasePanel=purchase,
+        nativePanel=witness,
+        item=selected,
+        goldDelta=sale_price,
+    )
     witness = d.chooseUi(name + "Dialog", "buyBack", selected_id=selected)
     bought = itemInstances(d, d.player)
     d.test.assertEqual(set(purchased), set(bought))
