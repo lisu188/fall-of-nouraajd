@@ -186,12 +186,13 @@ void CGameCampaignBrowserPanel::appendInput(const std::string &text) {
 }
 
 bool CGameCampaignBrowserPanel::event(std::shared_ptr<CGui> gui, SDL_Event *inputEvent) {
-    if (managedChoices && inputEvent && inputEvent->type == SDL_EVENT_KEY_DOWN && fn::sdl::keyCode(inputEvent->key) == SDLK_TAB &&
-        isAttachedToGui(gui) && isVisible()) {
+    if (managedChoices && inputEvent && inputEvent->type == SDL_EVENT_KEY_DOWN &&
+        fn::sdl::keyCode(inputEvent->key) == SDLK_TAB && isAttachedToGui(gui) && isVisible()) {
         moveFocus((fn::sdl::keyModifiers(inputEvent->key) & SDL_KMOD_SHIFT) != 0);
         return true;
     }
-    if (textInputMode && inputEvent && inputEvent->type == SDL_EVENT_TEXT_INPUT && isAttachedToGui(gui) && isVisible()) {
+    if (textInputMode && inputEvent && inputEvent->type == SDL_EVENT_TEXT_INPUT && isAttachedToGui(gui) &&
+        isVisible()) {
         if (focusRegion == FocusRegion::Choices)
             appendInput(fn::sdl::inputText(inputEvent->text));
         return true;

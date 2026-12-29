@@ -101,8 +101,8 @@ std::shared_ptr<CGui> make_headless_gui() {
 }
 
 fn::sdl::TexturePtr make_solid_texture(const std::shared_ptr<CGui> &gui) {
-    auto surface = fn::sdl::SurfacePtr(
-        SDL_SAFE(SDL_CreateSurface(SCENE_TILE_SIZE, SCENE_TILE_SIZE, SDL_PIXELFORMAT_RGBA32)));
+    auto surface =
+        fn::sdl::SurfacePtr(SDL_SAFE(SDL_CreateSurface(SCENE_TILE_SIZE, SCENE_TILE_SIZE, SDL_PIXELFORMAT_RGBA32)));
     if (!surface) {
         return nullptr;
     }
