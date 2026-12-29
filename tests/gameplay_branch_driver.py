@@ -1335,7 +1335,18 @@ class GameplayBranchDriver:
             for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)):
                 neighbor = (destination[0] + dx, destination[1] + dy, destination[2])
                 if self.call(self.game_map, "canStep", self._coordinateHandle(neighbor)):
+                    self.assertNativeCombatOutcomes()
+                    world, before_seq = self.map_name, self._combat_trace_seq
                     self.navigateCoords(neighbor)
+                    # The opponent can attack and die during the turn spent stepping away.
+                    if (
+                        self.map_name == world
+                        and self.trace_path is not None
+                        and self.object(name, required=False) is None
+                        and self.playerVictoryAgainst(world, name, after_seq=before_seq) is not None
+                        and self.call(target, "isAlive") is False
+                    ):
+                        return
                     break
             else:
                 self.test.fail(("No authored re-entry route", name, destination))

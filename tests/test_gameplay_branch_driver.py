@@ -27,6 +27,34 @@ import subprocess
 
 
 class GameplayBranchDriverTest(unittest.TestCase):
+    def testRevisitAcceptsOnlyAConfirmedNativeVictoryOnTheDepartureStep(self):
+        for victory, alive, target_present in (
+            (True, False, False),
+            (False, False, False),
+            (True, True, False),
+            (True, False, True),
+            (False, True, True),
+        ):
+            with self.subTest(victory=victory, alive=alive, target_present=target_present):
+                driver = Mock(spec=GameplayBranchDriver)
+                target = object()
+                driver.test, driver.map_name, driver.game_map = self, "baldursGate", object()
+                driver.trace_path, driver._combat_trace_seq = Path("native.trace.jsonl"), 12
+                driver.assertNativeCombatOutcomes.side_effect = lambda: setattr(driver, "_combat_trace_seq", 18)
+                driver.object.side_effect = [target, target if target_present else None]
+                driver.coords.return_value = (1, 2, 0)
+                driver.call.side_effect = lambda _, method, *args: True if method == "canStep" else alive
+                driver.playerVictoryAgainst.return_value = {"seq": 25} if victory else None
+                GameplayBranchDriver.revisit(driver, "opponent")
+                driver.navigateCoords.assert_called_once_with((2, 2, 0))
+                if target_present:
+                    driver.playerVictoryAgainst.assert_not_called()
+                if not target_present and victory and not alive:
+                    driver.playerVictoryAgainst.assert_called_once_with("baldursGate", "opponent", after_seq=18)
+                    driver.navigateTo.assert_not_called()
+                else:
+                    driver.navigateTo.assert_called_once_with("opponent")
+
     def testPresentedCityMovementClosesTheOuterContactDialogWithEscape(self):
         driver = self.driver()
         driver.requireIsolatedGui = Mock()
