@@ -26,6 +26,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 #include "gui/panel/CGameInventoryPanel.h"
 #include "gui/panel/CGameLootPanel.h"
 #include "gui/panel/CGameQuestPanel.h"
+#include "gui/panel/CGameQuestionPanel.h"
 #include "gui/panel/CGameTradePanel.h"
 #include "gui/panel/CGameTextPanel.h"
 #include "gui/panel/CCreatureView.h"
@@ -540,6 +541,149 @@ void testTradeInspectionAndExactQuantities() {
                 "a rejected sale must preserve item ownership");
 }
 
+template <class Panel> void testItemUseDoesNotReenterAnotherSelection() {
+    struct ReentrantPotion : CPotion {
+        std::function<void()> use;
+        void onUse(std::shared_ptr<CGameEvent>) override { use(); }
+    };
+    ManagementHarness h;
+    auto panel = std::make_shared<Panel>();
+    panel->setGame(h.game);
+    h.gui->pushChild(panel);
+    auto first = std::make_shared<ReentrantPotion>();
+    first->setGame(h.game);
+    first->setName("firstPotion");
+    h.player->addItem(first);
+    auto second = h.potion("secondPotion");
+    auto selectAndUse = [&](int index, const auto &item) {
+        if constexpr (std::same_as<Panel, CGameFightPanel>) {
+            panel->itemsCallback(h.gui, index, item);
+            panel->useSelectedItem(h.gui);
+        } else {
+            panel->inventoryCallback(h.gui, index, item);
+            panel->useSelected(h.gui);
+        }
+    };
+    first->use = [&] { selectAndUse(1, second); };
+    selectAndUse(0, first);
+    vstd::event_loop<>::instance()->runUntilIdle();
+    expect_true(!h.player->hasInInventory(first) && h.player->hasInInventory(second),
+                "a suspended use must not consume a replacement selection during its own callback");
+    if constexpr (std::same_as<Panel, CGameFightPanel>)
+        panel->useSelectedItem(h.gui);
+    else
+        panel->useSelected(h.gui);
+    vstd::event_loop<>::instance()->runUntilIdle();
+    expect_true(!h.player->hasInInventory(second), "a new use must be accepted after the previous use finishes");
+}
+
+enum class QuoteChange { SubstituteItem, ClosePanel, ChangeGeneration, ChangeGold, ChangePrice, CancelThenRetry };
+
+void testTradeConfirmationOwnsItsQuote(bool sale, QuoteChange change) {
+    ManagementHarness h;
+    h.game->getObjectHandler()->registerConfig("questionPanel",
+                                               std::make_shared<json>(json{{"class", "CGameQuestionPanel"}}));
+    h.player->setGold(10000);
+    auto panel = std::make_shared<CGameTradePanel>();
+    panel->setGame(h.game);
+    h.gui->pushChild(panel);
+    auto market = std::make_shared<CMarket>();
+    market->setBuy(50);
+    market->setSell(100);
+    panel->setMarket(market);
+    auto makeItem = [&](const std::string &name) {
+        auto item = std::make_shared<CWeapon>();
+        item->setGame(h.game);
+        item->setName(name);
+        item->setTypeId(name);
+        item->setLabel(name);
+        if (sale)
+            h.player->addItem(item);
+        else
+            market->add(item);
+        return item;
+    };
+    auto first = makeItem("firstBlade");
+    auto second = makeItem("secondBlade");
+    auto select = [&](const std::shared_ptr<CItem> &item) {
+        panel->clearSelection(h.gui);
+        if (sale) {
+            panel->inventoryCallback(h.gui, 0, item);
+            panel->addSelectedForSale(h.gui);
+        } else {
+            panel->marketCallback(h.gui, 0, item);
+            panel->addSelectedForPurchase(h.gui);
+        }
+    };
+    auto start = [&] {
+        return h.game->getContext()->spawnTask(sale ? panel->finalizeSellAsync(h.gui) : panel->finalizeBuyAsync(h.gui));
+    };
+    auto accept = [&] {
+        int questions = 0;
+        for (const auto &child : h.gui->getChildren()) {
+            if (auto question = vstd::cast<CGameQuestionPanel>(child)) {
+                ++questions;
+                question->clickYes(h.gui);
+            }
+        }
+        expect_true(questions == 1, "only one confirmation can own a trade panel");
+    };
+    auto settle = [](const vstd::task_handle<void> &task) {
+        for (int i = 0; i < 32 && !task.finished(); ++i)
+            vstd::event_loop<>::instance()->runReady();
+        expect_true(task.finished(), "confirmation and its cleanup must finish within a bounded number of snapshots");
+        if (task.finished())
+            task.get();
+    };
+    auto unchanged = [&] {
+        expect_true(h.player->getGold() == (change == QuoteChange::ChangeGold ? 10001 : 10000) &&
+                        h.player->hasInInventory(first) == sale && h.player->hasInInventory(second) == sale &&
+                        market->getItems().contains(first) != sale && market->getItems().contains(second) != sale,
+                    "an expired quote must preserve exact stock, player items and gold");
+    };
+
+    if (change != QuoteChange::CancelThenRetry) {
+        select(first);
+        auto pending = start();
+        if (change == QuoteChange::SubstituteItem)
+            select(second);
+        else if (change == QuoteChange::ClosePanel)
+            panel->close();
+        else if (change == QuoteChange::ChangeGeneration)
+            h.game->getContext()->advanceTransitionGeneration();
+        else if (change == QuoteChange::ChangeGold)
+            h.player->addGold(1);
+        else if (sale)
+            market->setBuy(0);
+        else
+            market->setSell(0);
+        accept();
+        settle(pending);
+        unchanged();
+        return;
+    }
+
+    select(first);
+    auto cancelled = start();
+    cancelled.requestStop();
+    for (int i = 0; i < 32 && !cancelled.finished(); ++i)
+        vstd::event_loop<>::instance()->runReady();
+    expect_true(cancelled.finished() && h.gui->getChildren().size() == 1,
+                "cancelling a trade must release both its modal and its guard");
+    unchanged();
+
+    select(first);
+    auto approved = start();
+    auto duplicate = start();
+    accept();
+    settle(approved);
+    settle(duplicate);
+    const int delta = sale ? market->getBuyCost(first) : -market->getSellCost(first);
+    expect_true(h.player->getGold() == 10000 + delta && h.player->hasInInventory(first) != sale &&
+                    h.player->hasInInventory(second) == sale && market->getItems().contains(first) == sale,
+                "a retry commits only the confirmed instance and charges the approved amount once");
+}
+
 void testCharacterIdentityAndSignedItemDetails() {
     ManagementHarness h;
     auto panel = std::make_shared<CGameCharacterPanel>();
@@ -755,7 +899,7 @@ void testLongRewardReceiptRendersItsFinalItemWithoutGrantingIt() {
         rewards->renderRewards(h.gui, bounds, 0);
         std::vector<Uint32> pixels(bounds->w * bounds->h);
         expect_true(readTestPixels(h.gui->getRenderer(), bounds.get(), SDL_PIXELFORMAT_RGBA32, pixels.data(),
-                                         bounds->w * sizeof(Uint32)),
+                                   bounds->w * sizeof(Uint32)),
                     "the offscreen receipt viewport must be readable for pixel comparison");
         return pixels;
     };
@@ -1737,6 +1881,13 @@ int main() {
     testAbilityInspectionExplainsTargetingAndCurrentAvailabilityWithoutExecuting();
     testCombatLogIsBoundedOrderedAndReadOnly();
     testTradeInspectionAndExactQuantities();
+    for (auto change : {QuoteChange::SubstituteItem, QuoteChange::ClosePanel, QuoteChange::ChangeGeneration,
+                        QuoteChange::ChangeGold, QuoteChange::ChangePrice, QuoteChange::CancelThenRetry}) {
+        testTradeConfirmationOwnsItsQuote(true, change);
+        testTradeConfirmationOwnsItsQuote(false, change);
+    }
+    testItemUseDoesNotReenterAnotherSelection<CGameInventoryPanel>();
+    testItemUseDoesNotReenterAnotherSelection<CGameFightPanel>();
     testCharacterIdentityAndSignedItemDetails();
     testItemAndCharacterStatLabelsStayConsistentWithoutChangingStats();
     testJournalTabsTrackingAndRewardAcknowledgement();

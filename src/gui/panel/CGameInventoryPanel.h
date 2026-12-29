@@ -107,6 +107,7 @@ class CGameInventoryPanel : public CGamePanel {
     int detailsOffset = 0;
     int detailsMaximum = 0;
     SDL_Rect detailsViewport{};
+    bool usingItem = false;
     std::weak_ptr<CItem> selectedInventory;
     std::weak_ptr<CItem> selectedEquipped;
     std::string selectedSlot;

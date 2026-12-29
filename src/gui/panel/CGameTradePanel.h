@@ -97,6 +97,9 @@ class CGameTradePanel : public CGamePanel {
     int detailsOffset = 0;
     int detailsMaximum = 0;
     SDL_Rect detailsViewport{};
+    static vstd::task<void> finalizeTradeAsync(std::shared_ptr<CGameTradePanel> self, std::shared_ptr<CGui> gui,
+                                               bool sale);
+    bool confirmingTrade = false;
     std::shared_ptr<CMarket> market;
     std::list<std::weak_ptr<CItem>> selectedInventory;
     std::list<std::weak_ptr<CItem>> selectedMarket;

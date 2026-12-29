@@ -95,6 +95,7 @@ class CGameFightPanel : public CGamePanel {
     std::vector<std::shared_ptr<CCreature>> enemies;
     std::weak_ptr<CCreature> enemy;
     std::weak_ptr<CInteraction> selected;
+    bool usingItem = false;
     std::weak_ptr<CItem> selectedItem;
     std::weak_ptr<CInteraction> finalSelected;
     bool cancelled = false;
