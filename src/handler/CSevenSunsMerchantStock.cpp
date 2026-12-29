@@ -59,7 +59,7 @@ template <typename T> T stored(const std::shared_ptr<CGameObject> &owner, const 
     const auto property = metadata->find_property(key, owner);
     using Slot = vstd::detail::dynamic_property_impl<CGameObject, T>;
     require(property && typeid(*property) == typeid(Slot), "Seven Suns stock requires ordinary typed metadata");
-    return std::any_cast<T>(static_cast<const Slot &>(*property).get(std::any{}));
+    return std::any_cast<T>(property->get(owner));
 }
 
 bool keys(const json &value, std::initializer_list<const char *> names) {

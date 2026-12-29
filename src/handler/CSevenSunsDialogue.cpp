@@ -71,7 +71,7 @@ template <typename T> std::optional<T> stored(const std::shared_ptr<CGameObject>
         return std::nullopt;
     using Slot = vstd::detail::dynamic_property_impl<CGameObject, T>;
     require(typeid(*property) == typeid(Slot), "Seven Suns requires ordinary typed storage");
-    return std::any_cast<T>(static_cast<const Slot &>(*property).get(std::any{}));
+    return std::any_cast<T>(property->get(owner));
 }
 
 template <typename T> struct Field {
@@ -94,8 +94,7 @@ template <typename T> struct Field {
             metadata(owner)->set_dynamic_property<CGameObject, T>(key, owner, next);
             identity = metadata(owner)->find_property(key, owner);
         } else {
-            using Slot = vstd::detail::dynamic_property_impl<CGameObject, T>;
-            static_cast<Slot &>(*identity).set(std::any{}, next);
+            identity->set(owner, next);
         }
         value = std::move(next);
         check();

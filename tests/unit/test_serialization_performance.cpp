@@ -396,6 +396,34 @@ void testScalarPropertyMetadataWorkIsBounded() {
     expect_true(decodedCalls <= budget, "scalar decoding must not repeat the reflected property type lookup");
 }
 
+void testSerializationUsesEnumeratedProperties() {
+    CTypes::register_type<CGameObject>();
+    CTypes::register_type<CTile>();
+    auto tile = std::make_shared<ScalarMetadataTile>();
+    tile->setTileType("ground");
+    tile->setMovementCost(2);
+    tile->metadataCalls = 0;
+    const auto baseline = object_serialize(tile);
+    const auto baselineCalls = tile->metadataCalls;
+
+    constexpr std::size_t extraProperties = 64;
+    auto expected = *baseline;
+    for (std::size_t index = 0; index < extraProperties; ++index) {
+        const auto key = "field" + std::to_string(index);
+        tile->setNumericProperty(key, static_cast<int>(index));
+        expected["properties"][key] = static_cast<int>(index);
+    }
+    tile->metadataCalls = 0;
+    const auto encoded = object_serialize(tile);
+    const auto populatedCalls = tile->metadataCalls;
+    std::cout << "[performance] serialization metadata calls=" << populatedCalls << " baseline=" << baselineCalls
+              << " addedProperties=" << extraProperties << '\n';
+    expect_true(encoded->dump() == expected.dump(),
+                "writing through enumerated descriptors must preserve every reflected value");
+    expect_true(populatedCalls <= baselineCalls,
+                "serializing extra dynamic properties must not repeat metadata lookups for each property");
+}
+
 void testSerializationProgressRecordBudget() {
     ScopedEnvironmentVariable environment("GAME_SAVE_STAGE_DIAGNOSTICS", "1");
     constexpr std::size_t visits = 65536;
@@ -679,6 +707,7 @@ void testPublishedWaypointsRestoreInOneBatch() {
     waypoint("disabled", 1)->setEnabled(false);
     waypoint("missingExit", 2)->setStringProperty("exit", "missing");
     waypoint("movedExit", 3)->setStringProperty("exit", "gate3");
+    waypoint("wrongExitType", 4)->setNumericProperty("exit", 4);
     auto incomplete = std::make_shared<CBuilding>();
     incomplete->setName("incomplete");
     incomplete->setBoolProperty("waypoint", true);
@@ -1218,6 +1247,7 @@ void run_serialization_performance_tests() {
     testPublishedWaypointsRestoreInOneBatch();
     testMutualEffectGraphSerializationHasBoundedActorDefinitions();
     testScalarPropertyMetadataWorkIsBounded();
+    testSerializationUsesEnumeratedProperties();
     testRejectedSaveAdmissionHasZeroSnapshotWork();
     testSnapshotAdmissionRejectsEncountersBeforeMutation();
     testRetainedTerminalPlayerWorkIsBounded();
