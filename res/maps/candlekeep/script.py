@@ -56,7 +56,8 @@ def load(self, context):
         return default
 
     from game import CBuilding, CCreature, CDialog, CEvent, CQuest, CScroll, CTrigger, Coords
-    from game import claim_once, flowGame, mapQuest, register, resumableHook, trigger, uiRequest
+    from game import ScriptSequence, checkObjectives, claim_once, flowGame, mapQuest, moveActor
+    from game import register, resumableHook, trigger, uiRequest
 
     def gameMap(obj):
         return obj.getGame().getMap()
@@ -281,7 +282,7 @@ def load(self, context):
             if self.getName() == "trainingExit":
                 restoreTraining(self.getMap(), "abandoned")
             target = self.target()
-            yield uiRequest("gui.moveTo", player, target.x, target.y, target.z)
+            yield from moveActor(player, target.x, target.y, target.z)
 
     @register(context)
     class CandlekeepSpellScroll(CScroll):
@@ -416,15 +417,20 @@ def load(self, context):
             notify(self, self.getStringProperty("questOffer") or "Your journal records the request.")
             return True
 
+        @resumableHook
         def returnQuest(self):
             if not self._progressAllowed():
                 return False
             if not self.canReturnQuest():
                 return False
             game_map, player, actor = self.getGame().getMap(), playerFor(self), self.actorId()
+            sequence = ScriptSequence(game_map, "candlekeep_" + actor + "Stage")
+            if not sequence.at("active"):
+                return False
             if actor != "reevor" and not consumeItem(player, QUEST_ITEMS[actor]):
                 return False
-            setStage(game_map, actor, "completed")
+            if not sequence.advance("active", "completed"):
+                return False
             player.addExp(50)
             if actor == "firebead":
                 player.addItem("candlekeepHealingPotion")
@@ -446,8 +452,9 @@ def load(self, context):
                 player.addGold(5)
             if actor == "dreppin":
                 game_map.setBoolProperty("candlekeepNessaCured", True)
-            player.checkQuests()
-            notify(self, "The errand is complete: 50 experience. Your journal records the outcome.")
+            yield from checkObjectives(player)
+            if sequence.at("completed") and self._progressAllowed():
+                notify(self, "The errand is complete: 50 experience. Your journal records the outcome.")
             return True
 
         def _transferOwnedItem(self, item_id):
@@ -1266,7 +1273,7 @@ def load(self, context):
             restoreTraining(self.getGame().getMap(), "abandoned")
             playerFor(self).setStringProperty("candlekeepPortalGuard", "trainingEntrance")
             entrance = self.getGame().getMap().getObjectByName("trainingEntrance").getCoords()
-            yield uiRequest("gui.moveTo", playerFor(self), entrance.x, entrance.y, entrance.z)
+            yield from moveActor(playerFor(self), entrance.x, entrance.y, entrance.z)
             self.getGame().getMap().setBoolProperty("candlekeepTrainingForcedExit", True)
 
         def practiceCombat(self):

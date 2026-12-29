@@ -92,11 +92,14 @@ class CGameTradePanel : public CGamePanel {
     bool mouseWheelEvent(std::shared_ptr<CGui> gui, SDL_EventType type, int x, int y, int wheelX, int wheelY) override;
 
   private:
+    static vstd::task<void> finalizeTradeAsync(std::shared_ptr<CGameTradePanel> self, std::shared_ptr<CGui> gui,
+                                               bool sale);
     void updateActionAvailability(const std::shared_ptr<CGui> &gui);
     DetailViewport::ScrollView details;
     std::shared_ptr<CMarket> market;
     std::list<std::weak_ptr<CItem>> selectedInventory;
     std::list<std::weak_ptr<CItem>> selectedMarket;
+    bool confirmingTrade = false;
     std::weak_ptr<CItem> inspectedItem;
     bool inspectedFromMarket = false;
     std::string actionMessage;

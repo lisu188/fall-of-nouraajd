@@ -61,10 +61,38 @@ class WaitStateRuntimeTest(unittest.TestCase):
             """)
         self.assertIn("strict native wait duration and token contracts passed", output)
 
+    def testImportedMapSequenceCommitsOnceThroughTheNativeJournal(self):
+        output = self.runChild("""
+            instance = game.CGameLoader.loadGame()
+            try:
+                game.CGameLoader.startGameWithPlayer(instance, 'candlekeep', 'Warrior')
+                player = instance.getMap().getPlayer()
+                dialog = instance.createObject('firebeadDialog')
+                assert dialog.acceptQuest()
+                player.addItem('candlekeepIdentifyScroll')
+                assert dialog.canReturnQuest()
+                before = player.getNumericProperty('exp')
+                instance.runUiFlowLater(dialog.getActionFlow('returnQuest'))
+                for _ in range(32):
+                    loop.run()
+                    if dialog.questCompleted() and player.getCompletedQuests():
+                        break
+                assert dialog.questCompleted()
+                assert player.countItems('candlekeepIdentifyScroll') == 0
+                assert 'firebeadQuest' in [q.getTypeId() for q in player.getCompletedQuests()]
+                assert not dialog.returnQuest()
+                assert player.getNumericProperty('exp') == before + 50
+                print('native plugin hand-in completed once')
+            finally:
+                instance.getContext().shutdown()
+            """)
+        self.assertIn("native plugin hand-in completed once", output)
+
     def testRunningCoordinatorWaitSavesRemainingTimeAndReloadsPaused(self):
         output = self.runChild("""
             import json
             import os
+            from game import ScriptSequence
             from pathlib import Path
             import time
             instance = game.CGameLoader.loadGame()
@@ -79,19 +107,20 @@ class WaitStateRuntimeTest(unittest.TestCase):
                 coordinator = instance.createObject('CBuilding')
                 coordinator.setStringProperty('name', 'unitWaitCoordinator')
                 world.addObject(coordinator)
-                state = instance.createObject('CWaitState')
-                state.setRemainingMilliseconds(60000)
-                coordinator.setObjectProperty('pendingWait', state)
+                sequence = ScriptSequence(coordinator, 'pending')
+                assert sequence.advance('', 'countdown')
                 def countdown():
                     events.append('entered')
                     try:
-                        result = yield {'operation': 'gui.waitMilliseconds', 'args': (state,), 'kwargs': {}}
+                        result = yield from sequence.wait('countdown', 'reward', 60000)
                         events.append(result)
                     finally:
                         events.append('closed')
                 instance.runUiFlowLater(countdown)
                 loop.run()
                 assert events == ['entered'], events
+                state = coordinator.getObjectProperty('pendingWait')
+                assert isinstance(state, game.CWaitState)
                 try:
                     state.setRemainingMilliseconds(0)
                 except RuntimeError:
@@ -125,7 +154,23 @@ class WaitStateRuntimeTest(unittest.TestCase):
                 assert loaded.getGame() is restored and loaded.getRemainingMilliseconds() == saved
                 time.sleep(0.03)
                 assert loaded.getRemainingMilliseconds() == saved
+                resumed = ScriptSequence(owner, 'pending')
+                assert resumed.at('countdown')
                 loaded.setRemainingMilliseconds(0)
+                rewards = []
+                def finish():
+                    if (yield from resumed.wait('countdown', 'reward', 60000)):
+                        if resumed.advance('reward', 'finished'):
+                            rewards.append('paid')
+                restored.runUiFlowLater(finish)
+                for _ in range(32):
+                    loop.run()
+                    if rewards:
+                        break
+                assert resumed.at('finished') and rewards == ['paid'], rewards
+                restored.runUiFlowLater(finish)
+                loop.run()
+                assert rewards == ['paid']
                 instance.getContext().shutdown()
                 assert events == ['entered', 'closed'], events
                 completed = True

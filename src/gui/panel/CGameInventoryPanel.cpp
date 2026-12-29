@@ -20,6 +20,8 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include <algorithm>
 #include "core/CGame.h"
 #include "core/CMap.h"
+#include "core/CScopeExit.h"
+#include <utility>
 #include "core/CSlotConfig.h"
 #include "gui/CGui.h"
 #include "gui/CGuiTasks.h"
@@ -287,7 +289,7 @@ void CGameInventoryPanel::updateActionAvailability(const std::shared_ptr<CGui> &
     const auto slot = selectedFittingSlot(gui, bagItem);
     ManagementActions::updateButtons(
         this->ptr<CGameGraphicsObject>(),
-        {{"useSelected", ManagementActions::itemUseReason(player, bagItem).empty()},
+        {{"useSelected", !usingItem && ManagementActions::itemUseReason(player, bagItem).empty()},
          {"equipSelected", ManagementActions::equipReason(player, bagItem, slot).empty()},
          {"unequipSelected", player && equippedItem && player->hasEquipped(equippedItem) &&
                                  !equippedItem->hasTag(CTag::Quest) && !equippedItem->hasTag(CTag::Cursed)}});
@@ -410,7 +412,13 @@ void CGameInventoryPanel::useSelected(std::shared_ptr<CGui> gui) {
                          if (!loop->isMainThread()) {
                              co_await vstd::post(loop);
                          }
-                         auto player = inventory_player(gui);
+                         if (std::exchange(self->usingItem, true))
+                             co_return;
+                         const CScopeExit release([self] { self->usingItem = false; });
+                         const ManagementActions::ActionOwner owner(gui);
+                         if (!owner.isCurrent(gui))
+                             co_return;
+                         const auto &player = owner.player;
                          auto item = self->selectedInventory.lock();
                          self->actionMessage = ManagementActions::itemUseReason(player, item);
                          if (!self->actionMessage.empty()) {
@@ -418,7 +426,7 @@ void CGameInventoryPanel::useSelected(std::shared_ptr<CGui> gui) {
                          }
                          try {
                              co_await player->useItemAsync(item);
-                             if (inventory_player(gui) != player || !self->isAttachedToGui(gui)) {
+                             if (!owner.isCurrent(gui) || !self->isAttachedToGui(gui)) {
                                  co_return;
                              }
                              if (!player->hasInInventory(item) && self->selectedInventory.lock() == item) {

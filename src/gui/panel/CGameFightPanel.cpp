@@ -26,6 +26,8 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "core/CGame.h"
 #include "core/CGameContext.h"
 #include "core/CMap.h"
+#include "core/CScopeExit.h"
+#include <utility>
 #include "gui/CAnimation.h"
 #include "gui/CGuiTasks.h"
 #include "gui/CTextManager.h"
@@ -186,7 +188,8 @@ void CGameFightPanel::updateActionAvailability(const std::shared_ptr<CGui> &gui)
     ManagementActions::updateButtons(
         this->ptr<CGameGraphicsObject>(),
         {{"executeSelectedAction", available},
-         {"useSelectedItem", !cancelled && ManagementActions::itemUseReason(player, selectedItem.lock()).empty()}});
+         {"useSelectedItem",
+          !cancelled && !usingItem && ManagementActions::itemUseReason(player, selectedItem.lock()).empty()}});
 }
 
 bool CGameFightPanel::mouseEvent(std::shared_ptr<CGui> gui, SDL_EventType type, int button, int x, int y) {
@@ -450,7 +453,13 @@ void CGameFightPanel::useSelectedItem(std::shared_ptr<CGui> gui) {
                          if (!loop->isMainThread()) {
                              co_await vstd::post(loop);
                          }
-                         auto player = active_player(gui);
+                         if (std::exchange(self->usingItem, true))
+                             co_return;
+                         const CScopeExit release([self] { self->usingItem = false; });
+                         const ManagementActions::ActionOwner owner(gui);
+                         if (!owner.isCurrent(gui))
+                             co_return;
+                         const auto &player = owner.player;
                          auto item = self->selectedItem.lock();
                          self->actionMessage = self->cancelled ? "This encounter has ended."
                                                                : ManagementActions::itemUseReason(player, item);
@@ -459,7 +468,7 @@ void CGameFightPanel::useSelectedItem(std::shared_ptr<CGui> gui) {
                          }
                          try {
                              co_await player->useItemAsync(item);
-                             if (active_player(gui) != player || !self->isAttachedToGui(gui)) {
+                             if (self->cancelled || !owner.isCurrent(gui) || !self->isAttachedToGui(gui)) {
                                  co_return;
                              }
                              if (!player->hasInInventory(item) && self->selectedItem.lock() == item) {
