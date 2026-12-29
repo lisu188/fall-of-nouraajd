@@ -19,6 +19,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include <vector>
 
+#include "CCombatFeedback.h"
 #include "CGamePanel.h"
 #include "gui/CDetailViewport.h"
 #include "gui/panel/CListView.h"
@@ -58,6 +59,16 @@ class CGameFightPanel : public CGamePanel {
     vstd::task<Choice> selectActionAsync();
 
     bool canCommit(const std::shared_ptr<CCreature> &actor, const Choice &choice) const;
+
+    bool canPresent();
+
+    vstd::task<void> presentAttackAsync(bool selfTarget);
+
+    // Lethal hits are presented inside the defeat settlement's cancellation boundary.
+    void recordHit(const std::shared_ptr<CCreature> &victim, int beforeHp);
+    vstd::task<void> presentHitAsync(std::shared_ptr<CCreature> victim);
+
+    void render(std::shared_ptr<CGui> gui, int frameTime) override;
 
     std::shared_ptr<CInteraction> selectInteraction();
 
@@ -104,7 +115,16 @@ class CGameFightPanel : public CGamePanel {
     bool usingItem = false;
     std::weak_ptr<CItem> selectedItem;
     Choice confirmed;
-    bool inputLocked() const { return confirmed.action != nullptr; }
+    using Cue = CCombatFeedback::Cue;
+    CCombatFeedback feedback;
+    std::weak_ptr<CGameGraphicsObject> playerPortrait;
+    std::weak_ptr<CGameGraphicsObject> enemyPortrait;
+    std::weak_ptr<CCreature> lastHit;
+    std::int64_t hpDelta = 0;
+
+    static vstd::task<void> presentAsync(std::shared_ptr<CGameFightPanel> self, Cue cue, bool onPlayer,
+                                         int milliseconds, std::string label = {});
+    bool inputLocked() const { return confirmed.action || feedback.cue != Cue::None; }
     bool cancelled = false;
     std::string actionMessage;
     std::weak_ptr<CGamePanel> combatLogReader;

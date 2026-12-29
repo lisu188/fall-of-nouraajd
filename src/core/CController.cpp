@@ -1333,17 +1333,33 @@ vstd::task<bool> CPlayerFightController::controlAsync(std::shared_ptr<CCreature>
     }
     const auto stop = co_await vstd::thisTaskStopToken();
     auto panel = fightPanel;
+    const auto installed = me->getFightController();
     auto choice = co_await panel->selectActionAsync();
     const auto canAct = [&] {
-        return !stop.stop_requested() && fightPanel == panel && !hasCancelledContext(me) &&
-               panel->canCommit(me, choice) && me->getMap()->getObjectByName(choice.target->getName()) == choice.target;
+        return !stop.stop_requested() && fightPanel == panel && me->getFightController() == installed &&
+               !hasCancelledContext(me) && panel->canCommit(me, choice) &&
+               me->getMap()->getObjectByName(choice.target->getName()) == choice.target;
     };
-    if (!canAct()) {
+    bool valid = canAct();
+    const bool present = valid && panel->canPresent();
+    const bool selfTarget = present && choice.action->effectRoutesToCaster(choice.action->getEffect());
+    if (present) {
+        co_await panel->presentAttackAsync(selfTarget);
+        valid = canAct();
+    }
+    if (!valid) {
         if (fightPanel == panel)
             cancelled = true;
         co_return false;
     }
+    auto victim = selfTarget ? me : choice.target;
+    const int beforeHp = present ? victim->getHp() : 0;
     me->useAction(choice.action, choice.target);
+    if (present && fightPanel == panel && !hasCancelledContext(me)) {
+        panel->recordHit(victim, beforeHp);
+        if (me->isAlive() && choice.target->isAlive())
+            co_await panel->presentHitAsync(victim);
+    }
     co_return true;
 }
 

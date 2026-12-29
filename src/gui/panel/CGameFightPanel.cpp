@@ -26,6 +26,8 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "core/CGame.h"
 #include "core/CGameContext.h"
 #include "core/CMap.h"
+#include "core/CMonotonicClock.h"
+#include <chrono>
 #include "core/CScopeExit.h"
 #include <utility>
 #include "gui/CAnimation.h"
@@ -165,12 +167,79 @@ bool CGameFightPanel::itemsSelect(std::shared_ptr<CGui> gui, int index, std::sha
 
 CGameFightPanel::CGameFightPanel() {}
 
+bool CGameFightPanel::canPresent() {
+    return !cancelled && !playerPortrait.expired() && !enemyPortrait.expired() && isVisible() &&
+           hasRenderableGui(getGui());
+}
+
+vstd::task<void> CGameFightPanel::presentAsync(std::shared_ptr<CGameFightPanel> self, Cue cue, bool onPlayer,
+                                               int milliseconds, std::string label) {
+    if (!self->canPresent())
+        co_return;
+    self->feedback = {cue, onPlayer, game_clock::nowMilliseconds(), milliseconds, std::move(label)};
+    const CScopeExit clear([&] { self->feedback = {}; });
+    co_await vstd::sleepFor(vstd::event_loop<>::instance(), std::chrono::milliseconds(milliseconds));
+}
+
+vstd::task<void> CGameFightPanel::presentAttackAsync(bool selfTarget) {
+    return [](std::shared_ptr<CGameFightPanel> self, bool selfTarget) -> vstd::task<void> {
+        co_await presentAsync(self, Cue::Windup, true, 110);
+        if (!selfTarget)
+            co_await presentAsync(self, Cue::Flight, false, 150);
+    }(ptr<CGameFightPanel>(), selfTarget);
+}
+
+void CGameFightPanel::recordHit(const std::shared_ptr<CCreature> &victim, int beforeHp) {
+    lastHit = victim;
+    hpDelta = static_cast<std::int64_t>(victim->getHp()) - beforeHp;
+}
+
+vstd::task<void> CGameFightPanel::presentHitAsync(std::shared_ptr<CCreature> victim) {
+    return [](std::shared_ptr<CGameFightPanel> self, std::shared_ptr<CCreature> victim) -> vstd::task<void> {
+        if (!self->canPresent() || !victim)
+            co_return;
+        const bool player = victim == active_player(self->getGui());
+        if (!player && victim != self->getEnemy())
+            co_return;
+        const auto delta = self->lastHit.lock() == victim ? self->hpDelta : 0;
+        self->lastHit.reset();
+        const auto label = delta ? (delta > 0 ? "+" : "") + std::to_string(delta) + " HP" : std::string{};
+        co_await presentAsync(self, Cue::Impact, player, 230, label);
+        if (victim->isAlive() || !self->canPresent())
+            co_return;
+        const bool victory =
+            !player && std::ranges::none_of(self->enemies, [](const auto &foe) { return foe->isAlive(); });
+        co_await presentAsync(self, Cue::Defeat, player, 250, player ? "Defeat" : "Fallen");
+        if (victory && !victim->isAlive())
+            co_await presentAsync(self, Cue::Victory, true, 360, "Victory");
+    }(ptr<CGameFightPanel>(), std::move(victim));
+}
+
+void CGameFightPanel::render(std::shared_ptr<CGui> gui, int frameTime) {
+    CGamePanel::render(gui, frameTime);
+    if (feedback.cue == Cue::None || !canPresent())
+        return;
+    auto hero = playerPortrait.lock();
+    auto foe = enemyPortrait.lock();
+    if (!hero || !foe || !hero->getLayout() || !foe->getLayout())
+        return;
+    auto playerBounds = hero->getLayout()->getRect(hero);
+    auto enemyBounds = foe->getLayout()->getRect(foe);
+    if (playerBounds && enemyBounds)
+        feedback.draw(gui, *playerBounds, *enemyBounds, game_clock::nowMilliseconds());
+}
+
 void CGameFightPanel::renderObject(std::shared_ptr<CGui> gui, std::shared_ptr<SDL_Rect> rect, int frameTime) {
     updateActionAvailability(gui);
     for (const auto &card : getChildren()) {
         for (const auto &child : card->getChildren()) {
             if (auto portrait = vstd::cast<CCreatureView>(child)) {
-                CCreatureView::layoutCombatantCard(gui, card, portrait->getCreature());
+                auto creature = portrait->getCreature();
+                CCreatureView::layoutCombatantCard(gui, card, creature);
+                if (creature && creature->isPlayer())
+                    playerPortrait = portrait;
+                else if (creature)
+                    enemyPortrait = portrait;
                 break;
             }
         }
@@ -273,6 +342,8 @@ bool CGameFightPanel::isCancelled() const { return cancelled; }
 
 void CGameFightPanel::cancel() {
     cancelled = true;
+    feedback = {};
+    lastHit.reset();
     confirmed = {};
     selected.reset();
     selectedItem.reset();
@@ -383,7 +454,7 @@ std::string CGameFightPanel::getCombatLog(std::shared_ptr<CGui> gui) {
 }
 
 void CGameFightPanel::showCombatLog(std::shared_ptr<CGui> gui) {
-    if (!gui || !gui->getGame() || cancelled || !isAttachedToGui(gui))
+    if (!gui || !gui->getGame() || cancelled || inputLocked() || !isAttachedToGui(gui))
         return;
     if (auto reader = combatLogReader.lock(); reader && reader->isAttachedToGui(gui))
         return;
