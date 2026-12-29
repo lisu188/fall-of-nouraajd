@@ -2258,16 +2258,18 @@ class BaldursGateCityRoutesTest(unittest.TestCase):
                     if mutation == "incidentalLoot":
                         state["gold"] += 1
 
-                def choose(dialog, action, *, selected_id=None, immediate=False):
+                def choose(dialog, action, *, selected_id=None, immediate=False, page="ENTRY"):
                     self.assertEqual("cityAr0153Actor5Dialog", dialog)
                     state["selections"].append(action)
                     if action == "buyStoreStoblack1":
                         self.assertTrue(immediate)
+                        self.assertEqual("stock0", page)
                         self.assertIsNone(selected_id)
                         state["gold"] -= 79 if mutation == "wrongPurchase" else 80
                         state["hero"][item["name"]] = item
                         return {"kind": "sourceModelOnly"}
                     self.assertFalse(immediate)
+                    self.assertEqual("ENTRY", page)
                     self.assertEqual(item["name"], selected_id)
                     if action == "sell":
                         state["shop"][selected_id] = state["hero"].pop(selected_id)

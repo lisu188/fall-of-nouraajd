@@ -3303,7 +3303,7 @@ def tradeUi(d):
     owner = d.object(name)
     store = read(d, d.object("cityClock"), "storeDefinitions", {})[store_id]
     before_names = set(itemInstances(d, d.player))
-    purchase = d.chooseUi(name + "Dialog", "buyStoreStoblack1", immediate=True)
+    purchase = d.chooseUi(name + "Dialog", "buyStoreStoblack1", immediate=True, page="stock0")
     purchased = itemInstances(d, d.player)
     added = set(purchased) - before_names
     d.test.assertEqual(1, len(added))

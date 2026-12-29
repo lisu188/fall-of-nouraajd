@@ -274,6 +274,7 @@ class GameplayBranchDriver:
         cancel_after_dialogue_choices=False,
         forbidden_choice_ids=(),
         immediate=False,
+        page="ENTRY",
     ):
         """Use authored dialog keys and the real nested native reader/choice; never inject a selection result."""
         gui = self.enableIsolatedGui()
@@ -333,15 +334,29 @@ class GameplayBranchDriver:
         for type_name in ("CGameDialogPanel", "CGameCampaignPanel", "CGameCampaignBrowserPanel"):
             self.test.assertIsNone(self.nativePanel(type_name, required=False), "An earlier modal is still open")
         dialog = self.call(self.game, "createObject", dialog_id)
-        state = self._dialogStates(dialog_id)["ENTRY"]
-        visible = [
-            row["properties"]
-            for row in sorted(state.get("options", []), key=lambda row: row["properties"].get("number", 0))
-            if not row["properties"].get("condition")
-            or self.call(dialog, "invokeCondition", row["properties"]["condition"])
-        ]
+        states = self._dialogStates(dialog_id)
+
+        def visibleOptions(state):
+            return [
+                row["properties"]
+                for row in sorted(states[state].get("options", []), key=lambda row: row["properties"].get("number", 0))
+                if not row["properties"].get("condition")
+                or self.call(dialog, "invokeCondition", row["properties"]["condition"])
+            ]
+
+        self.test.assertIn(page, states)
+        if page != "ENTRY":
+            self.test.assertTrue(immediate, "Page navigation requires an immediate reply")
+            self.test.assertNotEqual("EXIT", page)
+            links = [
+                (index, row["number"])
+                for index, row in enumerate(visibleOptions("ENTRY"))
+                if row.get("nextStateId") == page and not row.get("action") and not row.get("afterCondition")
+            ]
+            self.test.assertEqual(1, len(links), ("Expected one action-free page link", dialog_id, page))
+        visible = visibleOptions(page)
         matches = [index for index, row in enumerate(visible) if row.get("action") == action]
-        self.test.assertEqual(1, len(matches), ("Expected one visible authored entry option", dialog_id, action))
+        self.test.assertEqual(1, len(matches), ("Expected one visible authored option", dialog_id, page, action))
         option = visible[matches[0]]
         self.assertNativeCombatOutcomes()
         after_seq = self._combat_trace_seq
@@ -351,11 +366,33 @@ class GameplayBranchDriver:
         self.test.assertEqual(
             panel, self.nativePanel("CGameDialogPanel"), "The returned dialog must be the unique actual native panel"
         )
-        for _ in range(matches[0] + 1):
-            self.call(panel, "keyboardEvent", gui, 768, 1073741905)  # Down focuses the first visible reply.
-        self.call(panel, "keyboardEvent", gui, 768, 13)
-        self.pump()
-        witness = {"dialog": dialog_id, "action": action, "option": option["number"], "state": "ENTRY"}
+
+        def select(index):
+            for _ in range(index + 1):
+                self.call(panel, "keyboardEvent", gui, 768, 1073741905)  # Down focuses the first visible reply.
+            self.call(panel, "keyboardEvent", gui, 768, 13)
+            self.pump()
+
+        witness = {"dialog": dialog_id, "action": action, "option": option["number"], "state": page}
+        if page != "ENTRY":
+            index, number = links[0]
+            select(index)
+            self.test.assertEqual(panel, self.nativePanel("CGameDialogPanel"))
+            page_events = [
+                row
+                for row in readNewNativeTrace(self.trace_path, {}, after_seq)
+                if row.get("event") == "dialog_option_selected"
+            ]
+            self.test.assertEqual(1, len(page_events), "Expected just the native page selection")
+            event = page_events[0]
+            self.test.assertEqual(dialog_id, event["dialog"]["typeId"])
+            self.test.assertEqual(
+                ("ENTRY", number, "", page),
+                (event["stateId"], event["optionNumber"], event["action"], event["nextStateId"]),
+            )
+            witness.update(pageOption=number, pageOptionSeq=event["seq"])
+            after_seq = event["seq"]
+        select(matches[0])
         closes_on_reply = immediate and option.get("nextStateId") == "EXIT"
         if immediate:
             if closes_on_reply:
@@ -396,17 +433,21 @@ class GameplayBranchDriver:
             self.test.assertIsNone(self.call(nested, "getParent"))
             witness.update(kind="nativeReader", title=title, body=body)
         records = readNewNativeTrace(self.trace_path, {}, after_seq)
+        if page != "ENTRY":
+            self.test.assertEqual(1, sum(row.get("event") == "dialog_option_selected" for row in records))
         selected = [
             row
             for row in records
             if row.get("event") == "dialog_option_selected"
             and row.get("action") == action
-            and row.get("stateId") == "ENTRY"
+            and row.get("stateId") == page
             and row.get("optionNumber") == option["number"]
             and row.get("dialog", {}).get("typeId") == dialog_id
         ]
         self.test.assertEqual(1, len(selected), "The authored native dialog callback needs one exact input receipt")
         witness["nativeOptionSeq"] = selected[0]["seq"]
+        if page != "ENTRY":
+            self.test.assertLess(witness["pageOptionSeq"], witness["nativeOptionSeq"])
         if not closes_on_reply:
             self.call(panel, "keyboardEvent", gui, 768, 27)
             self.pump()
