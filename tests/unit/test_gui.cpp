@@ -2164,6 +2164,31 @@ void test_reactive_list_views_refresh_counts_match_model_changes_exactly() {
                     equipped_list->refresh_count == equipped_base + 1 &&
                     effects_list->refresh_count == effects_base + 1,
                 "rendering idle frames must not rebuild any reactive list view");
+
+    player->setEquipped({{"0", dagger}});
+    player->setItems({});
+    drain_event_loop();
+    expect_true(equipped_list->refresh_count == equipped_base + 2 && player->getItemAtSlot("0") == dagger,
+                "replacing equipment must refresh the subscribed slot list once");
+    expect_true(inventory_list->refresh_count == inventory_base + 4 && player->getItems().empty(),
+                "clearing a populated inventory must refresh the subscribed list even with no additions");
+
+    player->setEquipped({});
+    player->setItems({sword, axe});
+    drain_event_loop();
+    expect_true(equipped_list->refresh_count == equipped_base + 3 &&
+                    inventory_list->refresh_count == inventory_base + 5,
+                "clearing equipment and repopulating inventory must coalesce into one refresh per view");
+    player->setEquipped({});
+    player->setItems({nullptr});
+    drain_event_loop();
+    expect_true(equipped_list->refresh_count == equipped_base + 3 &&
+                    inventory_list->refresh_count == inventory_base + 6,
+                "a null-only replacement clears the inventory without invalidating unchanged equipment");
+    player->setItems({});
+    drain_event_loop();
+    expect_true(inventory_list->refresh_count == inventory_base + 6 && effects_list->refresh_count == effects_base + 1,
+                "empty-to-empty replacement and unrelated views must not queue redundant refreshes");
 }
 
 // Refresh-count coverage for the migrated quest panel: rapid invalidations across
