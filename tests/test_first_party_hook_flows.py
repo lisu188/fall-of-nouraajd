@@ -840,6 +840,39 @@ class FirstPartyHookFlowTest(unittest.TestCase):
         session.createObject.assert_called_once_with("ritualLeaderTemplate")
         game_map.addObject.assert_called_once_with(leader)
 
+    def testRitualLossEndsTheTurnBeforeAnotherWaveOrLeader(self):
+        from tests.test_ui_dialogue import FakeDialog, loadClasses
+
+        tree = ast.parse((ROOT / "res/maps/ritual/script.py").read_text(encoding="utf-8"))
+        outcome = next(
+            node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == "setBadOutcomeFlow"
+        )
+        for destroyed in (False, True):
+            with self.subTest(anchors_destroyed=destroyed):
+                values = {"ritual_countdown": 1, "ritual_last_tick_turn": 0, "ritual_last_wave_turn": 1}
+                flags = {"ritual_active": True, "anchors_destroyed": destroyed}
+                game_map = Mock()
+                game_map.getTurn.return_value = 5
+                game_map.getBoolProperty.side_effect = lambda key: flags.get(key, False)
+                game_map.setBoolProperty.side_effect = flags.__setitem__
+                game_map.getStringProperty.return_value = ""
+                game_map.getNumericProperty.side_effect = values.__getitem__
+                game_map.setNumericProperty.side_effect = values.__setitem__
+                wave, leader = Mock(return_value=iter(())), Mock(return_value=iter(()))
+                namespace = {"CTrigger": FakeDialog, "spawnWaveFlow": wave, "trySpawnLeaderFlow": leader}
+                exec(compile(ast.Module(body=[outcome], type_ignores=[]), "ritual_outcome", "exec"), namespace)
+                loadClasses("res/maps/ritual/script.py", ["RitualTurnTrigger"], namespace)
+                flow = namespace["RitualTurnTrigger"]().triggerFlow(SimpleNamespace(getMap=lambda: game_map), None)
+                self.addCleanup(flow.close)
+                self.assertEqual("showReader", next(flow)["operation"])
+                self.assertTrue(flags["captive_lost"] and flags["ritual_finished"] and flags["bad_ending"])
+                self.assertFalse(flags["ritual_active"])
+                with self.assertRaises(StopIteration):
+                    flow.send(None)
+                wave.assert_not_called()
+                leader.assert_not_called()
+                self.assertEqual(1, values["ritual_last_wave_turn"])
+
     def testRecoveredRitualWaveFinalizesDestroyedAnchorsBeforeTheNextTick(self):
         from tests.test_ui_dialogue import FakeDialog, loadClasses
 

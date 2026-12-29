@@ -375,6 +375,7 @@ def load(self, context):
                             game_map, "The final verse completes. The captive soul is bound forever."
                         )
                     )
+                    return
 
             last_wave = game_map.getNumericProperty("ritual_last_wave_turn")
             if current_turn - last_wave >= 4 and not game_map.getBoolProperty("anchors_destroyed"):
