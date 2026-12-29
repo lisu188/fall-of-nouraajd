@@ -4870,11 +4870,13 @@ def walkthrough_ritual_map():
 def completeOctobogzFixture(game_map):
     """Resolve three actor deaths for quest boundary fixtures; this is not a combat walkthrough."""
     observations = []
-    if SOURCE_UI_TESTS_AVAILABLE:
+    # The deferred-work test executes this function in isolation with only JSON and the event pump.
+    diagnostics_available = globals().get("SOURCE_UI_TESTS_AVAILABLE", False)
+    if diagnostics_available:
         from tests.octobogz_fixture_diagnostics import huntFixtureBoundary, huntFixtureFailure
 
     def observe(phase):
-        if SOURCE_UI_TESTS_AVAILABLE:
+        if diagnostics_available:
             observations.append(huntFixtureBoundary(game_map, phase))
 
     # Complete queued load synchronization before a death temporarily removes its registered actor.
@@ -4887,9 +4889,7 @@ def completeOctobogzFixture(game_map):
         if record["status"] == "dead":
             continue
         actor = game_map.getObjectByName(record["name"])
-        assert actor is not None, (
-            huntFixtureFailure(game_map, slot, observations) if SOURCE_UI_TESTS_AVAILABLE else record
-        )
+        assert actor is not None, huntFixtureFailure(game_map, slot, observations) if diagnostics_available else record
         actor.setHp(0)
         observe("before-" + slot + "-removal")
         game_map.removeObject(actor)
