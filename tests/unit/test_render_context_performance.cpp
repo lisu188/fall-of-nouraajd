@@ -35,6 +35,8 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "gui/CRenderContext.h"
 #include "gui/CSdlResources.h"
 #include "gui/CTextManager.h"
+#include "gui/CTextParagraphs.h"
+#include "gui/CTextScroll.h"
 #include "gui/CTextureCache.h"
 #include "gui/panel/CGameCampaignBrowserPanel.h"
 #include "gui/panel/CGameCharacterPanel.h"
@@ -688,6 +690,39 @@ void testJournalReusesVisibleLinesAndScrollHint() {
               << " budget=0 copies=" << copies.successfulCopies << " budget=100\n";
 }
 
+void testParagraphMeasurementWork() {
+    const std::string prefix(1023, 'x');
+    TextLayout::Paragraphs paragraphs;
+    int y = 7;
+    int calls = 0;
+    TextLayout::appendParagraphs(paragraphs, prefix + "\xe2\x80\x94\n\nend\n", y, [&](const std::string &text) {
+        ++calls;
+        return text.empty() ? 3 : 10;
+    });
+    expect_true(calls == 4 && paragraphs.size() == 4 && paragraphs[0].text == prefix &&
+                    paragraphs[1].text == "\xe2\x80\x94" && paragraphs[2].text.empty() && paragraphs[3].text == "end" &&
+                    paragraphs[0].y == 7 && paragraphs[3].y == 30 && y == 40,
+                "measure each UTF-8 chunk and blank line once, preserving the initial inset and final height");
+    expect_true(TextLayout::visibleText(paragraphs, 17, 13) == "\xe2\x80\x94\n\n" &&
+                    TextLayout::visibleText(paragraphs, 29, 2) == "\nend\n" &&
+                    TextLayout::visibleText(paragraphs, 40, 20).empty(),
+                "include partially visible rows and exclude rows touching only the viewport edges");
+}
+
+void testTextScrollInput() {
+    int offset = 12;
+    const TextLayout::ScrollRange scroll{offset, 60};
+    expect_true(!scroll.handleKey(SDLK_UP, 40) && !scroll.handleKey(SDLK_DOWN, 40) && offset == 12,
+                "reserve arrows for selection when the reader has no line step");
+    expect_true(scroll.handleKey(SDLK_UP, 40, 9) && offset == 3 && scroll.handleKey(SDLK_PAGEDOWN, 40) && offset == 43,
+                "line and page keys must use the panel's own steps");
+    expect_true(scroll.handleKey(SDLK_END, 40) && offset == 60 && scroll.handleKey(SDLK_HOME, 40) && offset == 0,
+                "the end and home keys must span the full range");
+    expect_true(scroll.wheelInside({2, 4, 8, 8}, {2, 4}, -1000000000) && offset == 60 &&
+                    !scroll.wheelInside({2, 4, 8, 8}, {10, 4}, 1) && offset == 60,
+                "clamp large wheel deltas and leave input beyond the viewport unhandled");
+}
+
 void test_detail_layout_draws_only_visible_cached_paragraphs() {
     auto gui = make_headless_gui();
     auto textManager = gui->getTextManager();
@@ -698,11 +733,14 @@ void test_detail_layout_draws_only_visible_cached_paragraphs() {
     DetailViewport::Layout layout;
     const auto viewport = CUtil::rect(0, 0, 600, 180);
     layout.update(gui, text, viewport->w);
+    expect_true(layout.getParagraphs().size() == 700, "every short journal line must occupy exactly one paragraph");
     const int bottom = std::max(0, layout.getContentHeight() - viewport->h);
     textManager->clearCache();
     const auto coldLoads = textManager->getTextureLoadCount();
     layout.draw(gui, viewport, bottom);
     const auto visibleLoads = textManager->getTextureLoadCount() - coldLoads;
+    const auto visible = TextLayout::visibleParagraphs(layout.getParagraphs(), bottom, viewport->h);
+    expect_true(visible.size() == visibleLoads, "each visible row must produce exactly one load on a cold frame");
     expect_true(visibleLoads > 0 && visibleLoads <= 16,
                 "scrolling to a long detail ending must load only the visible paragraphs");
     const auto warmLoads = textManager->getTextureLoadCount();
@@ -734,8 +772,18 @@ void test_reward_receipt_draws_only_visible_cached_rows() {
     }
     rewards->setItems(items);
     const auto viewport = CUtil::rect(0, 0, 600, 180);
+    auto layout = std::make_shared<CountingRenderLayout>();
+    rewards->setLayout(layout);
     rewards->renderRewards(gui, viewport, 0);
-    rewards->mouseWheelEvent(gui, SDL_EVENT_MOUSE_WHEEL, 1, 1, 0, -1000000);
+    expect_true(rewards->keyboardEvent(gui, SDL_EVENT_KEY_DOWN, SDLK_PAGEDOWN) &&
+                    rewards->keyboardEvent(gui, SDL_EVENT_KEY_DOWN, SDLK_PAGEUP),
+                "the receipt must handle both page keys");
+    const auto before = layout->resolutions;
+    expect_true(!rewards->mouseWheelEvent(gui, SDL_EVENT_MOUSE_WHEEL, -1, 1, 0, -1) &&
+                    !rewards->mouseWheelEvent(gui, SDL_EVENT_MOUSE_WHEEL, 1, viewport->h - 1, 0, -1) &&
+                    rewards->mouseWheelEvent(gui, SDL_EVENT_MOUSE_WHEEL, 1, 1, 0, -1000000),
+                "only the reading area should consume the wheel, excluding the scroll hint");
+    expect_true(layout->resolutions == before + 3, "each wheel event must resolve the panel origin exactly once");
     textManager->clearCache();
     const auto coldLoads = textManager->getTextureLoadCount();
     rewards->renderRewards(gui, viewport, 0);
@@ -1366,6 +1414,8 @@ void run_render_context_performance_tests() {
     test_choice_layout_does_not_rasterize_hidden_rows_on_redraw();
     testCharacterPreviewReusesPortraitAndText();
     testJournalReusesVisibleLinesAndScrollHint();
+    testParagraphMeasurementWork();
+    testTextScrollInput();
     test_detail_layout_draws_only_visible_cached_paragraphs();
     test_reward_receipt_draws_only_visible_cached_rows();
     testCharacterAbilityDetailsReuseTexturesAndRefreshAvailability();

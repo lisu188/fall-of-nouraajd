@@ -142,7 +142,7 @@ must equal the class of exactly one piece. New reflected property
 "ArmorOfTheDamned": {
   "class": "CompoundArmor",
   "properties": {
-    "animation": "images/items/armors/armorofthedamned",
+    "animation": "images/items/armors/armorOfTheDamned",
     "bonus": { "class": "CStats", "properties": {
       "armor": 170, "intelligence": 12, "stamina": 14, "strength": 8,
       "agility": 5, "dmgMin": 22, "dmgMax": 30, "shadowResist": 25, "crit": 3 } },
@@ -163,9 +163,10 @@ drives disassembly (see §5). Bonus guideline: **sum of the pieces plus a
 `interactions.json`). `power` ≈ sum of piece powers; verify against
 `CMarket` pricing/stocking before finalizing numbers (open question §Q2).
 
-Art: the validator requires the `animation` root to exist. Bespoke combined
-art is a content TODO; until it lands, reuse the primary piece's animation
-root (valid and cheap).
+The assembled armors have their own sprites, `armorOfTheDamned.png` and
+`dragonFatherWrath.png`, under `res/images/items/armors/`. Each keeps its
+original alpha channel. See the [art prompts](../art/compound_armor_prompts.json)
+and the [pixel and metadata checks](../image-alpha-review.json).
 
 ### 3. Engine enablers (small, generic changes)
 

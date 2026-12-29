@@ -19,6 +19,68 @@ from tests.hook_flow_support import installHookFlows
 
 
 class GameplayCampaignRouteTest(unittest.TestCase):
+    def ritualPrerequisiteDriver(self, *, started=False, destroyed=0):
+        positions, _walkable = campaigns.authoredRegion("ritual")
+        checks = {}
+
+        def check(branch, condition, **evidence):
+            self.assertTrue(condition, (branch, evidence))
+            checks[branch] = evidence
+
+        def navigate(name, **kwargs):
+            if name == "anchorNorth":
+                raise StopIteration("authored activation")
+
+        driver = SimpleNamespace(
+            test=self,
+            map_name="ritual",
+            flag=lambda name: started if name == "ritual_started" else name == "ritual_initialized",
+            number=lambda name: destroyed,
+            questNames=lambda: campaigns.RITUAL_QUESTS,
+            check=check,
+            navigateTo=Mock(side_effect=navigate),
+            select=Mock(),
+            object=Mock(return_value=object()),
+            condition=lambda dialog, condition: condition == "need_more_work",
+            coords=lambda: positions["chapelRecords"],
+            navigateCoords=Mock(side_effect=StopIteration("authored activation")),
+        )
+        return driver, checks, positions
+
+    def testRitualPrerequisitesAvoidAnchorsAndThresholdBeforeBothActivationBranches(self):
+        for activation in ("threshold", "anchor"):
+            with self.subTest(activation=activation):
+                driver, checks, positions = self.ritualPrerequisiteDriver()
+                with (
+                    patch.object(campaigns, "atStart"),
+                    patch.object(campaigns, "verifyJournals"),
+                    patch.object(campaigns, "verifyInactiveRitualCaves"),
+                    self.assertRaisesRegex(StopIteration, "authored activation"),
+                ):
+                    campaigns.finishRitualAndSiege(driver, "bad", activation)
+                approaches = driver.navigateTo.call_args_list[:2]
+                self.assertEqual([("ritualWitness",), ("chapelRecords",)], [call.args for call in approaches])
+                for call in approaches:
+                    cells = call.kwargs["allowed_cells"]
+                    for name in ("anchorNorth", "anchorCrypt", "anchorSanctum", "sanctumThreshold"):
+                        self.assertNotIn(positions[name], cells)
+                    self.assertIn(positions["chapelRecords"], cells)
+                driver.select.assert_called_once_with("chapelWarningDialog", "ENTRY", 0)
+                self.assertEqual({"ritualStarted": False, "anchorsDestroyed": 0}, checks["ritual.captive.locked"])
+
+    def testRitualPrerequisitesCannotCreditAnAlreadyStartedOrDestroyedAnchor(self):
+        for state in ({"started": True}, {"destroyed": 1}):
+            with self.subTest(state=state):
+                driver, _checks, _positions = self.ritualPrerequisiteDriver(**state)
+                with (
+                    patch.object(campaigns, "atStart"),
+                    patch.object(campaigns, "verifyJournals"),
+                    patch.object(campaigns, "verifyInactiveRitualCaves"),
+                    self.assertRaisesRegex(AssertionError, "ritual.captive.locked"),
+                ):
+                    campaigns.finishRitualAndSiege(driver, "bad", "threshold")
+                driver.navigateCoords.assert_not_called()
+
     def testCastlePortalTourCoversEveryDirectionWithoutCrossingTheFinalObjective(self):
         # The old ID order cost 3,652 commands just to visit portals, exhausting the campaign action budget.
         steps = 0

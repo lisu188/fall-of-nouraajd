@@ -50,11 +50,8 @@ std::shared_ptr<const CSerializerBase> CSerialization::serializer(std::type_inde
 std::shared_ptr<json> object_serialize(const std::shared_ptr<CGameObject> &, CSerializationWriteContext &);
 std::shared_ptr<CGameObject> object_deserialize(const std::shared_ptr<CGame> &, const json *,
                                                 CSerializationReadContext &);
-std::shared_ptr<json> array_serialize(const std::set<std::shared_ptr<CGameObject>> &, CSerializationWriteContext &);
 std::set<std::shared_ptr<CGameObject>> array_deserialize(const std::shared_ptr<CGame> &, const json *,
                                                          CSerializationReadContext &);
-std::shared_ptr<json> map_serialize(const std::map<std::string, std::shared_ptr<CGameObject>> &,
-                                    CSerializationWriteContext &);
 std::map<std::string, std::shared_ptr<CGameObject>> map_deserialize(const std::shared_ptr<CGame> &, const json *,
                                                                     CSerializationReadContext &);
 
@@ -191,7 +188,7 @@ class EffectWriteContext {
             for (std::size_t index = 0; index < actors.size(); ++index) {
                 if (!actors[index].defined) {
                     auto actor = actors[index].actor;
-                    detached[detached.size()] = *object_serialize(actor, context);
+                    detached[detached.size()] = std::move(*object_serialize(actor, context));
                 }
             }
         }
@@ -744,22 +741,6 @@ bool shouldSkipInvalidArrayEntryInStrictMode(const CSerializationReadContext &co
     return context.property() == "quests" || context.property() == "completedQuests";
 }
 
-std::shared_ptr<json> primitiveValuesConfig(const std::shared_ptr<CGameObject> &object,
-                                            CSerializationWriteContext &context) {
-    if (!object || !CTypes::isPrimitiveType(std::type_index(typeid(*object))))
-        return nullptr;
-    const auto property = object->meta()->find_property("values", object);
-    if (!property)
-        return nullptr;
-
-    auto values = std::make_shared<json>();
-    CSerialization::setProperty(values, "values", property->get(object), context);
-    if (!values->contains("values")) {
-        return nullptr;
-    }
-    return CJsonUtil::clone(&(*values)["values"]);
-}
-
 // Only a registered wrapper for this exact pointer type can consume the property.
 template <typename... Wrappers> struct PrimitiveWrappers {
     template <typename Visit> static auto lookup(std::type_index property, Visit visit) {
@@ -839,6 +820,36 @@ using serialization_detail::ObjectMap;
 using serialization_detail::ObjectPtr;
 using serialization_detail::ObjectSet;
 
+template <typename Entries>
+std::shared_ptr<json> writeCollection(const Entries &objects, CSerializationWriteContext &context) {
+    auto result = std::make_shared<json>();
+    const bool independent = context.isRootOperation() && context.state().objectDepth == 0;
+    auto encode = [&](const ObjectPtr &entry) {
+        auto document = independent ? object_serialize(entry) : object_serialize(entry, context);
+        return std::move(*document);
+    };
+    if constexpr (fn::MapLike<Entries>) {
+        for (const auto &[key, object] : objects) {
+            context.visit(CSerializationVisit::MapEntry);
+            (*result)[key] = encode(object);
+        }
+    } else {
+        for (const auto &object : objects) {
+            context.visit(CSerializationVisit::ArrayEntry);
+            (*result)[result->size()] = encode(object);
+        }
+    }
+    return result;
+}
+
+template <typename Entries> std::shared_ptr<json> writeCollectionDocument(const Entries &objects) {
+    CSerializationWriteContext context;
+    CSerializationOperation scope(context);
+    auto result = writeCollection(objects, context);
+    context.finish(*result);
+    return result;
+}
+
 template <typename T> using ObjectReader = T(const std::shared_ptr<CGame> &, const json *, CSerializationReadContext &);
 template <typename T> using ObjectWriter = std::shared_ptr<json>(const T &, CSerializationWriteContext &);
 
@@ -877,12 +888,12 @@ std::shared_ptr<CSerializerBase> game_object_pointer_serializer() {
 }
 
 std::shared_ptr<CSerializerBase> game_object_set_serializer() {
-    static auto codec = std::make_shared<CGameObjectSerializer<ObjectSet, array_serialize, array_deserialize>>();
+    static auto codec = std::make_shared<CGameObjectSerializer<ObjectSet, writeCollection, array_deserialize>>();
     return codec;
 }
 
 std::shared_ptr<CSerializerBase> game_object_map_serializer() {
-    static auto codec = std::make_shared<CGameObjectSerializer<ObjectMap, map_serialize, map_deserialize>>();
+    static auto codec = std::make_shared<CGameObjectSerializer<ObjectMap, writeCollection, map_deserialize>>();
     return codec;
 }
 
@@ -1020,30 +1031,6 @@ void CSerialization::setOtherProperty(std::type_index deserializedId, const std:
     });
 }
 
-void add_member(const std::shared_ptr<json> &object, const std::string &key, const std::string &value) {
-    (*object)[key] = value;
-}
-
-void add_member(const std::shared_ptr<json> &object, const std::string &key, const std::shared_ptr<json> &value) {
-    (*object)[key] = *value;
-}
-
-void add_member(const std::shared_ptr<json> &object, const std::string &key, bool value) { (*object)[key] = value; }
-
-void add_member(const std::shared_ptr<json> &object, const std::string &key, int value) { (*object)[key] = value; }
-
-void add_arr_member(const std::shared_ptr<json> &object, const std::string &value) {
-    (*object)[object->size()] = value;
-}
-
-void add_arr_member(const std::shared_ptr<json> &object, const std::shared_ptr<json> &value) {
-    (*object)[object->size()] = *value;
-}
-
-void add_arr_member(const std::shared_ptr<json> &object, bool value) { (*object)[object->size()] = value; }
-
-void add_arr_member(const std::shared_ptr<json> &object, int value) { (*object)[object->size()] = value; }
-
 void CSerialization::setProperty(const std::shared_ptr<json> &conf, const std::string &propertyName,
                                  const std::any &propertyValue) {
     CSerializationWriteContext context;
@@ -1055,41 +1042,40 @@ void CSerialization::setProperty(const std::shared_ptr<json> &conf, const std::s
     CSerializationOperation scope(context);
     context.visit(CSerializationVisit::Property);
     CSerializationWriteContext::PropertyScope propertyScope(context, propertyName);
-    const auto propertyType = std::type_index(propertyValue.type());
-    if (propertyType == std::type_index(typeid(int))) {
-        add_member(conf, propertyName, vstd::any_cast<int>(propertyValue));
-    } else if (propertyType == std::type_index(typeid(std::string))) {
-        add_member(conf, propertyName, vstd::any_cast<std::string>(propertyValue));
-    } else if (propertyType == std::type_index(typeid(bool))) {
-        add_member(conf, propertyName, vstd::any_cast<bool>(propertyValue));
-    } else {
-        if (CTypes::is_pointer_type(propertyType)) {
-            auto primitiveValues =
-                primitiveValuesConfig(vstd::any_cast<std::shared_ptr<CGameObject>>(propertyValue), context);
-            if (primitiveValues) {
-                add_member(conf, propertyName, primitiveValues);
-                if (scope.isRoot())
-                    context.finish(*conf);
-                return;
-            }
-        }
-        auto serializer = CTypes::findCodec(propertyType);
-        if (serializer) {
-            auto result = serializer->serialize(propertyValue, context);
-            if (!result) {
-                auto error = std::move(result.error());
-                completeError(error, context, propertyType.name());
-                throw CSerializationException(std::move(error));
-            }
-            (*conf)[propertyName] = std::move(*result);
-        } else {
-            throw CSerializationException({CSerializationErrorCode::MissingCodec, context.source(), context.path(),
-                                           context.objectType().empty() ? propertyType.name() : context.objectType(),
-                                           "No JSON codec registered for reflected property"});
-        }
-    }
+    (*conf)[propertyName] = encodeProperty(propertyValue, context);
     if (scope.isRoot())
         context.finish(*conf);
+}
+
+json CSerialization::encodeProperty(const std::any &value, CSerializationWriteContext &context) {
+    if (auto number = std::any_cast<int>(&value))
+        return *number;
+    if (auto text = std::any_cast<std::string>(&value))
+        return *text;
+    if (auto flag = std::any_cast<bool>(&value))
+        return *flag;
+
+    const std::type_index type = value.type();
+    if (CTypes::is_pointer_type(type)) {
+        auto object = vstd::any_cast<ObjectPtr>(value);
+        if (object && CTypes::isPrimitiveType(typeid(*object))) {
+            if (const auto property = object->meta()->find_property("values", object)) {
+                auto wrapper = std::make_shared<json>();
+                setProperty(wrapper, "values", property->get(object), context);
+                return std::move(wrapper->at("values"));
+            }
+        }
+    }
+
+    auto codec = serializer(type);
+    if (!codec)
+        throw CSerializationException({CSerializationErrorCode::MissingCodec, context.source(), context.path(),
+                                       context.objectType().empty() ? type.name() : context.objectType(),
+                                       "No JSON codec registered for reflected property"});
+    auto result = codec->serialize(value, context);
+    if (!result)
+        completeError(result.error(), context, type.name());
+    return serializationValueOrThrow(std::move(result));
 }
 
 std::shared_ptr<json> object_serialize(const std::shared_ptr<CGameObject> &object) {
@@ -1106,7 +1092,7 @@ std::shared_ptr<json> object_serialize(const std::shared_ptr<CGameObject> &objec
         const auto metadata = object->meta();
         CSerializationWriteContext::PropertyScope objectScope(context, {}, metadata->name());
         const auto type = object->getType();
-        add_member(config, "class", type.empty() ? metadata->name() : type);
+        (*config)["class"] = type.empty() ? metadata->name() : type;
         if (!state.effects.writeRecord(object, config))
             return config;
         auto properties = std::make_shared<json>();
@@ -1124,7 +1110,7 @@ std::shared_ptr<json> object_serialize(const std::shared_ptr<CGameObject> &objec
             }
             CSerialization::setProperty(properties, name, value, context);
         });
-        add_member(config, "properties", properties);
+        (*config)["properties"] = std::move(*properties);
         state.effects.complete(object);
     }
     return config;
@@ -1304,24 +1290,22 @@ std::string CSerialization::generateName(const std::shared_ptr<CGameObject> &obj
                              " attempts");
 }
 
-std::shared_ptr<json> map_serialize(const std::map<std::string, std::shared_ptr<CGameObject>> &objects) {
-    CSerializationWriteContext context;
-    CSerializationOperation scope(context);
-    auto result = map_serialize(objects, context);
-    context.finish(*result);
-    return result;
+namespace {
+// Standalone collection members own their effect graphs. Nested members share the enclosing graph.
+ObjectPtr readEntry(const std::shared_ptr<CGame> &game, const json &entry, CSerializationReadContext &context,
+                    bool independent) {
+    if (!independent)
+        return object_deserialize(game, &entry, context);
+    CSerializationReadContext local(context.isStrict(), context.source());
+    CSerializationOperation scope(local);
+    local.prepare(game, entry);
+    auto object = object_deserialize(game, &entry, local);
+    local.finish(game);
+    return object;
 }
+} // namespace
 
-std::shared_ptr<json> map_serialize(const std::map<std::string, std::shared_ptr<CGameObject>> &objects,
-                                    CSerializationWriteContext &context) {
-    auto result = std::make_shared<json>();
-    const bool independentEntries = context.isRootOperation() && context.state().objectDepth == 0;
-    for (const auto &[key, object] : objects) {
-        context.visit(CSerializationVisit::MapEntry);
-        add_member(result, key, independentEntries ? object_serialize(object) : object_serialize(object, context));
-    }
-    return result;
-}
+std::shared_ptr<json> map_serialize(const ObjectMap &objects) { return writeCollectionDocument(objects); }
 
 std::map<std::string, std::shared_ptr<CGameObject>> map_deserialize(const std::shared_ptr<CGame> &game,
                                                                     const std::shared_ptr<json> &document) {
@@ -1339,16 +1323,7 @@ map_deserialize(const std::shared_ptr<CGame> &game, const json *document, CSeria
     for (const auto &[key, value] : document->items()) {
         context.visit(CSerializationVisit::MapEntry);
         CSerializationReadContext::PropertyScope path(context, key);
-        std::shared_ptr<CGameObject> object;
-        if (independentEntries) {
-            CSerializationReadContext entryContext(context.isStrict(), context.source());
-            CSerializationOperation entryScope(entryContext);
-            entryContext.prepare(game, value);
-            object = object_deserialize(game, &value, entryContext);
-            entryContext.finish(game);
-        } else {
-            object = object_deserialize(game, &value, context);
-        }
+        auto object = readEntry(game, value, context, independentEntries);
         if (object)
             result.emplace(key, std::move(object));
         else if (context.isStrict())
@@ -1359,24 +1334,7 @@ map_deserialize(const std::shared_ptr<CGame> &game, const json *document, CSeria
     return result;
 }
 
-std::shared_ptr<json> array_serialize(const std::set<std::shared_ptr<CGameObject>> &objects) {
-    CSerializationWriteContext context;
-    CSerializationOperation scope(context);
-    auto result = array_serialize(objects, context);
-    context.finish(*result);
-    return result;
-}
-
-std::shared_ptr<json> array_serialize(const std::set<std::shared_ptr<CGameObject>> &objects,
-                                      CSerializationWriteContext &context) {
-    auto result = std::make_shared<json>();
-    const bool independentEntries = context.isRootOperation() && context.state().objectDepth == 0;
-    for (const auto &object : objects) {
-        context.visit(CSerializationVisit::ArrayEntry);
-        add_arr_member(result, independentEntries ? object_serialize(object) : object_serialize(object, context));
-    }
-    return result;
-}
+std::shared_ptr<json> array_serialize(const ObjectSet &objects) { return writeCollectionDocument(objects); }
 
 std::set<std::shared_ptr<CGameObject>> array_deserialize(const std::shared_ptr<CGame> &game,
                                                          const std::shared_ptr<json> &document) {
@@ -1404,16 +1362,7 @@ std::set<std::shared_ptr<CGameObject>> array_deserialize(const std::shared_ptr<C
                                   "- skipping non-object entry");
             continue;
         }
-        std::shared_ptr<CGameObject> object;
-        if (independentEntries) {
-            CSerializationReadContext entryContext(context.isStrict(), context.source());
-            CSerializationOperation entryScope(entryContext);
-            entryContext.prepare(game, entry);
-            object = object_deserialize(game, &entry, entryContext);
-            entryContext.finish(game);
-        } else {
-            object = object_deserialize(game, &entry, context);
-        }
+        auto object = readEntry(game, entry, context, independentEntries);
         if (!object) {
             if (context.isStrict())
                 throw CSerializationException(

@@ -103,13 +103,11 @@ class CGameInventoryPanel : public CGamePanel {
     bool keyboardEvent(std::shared_ptr<CGui> gui, SDL_EventType type, SDL_Keycode key) override;
 
   private:
-    DetailViewport::Layout detailLayout;
-    int detailsOffset = 0;
-    int detailsMaximum = 0;
-    SDL_Rect detailsViewport{};
+    DetailViewport::ScrollView details;
     std::weak_ptr<CItem> selectedInventory;
     std::weak_ptr<CItem> selectedEquipped;
     std::string selectedSlot;
+    bool usingItem = false;
     std::string actionMessage;
     std::string selectedFittingSlot(const std::shared_ptr<CGui> &gui, const std::shared_ptr<CItem> &item);
     void updateActionAvailability(const std::shared_ptr<CGui> &gui);

@@ -116,3 +116,65 @@ when the captured map or session generation changes. Cancelling an already
 resolved fight settles its reward once and drains mandatory destruction/respawn
 cleanup before execution completes. A destruction hook may still await its own
 receipt; context shutdown cancels that owned cleanup and closes the receipt.
+
+## Authoring resumable sequences
+
+Use `@resumableHook` on a generator when the native caller offers a flow hook.
+The decorator preserves the synchronous method for scripts, console commands and
+MCP. Compose generators with `yield from` inside the hook. Calling the synchronous
+method from a generator would pump an additional event loop.
+
+The `game` module provides `askPlayer(question)`, `showMessage(message)`,
+`moveActor(actor, x, y, z)`, `checkObjectives(player)` and
+`waitMilliseconds(state)`. A standalone timer takes the session's native
+`CWaitState`. For a timed sequence that can be saved, keep its stage and timer
+on a persistent map or coordinator. Use the same key on every entry.
+
+```python
+from game import ScriptSequence, askPlayer, checkObjectives, moveActor, resumableHook, showMessage
+
+@resumableHook
+def onEnter(self, event):
+    sequence = ScriptSequence(self.getMap(), "arrivalStage")
+    if event.getCause() is not sequence.player:
+        return
+    if sequence.at(""):
+        if not (yield from askPlayer("Cross the courtyard?")):
+            return
+        if not sequence.advance("", "walking"):
+            return
+    if sequence.at("walking"):
+        destination = self.getMap().getObjectByName("courtyardGate").getCoords()
+        here = sequence.player.getCoords()
+        if (here.x, here.y, here.z) != (destination.x, destination.y, destination.z):
+            yield from moveActor(sequence.player, destination.x, destination.y, destination.z)
+        if not sequence.advance("walking", "waiting"):
+            return
+    if sequence.at("waiting"):
+        if not (yield from sequence.wait("waiting", "arrived", 250)):
+            return
+    if sequence.at("arrived"):
+        yield from checkObjectives(sequence.player)
+        if sequence.advance("arrived", "finished"):
+            yield from showMessage("The gate is in sight.")
+```
+
+This example assumes the map owns a traversable marker named `courtyardGate`
+and an entry point that can be invoked again. A save contains the named stage,
+the wait marker, and the remaining duration. A resumed hook recreates the
+wrapper and reuses the saved timer. Loading alone does not run the script.
+A timer accepts 0 to 60,000 milliseconds. Only one waiter may own it at a time.
+Put irreversible changes in one synchronous block before yielding. On retry,
+verify any previously requested movement or object transfer against world state.
+
+`FlowOwner.isCurrent()` checks the session generation, binding epoch, map and
+player, and rejects a pending transition. `ScriptSequence.at` and `advance`
+include this check. Candlekeep's six hand-ins reuse their existing saved stages
+and grant each reward before awaiting journal processing. A stale continuation
+cannot notify a different player. If a flow closes after the reward, the next
+journal check can finish the completed objective without granting it again.
+
+The inventory and encounter panels accept one item operation at a time.
+Trade confirmations retain the original item instances and prices, balance,
+merchant, and player until the answer arrives. Changes to the basket or its
+owner require a fresh confirmation. Cancellation releases the panel guard.

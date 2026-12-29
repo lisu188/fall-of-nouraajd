@@ -5,6 +5,95 @@ import traceback as _traceback
 from ui import flowGame, resumableHook, runUiFlow, uiGame, uiRequest
 
 
+def askPlayer(question):
+    """Suspend for a yes/no answer on the current session's UI driver."""
+    return (yield uiRequest("gui.showQuestion", question))
+
+
+def showMessage(message):
+    yield uiRequest("gui.showMessage", message)
+
+
+def moveActor(actor, x, y, z):
+    """Wait for movement and its chained triggers to finish."""
+    yield uiRequest("gui.moveTo", actor, x, y, z)
+
+
+def checkObjectives(player):
+    yield uiRequest("gui.checkQuests", player)
+
+
+def waitMilliseconds(state):
+    """Wait on a native CWaitState so the engine owns timing and cancellation."""
+    return (yield uiRequest("gui.waitMilliseconds", state))
+
+
+class FlowOwner:
+    """Capture a map binding and player without keeping their game session alive."""
+
+    def __init__(self, game_instance):
+        self.game = flowGame(game_instance)
+        self.generation = game_instance.getContext().captureTransitionGeneration()
+        self.binding = game_instance.getMapBindingEpoch()
+        self.game_map = game_instance.getMap()
+        self.player = self.game_map.getPlayer() if self.game_map is not None else None
+
+    def isCurrent(self):
+        try:
+            current = uiGame(self.game)
+        except RuntimeError:
+            return False
+        return (
+            current is not None
+            and self.player is not None
+            and current.getContext().isTransitionGenerationCurrent(self.generation)
+            and not current.getSceneManager().isTransitionPending()
+            and current.getMapBindingEpoch() == self.binding
+            and current.getMap() is self.game_map
+            and self.game_map.getPlayer() is self.player
+        )
+
+
+class ScriptSequence:
+    """Store a named checkpoint on a serializable map or coordinator. Recreate this wrapper on entry."""
+
+    def __init__(self, owner, key):
+        # Map plugins import cloned classes. Avoid a constructor with a __class__ closure.
+        self.flow = FlowOwner(owner.getGame())
+        self.player = self.flow.player
+        self.owner = owner
+        self.key = key
+
+    def at(self, stage):
+        return self.flow.isCurrent() and self.owner.getStringProperty(self.key) == stage
+
+    def advance(self, stage, next_stage):
+        if not self.at(stage):
+            return False
+        self.owner.setStringProperty(self.key, next_stage)
+        return True
+
+    def wait(self, stage, next_stage, milliseconds):
+        """Resume a saved countdown without resetting its remaining time on re-entry."""
+        if not self.at(stage):
+            return False
+        key = self.key + "Wait"
+        tag = key + "Stage"
+        if self.owner.getStringProperty(tag) == "waiting:" + stage:
+            state = self.owner.getObjectProperty(key)
+        else:
+            state = self.flow.game.createObject("CWaitState")
+            state.setRemainingMilliseconds(milliseconds)
+            self.owner.setObjectProperty(key, state)
+            self.owner.setStringProperty(tag, "waiting:" + stage)
+        if not (yield from waitMilliseconds(state)):
+            return False
+        if not self.at(stage) or self.owner.getObjectProperty(key) is not state:
+            return False
+        self.owner.setStringProperty(tag, "")
+        return self.advance(stage, next_stage)
+
+
 def craftRecipe(game_instance, station, recipe_id):
     """Execute an existing recipe only at the active player's authored crafting station."""
     from plugins import crafting
@@ -125,7 +214,7 @@ def spawnObjectsFlow(game_map, owner, progress_property, placements):
         if actor is not None:
             placed = actor.getCoords() if pending_name else None
             if placed is None or (placed.x, placed.y, placed.z) != (x, y, z):
-                yield uiRequest("gui.moveTo", actor, x, y, z)
+                yield from moveActor(actor, x, y, z)
         progress["index"] += 1
         progress["actor"] = ""
         owner.setStringProperty(progress_property, json.dumps(progress, sort_keys=True))

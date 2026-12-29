@@ -5,6 +5,11 @@ SPDX-License-Identifier: GPL-3.0-or-later
 */
 #pragma once
 
+#include "core/CGame.h"
+#include "core/CGameContext.h"
+#include "core/CMap.h"
+#include "core/CSceneManager.h"
+#include "gui/CGui.h"
 #include "gui/object/CWidget.h"
 #include "object/CItem.h"
 #include "object/CPlayer.h"
@@ -13,6 +18,34 @@ SPDX-License-Identifier: GPL-3.0-or-later
 #include <string>
 
 namespace ManagementActions {
+// Resuming a panel action is valid only for the player who started it, on the same map binding.
+class ActionOwner {
+  public:
+    explicit ActionOwner(const std::shared_ptr<CGui> &gui) {
+        if (auto game = gui ? gui->getGame() : nullptr) {
+            context = game->getContext();
+            generation = context->captureTransitionGeneration();
+            binding = game->getMapBindingEpoch();
+            map = game->getMap();
+            player = map ? map->getPlayer() : nullptr;
+        }
+    }
+
+    bool isCurrent(const std::shared_ptr<CGui> &gui) const {
+        auto game = gui ? gui->getGame() : nullptr;
+        return player && game && gui->isActive() && game->getGui() == gui && game->getContext() == context &&
+               context->isTransitionGenerationCurrent(generation) && !game->getSceneManager()->isTransitionPending() &&
+               game->getMapBindingEpoch() == binding && game->getMap() == map && map->getPlayer() == player;
+    }
+
+    std::shared_ptr<CPlayer> player;
+
+  private:
+    std::shared_ptr<CGameContext> context;
+    std::shared_ptr<CMap> map;
+    CGameContext::TransitionGeneration generation = 0;
+    std::uint64_t binding = 0;
+};
 inline void updateButtons(const std::shared_ptr<CGameGraphicsObject> &root,
                           const std::map<std::string, bool> &availability) {
     for (const auto &child : root->getChildren()) {

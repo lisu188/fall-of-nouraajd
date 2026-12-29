@@ -829,6 +829,58 @@ void test_animation_property_events_invalidate_cached_graphics_object() {
                 "rebuilt graphics object should use the updated animation source");
 }
 
+void testCreatureExperienceBoundaries() {
+    constexpr int limit = std::numeric_limits<int>::max();
+    auto creature = std::make_shared<CCreature>();
+    creature->setBaseStats(stats_with_main(10, 10));
+    const bool bounded = creature->getExpForLevel(2072) == 2145556000 && creature->getExpForLevel(2073) == limit;
+    expect_true(bounded, "the last representable XP threshold must be followed by a saturated threshold");
+    if (!bounded) {
+        return; // A wrapped threshold can make the high-award case loop indefinitely.
+    }
+    expect_true(creature->getExpForLevel(limit) == limit, "a large requested threshold must not wrap");
+    expect_true(creature->getExpRatio() == 0, "an uninitialized level must have a defined progress ratio");
+
+    creature->setLevel(10);
+    creature->addExpScaled(limit);
+    expect_true(creature->getExp() == 0, "dead creatures must not gain scaled experience");
+    creature->setHp(10);
+    creature->addExpScaled(std::numeric_limits<int>::min());
+    creature->addExpScaled(2);
+    expect_true(creature->getExp() == 0, "rewards below one point must still truncate to zero");
+    creature->addExpScaled(3);
+    creature->addExpScaled(10);
+    expect_true(creature->getExp() == 251, "scale gaps of -7 and zero should award 1 and 250 points");
+    creature->setLevel(1);
+    creature->setExp(250);
+    expect_true(creature->getExpRatio() == 25, "XP progress should reflect the current level interval");
+    creature->addExp(2750);
+    expect_true(creature->getLevel() == 3 && creature->getExpRatio() == 0,
+                "a fixed award should still advance through every reached level");
+
+    creature->setLevel(2048);
+    creature->setExp(0);
+    creature->addExpScaled(2048 + 23);
+    expect_true(creature->getExp() == 2097152000, "the largest in-range power-of-two award should remain exact");
+    creature->addExp(50331648);
+    expect_true(creature->getExp() == limit && creature->getLevel() == 2072 && creature->getExpRatio() == 100,
+                "an overflowing total must stop at the last attainable level");
+    creature->setExp(0);
+    creature->addExpScaled(2072 + 24);
+    expect_true(creature->getExp() == limit, "a scale gap of 24 must saturate before conversion to int");
+    creature->addExpScaled(limit);
+    expect_true(creature->getExp() == limit && creature->getLevel() == 2072,
+                "oversized scaled rewards must saturate without unlocking an unreachable level");
+    creature->setExp(std::numeric_limits<int>::min());
+    creature->addExp(-1);
+    expect_true(creature->getExp() == std::numeric_limits<int>::min() && creature->getExpRatio() == 0,
+                "a negative adjustment must not wrap into an award");
+    creature->setLevel(limit);
+    creature->setSw(1);
+    expect_true(creature->getScale() == limit, "the award scale must not wrap before reaching addExpScaled");
+    expect_true(creature->getExpForNextLevel() == limit, "querying the next level must not overflow");
+}
+
 void test_creature_inventory_equipment_and_ratio_helpers() {
     auto creature = std::make_shared<CCreature>();
     creature->setBaseStats(stats_with_main(10, 10, 200));
@@ -4421,6 +4473,7 @@ int main() {
     test_owned_tile_move_refuses_occupied_destination_atomically();
     test_owned_tile_move_synchronizes_wrapped_equivalent_coordinates_without_navigation_change();
     test_animation_property_events_invalidate_cached_graphics_object();
+    testCreatureExperienceBoundaries();
     test_creature_inventory_equipment_and_ratio_helpers();
     test_creature_armor_caps_mitigation_for_loot_stacks_and_effects();
     test_equip_item_same_instance_is_noop_and_keeps_cursed_lock();

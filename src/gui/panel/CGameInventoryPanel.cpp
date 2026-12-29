@@ -20,6 +20,8 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include <algorithm>
 #include "core/CGame.h"
 #include "core/CMap.h"
+#include "core/CScopeExit.h"
+#include <utility>
 #include "core/CSlotConfig.h"
 #include "gui/CGui.h"
 #include "gui/CGuiTasks.h"
@@ -112,7 +114,7 @@ void CGameInventoryPanel::inventoryCallback(std::shared_ptr<CGui> gui, int index
     selectedInventory = newSelection;
     selectedSlot.clear();
     actionMessage.clear();
-    detailsOffset = 0;
+    details.reset();
     updateActionAvailability(gui);
     refreshViews();
 }
@@ -195,7 +197,7 @@ void CGameInventoryPanel::equippedCallback(std::shared_ptr<CGui> gui, int index,
         selectedInventory.reset();
     }
     actionMessage.clear();
-    detailsOffset = 0;
+    details.reset();
     updateActionAvailability(gui);
     refreshViews();
 }
@@ -287,7 +289,7 @@ void CGameInventoryPanel::updateActionAvailability(const std::shared_ptr<CGui> &
     const auto slot = selectedFittingSlot(gui, bagItem);
     ManagementActions::updateButtons(
         this->ptr<CGameGraphicsObject>(),
-        {{"useSelected", ManagementActions::itemUseReason(player, bagItem).empty()},
+        {{"useSelected", !usingItem && ManagementActions::itemUseReason(player, bagItem).empty()},
          {"equipSelected", ManagementActions::equipReason(player, bagItem, slot).empty()},
          {"unequipSelected", player && equippedItem && player->hasEquipped(equippedItem) &&
                                  !equippedItem->hasTag(CTag::Quest) && !equippedItem->hasTag(CTag::Cursed)}});
@@ -399,17 +401,8 @@ std::string CGameInventoryPanel::getSelectionDetails(std::shared_ptr<CGui> gui) 
 
 void CGameInventoryPanel::renderSelectionDetails(std::shared_ptr<CGui> gui, std::shared_ptr<SDL_Rect> rect,
                                                  int frameTime) {
-    if (gui && rect) {
-        const auto text = getSelectionDetails(gui);
-        detailLayout.update(gui, text, rect->w);
-        const int height = detailLayout.getContentHeight();
-        const auto content = DetailViewport::contentRect(gui, rect, height);
-        detailsViewport = *content;
-        detailsMaximum = std::max(0, height - content->h);
-        detailsOffset = std::clamp(detailsOffset, 0, detailsMaximum);
-        detailLayout.draw(gui, content, detailsOffset);
-        DetailViewport::drawScrollHint(gui, rect, content, detailsOffset, detailsMaximum);
-    }
+    if (gui && rect)
+        details.render(gui, rect, getSelectionDetails(gui));
 }
 
 void CGameInventoryPanel::useSelected(std::shared_ptr<CGui> gui) {
@@ -419,7 +412,13 @@ void CGameInventoryPanel::useSelected(std::shared_ptr<CGui> gui) {
                          if (!loop->isMainThread()) {
                              co_await vstd::post(loop);
                          }
-                         auto player = inventory_player(gui);
+                         if (std::exchange(self->usingItem, true))
+                             co_return;
+                         const CScopeExit release([self] { self->usingItem = false; });
+                         const ManagementActions::ActionOwner owner(gui);
+                         if (!owner.isCurrent(gui))
+                             co_return;
+                         const auto &player = owner.player;
                          auto item = self->selectedInventory.lock();
                          self->actionMessage = ManagementActions::itemUseReason(player, item);
                          if (!self->actionMessage.empty()) {
@@ -427,7 +426,7 @@ void CGameInventoryPanel::useSelected(std::shared_ptr<CGui> gui) {
                          }
                          try {
                              co_await player->useItemAsync(item);
-                             if (inventory_player(gui) != player || !self->isAttachedToGui(gui)) {
+                             if (!owner.isCurrent(gui) || !self->isAttachedToGui(gui)) {
                                  co_return;
                              }
                              if (!player->hasInInventory(item) && self->selectedInventory.lock() == item) {
@@ -461,7 +460,7 @@ void CGameInventoryPanel::equipSelected(std::shared_ptr<CGui> gui) {
         selectedEquipped = item;
         selectedSlot = slot;
         actionMessage.clear();
-        detailsOffset = 0;
+        details.reset();
     } else {
         actionMessage = "Cannot equip here. Check cursed equipment and occupied artifact slots.";
     }
@@ -491,22 +490,9 @@ void CGameInventoryPanel::unequipSelected(std::shared_ptr<CGui> gui) {
 
 bool CGameInventoryPanel::mouseWheelEvent(std::shared_ptr<CGui> gui, SDL_EventType type, int x, int y, int wheelX,
                                           int wheelY) {
-    auto origin = getLayout() ? getLayout()->getRect(this->ptr<CGameGraphicsObject>()) : nullptr;
-    SDL_Point point{x + (origin ? origin->x : 0), y + (origin ? origin->y : 0)};
-    if (!SDL_PointInRect(&point, &detailsViewport)) {
-        return false;
-    }
-    detailsOffset =
-        static_cast<int>(std::clamp(static_cast<long long>(detailsOffset) - static_cast<long long>(wheelY) * 72, 0LL,
-                                    static_cast<long long>(detailsMaximum)));
-    return true;
+    return details.wheel(getSelfRect(), x, y, wheelY);
 }
 
 bool CGameInventoryPanel::keyboardEvent(std::shared_ptr<CGui> gui, SDL_EventType type, SDL_Keycode key) {
-    if (type == SDL_EVENT_KEY_DOWN && (key == SDLK_PAGEUP || key == SDLK_PAGEDOWN)) {
-        detailsOffset = std::clamp(detailsOffset + (key == SDLK_PAGEUP ? -1 : 1) * std::max(1, detailsViewport.h - 24),
-                                   0, detailsMaximum);
-        return true;
-    }
-    return CGamePanel::keyboardEvent(gui, type, key);
+    return details.page(type, key) || CGamePanel::keyboardEvent(gui, type, key);
 }

@@ -224,14 +224,6 @@ def get_runtime():
     return _RUNTIME
 
 
-def notifyResult(handler, message):
-    notify = getattr(handler, "notify", None)
-    if callable(notify):
-        notify(message)
-    else:
-        handler.showInfo(message, True)
-
-
 def notifyResultFlow(handler, message):
     uiRequest = game.uiRequest
 
@@ -244,16 +236,17 @@ def notifyResultFlow(handler, message):
 
 def maybe_offer_assembly(player):
     """Synchronous Python adapter for the existing artifact assembly prompt."""
-    for _request in maybeOfferAssemblyFlow(player, asynchronous=False):
-        pass
+    if player is None or not player.isPlayer():
+        return
+    return game.runUiFlow(player.getGame(), maybeOfferAssemblyFlow(player))
 
 
-def maybeOfferAssemblyFlow(player, *, asynchronous=True):
+def maybeOfferAssemblyFlow(player):
     """Offer each completed set while allowing native callers to await its modal."""
     if player is None or not player.isPlayer():
         return
     runtime = get_runtime()
-    game_instance = game.flowGame(player.getGame()) if asynchronous else player.getGame()
+    game_instance = game.flowGame(player.getGame())
     handler = game_instance.getGuiHandler()
     for definition in runtime.completed_sets(player):
         if runtime._has_cursed_piece(player, definition):
@@ -269,25 +262,15 @@ def maybeOfferAssemblyFlow(player, *, asynchronous=True):
                     "detail": runtime.assemblyDetail(definition, game_instance=game.uiGame(game_instance)),
                 }
             ]
-            if asynchronous:
-                selection = yield {
-                    "operation": "gui.showChoice",
-                    "args": ("Assemble artifact", json.dumps(choices), "Assemble", DECLINE_ASSEMBLE),
-                    "kwargs": {},
-                }
-            else:
-                selection = show_choice("Assemble artifact", json.dumps(choices), "Assemble", DECLINE_ASSEMBLE)
+            selection = yield game.uiRequest(
+                "gui.showChoice", "Assemble artifact", json.dumps(choices), "Assemble", DECLINE_ASSEMBLE
+            )
             accepted = selection == definition["id"]
         else:
-            if asynchronous:
-                raise RuntimeError("Native artifact assembly requires the choice modal API")
-            selection = handler.showSelection(game.list_string(game_instance, options))
+            selection = yield game.uiRequest("gui.showSelection", game.list_string(game.uiGame(game_instance), options))
             accepted = selection == assemble_option
         if accepted and runtime.assemble(game.uiGame(game_instance), player, definition):
-            if asynchronous:
-                yield from notifyResultFlow(handler, "The pieces fuse into the " + definition["label"] + ".")
-            else:
-                notifyResult(handler, "The pieces fuse into the " + definition["label"] + ".")
+            yield from notifyResultFlow(handler, "The pieces fuse into the " + definition["label"] + ".")
 
 
 def offer_disassembly(combined_item, player):

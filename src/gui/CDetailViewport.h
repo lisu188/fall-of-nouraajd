@@ -6,20 +6,17 @@ SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
 #include "gui/CTextManager.h"
+#include "gui/CTextParagraphs.h"
+#include "gui/CTextScroll.h"
 #include "gui/CUiTheme.h"
 
 #include <algorithm>
-#include <sstream>
 #include <vector>
 
 namespace DetailViewport {
 class Layout {
   public:
-    struct Paragraph {
-        std::string text;
-        int y;
-        int height;
-    };
+    using Paragraph = TextLayout::Paragraph;
 
     bool update(const std::shared_ptr<CGui> &gui, const std::string &text, int width) {
         auto textManager = gui->getTextManager();
@@ -31,26 +28,9 @@ class Layout {
         paragraphs.clear();
         contentHeight = 0;
         lineHeight = std::max(1, textManager->measureText("Ag", width).second);
-        std::istringstream lines(text);
-        std::string line;
-        while (std::getline(lines, line)) {
-            std::size_t offset = 0;
-            do {
-                auto end = std::min(offset + 1024, line.size());
-                while (end < line.size() && end > offset && (static_cast<unsigned char>(line[end]) & 0xc0) == 0x80) {
-                    --end;
-                }
-                if (end == offset && offset < line.size()) {
-                    end = std::min(offset + 1024, line.size());
-                }
-                auto chunk = line.substr(offset, end - offset);
-                const int height =
-                    chunk.empty() ? lineHeight : std::max(lineHeight, textManager->measureText(chunk, width).second);
-                paragraphs.push_back({std::move(chunk), contentHeight, height});
-                contentHeight += height;
-                offset = end;
-            } while (offset < line.size());
-        }
+        TextLayout::appendParagraphs(paragraphs, text, contentHeight, [&](const std::string &chunk) {
+            return chunk.empty() ? lineHeight : std::max(lineHeight, textManager->measureText(chunk, width).second);
+        });
         measuredText = text;
         measuredWidth = width;
         measuredScale = gui->getTextScale();
@@ -63,12 +43,8 @@ class Layout {
     const std::vector<Paragraph> &getParagraphs() const { return paragraphs; }
 
     void draw(const std::shared_ptr<CGui> &gui, const std::shared_ptr<SDL_Rect> &viewport, int offset) const {
-        auto paragraph =
-            std::lower_bound(paragraphs.begin(), paragraphs.end(), offset,
-                             [](const Paragraph &value, int top) { return value.y + value.height <= top; });
-        for (; paragraph != paragraphs.end() && paragraph->y < offset + viewport->h; ++paragraph) {
-            gui->getTextManager()->drawTextScrolled(paragraph->text, viewport, paragraph->y - offset);
-        }
+        for (const auto &row : TextLayout::visibleParagraphs(paragraphs, offset, viewport->h))
+            gui->getTextManager()->drawTextScrolled(row.text, viewport, row.y - offset);
     }
 
   private:
@@ -104,4 +80,42 @@ inline void drawScrollHint(const std::shared_ptr<CGui> &gui, const std::shared_p
                                               "%",
                                           hint, "small", UiTheme::Muted);
 }
+
+// Selection details and loot receipts share the same scroll controls and viewport.
+class ScrollView {
+  public:
+    void reset() { offset = 0; }
+
+    int measure(const std::shared_ptr<CGui> &gui, const std::string &text, int width) {
+        layout.update(gui, text, width);
+        return layout.getContentHeight();
+    }
+
+    void render(const std::shared_ptr<CGui> &gui, const std::shared_ptr<SDL_Rect> &rect, const std::string &text) {
+        const int height = measure(gui, text, rect->w);
+        const auto content = contentRect(gui, rect, height);
+        viewport = *content;
+        maximum = std::max(0, height - viewport.h);
+        offset = std::clamp(offset, 0, maximum);
+        layout.draw(gui, content, offset);
+        drawScrollHint(gui, rect, content, offset, maximum);
+    }
+
+    bool wheel(const std::shared_ptr<SDL_Rect> &origin, int x, int y, int wheelY) {
+        const SDL_Point point{x + (origin ? origin->x : 0), y + (origin ? origin->y : 0)};
+        return TextLayout::ScrollRange{offset, maximum}.wheelInside(viewport, point, wheelY);
+    }
+
+    bool page(SDL_EventType type, SDL_Keycode key) {
+        if (type != SDL_EVENT_KEY_DOWN || (key != SDLK_PAGEUP && key != SDLK_PAGEDOWN))
+            return false;
+        return TextLayout::ScrollRange{offset, maximum}.handleKey(key, std::max(1, viewport.h - 24));
+    }
+
+  private:
+    Layout layout;
+    SDL_Rect viewport{};
+    int offset = 0;
+    int maximum = 0;
+};
 } // namespace DetailViewport

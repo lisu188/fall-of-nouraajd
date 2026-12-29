@@ -31,7 +31,6 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include <type_traits>
 #include <unordered_map>
 #include <utility>
-#include <utility>
 #include <variant>
 #include <vector>
 
@@ -461,26 +460,6 @@ extern std::shared_ptr<CGameObject> object_deserialize(const std::shared_ptr<CGa
 
 extern std::shared_ptr<json> object_serialize(const std::shared_ptr<CGameObject> &object);
 
-extern std::set<std::string> array_string_deserialize(std::shared_ptr<CGame> map, std::shared_ptr<json> object);
-
-extern std::shared_ptr<json> array_string_serialize(std::set<std::string> set);
-
-extern void add_member(const std::shared_ptr<json> &object, const std::string &key, const std::string &value);
-
-extern void add_member(const std::shared_ptr<json> &object, const std::string &key, const std::shared_ptr<json> &value);
-
-extern void add_member(const std::shared_ptr<json> &object, const std::string &key, bool value);
-
-extern void add_member(const std::shared_ptr<json> &object, const std::string &key, int value);
-
-extern void add_arr_member(const std::shared_ptr<json> &object, const std::string &value);
-
-extern void add_arr_member(const std::shared_ptr<json> &object, const std::shared_ptr<json> &value);
-
-extern void add_arr_member(const std::shared_ptr<json> &object, bool value);
-
-extern void add_arr_member(const std::shared_ptr<json> &object, int value);
-
 extern std::shared_ptr<CSerializerBase> game_object_pointer_serializer();
 
 extern std::shared_ptr<CSerializerBase> game_object_set_serializer();
@@ -680,6 +659,8 @@ class CSerialization {
     static std::type_index getProperty(const std::shared_ptr<CGameObject> &object, const std::string &name);
 
     static std::type_index getGenericPropertyType(const json *object);
+
+    static json encodeProperty(const std::any &value, CSerializationWriteContext &context);
 
     static void setPropertyValue(const std::shared_ptr<CGameObject> &object, const std::string &key, const json &value,
                                  CSerializationReadContext &context);

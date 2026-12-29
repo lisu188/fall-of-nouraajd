@@ -234,6 +234,7 @@ FAST_TEST_PREFIXES = (
     "WindowsPythonConfigurationTest.",
     "EnemyRoleContractTest.",
     "OctobogzHuntContractTest.",
+    "OctobogzFixtureDiagnosticsTest.",
     "MonsterBalanceRunnerTest.",
     "NativeCallgrindToolTest.",
     "ScriptFlowExportTest.",
@@ -4868,19 +4869,33 @@ def walkthrough_ritual_map():
 
 def completeOctobogzFixture(game_map):
     """Resolve three actor deaths for quest boundary fixtures; this is not a combat walkthrough."""
+    observations = []
+    # The deferred-work test executes this function in isolation with only JSON and the event pump.
+    diagnostics_available = globals().get("SOURCE_UI_TESTS_AVAILABLE", False)
+    if diagnostics_available:
+        from tests.octobogz_fixture_diagnostics import huntFixtureBoundary, huntFixtureFailure
+
+    def observe(phase):
+        if diagnostics_available:
+            observations.append(huntFixtureBoundary(game_map, phase))
+
     # Complete queued load synchronization before a death temporarily removes its registered actor.
     pump_event_loop(3)
     game_map.getGame().createObject("OctobogzHuntDirector").start(game_map)
+    observe("after-start")
     for slot in ("scout", "brood", "alpha"):
         state = json.loads(game_map.getStringProperty("octobogzHuntRegistry").removeprefix("octobogzHunt.v1:"))
         record = state["slots"][slot]
         if record["status"] == "dead":
             continue
         actor = game_map.getObjectByName(record["name"])
-        assert actor is not None, record
+        assert actor is not None, huntFixtureFailure(game_map, slot, observations) if diagnostics_available else record
         actor.setHp(0)
+        observe("before-" + slot + "-removal")
         game_map.removeObject(actor)
+        observe("after-" + slot + "-removal")
         pump_event_loop(3)
+        observe("after-" + slot + "-pumps")
     assert game_map.getBoolProperty("octobogzHuntCleared")
 
 
@@ -5933,16 +5948,20 @@ class GameTest(unittest.TestCase):
             cycle.append(cycle)
             return weakref.ref(pending)
 
-        abandoned = abandonSession()
-        # Finalizing an older game can pump shared work. Collect it before observing this session's queue.
+        # Finalizing an unrelated game can pump the shared event loop. Drain those
+        # sessions before posting even the first callback whose cancellation we check.
         gc.collect()
+        abandoned = abandonSession()
+        gc.collect()
+        self.assertIsNone(abandoned(), "the previous session must release its cancelled callback")
+        self.assertEqual([], calls, "the abandoned session must cancel its queued work before execution")
+
         callback = Callback()
         lifetime = weakref.ref(callback)
         owner.post(callback)
         del callback
         gc.collect()
         self.assertIsNotNone(lifetime(), "queued work must own its Python callback")
-        self.assertIsNone(abandoned(), "the previous session must release its cancelled callback")
         owner.getContext().shutdown()
         for _ in range(8):
             loop.run()
@@ -27186,6 +27205,7 @@ runpy.run_path("test.py", run_name="__main__")
         for test_class in (
             EnemyRoleContractTest,
             OctobogzHuntContractTest,
+            OctobogzFixtureDiagnosticsTest,
             OctobogzDiagnosticTest,
             MonsterBalanceRunnerTest,
             WindowsPythonConfigurationTest,
@@ -28382,6 +28402,9 @@ if SOURCE_UI_TESTS_AVAILABLE:
     from tests.test_ui_minimap_interactions import UiMinimapInteractionTest as _UiMinimapInteractionTest
     from tests.test_enemy_roles import EnemyRolesTest as _EnemyRoleContractTest
     from tests.test_octobogz_hunt import OctobogzHuntTest as _OctobogzHuntContractTest
+    from tests.test_octobogz_fixture_diagnostics import (
+        OctobogzFixtureDiagnosticsTest as _OctobogzFixtureDiagnosticsTest,
+    )
     from tests.test_session_deferred_work import SessionDeferredWorkTest as _SessionDeferredWorkTest
     from tests.test_ui_coroutine_flow import UiCoroutineFlowTest as _UiCoroutineFlowTest
     from tests.test_first_party_hook_flows import FirstPartyHookFlowTest as _FirstPartyHookFlowTest
@@ -28787,6 +28810,9 @@ if SOURCE_UI_TESTS_AVAILABLE:
     class OctobogzHuntContractTest(_OctobogzHuntContractTest):
         pass
 
+    class OctobogzFixtureDiagnosticsTest(_OctobogzFixtureDiagnosticsTest):
+        pass
+
     class SessionDeferredWorkTest(_SessionDeferredWorkTest):
         pass
 
@@ -28877,6 +28903,7 @@ if SOURCE_UI_TESTS_AVAILABLE:
     del _UiPixelAnalysisTest
     del _EnemyRoleRuntimeTest
     del _EnemyRoleContractTest, _OctobogzHuntContractTest
+    del _OctobogzFixtureDiagnosticsTest
     del _SessionDeferredWorkTest, _UiCoroutineFlowTest, _CampaignCoroutineFlowTest
     del _FirstPartyHookFlowTest
     del _NativeCoroutineCallbackTest

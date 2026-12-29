@@ -22,6 +22,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "gui/CGui.h"
 #include "gui/CLayout.h"
 #include "gui/CTextManager.h"
+#include "gui/CTextScroll.h"
 #include "gui/CDetailViewport.h"
 #include "gui/CUiTheme.h"
 #include "gui/object/CWidget.h"
@@ -29,7 +30,6 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "object/CQuest.h"
 
 #include <algorithm>
-#include <sstream>
 
 namespace {
 void append_quest_line(std::string &text, const std::shared_ptr<CQuest> &quest, bool completed) {
@@ -107,12 +107,8 @@ void CGameQuestPanel::renderObject(std::shared_ptr<CGui> gui, std::shared_ptr<SD
     const int top = UiTheme::scaled(gui, 116);
     auto viewport = CUtil::rect(rect->x + side, rect->y + top, std::max(1, rect->w - side * 2), viewportHeight);
     auto textManager = gui->getTextManager();
-    auto first = std::lower_bound(paragraphs.begin(), paragraphs.end(), scrollOffset,
-                                  [](const auto &paragraph, int y) { return paragraph.y + paragraph.height <= y; });
-    for (auto paragraph = first; paragraph != paragraphs.end() && paragraph->y < scrollOffset + viewportHeight;
-         ++paragraph) {
-        textManager->drawTextScrolled(paragraph->text, viewport, paragraph->y - scrollOffset);
-    }
+    for (const auto &row : TextLayout::visibleParagraphs(paragraphs, scrollOffset, viewportHeight))
+        textManager->drawTextScrolled(row.text, viewport, row.y - scrollOffset);
     const std::string position = scrollMaximum ? std::to_string(100LL * scrollOffset / scrollMaximum) + "%" : "100%";
     auto footer =
         CUtil::rect(rect->x + side, rect->y + top + viewportHeight, rect->w - side * 2, UiTheme::scaled(gui, 28));
@@ -137,28 +133,9 @@ void CGameQuestPanel::refreshScrollLayout(const std::shared_ptr<CGui> &gui) {
     if (paragraphLayoutDirty || paragraphWidth != width) {
         paragraphs.clear();
         contentHeight = 0;
-        std::istringstream lines(cachedQuestText);
-        std::string line;
-        while (std::getline(lines, line)) {
-            // Keep each texture below the text manager's byte limit; long journals
-            // must remain readable even when their combined text exceeds that limit.
-            constexpr std::size_t chunkSize = 1024;
-            std::size_t offset = 0;
-            do {
-                auto end = std::min(offset + chunkSize, line.size());
-                while (end < line.size() && end > offset && (static_cast<unsigned char>(line[end]) & 0xc0) == 0x80) {
-                    --end;
-                }
-                if (end == offset) {
-                    end = std::min(offset + chunkSize, line.size());
-                }
-                auto chunk = line.substr(offset, end - offset);
-                const int height = measureParagraphHeight(textManager, chunk, width);
-                paragraphs.push_back({std::move(chunk), contentHeight, height});
-                contentHeight += height;
-                offset = end;
-            } while (offset < line.size());
-        }
+        TextLayout::appendParagraphs(paragraphs, cachedQuestText, contentHeight, [&](const std::string &chunk) {
+            return measureParagraphHeight(textManager, chunk, width);
+        });
         paragraphWidth = width;
         paragraphLayoutDirty = false;
     }
@@ -173,97 +150,42 @@ int CGameQuestPanel::measureParagraphHeight(const std::shared_ptr<CTextManager> 
 
 std::string CGameQuestPanel::getViewportText(const std::shared_ptr<CGui> &gui) {
     refreshScrollLayout(gui);
-    std::string text;
-    for (const auto &paragraph : paragraphs) {
-        if (paragraph.y + paragraph.height > scrollOffset && paragraph.y < scrollOffset + viewportHeight) {
-            text += paragraph.text + "\n";
-        }
-    }
-    return text;
+    return TextLayout::visibleText(paragraphs, scrollOffset, viewportHeight);
 }
 
 int CGameQuestPanel::getScrollOffset() const { return scrollOffset; }
 
 int CGameQuestPanel::getScrollMaximum() const { return scrollMaximum; }
 
-void CGameQuestPanel::scrollBy(long long delta) {
-    scrollOffset = static_cast<int>(
-        std::clamp(static_cast<long long>(scrollOffset) + delta, 0LL, static_cast<long long>(scrollMaximum)));
-}
-
 bool CGameQuestPanel::keyboardEvent(std::shared_ptr<CGui> gui, SDL_EventType type, SDL_Keycode key) {
     if (type != SDL_EVENT_KEY_DOWN) {
         return true;
     }
     if (detailsViewport.w > 0) {
-        const int step = std::min(detailLayout.getLineHeight(), detailsViewport.h);
-        switch (key) {
-        case SDLK_UP:
-            detailsOffset = std::max(0, detailsOffset - step);
-            break;
-        case SDLK_DOWN:
-            detailsOffset = std::min(detailsMaximum, detailsOffset + step);
-            break;
-        case SDLK_PAGEUP:
-        case SDLK_PAGEDOWN: {
-            const int page = std::max(step, detailsViewport.h - step);
-            detailsOffset = std::clamp(detailsOffset + (key == SDLK_PAGEUP ? -page : page), 0, detailsMaximum);
-            break;
-        }
-        case SDLK_HOME:
-            detailsOffset = 0;
-            break;
-        case SDLK_END:
-            detailsOffset = detailsMaximum;
-            break;
-        default:
-            return CGamePanel::keyboardEvent(gui, type, key);
-        }
-        return true;
+        const int line = std::min(detailLayout.getLineHeight(), detailsViewport.h);
+        const int page = std::max(line, detailsViewport.h - line);
+        if (TextLayout::ScrollRange{detailsOffset, detailsMaximum}.handleKey(key, page, line))
+            return true;
+    } else {
+        refreshScrollLayout(gui);
+        const int page = std::max(1, viewportHeight - lineHeight);
+        if (TextLayout::ScrollRange{scrollOffset, scrollMaximum}.handleKey(key, page, lineHeight))
+            return true;
     }
-    refreshScrollLayout(gui);
-    switch (key) {
-    case SDLK_UP:
-        scrollBy(-lineHeight);
-        break;
-    case SDLK_DOWN:
-        scrollBy(lineHeight);
-        break;
-    case SDLK_PAGEUP:
-        scrollBy(-std::max(1, viewportHeight - lineHeight));
-        break;
-    case SDLK_PAGEDOWN:
-        scrollBy(std::max(1, viewportHeight - lineHeight));
-        break;
-    case SDLK_HOME:
-        scrollOffset = 0;
-        break;
-    case SDLK_END:
-        scrollOffset = scrollMaximum;
-        break;
-    default:
-        return CGamePanel::keyboardEvent(gui, type, key);
-    }
-    return true;
+    return CGamePanel::keyboardEvent(gui, type, key);
 }
 
 bool CGameQuestPanel::mouseWheelEvent(std::shared_ptr<CGui> gui, SDL_EventType type, int x, int y, int wheelX,
                                       int wheelY) {
     if (detailsViewport.w > 0) {
-        auto origin = getLayout() ? getLayout()->getRect(this->ptr<CGameGraphicsObject>()) : nullptr;
-        SDL_Point point{x + (origin ? origin->x : 0), y + (origin ? origin->y : 0)};
-        if (!SDL_PointInRect(&point, &detailsViewport)) {
-            return false;
-        }
+        auto origin = getSelfRect();
+        const SDL_Point point{x + (origin ? origin->x : 0), y + (origin ? origin->y : 0)};
         const int line = detailLayout.getLineHeight();
         const int step = std::min(detailsViewport.h, line * std::max(1, (72 + line / 2) / line));
-        detailsOffset =
-            static_cast<int>(std::clamp(static_cast<long long>(detailsOffset) - static_cast<long long>(wheelY) * step,
-                                        0LL, static_cast<long long>(detailsMaximum)));
-        return true;
+        return TextLayout::ScrollRange{detailsOffset, detailsMaximum}.wheelInside(detailsViewport, point, wheelY, step);
     }
     refreshScrollLayout(gui);
-    scrollBy(-static_cast<long long>(wheelY) * lineHeight * 3);
+    TextLayout::ScrollRange{scrollOffset, scrollMaximum}.scrollWheel(wheelY, 3LL * lineHeight);
     return true;
 }
 

@@ -19,9 +19,9 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "CGamePanel.h"
 #include "gui/CDetailViewport.h"
+#include "gui/CTextParagraphs.h"
 
 #include <map>
-#include <vector>
 
 class CPlayer;
 class CTextManager;
@@ -121,19 +121,11 @@ class CGameQuestPanel : public CGamePanel {
     std::map<std::string, TabState> tabStates;
     void switchTab(const std::shared_ptr<CGui> &gui, const std::string &tab);
 
-    struct JournalParagraph {
-        std::string text;
-        int y;
-        int height;
-    };
-
     void refreshScrollLayout(const std::shared_ptr<CGui> &gui);
 
     void refreshTextCache(const std::shared_ptr<CGui> &gui);
 
-    void scrollBy(long long delta);
-
-    std::vector<JournalParagraph> paragraphs;
+    TextLayout::Paragraphs paragraphs;
     int paragraphWidth = -1;
     int contentHeight = 0;
     int viewportHeight = 0;

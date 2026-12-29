@@ -21,6 +21,8 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "gui/CLayout.h"
 #include "core/CGame.h"
 #include "core/CMap.h"
+#include "core/CScopeExit.h"
+#include <utility>
 #include "gui/CTextManager.h"
 #include "gui/CDetailViewport.h"
 #include "gui/CTextureCache.h"
@@ -43,7 +45,7 @@ void CGameTradePanel::inventoryCallback(std::shared_ptr<CGui> gui, int index,
     inspectedItem = vstd::cast<CItem>(_newSelection);
     inspectedFromMarket = false;
     actionMessage.clear();
-    detailsOffset = 0;
+    details.reset();
     updateActionAvailability(gui);
     refreshViews();
 }
@@ -69,7 +71,7 @@ void CGameTradePanel::marketCallback(std::shared_ptr<CGui> gui, int index, std::
     inspectedItem = vstd::cast<CItem>(_newSelection);
     inspectedFromMarket = true;
     actionMessage.clear();
-    detailsOffset = 0;
+    details.reset();
     updateActionAvailability(gui);
     refreshViews();
 }
@@ -87,12 +89,7 @@ bool CGameTradePanel::mouseEvent(std::shared_ptr<CGui> gui, SDL_EventType type, 
 }
 
 bool CGameTradePanel::keyboardEvent(std::shared_ptr<CGui> gui, SDL_EventType type, SDL_Keycode i) {
-    if (type == SDL_EVENT_KEY_DOWN && (i == SDLK_PAGEUP || i == SDLK_PAGEDOWN)) {
-        detailsOffset = std::clamp(detailsOffset + (i == SDLK_PAGEUP ? -1 : 1) * std::max(1, detailsViewport.h - 24), 0,
-                                   detailsMaximum);
-        return true;
-    }
-    return CGamePanel::keyboardEvent(gui, type, i);
+    return details.page(type, i) || CGamePanel::keyboardEvent(gui, type, i);
 }
 
 CGameTradePanel::CGameTradePanel() {}
@@ -124,8 +121,8 @@ void CGameTradePanel::updateActionAvailability(const std::shared_ptr<CGui> &gui)
         {{"addSelectedForSale", addSale},
          {"addSelectedForPurchase", addPurchase},
          {"clearSelection", !selectedInventory.empty() || !selectedMarket.empty()},
-         {"finalizeSell", player && market && !selectedInventory.empty() && getTotalSellCost() > 0},
-         {"finalizeBuy", player && market && !selectedMarket.empty() && getTotalBuyCost() > 0 &&
+         {"finalizeSell", !confirmingTrade && player && market && !selectedInventory.empty() && getTotalSellCost() > 0},
+         {"finalizeBuy", !confirmingTrade && player && market && !selectedMarket.empty() && getTotalBuyCost() > 0 &&
                              getTotalBuyCost() <= player->getGold()}});
 }
 
@@ -169,40 +166,7 @@ void CGameTradePanel::finalizeSell(std::shared_ptr<CGui> gui) {
 }
 
 vstd::task<void> CGameTradePanel::finalizeSellAsync(std::shared_ptr<CGui> gui) {
-    return [](std::shared_ptr<CGameTradePanel> self, std::shared_ptr<CGui> gui) -> vstd::task<void> {
-        auto player =
-            gui && gui->getGame() && gui->getGame()->getMap() ? gui->getGame()->getMap()->getPlayer() : nullptr;
-        if (!self->market || !player) {
-            co_return;
-        }
-        const auto quotedMarket = self->market;
-        const int total = self->getTotalSellCost();
-        if (!self->validatePendingTrade(gui, true, total)) {
-            co_return;
-        }
-        if (!self->selectedInventory.empty() &&
-            co_await gui->getGame()->getGuiHandler()->showConfirmAsync(
-                "Review sale",
-                vstd::join(self->getItemNames(self->selectedInventory), "\n") +
-                    "\n\nGold after sale: " + std::to_string(player->getGold() + total),
-                "Sell for " + std::to_string(total) + " gold", "Cancel")) {
-            const auto currentMap = gui->getGame()->getMap();
-            if (!currentMap || currentMap->getPlayer() != player || self->market != quotedMarket) {
-                self->actionMessage = "This trade is no longer available.";
-                co_return;
-            }
-            if (!self->validatePendingTrade(gui, true, total)) {
-                co_return;
-            }
-            for (auto item : self->selectedInventory) {
-                self->market->buyItem(player, item.lock());
-            }
-            self->selectedInventory.clear();
-            self->inspectedItem.reset();
-            self->actionMessage = "Sale completed.";
-            self->refreshViews();
-        }
-    }(this->ptr<CGameTradePanel>(), std::move(gui));
+    return finalizeTradeAsync(this->ptr<CGameTradePanel>(), std::move(gui), true);
 }
 
 void CGameTradePanel::finalizeBuy(std::shared_ptr<CGui> gui) {
@@ -210,39 +174,68 @@ void CGameTradePanel::finalizeBuy(std::shared_ptr<CGui> gui) {
 }
 
 vstd::task<void> CGameTradePanel::finalizeBuyAsync(std::shared_ptr<CGui> gui) {
-    return [](std::shared_ptr<CGameTradePanel> self, std::shared_ptr<CGui> gui) -> vstd::task<void> {
-        auto player =
-            gui && gui->getGame() && gui->getGame()->getMap() ? gui->getGame()->getMap()->getPlayer() : nullptr;
-        if (!self->market || !player) {
+    return finalizeTradeAsync(this->ptr<CGameTradePanel>(), std::move(gui), false);
+}
+
+vstd::task<void> CGameTradePanel::finalizeTradeAsync(std::shared_ptr<CGameTradePanel> self, std::shared_ptr<CGui> gui,
+                                                     bool sale) {
+    auto loop = vstd::event_loop<>::instance();
+    if (!loop->isMainThread())
+        co_await vstd::post(loop);
+    if (std::exchange(self->confirmingTrade, true))
+        co_return;
+    const CScopeExit release([self] { self->confirmingTrade = false; });
+    const ManagementActions::ActionOwner owner(gui);
+    const auto market = self->market;
+    if (!market || !owner.isCurrent(gui))
+        co_return;
+
+    const int total = sale ? self->getTotalSellCost() : self->getTotalBuyCost();
+    if (!self->validatePendingTrade(gui, sale, total) || !self->isAttachedToGui(gui))
+        co_return;
+
+    auto &selection = sale ? self->selectedInventory : self->selectedMarket;
+    const auto price = [market, sale](const auto &item) {
+        return sale ? market->getBuyCost(item) : market->getSellCost(item);
+    };
+    std::vector<std::pair<std::shared_ptr<CItem>, int>> quote;
+    quote.reserve(selection.size());
+    for (const auto &entry : selection) {
+        auto item = entry.lock();
+        quote.emplace_back(item, price(item));
+    }
+
+    const int gold = owner.player->getGold();
+    const auto balance = static_cast<long long>(gold) + (sale ? total : -total);
+    const auto detail = vstd::join(self->getItemNames(selection), "\n") +
+                        (sale ? "\n\nGold after sale: " : "\n\nGold after purchase: ") + std::to_string(balance);
+    const auto label = (sale ? "Sell for " : "Buy for ") + std::to_string(total) + " gold";
+    auto handler = gui->getGame()->getGuiHandler();
+    if (!(co_await handler->showConfirmAsync(sale ? "Review sale" : "Review purchase", detail, label, "Cancel")))
+        co_return;
+
+    if (!owner.isCurrent(gui) || !self->isAttachedToGui(gui) || self->market != market)
+        co_return;
+    if (!self->validatePendingTrade(gui, sale, total))
+        co_return;
+    if (owner.player->getGold() != gold ||
+        !std::ranges::equal(quote, selection, [&](const auto &line, const auto &entry) {
+            return line.first == entry.lock() && price(line.first) == line.second;
+        })) {
+        self->actionMessage = "The trade changed. Review the basket again.";
+        co_return;
+    }
+
+    for (const auto &line : quote) {
+        if (sale)
+            market->buyItem(owner.player, line.first);
+        else if (!market->sellItem(owner.player, line.first))
             co_return;
-        }
-        const auto quotedMarket = self->market;
-        const int total = self->getTotalBuyCost();
-        if (self->validatePendingTrade(gui, false, total)) {
-            if (!self->selectedMarket.empty() &&
-                co_await gui->getGame()->getGuiHandler()->showConfirmAsync(
-                    "Review purchase",
-                    vstd::join(self->getItemNames(self->selectedMarket), "\n") +
-                        "\n\nGold after purchase: " + std::to_string(player->getGold() - total),
-                    "Buy for " + std::to_string(total) + " gold", "Cancel")) {
-                const auto currentMap = gui->getGame()->getMap();
-                if (!currentMap || currentMap->getPlayer() != player || self->market != quotedMarket) {
-                    self->actionMessage = "This trade is no longer available.";
-                    co_return;
-                }
-                if (!self->validatePendingTrade(gui, false, total)) {
-                    co_return;
-                }
-                for (auto item : self->selectedMarket) {
-                    self->market->sellItem(player, item.lock());
-                }
-                self->selectedMarket.clear();
-                self->inspectedItem.reset();
-                self->actionMessage = "Purchase completed.";
-                self->refreshViews();
-            }
-        }
-    }(this->ptr<CGameTradePanel>(), std::move(gui));
+    }
+    selection.clear();
+    self->inspectedItem.reset();
+    self->actionMessage = sale ? "Sale completed." : "Purchase completed.";
+    self->refreshViews();
 }
 
 std::vector<std::string> CGameTradePanel::getItemNames(std::list<std::weak_ptr<CItem>> items) {
@@ -409,17 +402,8 @@ std::string CGameTradePanel::getTradeSummary(std::shared_ptr<CGui> gui) {
 }
 
 void CGameTradePanel::renderTradeSummary(std::shared_ptr<CGui> gui, std::shared_ptr<SDL_Rect> rect, int frameTime) {
-    if (gui && rect) {
-        const auto text = getTradeSummary(gui);
-        detailLayout.update(gui, text, rect->w);
-        const int height = detailLayout.getContentHeight();
-        const auto content = DetailViewport::contentRect(gui, rect, height);
-        detailsViewport = *content;
-        detailsMaximum = std::max(0, height - content->h);
-        detailsOffset = std::clamp(detailsOffset, 0, detailsMaximum);
-        detailLayout.draw(gui, content, detailsOffset);
-        DetailViewport::drawScrollHint(gui, rect, content, detailsOffset, detailsMaximum);
-    }
+    if (gui && rect)
+        details.render(gui, rect, getTradeSummary(gui));
 }
 
 void CGameTradePanel::addSelectedForSale(std::shared_ptr<CGui> gui) {
@@ -431,7 +415,7 @@ void CGameTradePanel::addSelectedForSale(std::shared_ptr<CGui> gui) {
         if (!isInventorySelected(item)) {
             selectedInventory.push_back(item);
             actionMessage.clear();
-            detailsOffset = 0;
+            details.reset();
             updateActionAvailability(gui);
             refreshViews();
             return;
@@ -453,7 +437,7 @@ void CGameTradePanel::addSelectedForPurchase(std::shared_ptr<CGui> gui) {
             })) {
             selectedMarket.push_back(candidate);
             actionMessage.clear();
-            detailsOffset = 0;
+            details.reset();
             updateActionAvailability(gui);
             refreshViews();
             return;
@@ -466,20 +450,12 @@ void CGameTradePanel::clearSelection(std::shared_ptr<CGui> gui) {
     selectedInventory.clear();
     selectedMarket.clear();
     actionMessage.clear();
-    detailsOffset = 0;
+    details.reset();
     updateActionAvailability(gui);
     refreshViews();
 }
 
 bool CGameTradePanel::mouseWheelEvent(std::shared_ptr<CGui> gui, SDL_EventType type, int x, int y, int wheelX,
                                       int wheelY) {
-    auto origin = getLayout() ? getLayout()->getRect(this->ptr<CGameGraphicsObject>()) : nullptr;
-    SDL_Point point{x + (origin ? origin->x : 0), y + (origin ? origin->y : 0)};
-    if (!SDL_PointInRect(&point, &detailsViewport)) {
-        return false;
-    }
-    detailsOffset =
-        static_cast<int>(std::clamp(static_cast<long long>(detailsOffset) - static_cast<long long>(wheelY) * 72, 0LL,
-                                    static_cast<long long>(detailsMaximum)));
-    return true;
+    return details.wheel(getSelfRect(), x, y, wheelY);
 }

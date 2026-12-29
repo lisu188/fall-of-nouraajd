@@ -20,11 +20,11 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "gui/CGuiTasks.h"
 #include "gui/CLayout.h"
 #include "gui/CTextManager.h"
+#include "gui/CTextScroll.h"
 #include "gui/CUiTheme.h"
 #include "gui/object/CWidget.h"
 
 #include <algorithm>
-#include <sstream>
 
 std::string CGameQuestionPanel::getQuestion() { return question; }
 
@@ -144,22 +144,9 @@ void CGameQuestionPanel::renderQuestion(std::shared_ptr<CGui> gui, std::shared_p
         paragraphs.clear();
         contentHeight = 0;
         const int lineHeight = std::max(1, textManager->measureText("Ag", width).second);
-        std::istringstream lines(question);
-        std::string line;
-        while (std::getline(lines, line)) {
-            std::size_t offset = 0;
-            do {
-                auto end = std::min(offset + 1024, line.size());
-                while (end < line.size() && end > offset && (static_cast<unsigned char>(line[end]) & 0xc0) == 0x80) {
-                    --end;
-                }
-                const auto chunk = line.substr(offset, end - offset);
-                const int height = std::max(lineHeight, textManager->measureText(chunk, width).second);
-                paragraphs.push_back({chunk, contentHeight, height});
-                contentHeight += height;
-                offset = end;
-            } while (offset < line.size());
-        }
+        TextLayout::appendParagraphs(paragraphs, question, contentHeight, [&](const std::string &chunk) {
+            return std::max(lineHeight, textManager->measureText(chunk, width).second);
+        });
     }
     if (contentHeight > viewport->h) {
         const std::string label = "Scroll or PgUp / PgDn to review";
@@ -171,12 +158,8 @@ void CGameQuestionPanel::renderQuestion(std::shared_ptr<CGui> gui, std::shared_p
     bodyHeight = viewport->h;
     bodyMaximum = std::max(0, contentHeight - bodyHeight);
     bodyScroll = std::clamp(bodyScroll, 0, bodyMaximum);
-    for (const auto &paragraph : paragraphs) {
-        if (paragraph.y + paragraph.height > bodyScroll && paragraph.y < bodyScroll + bodyHeight) {
-            textManager->drawTextStyled(paragraph.text, viewport, "body", UiTheme::Text, false,
-                                        paragraph.y - bodyScroll);
-        }
-    }
+    for (const auto &row : TextLayout::visibleParagraphs(paragraphs, bodyScroll, bodyHeight))
+        textManager->drawTextStyled(row.text, viewport, "body", UiTheme::Text, false, row.y - bodyScroll);
 }
 
 bool CGameQuestionPanel::event(std::shared_ptr<CGui> gui, SDL_Event *event) {
@@ -192,19 +175,11 @@ bool CGameQuestionPanel::keyboardEvent(std::shared_ptr<CGui> gui, SDL_EventType 
     if (type != SDL_EVENT_KEY_DOWN) {
         return true;
     }
+    const int page = std::max(1, bodyHeight - UiTheme::scaled(gui, 24));
+    if (TextLayout::ScrollRange{bodyScroll, bodyMaximum}.handleKey(key, page))
+        return true;
     if (key == SDLK_ESCAPE || key == SDLK_N) {
         clickNo(gui);
-    } else if (key == SDLK_PAGEUP || key == SDLK_PAGEDOWN || key == SDLK_HOME || key == SDLK_END) {
-        const int step = std::max(1, bodyHeight - UiTheme::scaled(gui, 24));
-        if (key == SDLK_PAGEUP)
-            bodyScroll -= step;
-        if (key == SDLK_PAGEDOWN)
-            bodyScroll += step;
-        if (key == SDLK_HOME)
-            bodyScroll = 0;
-        if (key == SDLK_END)
-            bodyScroll = bodyMaximum;
-        bodyScroll = std::clamp(bodyScroll, 0, bodyMaximum);
     } else if (key == SDLK_LEFT || key == SDLK_UP) {
         focusedAnswer = false;
         refreshButtons();
@@ -223,6 +198,6 @@ bool CGameQuestionPanel::keyboardEvent(std::shared_ptr<CGui> gui, SDL_EventType 
 }
 
 bool CGameQuestionPanel::mouseWheelEvent(std::shared_ptr<CGui> gui, SDL_EventType, int, int, int, int wheelY) {
-    bodyScroll = std::clamp(bodyScroll - wheelY * UiTheme::scaled(gui, 64), 0, bodyMaximum);
+    TextLayout::ScrollRange{bodyScroll, bodyMaximum}.scrollWheel(wheelY, UiTheme::scaled(gui, 64));
     return true;
 }

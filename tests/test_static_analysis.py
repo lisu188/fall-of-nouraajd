@@ -1,13 +1,15 @@
-"""Unit tests for the compile-database static-analysis source selector."""
+"""Test clang-tidy source selection and analysis results."""
 
 from __future__ import annotations
 
 import json
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
-from scripts.run_clang_tidy import projectSources
+from scripts.run_clang_tidy import analyze, projectSources
 
 
 class StaticAnalysisSourceSelectionTest(unittest.TestCase):
@@ -54,6 +56,36 @@ class StaticAnalysisSourceSelectionTest(unittest.TestCase):
             database.write_text("{}", encoding="utf-8")
             with self.assertRaises(ValueError):
                 projectSources(database, root)
+
+
+class StaticAnalysisResultTest(unittest.TestCase):
+    def testSkippedOrFlaglessTranslationUnitsFailEvenWithZeroExitStatus(self):
+        for output in (
+            "Error while trying to load a compilation database:\nNo compilation database found\n",
+            "No compilation database found\nRunning without flags.\n",
+            "Skipping Test.cpp. Compile command not found.\n",
+            "Error while processing Test.cpp.\n",
+            "Test.cpp:1:1: error: unknown type [clang-diagnostic-error]\n",
+        ):
+            with self.subTest(output=output):
+                self.assertEqual(1, self.analyzeFixture(0, "progress", output))
+        self.assertEqual(1, self.analyzeFixture(0, "Running without flags.\n", ""))
+
+    def testWarningsRemainAdvisoryAndToolErrorsKeepTheirStatus(self):
+        self.assertEqual(0, self.analyzeFixture(0, "", "Test.cpp:1:1: warning: use nullptr [modernize-use-nullptr]\n"))
+        self.assertEqual(0, self.analyzeFixture(0, "", ""))
+        self.assertEqual(2, self.analyzeFixture(2, "", "Error while processing Test.cpp.\n"))
+
+    def analyzeFixture(self, status, stdout, stderr):
+        result = subprocess.CompletedProcess(["clang-tidy"], status, stdout, stderr)
+        with tempfile.TemporaryDirectory() as directory, patch(
+            "scripts.run_clang_tidy.subprocess.run", return_value=result
+        ):
+            root = Path(directory)
+            code = analyze(root / "src/Test.cpp", root, root / "build", root / "reports", "clang-tidy")
+            report = (root / "reports/src/Test.txt").read_text(encoding="utf-8")
+            self.assertEqual(stdout + stderr or "No findings.\n", report)
+            return code
 
 
 if __name__ == "__main__":
