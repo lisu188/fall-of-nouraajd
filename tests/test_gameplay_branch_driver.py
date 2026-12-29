@@ -27,6 +27,69 @@ import subprocess
 
 
 class GameplayBranchDriverTest(unittest.TestCase):
+    def testRestrictedNpcPursuitWaitsForAnExcludedDestinationAndRequiresActualPlayerEntry(self):
+        with tempfile.TemporaryDirectory() as directory:
+            driver, state, _actor, _identities = self.nativeNpcEntryDriver(directory)
+            forbidden = (1, 0, 0)
+            allowed = {(x, y, 0) for x in range(4) for y in range(4)} - {forbidden}
+            visited = []
+            original_advance = driver.tick.side_effect
+
+            def advance():
+                original_advance()
+                visited.append(driver.coords())
+
+            driver.tick.side_effect = advance
+            driver.navigateTo("ritualWitness", allowed_cells=allowed)
+            self.assertEqual((0, 0, 0), state["targets"][0][2], "Wait through a native turn while the NPC is excluded")
+            self.assertNotIn(forbidden, visited)
+            self.assertIn((1, 1, 0), visited, "The approach must actually detour around the anchor cell")
+            self.assertEqual(1, len(driver._player_entries))
+            self.assertEqual({"x": 2, "y": 0, "z": 0}, driver._player_entries[0]["causeCoords"])
+            self.assertTrue(driver._player_entries[0]["cause"]["isPlayer"])
+            self.assertTrue(all(target in allowed for _, _, target in state["targets"]))
+            driver.step.assert_not_called()
+
+    def testRestrictedStaticApproachUsesAdjacentNativeTargetsAroundExcludedCells(self):
+        driver, state, actor = self.perimeterPursuitDriver(False)
+        target = (3, 0, 0)
+        driver.coords = lambda handle=None: target if handle == actor else state["position"]
+        driver._coordinateHandle = lambda coords: {"__handle__": "point", "coords": tuple(coords)}
+        allowed = {(x, y, 0) for x in range(4) for y in range(4)} - {(1, 0, 0), (2, 0, 0)}
+        driver.navigateTo("chapelRecords", allowed_cells=allowed)
+        self.assertEqual(target, driver.coords())
+        self.assertEqual(5, state["turns"])
+        self.assertTrue(all(destination in allowed for _, _, destination in state["targets"]))
+        self.assertTrue(
+            all(
+                sum(abs(a - b) for a, b in zip(origin, destination)) == 1 for _, origin, destination in state["targets"]
+            )
+        )
+        driver.step.assert_not_called()
+
+    def testRestrictedNpcReentryDepartureCannotUseAnExcludedNeighbor(self):
+        with tempfile.TemporaryDirectory() as directory:
+            driver, state, _actor, _identities = self.npcOverlapDriver(directory)
+            allowed = {(x, y, 0) for x in range(4) for y in range(4)} - {(2, 0, 0)}
+            driver.navigateTo("ritualWitness", allowed_cells=allowed)
+            self.assertEqual([(1, 0, 0), (0, 0, 0), (1, 0, 0)], [target for _, _, target in state["targets"]])
+            self.assertEqual(1, len(driver._player_entries))
+            self.assertEqual(3, state["turns"])
+
+    def testRestrictedApproachCannotLeaveTheAllowedRegionOrWaitWithoutABound(self):
+        with tempfile.TemporaryDirectory() as directory:
+            driver, state, _actor, _identities = self.nativeNpcEntryDriver(directory)
+            with self.assertRaisesRegex(AssertionError, "Could not approach authored object"):
+                driver.navigateTo("ritualWitness", allowed_cells={(0, 0, 0)})
+            self.assertEqual(24, state["turns"])
+            self.assertEqual(0, driver.steps)
+            self.assertEqual(0, len(driver._player_entries))
+            self.assertTrue(all(target == (0, 0, 0) for _, _, target in state["targets"]))
+            driver.tick.reset_mock()
+            with self.assertRaisesRegex(AssertionError, "starts outside its allowed cells"):
+                driver.navigateTo("ritualWitness", allowed_cells={(1, 0, 0)})
+            driver.tick.assert_not_called()
+
     def testRevisitAcceptsOnlyAConfirmedNativeVictoryOnTheDepartureStep(self):
         for victory, alive, target_present in (
             (True, False, False),

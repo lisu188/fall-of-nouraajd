@@ -1119,7 +1119,12 @@ class GameplayBranchDriver:
                 self.call(controller, "setTarget", self.player, self._coordinateHandle(target))
         self.test.fail(("Native route budget exhausted", target, budget, self.snapshot()))
 
-    def navigateTo(self, name, adjacent=False, *, after_tick=None, can_depart=None):
+    def navigateTo(self, name, adjacent=False, *, after_tick=None, can_depart=None, allowed_cells=None):
+        if allowed_cells is not None:
+            from tests.castle_walkthrough import TransitRoutes, shortestRoute
+
+            allowed_cells = frozenset(tuple(point) for point in allowed_cells)
+            self.test.assertIn(self.coords(), allowed_cells, "Authored approach starts outside its allowed cells")
         target = self.object(name)
         initial = self.coords(target)
         moving_npc = self.call(target, "getBoolProperty", "npc") is True
@@ -1181,6 +1186,7 @@ class GameplayBranchDriver:
                             for coords in neighbors
                             if coords[2] == departure_origin[2]
                             and sum(abs(a - b) for a, b in zip(departure_origin, coords)) == 1
+                            and (allowed_cells is None or tuple(coords) in allowed_cells)
                             and (can_depart is None or can_depart(tuple(coords)))
                             and self.canStep(tuple(coords))
                         ),
@@ -1201,20 +1207,35 @@ class GameplayBranchDriver:
                 # Follow an actual NPC's changing cell so its onEnter trigger can run.
                 # Hostile pursuits finish their committed approach unless a native step was interrupted.
                 controller = self.call(self.player, "getController")
-                target_coordinates = self.call(target, "getCoords")
-                self._coordinate_values[target_coordinates["__handle__"]] = destination
+                if allowed_cells is None:
+                    target_coordinates = self.call(target, "getCoords")
+                    self._coordinate_values[target_coordinates["__handle__"]] = destination
+                    committed = destination
+                else:
+                    # Send only the next safe step. A moving NPC can be standing on an excluded trigger.
+                    committed = self.coords()
+                    if destination in allowed_cells and destination != committed:
+                        route = shortestRoute(allowed_cells, TransitRoutes(), committed, destination)
+                        committed = route[0][0]
+                    target_coordinates = self._coordinateHandle(committed)
                 self.call(controller, "setTarget", self.player, target_coordinates)
-                committed = destination
             before, world = self.coords(), self.map_name
             self.tick()
             arrival = self.coords()
+            if allowed_cells is not None:
+                self.test.assertEqual(world, self.map_name, "Restricted approach changed map")
+                self.test.assertIn(arrival, allowed_cells, "Native movement left the authored approach cells")
             if arrival != before:
                 self.steps += 1
             if self.map_name != world:
                 if departure_origin is not None or overlap_hold is not None:
                     self.test.fail(("NPC re-entry departure changed map", name, self.snapshot()))
                 return
-            if not (moving_npc and not adjacent) and self._traversedTarget(before, committed, arrival):
+            if (
+                allowed_cells is None
+                and not (moving_npc and not adjacent)
+                and self._traversedTarget(before, committed, arrival)
+            ):
                 return
             entry = (
                 self._playerEntryForTarget(entry_identity, after_seq=entry_seq) if entry_identity is not None else None
