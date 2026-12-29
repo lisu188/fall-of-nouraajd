@@ -2626,6 +2626,7 @@ void testNativeCombatFactWorkRemainsIndexedAndBounded() {
 // SPDX-License-Identifier: GPL-3.0-or-later
 void testSevenSunsWarningThreeEdgesAnd128ReplaysAreBounded() {
     SevenSunsWarningFixture fixture;
+    const auto talked = vstd::meta::find_dynamic_property("plugin_cityTalked", fixture.map);
     const auto objectCount = fixture.map->getObjects().size();
     const auto triggerCount = fixture.map->getTriggers().size();
     const auto effectOwners = fixture.game->getContext()->getEffectOwnerCount();
@@ -2641,6 +2642,9 @@ void testSevenSunsWarningThreeEdgesAnd128ReplaysAreBounded() {
     session.reset();
     const auto receipt = fixture.map->getStringProperty(SevenSunsWarningFixture::StateKey);
     const auto journal = fixture.journal();
+    expect_true(talked && talked == vstd::meta::find_dynamic_property("plugin_cityTalked", fixture.map) &&
+                    std::any_cast<std::string>(talked->get(fixture.map)) != "city-json:{}",
+                "the warning must update the existing map field through its owner");
     for (int pass = 0; pass < 128; ++pass) {
         auto replay = fixture.begin([&] { ++callerChecks; });
         expect_true(replay && replay->view().at("status").get<std::string>() == "retired",
@@ -2681,6 +2685,12 @@ void testSevenSunsMerchantFourLineagesAnd128CoordinatorReplaysStayBounded() {
     std::array<std::shared_ptr<CCreature>, 4> replacements;
     for (std::size_t i = 0; i < 4; ++i)
         replacements[i] = f.replacement(i);
+    const auto lineage =
+        replacements[0] ? vstd::meta::find_dynamic_property("plugin_citySevenSunsLineage", replacements[0]) : nullptr;
+    for (std::size_t i = 0; i < replacements.size(); ++i)
+        expect_true(lineage && replacements[i] &&
+                        std::any_cast<std::string>(lineage->get(replacements[i])) == SevenSunsMerchantFixture::Names[i],
+                    "a cached stock descriptor must read each replacement's own lineage");
     const auto receipt = f.map->getStringProperty(SevenSunsMerchantFixture::MerchantStateKey);
     const auto effectOwners = f.game->getContext()->getEffectOwnerCount();
     std::size_t scans = first.at("checked").get<int>() + second.at("checked").get<int>();

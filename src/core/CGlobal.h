@@ -78,4 +78,4 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #undef PYTHON_LOG
 #define PYTHON_LOG CPythonDiagnostics::logCurrentException()
 
-static_assert(vstd::meta_api_version >= 2);
+static_assert(vstd::meta_api_version >= 3);

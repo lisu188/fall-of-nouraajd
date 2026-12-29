@@ -916,10 +916,9 @@ void CMap::restorePublishedWaypoints() {
 
     std::vector<CNavigationEdge> restored;
     for (const auto &[name, object] : mapObjects) {
-        const auto &properties = static_cast<const CGameObject &>(*object).dynamic_props();
         const auto hasField = [&](const std::string &key, const std::type_info &type) {
-            const auto field = properties.find(key);
-            return field != properties.end() && field->second->value_type() == type;
+            const auto field = vstd::meta::find_dynamic_property(key, object);
+            return field && field->value_type() == type;
         };
         if (!hasField("waypoint", typeid(bool)) || !object->getBoolProperty("waypoint"))
             continue;
@@ -930,8 +929,8 @@ void CMap::restorePublishedWaypoints() {
 
         const auto target = normalizeCoords(
             Coords(object->getNumericProperty("x"), object->getNumericProperty("y"), object->getNumericProperty("z")));
-        if (properties.contains("exit")) {
-            if (!hasField("exit", typeid(std::string)))
+        if (const auto field = vstd::meta::find_dynamic_property("exit", object)) {
+            if (field->value_type() != typeid(std::string))
                 continue;
             const auto exit = mapObjects.find(object->getStringProperty("exit"));
             if (exit == mapObjects.end() || normalizeCoords(exit->second->getCoords()) != target)
@@ -1556,10 +1555,10 @@ std::shared_ptr<const CMap::SimulationSnapshot> CMap::getSimulationSnapshot() {
     }
     for (std::size_t index = 0; index < snapshot->objects->objects.size(); ++index) {
         const auto object = snapshot->objects->objects[index].lock();
-        const auto &properties = static_cast<const CGameObject &>(*object).dynamic_props();
-        const bool liveProperties =
-            (!properties.contains("simulationRegion") && object->hasProperty("simulationRegion")) ||
-            (!properties.contains("alwaysSimulate") && object->hasProperty("alwaysSimulate"));
+        const auto liveProperty = [&](const std::string &key) {
+            return !vstd::meta::find_dynamic_property(key, object) && object->hasProperty(key);
+        };
+        const bool liveProperties = liveProperty("simulationRegion") || liveProperty("alwaysSimulate");
         // Retained foreign entries and computed getters can change without notifying this map.
         if (object->owningMap.lock().get() != this || liveProperties || isSimulationActive(object)) {
             snapshot->activeIndices.push_back(index);
