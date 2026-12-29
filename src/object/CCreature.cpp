@@ -20,6 +20,9 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "CCreature.h"
 #include "core/CNativeCombatFacts.h"
 #include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <limits>
 #include <optional>
 #include <stdexcept>
 #include <tuple>
@@ -42,6 +45,21 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 namespace {
 thread_local std::optional<std::size_t> statCompositionReads;
+
+// The last attainable threshold satisfies (level - 1) * level * xpStep <= INT_MAX.
+constexpr int xpStep = 500;
+constexpr int maxXp = std::numeric_limits<int>::max();
+constexpr int lastXpLevel = [] {
+    int current = 1;
+    while (current <= maxXp / xpStep / (current + 1)) {
+        ++current;
+    }
+    return current;
+}();
+
+int boundedCreatureValue(std::int64_t value) {
+    return static_cast<int>(std::clamp<std::int64_t>(value, std::numeric_limits<int>::min(), maxXp));
+}
 
 // A nonempty track list replaces the single class, even if a track has no class yet.
 // Keep one ordering for both the base and the growth pass of a stat read.
@@ -143,9 +161,10 @@ void CCreature::updateEffectOwnerContext(const std::shared_ptr<CGame> &game) {
 }
 
 void CCreature::addExpScaled(int scale) {
-    int rank = level - scale;
-    // TODO: rethink this
-    this->addExp(250 * pow(2, -rank));
+    constexpr int digits = std::numeric_limits<int>::digits;
+    const auto gap = std::clamp<std::int64_t>(std::int64_t{scale} - level, -digits, digits);
+    const double award = std::ldexp(250.0, static_cast<int>(gap));
+    addExp(static_cast<int>(std::min<double>(award, maxXp)));
 }
 
 void CCreature::addExp(int exp) {
@@ -153,23 +172,24 @@ void CCreature::addExp(int exp) {
         return;
     }
     const int before = this->exp;
-    this->exp += exp;
-    while (this->exp >= getExpForNextLevel()) {
+    this->exp = boundedCreatureValue(std::int64_t{before} + exp);
+    // A saturated next-level threshold is a sentinel, never an unlock.
+    while (level >= 0 && level < lastXpLevel && this->exp >= getExpForNextLevel()) {
         this->levelUp();
     }
-    if (CPlaytestTrace::enabled() && exp != 0) {
+    if (CPlaytestTrace::enabled() && this->exp != before) {
         json fields = {
             {"actor", CPlaytestTrace::objectRef(this->ptr<CCreature>())},
             {"after", this->exp},
             {"before", before},
-            {"delta", exp},
+            {"delta", std::int64_t{this->exp} - before},
         };
         CPlaytestTrace::addMapContext(fields, getMap());
         CPlaytestTrace::record("experience_changed", fields);
     }
 }
 
-int CCreature::getExpForNextLevel() { return getExpForLevel(level + 1); }
+int CCreature::getExpForNextLevel() { return level >= lastXpLevel ? maxXp : getExpForLevel(level + 1); }
 
 std::shared_ptr<CInteraction> CCreature::getLevelAction() {
     std::string levelString = std::to_string(level);
@@ -337,7 +357,18 @@ void CCreature::hurt(int i) {
 void CCreature::hurt(float i) { hurt(int(round(i))); }
 
 int CCreature::getExpRatio() {
-    return (float)((exp - getExpForLevel(level))) / (float)(getExpForLevel(level + 1) - getExpForLevel(level)) * 100.0;
+    if (level <= 0) {
+        return 0;
+    }
+    const int start = getExpForLevel(level);
+    const int finish = getExpForNextLevel();
+    if (exp >= finish) {
+        return 100;
+    }
+    if (exp <= start) {
+        return 0;
+    }
+    return static_cast<int>(100LL * (exp - start) / (finish - start));
 }
 
 // TODO: resistance and blocking to be more generic
@@ -452,11 +483,11 @@ int CCreature::getScale() {
     // Template overlays may shift the encounter/exp scale (e.g. an elite variant
     // counting as one level tougher). Every current creature has no templates, so
     // this composes exactly the legacy level + sw.
-    int scale = level + sw;
+    std::int64_t scale = std::int64_t{level} + sw;
     for (const auto &overlay : getOrderedTemplates()) {
         scale += overlay->getScaleAdjustment();
     }
-    return scale;
+    return boundedCreatureValue(scale);
 }
 
 bool CCreature::isAlive() { return hp > 0; }
@@ -711,7 +742,6 @@ std::shared_ptr<CWeapon> CCreature::getWeapon() { return vstd::cast<CWeapon>(get
 
 std::shared_ptr<CArmor> CCreature::getArmor() { return vstd::cast<CArmor>(getItemAtSlot("3")); }
 
-// TODO: get rid of this, calculate level automatically
 void CCreature::levelUp() {
     level++;
     if (usesArchetypeComposition()) {
@@ -1183,7 +1213,12 @@ int CCreature::getRacialLevel() { return racialLevel; }
 
 void CCreature::setRacialLevel(int value) { racialLevel = value; }
 
-int CCreature::getExpForLevel(int level) { return (level - 1) * level * 500; }
+int CCreature::getExpForLevel(int level) {
+    if (level <= 0) {
+        return 0;
+    }
+    return level > lastXpLevel ? maxXp : (level - 1) * level * xpStep;
+}
 
 void CCreature::removeQuestItem(std::shared_ptr<CItem> item) { removeItem(item, true); }
 
