@@ -103,6 +103,46 @@ class BaldursGateCityRoutesTest(unittest.TestCase):
         self.assertIn((202, 97, 3), streets)
         self.assertNotIn((203, 97, 3), streets)  # Fenten is reached from the adjacent empty floor.
 
+    def testPresentedTradeApproachWalksPastTheGuildContainerWithoutEnteringTheExit(self):
+        data = routes.documents()
+        geometry = data["geometry"]
+        start, merchant = (207, 85, 0), (38, 93, 2)
+        driver = mock.Mock(test=self)
+        driver.case.isolated_gui = True
+        driver.coords.return_value = start
+        streets, portals = routes.cityTransitCells(driver, merchant)
+        path = routes.cityTravelPath(
+            start,
+            "AR0800",
+            "AR0153",
+            geometry["connections"],
+            lambda link: not data["config"][link["object"]]["properties"].get("requiredFlag"),
+            geometry["atlas"],
+            streets,
+            portals,
+            target=merchant,
+        )
+        approach = routes.cityApproachPath(
+            path[-1]["target"], merchant, geometry["atlas"]["AR0153"]["bounds"], streets, portals
+        )
+        self.assertEqual(((38, 92, 2), merchant), approach[-2:])
+        self.assertIn((37, 93, 2), portals)
+        self.assertFalse(set(approach) & portals)
+
+    def testGuildContainerTransitRequiresTheAuditedPassableUntrappedContainer(self):
+        container = routes.documents()["config"]["cityAr0153Container9"]
+        self.assertFalse(routes.blocksCityTransit(container))
+        for key, value in (
+            ("sourceContainer", "AR0153#container8"),
+            ("canStep", False),
+            ("locked", True),
+            ("trapped", True),
+            ("sourceScript", "guard"),
+        ):
+            with self.subTest(key=key):
+                changed = {**container, "properties": {**container["properties"], key: value}}
+                self.assertTrue(routes.blocksCityTransit(changed))
+
     def testPresentedTempleApproachCrossesDoorBatsButStillRequiresPalaceClearance(self):
         data = routes.documents()
         geometry = data["geometry"]
