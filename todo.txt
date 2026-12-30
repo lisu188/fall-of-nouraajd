@@ -1,35 +1,25 @@
 Engine TODO index
 
-GitHub issues are the active feature backlog:
-https://github.com/lisu188/fall-of-nouraajd/issues
-Historical fix and validation records are in docs/todo-worklog.md.
-The workbook queue and scripts/issue_queue.py were retired in PR #1491;
-do not restore their workflows or treat removed EPIC rows as an active queue.
+GitHub issues track new work at https://github.com/lisu188/fall-of-nouraajd/issues
+See docs/todo-worklog.md for decisions, regression cases and historical evidence.
+PR #1491 retired the workbook queue and scripts/issue_queue.py. Do not restore
+their workflows or treat removed EPIC rows as an active queue.
 
-Current gameplay delivery is tracked by issues #1506-#1515:
-unified character creation, class and race payoffs, persistent narrative choices,
-enemy combat roles, the OctoBogz hunt, campaign outcomes, RNG and effect auditing.
-Implementation and validation status belong on those issues and their pull requests.
+GitHub marks all ten gameplay issues from #1506 through #1515 as completed.
+They cover character creation, class and race payoffs, narrative choices, enemy
+roles, the OctoBogz hunt, campaign outcomes, random rolls and effect auditing.
 
-Completed reminders verified against current source and regression coverage:
-- Race and class are separate creature archetypes; see docs/design/creature_archetypes.md.
-- Interactions use selfTarget; the old buff migration reminder is obsolete.
-- Inventory drag/drop is implemented, including invalid drops and modal cancellation.
-- Property change notifications and reactive views exist; broad AOP was never required
-  to enable the current notifications.
-- Siege gates defer blocking until living occupants have left, and ignore dead occupants.
-- Cave-loss and post-combat position handling have dedicated gameplay/GUI regressions.
-- Object comparison semantics are documented and audited in
-  docs/object-comparison-semantics.md and tests/test_object_comparison_audit.py.
+The December 2026 worklog records the 54 source reminders and seven design topics.
+It identifies the original locations, the changes and the compatibility rules
+that still apply. The October review and older batch records remain available.
 
-Deferred broader work (requires its own measured scope and acceptance criteria):
-- Migrate remaining global/static providers and UI/session services into CGameContext.
-- Encapsulate the remaining SDL rendering calls.
-- Generalize revisiting cached maps after a scene switch.
-- Add map-owned asset loading.
-- Rework primitive object serialization (CList, CMapString and CScript).
-- Extend authored navigation connectors to generalized multilevel navigation.
-- Rework text/layout internals beyond the existing preference-aware behavior.
+Existing behavior and regression references
 
-These deferred items are design/refactor work, not unresolved acceptance requirements
-for the focused gameplay fixes above.
+- Race and class are separate archetypes. See docs/design/creature_archetypes.md.
+- Interactions use selfTarget. The old buff migration is complete.
+- Inventory drag and drop handles invalid drops and modal cancellation.
+- Property changes notify reactive views.
+- Siege gates wait for living occupants to leave and ignore dead occupants.
+- Cave loss and post-combat positioning have gameplay and GUI regression tests.
+- See docs/object-comparison-semantics.md and tests/test_object_comparison_audit.py
+  for object comparison rules.
