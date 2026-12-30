@@ -15203,8 +15203,10 @@ class GameTest(unittest.TestCase):
 
         g = game.CGameLoader.loadGame()
         game.CGameLoader.startGameWithPlayer(g, "nouraajd", "Warrior")
+        start = g.getMap().getTurn()
         advance(g, 100)
-        return True, game.jsonify(g.getMap())
+        end = g.getMap().getTurn()
+        return end >= start + 100, json.dumps({"start": start, "end": end})
 
     @game_test
     def test_map_objects_at_coords_binding(self):
@@ -29058,6 +29060,40 @@ class McpServerTest(unittest.TestCase):
         "usurpergate": "_mcp_walkthrough_usurpergate",
     }
 
+    def testMcpRouteProbesReadOnlyThePlayer(self):
+        from unittest.mock import patch
+
+        session = {}
+        position = {"posx": 0, "posy": 7, "posz": -2}
+        reads = []
+
+        def handleCall(session, handle, method, args=None):
+            if method == "move":
+                position["posx"] += 1
+            if method == "getNumericProperty":
+                self.assertEqual(handle, "player")
+                reads.append(args[0])
+                return position[args[0]]
+
+        with (
+            patch.object(self, "_mcp_handle_call", handleCall),
+            patch.object(self, "_mcp_pump_event_loop") as pump,
+            patch.object(self, "_mcp_engine_call") as engine,
+        ):
+            engine.side_effect = AssertionError("a position check must not serialize the world")
+            result = self._mcp_drive_player_to_target(
+                session, "map", "player", "goal", until=lambda coords: coords == [4, 7, -2], max_turns=4
+            )
+            self.assertEqual(result, [4, 7, -2])
+            self.assertEqual(pump.call_count, 4)
+            self.assertEqual(reads, ["posx", "posy", "posz"] * 5)
+
+            engine.side_effect = None
+            engine.return_value = json.dumps({"class": "CPlayer", "properties": position})
+            player = self._mcpSerializedPlayer(session, "player")
+            self.assertEqual(self._serialized_coords(player), result)
+            engine.assert_called_once_with(session, "jsonify", ["player"], timeout=MCP_STDIO_MAP_JSON_TIMEOUT_SECONDS)
+
     def testPythonRoadTileStepUnderStdioMcp(self):
         from unittest.mock import patch
 
@@ -29085,13 +29121,7 @@ class McpServerTest(unittest.TestCase):
                     if name != player_name:
                         self._mcp_handle_call(session, map_handle, "removeObjectByName", [name])
 
-                def playerCoords():
-                    return [
-                        self._mcp_handle_call(session, player_handle, "getNumericProperty", ["pos" + axis])
-                        for axis in "xyz"
-                    ]
-
-                start = playerCoords()
+                start = self._mcpPlayerCoords(session, player_handle)
                 target = [start[0] + 1, start[1], start[2]]
                 coordinate_source = self._mcp_handle_call(session, game_handle, "createObject", ["CMapObject"])
                 self._mcp_handle_call(session, coordinate_source, "moveTo", target)
@@ -29103,12 +29133,12 @@ class McpServerTest(unittest.TestCase):
 
                 self._mcp_handle_call(session, player_handle, "moveTo", target)
                 self._mcp_pump_event_loop(session)
-                self.assertEqual(target, playerCoords())
+                self.assertEqual(target, self._mcpPlayerCoords(session, player_handle))
                 self.assertEqual(hp_before + 1, self._mcp_handle_call(session, player_handle, "getHp"))
 
                 self._mcp_handle_call(session, map_handle, "move")
                 self._mcp_pump_event_loop(session)
-                self.assertEqual(target, playerCoords())
+                self.assertEqual(target, self._mcpPlayerCoords(session, player_handle))
                 self.assertEqual(hp_before + 1, self._mcp_handle_call(session, player_handle, "getHp"))
             finally:
                 self._shutdown_process(proc)
@@ -30637,9 +30667,10 @@ class McpServerTest(unittest.TestCase):
             for _ in range(24):
                 method(second_map, "move")
                 method(loop, "run")
-                if self._mcp_serialized_player_coords(session, second_map) == [4, 1, 1]:
+                landing = self._mcpPlayerCoords(session, second_player)
+                if landing == [4, 1, 1]:
                     break
-            self.assertEqual([4, 1, 1], self._mcp_serialized_player_coords(session, second_map))
+            self.assertEqual([4, 1, 1], landing)
             self.assertTrue(method(second_map, "getBoolProperty", "used_stairs_up"))
             method(second_owner, "changeMap", "ritual")
             for _ in range(10):
@@ -31140,27 +31171,34 @@ class McpServerTest(unittest.TestCase):
                     quest_ids.append(quest_id)
         return sorted(quest_ids)
 
-    def _mcp_serialized_player_coords(self, session, map_handle):
-        return self._serialized_coords(self._serialized_player(self._mcp_serialized_map(session, map_handle)))
+    def _mcpPlayerCoords(self, session, player_handle):
+        return [self._mcp_handle_call(session, player_handle, "getNumericProperty", ["pos" + axis]) for axis in "xyz"]
+
+    def _mcpSerializedPlayer(self, session, player_handle):
+        player = json.loads(
+            self._mcp_engine_call(session, "jsonify", [player_handle], timeout=MCP_STDIO_MAP_JSON_TIMEOUT_SECONDS)
+        )
+        self.assertTrue(player.get("class") == "CPlayer" or player.get("properties", {}).get("name") == "player")
+        return player
 
     def _mcp_drive_player_to_target(self, session, map_handle, player_handle, target_handle, *, until, max_turns=24):
         controller = self._mcp_handle_call(session, player_handle, "getController")
         target_coords = self._mcp_handle_call(session, target_handle, "getCoords")
         self._mcp_handle_call(session, controller, "setTarget", [player_handle, target_coords])
-        last_state = {"target_coords": target_coords, "turn": None, "player_coords": None}
+        player_coords = self._mcpPlayerCoords(session, player_handle)
+        if until(player_coords):
+            return player_coords
         for _ in range(max_turns):
-            player_coords = self._mcp_serialized_player_coords(session, map_handle)
-            last_state["player_coords"] = player_coords
-            last_state["turn"] = self._mcp_handle_call(session, map_handle, "getTurn")
-            if until(player_coords):
-                return player_coords
             self._mcp_handle_call(session, map_handle, "move")
             self._mcp_pump_event_loop(session)
-            player_coords = self._mcp_serialized_player_coords(session, map_handle)
-            last_state["player_coords"] = player_coords
-            last_state["turn"] = self._mcp_handle_call(session, map_handle, "getTurn")
+            player_coords = self._mcpPlayerCoords(session, player_handle)
             if until(player_coords):
                 return player_coords
+        last_state = {
+            "target_coords": target_coords,
+            "turn": self._mcp_handle_call(session, map_handle, "getTurn"),
+            "player_coords": player_coords,
+        }
         raise AssertionError(
             f"Player did not satisfy MCP movement predicate after {max_turns} turns: "
             f"{json.dumps(last_state, sort_keys=True)}"
@@ -31176,15 +31214,13 @@ class McpServerTest(unittest.TestCase):
             session, player_handle, "moveTo", [teleporter_1_def["x"] // 32, teleporter_1_def["y"] // 32, 0]
         )
         self._mcp_pump_event_loop(session)
-        after_teleport_map = self._mcp_serialized_map(session, map_handle)
-        after_teleport = self._serialized_coords(self._serialized_player(after_teleport_map))
+        after_teleport = self._mcpPlayerCoords(session, player_handle)
 
         self._mcp_handle_call(
             session, player_handle, "moveTo", [ground_hole_def["x"] // 32, ground_hole_def["y"] // 32, 0]
         )
         self._mcp_pump_event_loop(session)
-        after_ground_hole_map = self._mcp_serialized_map(session, map_handle)
-        after_ground_hole = self._serialized_coords(self._serialized_player(after_ground_hole_map))
+        after_ground_hole = self._mcpPlayerCoords(session, player_handle)
 
         self.assertEqual([teleporter_2_def["x"] // 32, teleporter_2_def["y"] // 32, 0], after_teleport)
         self.assertEqual([ground_hole_def["x"] // 32, ground_hole_def["y"] // 32, -1], after_ground_hole)
@@ -31219,8 +31255,7 @@ class McpServerTest(unittest.TestCase):
 
         self.assertTrue(map_bool("tithe_taken"))
         self.assertTrue(map_bool("boss_woken"))
-        map_data = self._mcp_serialized_map(session, map_handle)
-        player_data = self._serialized_player(map_data)
+        player_data = self._mcpSerializedPlayer(session, player_handle)
         has_tiara = self._serialized_inventory_has(player_data, "tiaraOfTheDrownedTithe")
         self.assertTrue(has_tiara)
         return {
@@ -31256,8 +31291,7 @@ class McpServerTest(unittest.TestCase):
 
         self.assertTrue(map_bool("throne_taken"))
         self.assertTrue(map_bool("boss_woken"))
-        map_data = self._mcp_serialized_map(session, map_handle)
-        player_data = self._serialized_player(map_data)
+        player_data = self._mcpSerializedPlayer(session, player_handle)
         has_signet = self._serialized_inventory_has(player_data, "onyxSignetOfNyarlathotep")
         self.assertTrue(has_signet)
         return {
@@ -31290,8 +31324,7 @@ class McpServerTest(unittest.TestCase):
         self._mcp_handle_call(session, map_handle, "removeObjectByName", ["watchCaptain"])
 
         self.assertTrue(map_bool("captain_defeated"))
-        map_data = self._mcp_serialized_map(session, map_handle)
-        player_data = self._serialized_player(map_data)
+        player_data = self._mcpSerializedPlayer(session, player_handle)
         return {
             "map": "hearthfall",
             "intro": map_bool("hearthfall_intro"),
@@ -31348,8 +31381,7 @@ class McpServerTest(unittest.TestCase):
 
         freed = self._mcp_handle_call(session, map_handle, "getNumericProperty", ["loyalists_freed"])
         self.assertEqual(len(cages), freed)
-        map_data = self._mcp_serialized_map(session, map_handle)
-        player_data = self._serialized_player(map_data)
+        player_data = self._mcpSerializedPlayer(session, player_handle)
         return {
             "map": "gravemoor",
             "loyalists_freed": freed,
@@ -31379,8 +31411,7 @@ class McpServerTest(unittest.TestCase):
         self._mcp_handle_call(session, player_handle, "checkQuests")
 
         self.assertTrue(map_bool("throne_taken"))
-        map_data = self._mcp_serialized_map(session, map_handle)
-        player_data = self._serialized_player(map_data)
+        player_data = self._mcpSerializedPlayer(session, player_handle)
         return {
             "map": "usurpergate",
             "usurper_defeated": map_bool("usurper_defeated"),
@@ -31424,8 +31455,7 @@ class McpServerTest(unittest.TestCase):
 
         self.assertTrue(map_bool("crown_taken"))
         self.assertTrue(map_bool("boss_woken"))
-        map_data = self._mcp_serialized_map(session, map_handle)
-        player_data = self._serialized_player(map_data)
+        player_data = self._mcpSerializedPlayer(session, player_handle)
         has_crown = self._serialized_inventory_has(player_data, "barrowCrown")
         self.assertTrue(has_crown)
         return {
@@ -31503,12 +31533,7 @@ class McpServerTest(unittest.TestCase):
 
         self.assertTrue(map_bool("crown_taken"))
         self.assertTrue(map_bool("boss_woken"))
-        # Serialize only the player: a full-map jsonify of the 1000x1000 ninemarches map
-        # can exceed even the wide map-JSON timeout on slower CI runners (observed on
-        # Windows), and the assertions below only read the player's inventory and quests.
-        player_data = json.loads(
-            self._mcp_engine_call(session, "jsonify", [player_handle], timeout=MCP_STDIO_MAP_JSON_TIMEOUT_SECONDS)
-        )
+        player_data = self._mcpSerializedPlayer(session, player_handle)
         has_crown = self._serialized_inventory_has(player_data, "ninefoldCrown")
         self.assertTrue(has_crown)
         return {
@@ -31628,8 +31653,7 @@ class McpServerTest(unittest.TestCase):
             "octobogz_slain": map_bool(map_handle, "OCTOBOGZ_SLAIN"),
             "completed_octobogz": map_bool(map_handle, "completed_octobogz"),
         }
-        map_data = self._mcp_serialized_map(session, map_handle)
-        player_data = self._serialized_player(map_data)
+        player_data = self._mcpSerializedPlayer(session, player_handle)
         has_skull = self._serialized_inventory_has(player_data, "skullOfRolf")
         has_relic = self._serialized_inventory_has(player_data, "holyRelic")
 
