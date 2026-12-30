@@ -310,7 +310,6 @@ jobs:
       CXX: g++-15
       GCOV_EXECUTABLE: gcov-15
       BUILD_DIR: cmake-build-gcc15-coverage
-      COVERAGE_INCLUDE_PREFIXES: src native_plugins
       COVERAGE_REPORTER: python
       GAME_CI_CACHE_PROBE: "1"
       GAME_TEST_TIMINGS_FILE: test/test-timings-linux-coverage.json
