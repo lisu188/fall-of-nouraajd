@@ -44,14 +44,14 @@ inline std::shared_ptr<SDL_Rect> inset(const std::shared_ptr<SDL_Rect> &rect, in
 inline void fill(SDL_Renderer *renderer, const SDL_Rect &rect, SDL_Color color) {
     if (!renderer || rect.w <= 0 || rect.h <= 0)
         return;
-    SDL_SetRenderDrawColor(renderer, color.r, color.g, color.b, color.a);
+    fn::sdl::setDrawColor(renderer, color);
     fn::sdl::fillRect(renderer, &rect);
 }
 
 inline void stroke(SDL_Renderer *renderer, const SDL_Rect &rect, SDL_Color color) {
     if (!renderer || rect.w <= 0 || rect.h <= 0)
         return;
-    SDL_SetRenderDrawColor(renderer, color.r, color.g, color.b, color.a);
+    fn::sdl::setDrawColor(renderer, color);
     fn::sdl::drawRect(renderer, &rect);
 }
 } // namespace UiTheme

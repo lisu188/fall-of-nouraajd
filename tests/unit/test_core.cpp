@@ -3943,6 +3943,31 @@ void testConsoleHistoryCodecPreservesOrderedGuiSnapshots() {
     expect_true(gui_document && (*gui_document)["properties"]["children"][0]["properties"]["consoleHistory"].dump() ==
                                     expected.dump(),
                 "a real headless GUI snapshot containing its console serializes without a missing-codec error");
+
+    const std::string prefix(1023, 'a');
+    const std::string unicode = "\xc5\x82";
+    console->setConsoleState(prefix + unicode);
+    expect_true(console->getConsoleState() == prefix, "truncating input must not split a UTF-8 code point");
+    const auto exact = prefix.substr(1) + unicode;
+    std::list<std::string> long_history{"discarded", "also discarded"};
+    for (int i = 0; i < 62; ++i) {
+        long_history.push_back(std::to_string(i % 7));
+    }
+    long_history.push_back(exact);
+    long_history.push_back(prefix + unicode);
+    console->setConsoleHistory(long_history);
+    long_history.pop_front();
+    long_history.pop_front();
+    long_history.back() = prefix;
+    const auto bounded = console->getConsoleHistory();
+    expect_true(bounded == long_history, "the newest 64 commands must stay ordered with intact UTF-8 boundaries");
+    if (bounded == long_history) {
+        auto saved = CSerialization::serializeExpected(console, "bounded-console");
+        const auto expected_history = CSerialization::serializeExpected(long_history, "bounded-history");
+        expect_true(saved && expected_history &&
+                        (*saved)["properties"]["consoleHistory"].dump() == expected_history->dump(),
+                    "the clipped history must be valid JSON and preserve duplicate commands");
+    }
 }
 
 void test_serialization_collection_and_error_helpers() {

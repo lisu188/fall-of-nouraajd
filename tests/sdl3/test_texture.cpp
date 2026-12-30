@@ -93,9 +93,30 @@ void testTexture() {
     for (int y = 0; y < 10; ++y)
         for (int x = 0; x < 10; ++x)
             require(CTextureUtil::getPixelRgba(rendered.get(), x, y) ==
-                        CTextureUtil::getPixelRgba(rendered.get(), x + 12, y), "prescale pixel parity");
+                        CTextureUtil::getPixelRgba(rendered.get(), x + 12, y),
+                    "prescale pixel parity");
     require(CTextureUtil::getPixelRgba(rendered.get(), 0, 0) == Pixel{0, 0, 0, 255}, "transparent corner");
     require(CTextureUtil::getPixelRgba(rendered.get(), 4, 4) == background, "enclosed background retained");
+    require(SDL_SetTextureAlphaModFloat(direct.get(), 0.375f) &&
+                SDL_SetTextureColorModFloat(direct.get(), 0.25f, 0.5f, 0.75f),
+            "set fractional modulation");
+    SDL_FColor state{};
+    {
+        const fn::sdl::ScopedTextureTint tint(direct.get(), SDL_Color{120, 60, 200, 125});
+        {
+            const fn::sdl::ScopedTextureTint opacity(direct.get(), Uint8{85});
+            Uint8 alpha{};
+            require(SDL_GetTextureAlphaMod(direct.get(), &alpha) && alpha == 85, "temporary tray opacity");
+        }
+        Uint8 alpha{};
+        require(SDL_GetTextureAlphaMod(direct.get(), &alpha) && alpha == 125, "nested opacity restores outer tint");
+    }
+    require(SDL_GetTextureAlphaModFloat(direct.get(), &state.a) &&
+                SDL_GetTextureColorModFloat(direct.get(), &state.r, &state.g, &state.b) && state.a == 0.375f &&
+                state.r == 0.25f && state.g == 0.5f && state.b == 0.75f,
+            "the last user must restore the exact fractional texture state");
+    require(SDL_SetTextureAlphaMod(direct.get(), 255) && SDL_SetTextureColorMod(direct.get(), 255, 255, 255),
+            "restore sprite defaults");
     require(SDL_SetTextureScaleMode(direct.get(), SDL_SCALEMODE_LINEAR), "set linear");
     require(!fn::sdl::texturePrescaleCompatible(direct.get()), "linear texture rejected");
     auto partial = CTextureUtil::calculateAlpha(renderer.get(), pattern(true), 10, 10, &scaled);
@@ -105,7 +126,7 @@ void testTexture() {
             "partial alpha keeps original dimensions");
     require(!CTextureUtil::calculateAlpha(renderer.get(), nullptr), "null surface rejected");
 }
-}
+} // namespace
 
 int main(int, char **) {
     if (!SDL_Init(SDL_INIT_VIDEO))

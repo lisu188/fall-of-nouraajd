@@ -25,21 +25,13 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include <memory>
 
 namespace fn::sdl {
-inline SDL_Keycode keyCode(const SDL_KeyboardEvent &event) {
-    return event.key;
-}
+inline SDL_Keycode keyCode(const SDL_KeyboardEvent &event) { return event.key; }
 
-inline void setKeyCode(SDL_KeyboardEvent &event, SDL_Keycode key) {
-    event.key = key;
-}
+inline void setKeyCode(SDL_KeyboardEvent &event, SDL_Keycode key) { event.key = key; }
 
-inline Uint16 keyModifiers(const SDL_KeyboardEvent &event) {
-    return static_cast<Uint16>(event.mod);
-}
+inline Uint16 keyModifiers(const SDL_KeyboardEvent &event) { return static_cast<Uint16>(event.mod); }
 
-inline const char *inputText(const SDL_TextInputEvent &event) {
-    return event.text ? event.text : "";
-}
+inline const char *inputText(const SDL_TextInputEvent &event) { return event.text ? event.text : ""; }
 
 inline int pixelCoordinate(int value) { return value; }
 
@@ -54,9 +46,7 @@ inline int pixelCoordinate(float value) {
     return static_cast<int>(pixel);
 }
 
-inline int motionDelta(float value) {
-    return pixelCoordinate(std::trunc(value));
-}
+inline int motionDelta(float value) { return pixelCoordinate(std::trunc(value)); }
 
 inline int motionDelta(int value) { return value; }
 
@@ -86,16 +76,32 @@ inline SDL_Point wheelPosition(const SDL_MouseWheelEvent &event, SDL_Renderer *r
     return {pixelCoordinate(event.mouse_x), pixelCoordinate(event.mouse_y)};
 }
 
-inline SDL_Point wheelSteps(const SDL_MouseWheelEvent &event) {
-    return {event.integer_x, event.integer_y};
-}
+inline SDL_Point wheelSteps(const SDL_MouseWheelEvent &event) { return {event.integer_x, event.integer_y}; }
 
 inline bool windowResized(const SDL_Event &event) {
     return event.type == SDL_EVENT_WINDOW_RESIZED || event.type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED;
 }
 
-inline bool windowMouseLeave(const SDL_Event &event) {
-    return event.type == SDL_EVENT_WINDOW_MOUSE_LEAVE;
+inline bool windowMouseLeave(const SDL_Event &event) { return event.type == SDL_EVENT_WINDOW_MOUSE_LEAVE; }
+
+inline bool windowCancelsPointer(const SDL_Event &event) {
+    return windowMouseLeave(event) || event.type == SDL_EVENT_WINDOW_FOCUS_LOST;
+}
+
+inline bool isModalInput(Uint32 type) {
+    switch (type) {
+    case SDL_EVENT_KEY_DOWN:
+    case SDL_EVENT_KEY_UP:
+    case SDL_EVENT_TEXT_INPUT:
+    case SDL_EVENT_TEXT_EDITING:
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+    case SDL_EVENT_MOUSE_BUTTON_UP:
+    case SDL_EVENT_MOUSE_MOTION:
+    case SDL_EVENT_MOUSE_WHEEL:
+        return true;
+    default:
+        return false;
+    }
 }
 
 inline Uint32 eventWindowId(const SDL_Event &event) {
@@ -105,6 +111,8 @@ inline Uint32 eventWindowId(const SDL_Event &event) {
         return event.key.windowID;
     case SDL_EVENT_TEXT_INPUT:
         return event.text.windowID;
+    case SDL_EVENT_TEXT_EDITING:
+        return event.edit.windowID;
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
     case SDL_EVENT_MOUSE_BUTTON_UP:
         return event.button.windowID;
@@ -113,7 +121,7 @@ inline Uint32 eventWindowId(const SDL_Event &event) {
     case SDL_EVENT_MOUSE_WHEEL:
         return event.wheel.windowID;
     default:
-        return windowResized(event) || windowMouseLeave(event) ? event.window.windowID : 0;
+        return windowResized(event) || windowCancelsPointer(event) ? event.window.windowID : 0;
     }
 }
 
@@ -128,13 +136,9 @@ inline bool prepareWindowEvent(SDL_Window *window, SDL_Renderer *renderer, SDL_E
     return true;
 }
 
-inline bool textInputActive(SDL_Window *window) {
-    return window && SDL_TextInputActive(window);
-}
+inline bool textInputActive(SDL_Window *window) { return window && SDL_TextInputActive(window); }
 
-inline bool startTextInput(SDL_Window *window) {
-    return window && SDL_StartTextInput(window);
-}
+inline bool startTextInput(SDL_Window *window) { return window && SDL_StartTextInput(window); }
 
 inline void stopTextInput(SDL_Window *window) {
     if (window)

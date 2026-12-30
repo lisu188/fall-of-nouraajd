@@ -20,6 +20,8 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "core/CUtil.h"
 #include "gui/CSdlText.h"
 #include "gui/CSdlTextureSize.h"
+#include "gui/CTextParagraphs.h"
+#include "gui/CUiTheme.h"
 
 #include <algorithm>
 #include <cmath>
@@ -30,12 +32,7 @@ constexpr std::size_t MAX_RENDER_TEXT_BYTES = 4096;
 constexpr int MAX_TEXT_WRAP_WIDTH = 8192;
 
 std::string boundedText(std::string text) {
-    if (text.size() > MAX_RENDER_TEXT_BYTES) {
-        auto size = MAX_RENDER_TEXT_BYTES;
-        while (size > 0 && (static_cast<unsigned char>(text[size]) & 0xc0) == 0x80)
-            --size;
-        text.resize(size);
-    }
+    text.resize(TextLayout::utf8PrefixSize(text, MAX_RENDER_TEXT_BYTES));
     return text;
 }
 
@@ -228,16 +225,7 @@ void CTextManager::drawText(const std::string &text, const std::shared_ptr<SDL_R
 }
 
 void CTextManager::drawTextScrolled(const std::string &text, const std::shared_ptr<SDL_Rect> &rect, int offsetY) {
-    const auto gui = _gui.lock();
-    if (!gui || !rect || text.empty()) {
-        return;
-    }
-    auto *texture = getTexture(text, rect->w);
-    SDL_Rect actual{rect->x, rect->y + offsetY, 0, 0};
-    if (texture && SDL_SAFE(fn::sdl::queryTextureSize(texture, actual.w, actual.h))) {
-        const SDL_Rect clip{rect->x, rect->y, std::max(0, rect->w), std::max(0, rect->h)};
-        gui->getRenderContext().copy(texture, nullptr, actual, &clip);
-    }
+    drawTextStyled(text, rect, "body", UiTheme::Text, false, offsetY);
 }
 
 std::pair<int, int> CTextManager::getWrappedTextureSize(const std::string &text, int width) {

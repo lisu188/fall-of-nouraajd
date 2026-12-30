@@ -22048,6 +22048,11 @@ class ConsoleEventProcessTest(unittest.TestCase):
         push_sdl_key_event(SDLK_BACKSPACE, 0)
         pump_event_loop(2)
         self.assertEqual("firs", console.consoleState)
+        console.consoleState = "Ał🌙"
+        for expected in ("Ał", "A", "", ""):
+            push_sdl_key_event(SDLK_BACKSPACE, 0)
+            pump_event_loop(2)
+            self.assertEqual(expected, console.consoleState)
         push_sdl_key_event(SDLK_F12, 0)
         pump_event_loop(2)
         self.assertEqual("", console.consoleState)

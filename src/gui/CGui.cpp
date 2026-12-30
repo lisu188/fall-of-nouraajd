@@ -21,7 +21,9 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "core/CScopeExit.h"
 #include "core/CUtil.h"
 #include "gui/CAnimation.h"
+#include "gui/CSdlDraw.h"
 #include "gui/CSdlRuntime.h"
+#include "gui/CSdlTexture.h"
 #include "gui/CLayout.h"
 #include "gui/CTextManager.h"
 #include "gui/CTextureCache.h"
@@ -148,8 +150,13 @@ CGui::CGui() {
     renderer = std::move(resources.renderer);
     renderContext.setRenderer(renderer.get());
     loadUiPreferences();
-    // TODO: set icon
-    // TODO: check render flags
+}
+
+void CGui::loadWindowIcon() {
+    if (auto game = getGame(); game && window) {
+        const auto icon = game->getResourcesProvider()->getPathFromBaseSearchPath("images/skull.png");
+        fn::sdl::setWindowIcon(window.get(), icon);
+    }
 }
 
 CGui::CGui(WithoutWindow) : uiPreferences(UiPreferences::defaults()) {}
@@ -255,11 +262,11 @@ void CGui::render(int i1) {
     }
 
     CUtil::setRenderDrawColor(renderer.get(), CColors::Black);
-    SDL_SAFE(SDL_RenderClear(renderer.get()));
+    SDL_SAFE(fn::sdl::clearRenderer(renderer.get()));
     CGameGraphicsObject::render(this->ptr<CGui>(), i1);
     renderHoverPreview();
     renderActionFeedback();
-    SDL_SAFE(SDL_RenderPresent(renderer.get()));
+    SDL_SAFE(fn::sdl::presentRenderer(renderer.get()));
 }
 
 SDL_Renderer *CGui::getRenderer() const { return renderer.get(); }
@@ -322,7 +329,8 @@ bool CGui::event(SDL_Event *event) {
     event = &mappedEvent;
     if (event->type == SDL_EVENT_TEXT_INPUT) {
         if (auto list = vstd::cast<CListView>(focusedWidget.lock());
-            list && list->textInput(this->ptr<CGui>(), fn::sdl::inputText(event->text)))
+            list && list->isVisible() && ownsGraphicsObject(inputRoot(), list) &&
+            list->textInput(this->ptr<CGui>(), fn::sdl::inputText(event->text)))
             return true;
     }
     if (event->type == SDL_EVENT_KEY_DOWN || event->type == SDL_EVENT_KEY_UP) {
@@ -355,6 +363,18 @@ bool CGui::event(SDL_Event *event) {
     if (fn::sdl::windowResized(*event)) {
         handleWindowSizeChanged(event->window);
     }
+    // A modal can become visible in the middle of a gesture, after the last pointer event.
+    if ((hasPointerCapture() || hasDragSession()) &&
+        (event->type == SDL_EVENT_MOUSE_MOTION || event->type == SDL_EVENT_MOUSE_BUTTON_UP ||
+         event->type == SDL_EVENT_MOUSE_BUTTON_DOWN)) {
+        const auto root = inputRoot();
+        if (root.get() != this && ((hasPointerCapture() && !ownsGraphicsObject(root, pointerCapture.lock())) ||
+                                   (dragSession && !ownsGraphicsObject(root, dragSession->sourceWidget.lock())))) {
+            cancelDragSession();
+            releasePointerCapture();
+            clearDragSession();
+        }
+    }
     if (event->type == SDL_EVENT_MOUSE_MOTION) {
         hoverSeen = false;
         updateDragSession(fn::sdl::pixelCoordinate(event->motion.x), fn::sdl::pixelCoordinate(event->motion.y));
@@ -369,7 +389,8 @@ bool CGui::event(SDL_Event *event) {
         }
         const auto generation = dragSessionGeneration;
         const auto captured = pointerCapture.lock();
-        const bool releaseInsideCapture = isPointerInside(captured, fn::sdl::pixelCoordinate(event->button.x), fn::sdl::pixelCoordinate(event->button.y));
+        const bool releaseInsideCapture = isPointerInside(captured, fn::sdl::pixelCoordinate(event->button.x),
+                                                          fn::sdl::pixelCoordinate(event->button.y));
         const bool targetHandled =
             (hasDragSession() || releaseInsideCapture) ? CGameGraphicsObject::event(this->ptr<CGui>(), event) : false;
         if (generation != dragSessionGeneration)
@@ -384,7 +405,11 @@ bool CGui::event(SDL_Event *event) {
         clearDragSession();
         return targetHandled || capturedHandled;
     }
-    if (fn::sdl::windowMouseLeave(*event)) {
+    if (event->type == SDL_EVENT_WINDOW_FOCUS_LOST) {
+        heldKeys.clear();
+        suppressedKeys.clear();
+    }
+    if (fn::sdl::windowCancelsPointer(*event)) {
         cancelDragSession();
         releasePointerCapture();
         clearDragSession();
@@ -507,13 +532,15 @@ bool CGui::dispatchPointerCaptureEvent(SDL_Event *event) {
     }
     auto rect = captured->getRect();
     if (event->type == SDL_EVENT_MOUSE_MOTION) {
-        return captured->mouseMotionEvent(this->ptr<CGui>(), static_cast<SDL_EventType>(event->type),
-                                          fn::sdl::pixelCoordinate(event->motion.x) - rect->x, fn::sdl::pixelCoordinate(event->motion.y) - rect->y, fn::sdl::motionDelta(event->motion.xrel),
-                                          fn::sdl::motionDelta(event->motion.yrel));
+        return captured->mouseMotionEvent(
+            this->ptr<CGui>(), static_cast<SDL_EventType>(event->type),
+            fn::sdl::pixelCoordinate(event->motion.x) - rect->x, fn::sdl::pixelCoordinate(event->motion.y) - rect->y,
+            fn::sdl::motionDelta(event->motion.xrel), fn::sdl::motionDelta(event->motion.yrel));
     }
     if (event->type == SDL_EVENT_MOUSE_BUTTON_UP || event->type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
         return captured->mouseEvent(this->ptr<CGui>(), static_cast<SDL_EventType>(event->type), event->button.button,
-                                    fn::sdl::pixelCoordinate(event->button.x) - rect->x, fn::sdl::pixelCoordinate(event->button.y) - rect->y);
+                                    fn::sdl::pixelCoordinate(event->button.x) - rect->x,
+                                    fn::sdl::pixelCoordinate(event->button.y) - rect->y);
     }
     return false;
 }
@@ -554,7 +581,8 @@ bool CGui::isPointerInside(const std::shared_ptr<CGameGraphicsObject> &object, i
 
 bool CGui::ownsGraphicsObject(const std::shared_ptr<CGameGraphicsObject> &root,
                               const std::shared_ptr<CGameGraphicsObject> &object) const {
-    return root && object && (root == object || root->findChild(object) != nullptr);
+    return root && object &&
+           (root == object || object->findAncestor([&](const auto &candidate) { return candidate == root; }));
 }
 
 double CGui::getUiScale() const { return std::max(1.0, height / 1080.0) * uiPreferences.value("uiScale", 100) / 100.0; }
@@ -688,7 +716,8 @@ std::string CGui::getActionFeedback() const {
     auto map = feedbackMap.lock();
     const auto game = lockGame();
     return target && map && game && game->getMap() == map && target->getMap() == map &&
-                   map->getObjectByName(target->getName()) == target && game_clock::elapsedMilliseconds(notificationTime) < 8000
+                   map->getObjectByName(target->getName()) == target &&
+                   game_clock::elapsedMilliseconds(notificationTime) < 8000
                ? actionFeedback
                : "";
 }
@@ -733,7 +762,8 @@ std::string CGui::getUiHistory() const {
 }
 
 std::string CGui::getRecentNotification() const {
-    return getActionFeedback().empty() && !activityHistory.empty() && game_clock::elapsedMilliseconds(notificationTime) < 8000
+    return getActionFeedback().empty() && !activityHistory.empty() &&
+                   game_clock::elapsedMilliseconds(notificationTime) < 8000
                ? activityHistory.back()
                : "";
 }
@@ -761,7 +791,8 @@ void CGui::renderHoverPreview() {
     auto object = hoverObject.lock();
     auto source = hoverSource.lock();
     if (!object || !source || !source->isAttachedToGui(ptr<CGui>()) || !source->isVisible() || hasDragSession() ||
-        game_clock::elapsedMilliseconds(hoverStarted) < static_cast<game_clock::Tick>(uiPreferences.value("tooltipDelayMs", 300)))
+        game_clock::elapsedMilliseconds(hoverStarted) <
+            static_cast<game_clock::Tick>(uiPreferences.value("tooltipDelayMs", 300)))
         return;
     for (const auto &child : getChildren()) {
         if (child->isVisible() && child->getModal() && !ownsGraphicsObject(child, source))
@@ -802,15 +833,21 @@ void CGui::releaseFocusFor(const std::shared_ptr<CGameGraphicsObject> &root) {
     }
 }
 
-bool CGui::handleFocusKey(SDL_Event *event) {
-    if (event->type != SDL_EVENT_KEY_DOWN && event->type != SDL_EVENT_KEY_UP)
-        return false;
+std::shared_ptr<CGameGraphicsObject> CGui::inputRoot() {
     auto self = this->ptr<CGui>();
     std::shared_ptr<CGameGraphicsObject> root = self;
     for (const auto &child : getChildren()) {
         if (child->isVisible() && child->getModal() && (root == self || child->getPriority() > root->getPriority()))
             root = child;
     }
+    return root;
+}
+
+bool CGui::handleFocusKey(SDL_Event *event) {
+    if (event->type != SDL_EVENT_KEY_DOWN && event->type != SDL_EVENT_KEY_UP)
+        return false;
+    auto self = this->ptr<CGui>();
+    const auto root = inputRoot();
     const auto key = fn::sdl::keyCode(event->key);
     if (root != self && event->type == SDL_EVENT_KEY_DOWN && event->key.repeat &&
         (key == SDLK_RETURN || key == SDLK_KP_ENTER || key == SDLK_SPACE || (key >= SDLK_1 && key <= SDLK_9)))
