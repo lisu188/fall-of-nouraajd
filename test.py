@@ -7262,6 +7262,67 @@ class GameTest(unittest.TestCase):
             self.assertEqual(1, player.countItems(piece_id))
         self.assertIsNone(player.getItemAtSlot("3"))
 
+    def testCompoundAssemblyConsumesTheEquippedCopy(self):
+        import artifact_sets
+
+        g, _, player = load_game_map_with_player("test")
+        runtime = artifact_sets.get_runtime()
+        definition = runtime.set_for_combined("ArmorOfTheDamned")
+        weapon_id, *other_pieces = definition["pieces"]
+        for _ in range(2):
+            player.addItem(g.createObject(weapon_id))
+
+        # Pick the last match in native inventory order so the first same-type item is always the spare.
+        weapons = []
+
+        def rememberWeapon(item):
+            if item.getTypeId() == weapon_id:
+                weapons.append(item)
+            return False
+
+        player.hasItem(rememberWeapon)
+        spare, selected = weapons
+        player.equipItem("0", selected)
+        for piece_id in other_pieces:
+            piece = g.createObject(piece_id)
+            player.addItem(piece)
+            player.equipItem(next(iter(g.getSlotConfiguration().getFittingSlots(piece))), piece)
+
+        self.assertTrue(runtime.assemble(g, player, definition))
+        self.assertIn(spare, player.getItems())
+        self.assertNotIn(selected, player.getItems())
+        self.assertEqual("ArmorOfTheDamned", player.getItemAtSlot("3").getTypeId())
+
+    def testCompoundDisassemblyConsumesTheSelectedInstanceExactlyOnce(self):
+        import artifact_sets
+
+        g, _, player = load_game_map_with_player("test")
+        runtime = artifact_sets.get_runtime()
+        combined = g.createObject("ArmorOfTheDamned")
+        player.addItem(combined)
+        self.assertTrue(runtime.disassemble(g, player, combined))
+        self.assertFalse(runtime.disassemble(g, player, combined))
+        for piece_id in runtime.set_for_combined(combined.getTypeId())["pieces"]:
+            self.assertEqual(1, player.countItems(piece_id))
+
+    def testCompoundDisassemblyRechecksOwnershipAfterChoice(self):
+        import artifact_sets
+
+        g, _, player = load_game_map_with_player("test")
+        combined = g.createObject("ArmorOfTheDamned")
+        player.addItem(combined)
+        flow = artifact_sets.offerDisassemblyFlow(combined, player)
+        self.addCleanup(flow.close)
+        self.assertEqual("gui.showChoice", next(flow)["operation"])
+        player.removeItem(lambda item: item is combined, True)
+        replacement = g.createObject("ArmorOfTheDamned")
+        replacement.setStringProperty("name", combined.getName())
+        player.addItem(replacement)
+        before = set(player.getItems())
+        with self.assertRaises(StopIteration):
+            flow.send("armorOfTheDamned")
+        self.assertEqual(before, set(player.getItems()))
+
     def test_compound_artifact_auto_offer_on_equip(self):
         import artifact_sets
 
@@ -10636,7 +10697,8 @@ class GameTest(unittest.TestCase):
         # low-stamina Wayfarer ticking Wayfarer's Stride (2% hp regen per round) was
         # fully healed every combat round instead of gaining 1 hp.
         g, _game_map, player = load_game_map_with_player("test", "Wayfarer")
-        player.equipItem("0", None)
+        player.unequipItem("0")
+        self.assertIsNone(player.getItemAtSlot("0"))
         player.unequipArmor()
         player.baseStats.stamina = 5
 

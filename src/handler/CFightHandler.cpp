@@ -37,9 +37,15 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "object/CEffect.h"
 #include "object/CPlayer.h"
 #include "gui/CGui.h"
+#include "gui/panel/CGameFightPanel.h"
 #include "handler/CGuiHandler.h"
 #include "handler/CRngHandler.h"
 #include "handler/CSevenSunsMerchantDialogue.h"
+
+static std::shared_ptr<CGameFightPanel> encounterPanel(const std::shared_ptr<CGame> &game) {
+    auto gui = game ? game->getGui() : nullptr;
+    return gui ? vstd::cast<CGameFightPanel>(gui->findChild("CGameFightPanel")) : nullptr;
+}
 
 struct CCombatOwnership {
     CCombatOwnership() = default;
@@ -1164,7 +1170,16 @@ vstd::task<CFightResult> resolveFightManyAsync(std::shared_ptr<CCreature> attack
                         cancel_fight(result, attacker, target);
                         co_return finish_result();
                     }
+                    auto panel =
+                        target == attacker && attacker->isPlayer() ? encounterPanel(encounterGame.lock()) : nullptr;
+                    const bool presented = panel && panel->canPresent();
+                    const int beforeHp = presented ? attacker->getHp() : 0;
                     co_await controller->controlAsync(actor, target);
+                    if (presented && contextIsCurrent() && panel->canPresent() && attacker->getHp() != beforeHp) {
+                        panel->recordHit(attacker, beforeHp);
+                        if (attacker->isAlive() && actor->isAlive())
+                            co_await panel->presentHitAsync(attacker);
+                    }
                     if (factEncounter && !factParticipantsRegistered(actor, target)) {
                         cancel_fight(result, attacker, target);
                         co_return finish_result();
@@ -1568,7 +1583,8 @@ vstd::task<void> CFightHandler::resolveOwnedDefeatAsync(std::shared_ptr<CCreatur
     }
     std::map<std::string, std::pair<std::string, int>> lostItems;
     auto game = b->getGame();
-    const bool showDefeat = playerDefeat && game->getGui() && game->getGui()->findChild("CGameFightPanel");
+    auto panel = playerDefeat || a->isPlayer() ? encounterPanel(game) : nullptr;
+    const bool showDefeat = playerDefeat && panel;
     requireDefeatCurrent();
     const auto possessions = fixedLoot && !playerDefeat ? b->getAllItems() : b->getInInventory();
     requireDefeatCurrent();
@@ -1676,6 +1692,10 @@ vstd::task<void> CFightHandler::resolveOwnedDefeatAsync(std::shared_ptr<CCreatur
 
     std::exception_ptr cancellation;
     try {
+        if (panel && panel->canPresent() && (playerDefeat || panel->getEnemy() == b)) {
+            co_await panel->presentHitAsync(b);
+            requireDefeatCurrent();
+        }
         co_await rng->addDefeatLootAsync(a, items, requireDefeatCurrent, settleCurrent, compensate);
     } catch (const vstd::task_cancelled &) {
         cancellation = std::current_exception();

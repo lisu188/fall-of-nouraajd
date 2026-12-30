@@ -199,7 +199,7 @@ class GameplayBranchDriverTest(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "manipulate randomness"):
             driver.engine("randint", 0, 1)
 
-    def guiDriver(self, *, reader=False, missing=False, wrong_receipt=False, wrong_body=False):
+    def guiDriver(self, *, reader=False, missing=False, wrong_receipt=False, wrong_body=False, stock_page=False):
         driver = self.driver()
         driver.case = replace(driver.case, isolated_gui=True)
         driver.trace_path = Path("source-model-only.trace.jsonl")
@@ -209,10 +209,22 @@ class GameplayBranchDriverTest(unittest.TestCase):
         driver.object = lambda name: {"__handle__": name}
         handles = {key: {"__handle__": key} for key in ("gui", "dialog", "panel", "nested", "handler")}
         action = "showInventory" if reader else "sell"
+        if stock_page:
+            action = "buyStoreStoblack1"
         options = [
             {"properties": {"number": number, "text": str(number), "action": "other"}} for number in range(11)
         ] + [{"properties": {"number": 11, "action": action}}]
         driver._dialogStates = Mock(return_value={"ENTRY": {"options": options}})
+        if stock_page:
+            driver._dialogStates.return_value = {
+                "ENTRY": {
+                    "options": [
+                        {"properties": {"number": 0, "action": "talk"}},
+                        {"properties": {"number": 1, "nextStateId": "stock0"}},
+                    ]
+                },
+                "stock0": {"options": options},
+            }
         self.enterContext(
             patch(
                 "tests.gameplay_branch_driver.mapDefinitions",
@@ -280,6 +292,10 @@ class GameplayBranchDriverTest(unittest.TestCase):
                     if key == 1073741905:
                         state["focus"] += 1
                     elif key == 13:
+                        if stock_page and not state.get("browsed"):
+                            self.assertEqual(1, state["focus"])
+                            state.update(focus=-1, browsed=True)
+                            return True
                         self.assertEqual(11, state["focus"])
                         if not missing:
                             state["children"].append(handles["nested"])
@@ -360,6 +376,48 @@ class GameplayBranchDriverTest(unittest.TestCase):
         driver, _, action = self.guiDriver(reader=True, wrong_body=True)
         with self.assertRaisesRegex(AssertionError, "Native inventory reader contents"):
             driver.chooseUi("nativeDialog", action, reader_title="Niklos", reader_lines=["Potion x1"])
+
+    def testStockPurchaseNeedsAnActionFreePageAndTwoOrderedNativeSelections(self):
+        browse = {
+            "seq": 7,
+            "event": "dialog_option_selected",
+            "dialog": {"typeId": "nativeDialog"},
+            "stateId": "ENTRY",
+            "optionNumber": 1,
+            "action": "",
+            "nextStateId": "stock0",
+        }
+        purchase = {**browse, "seq": 8, "stateId": "stock0", "optionNumber": 11, "action": "buyStoreStoblack1"}
+        for fault in (None, "noBrowse", "wrongPage", "extraReply", "reordered", "sideEffect", "ambiguous"):
+            with self.subTest(fault=fault):
+                driver, state, action = self.guiDriver(missing=True, stock_page=True)
+                options = driver._dialogStates.return_value["ENTRY"]["options"]
+                events = [browse, purchase]
+                if fault == "sideEffect":
+                    options[1]["properties"]["action"] = "talk"
+                elif fault == "ambiguous":
+                    options.append({"properties": {"number": 2, "nextStateId": "stock0"}})
+                elif fault == "noBrowse":
+                    events.pop(0)
+                elif fault == "wrongPage":
+                    events[0] = {**browse, "nextStateId": "services0"}
+                elif fault == "extraReply":
+                    events.append({**browse, "seq": 9})
+                elif fault == "reordered":
+                    events[0] = {**browse, "seq": 9}
+                with patch("tests.gameplay_branch_driver.readNewNativeTrace", side_effect=[events[:1], events[1:]]):
+                    if fault:
+                        with self.assertRaises(AssertionError):
+                            driver.chooseUi("nativeDialog", action, immediate=True, page="stock0")
+                        if fault in ("sideEffect", "ambiguous"):
+                            self.assertNotIn("browsed", state)
+                    else:
+                        witness = driver.chooseUi("nativeDialog", action, immediate=True, page="stock0")
+                        self.assertTrue(state["browsed"])
+                        self.assertEqual(
+                            ("stock0", 7, 8), (witness["state"], witness["pageOptionSeq"], witness["nativeOptionSeq"])
+                        )
+                        self.assertEqual([], state["children"])
 
     def testImmediateReplyRequiresRecordedSelectionAndNoNestedInteraction(self):
         driver, state, action = self.guiDriver(missing=True)

@@ -598,6 +598,7 @@ void test_game_object_equivalent_value_covers_supported_property_types() {
 
 void testDynamicObjectPropertiesPreserveIdentityAndNotifications() {
     CTypes::register_type_metadata<ObjectSlotChangeProbe, CGameObject>();
+    CTypes::register_type_metadata<CStats, CGameObject>();
     CTypes::register_type_metadata<CItem, CGameObject>();
     auto owner = std::make_shared<CGameObject>();
     auto other_owner = std::make_shared<CGameObject>();
@@ -641,7 +642,18 @@ void testDynamicObjectPropertiesPreserveIdentityAndNotifications() {
                         std::vector<std::string>({"companion", "companion", "companion", "bonus"}),
                     "a declared object setter must also emit one property change");
 
-        item->setObjectProperty("bonus", std::shared_ptr<CStats>());
+        const auto changesBeforeRejection = probe->changedProperties;
+        bool rejected = false;
+        try {
+            item->setObjectProperty("bonus", original);
+        } catch (const std::bad_any_cast &) {
+            rejected = true;
+        }
+        drain_event_loop();
+        expect_true(rejected && item->getBonus() == bonus && probe->changedProperties == changesBeforeRejection,
+                    "an incompatible object must preserve the declared value and emit no change");
+
+        item->setObjectProperty("bonus", std::shared_ptr<CGameObject>());
         expect_true(!item->getBonus() && !item->getObjectProperty<CStats>("bonus"),
                     "declared typed object slots must still support null clearing");
         owner->setProperty("declaredSlot", original);
@@ -817,6 +829,58 @@ void test_animation_property_events_invalidate_cached_graphics_object() {
                 "rebuilt graphics object should use the updated animation source");
 }
 
+void testCreatureExperienceBoundaries() {
+    constexpr int limit = std::numeric_limits<int>::max();
+    auto creature = std::make_shared<CCreature>();
+    creature->setBaseStats(stats_with_main(10, 10));
+    const bool bounded = creature->getExpForLevel(2072) == 2145556000 && creature->getExpForLevel(2073) == limit;
+    expect_true(bounded, "the last representable XP threshold must be followed by a saturated threshold");
+    if (!bounded) {
+        return; // A wrapped threshold can make the high-award case loop indefinitely.
+    }
+    expect_true(creature->getExpForLevel(limit) == limit, "a large requested threshold must not wrap");
+    expect_true(creature->getExpRatio() == 0, "an uninitialized level must have a defined progress ratio");
+
+    creature->setLevel(10);
+    creature->addExpScaled(limit);
+    expect_true(creature->getExp() == 0, "dead creatures must not gain scaled experience");
+    creature->setHp(10);
+    creature->addExpScaled(std::numeric_limits<int>::min());
+    creature->addExpScaled(2);
+    expect_true(creature->getExp() == 0, "rewards below one point must still truncate to zero");
+    creature->addExpScaled(3);
+    creature->addExpScaled(10);
+    expect_true(creature->getExp() == 251, "scale gaps of -7 and zero should award 1 and 250 points");
+    creature->setLevel(1);
+    creature->setExp(250);
+    expect_true(creature->getExpRatio() == 25, "XP progress should reflect the current level interval");
+    creature->addExp(2750);
+    expect_true(creature->getLevel() == 3 && creature->getExpRatio() == 0,
+                "a fixed award should still advance through every reached level");
+
+    creature->setLevel(2048);
+    creature->setExp(0);
+    creature->addExpScaled(2048 + 23);
+    expect_true(creature->getExp() == 2097152000, "the largest in-range power-of-two award should remain exact");
+    creature->addExp(50331648);
+    expect_true(creature->getExp() == limit && creature->getLevel() == 2072 && creature->getExpRatio() == 100,
+                "an overflowing total must stop at the last attainable level");
+    creature->setExp(0);
+    creature->addExpScaled(2072 + 24);
+    expect_true(creature->getExp() == limit, "a scale gap of 24 must saturate before conversion to int");
+    creature->addExpScaled(limit);
+    expect_true(creature->getExp() == limit && creature->getLevel() == 2072,
+                "oversized scaled rewards must saturate without unlocking an unreachable level");
+    creature->setExp(std::numeric_limits<int>::min());
+    creature->addExp(-1);
+    expect_true(creature->getExp() == std::numeric_limits<int>::min() && creature->getExpRatio() == 0,
+                "a negative adjustment must not wrap into an award");
+    creature->setLevel(limit);
+    creature->setSw(1);
+    expect_true(creature->getScale() == limit, "the award scale must not wrap before reaching addExpScaled");
+    expect_true(creature->getExpForNextLevel() == limit, "querying the next level must not overflow");
+}
+
 void test_creature_inventory_equipment_and_ratio_helpers() {
     auto creature = std::make_shared<CCreature>();
     creature->setBaseStats(stats_with_main(10, 10, 200));
@@ -975,6 +1039,9 @@ void test_equip_item_same_instance_is_noop_and_keeps_cursed_lock() {
     expect_true(!creature->hasInInventory(cursed_armor),
                 "re-equipping the equipped cursed instance must not move it into the inventory");
 
+    creature->unequipItem("3");
+    expect_true(CGameObject::sameInstance(creature->getItemAtSlot("3"), cursed_armor),
+                "the named unequip operation must honor cursed locks");
     creature->equipItem("3", nullptr);
     expect_true(CGameObject::sameInstance(creature->getItemAtSlot("3"), cursed_armor),
                 "cursed items must stay locked against explicit unequip");
@@ -989,8 +1056,10 @@ void test_equip_item_same_instance_is_noop_and_keeps_cursed_lock() {
     expect_true(!creature->hasInInventory(plain_sword),
                 "a same-instance re-equip must not duplicate the item into the inventory");
 
-    creature->equipItem("0", nullptr);
+    creature->unequipItem("0");
+    creature->unequipItem("0");
     expect_true(creature->getItemAtSlot("0") == nullptr, "ordinary items must still unequip normally");
+    expect_true(creature->getItems().size() == 1, "an empty slot must stay a no-op");
     expect_true(creature->hasInInventory(plain_sword), "a normal unequip must return the item to the inventory");
 
     cursed_armor->removeTag(CTag::Cursed);
@@ -3388,6 +3457,47 @@ std::shared_ptr<CGame> makeEffectSnapshotGame() {
     return game;
 }
 
+void testIncompatibleReflectedPropertiesKeepLoadDiagnostics() {
+    CTypes::register_type<CItem>();
+    CTypes::register_type<CWeapon>();
+    CTypes::register_type<CDialog>();
+    CTypes::register_type<CDialogState>();
+    auto game = makeEffectSnapshotGame();
+    CSerialization::StrictScope strict("reflected-properties");
+    using Object = std::shared_ptr<CGameObject>;
+    auto check = [&](const json &document, const std::string &owner, const std::string &path) {
+        const auto result = CSerialization::deserializeExpected<Object>(game, document, strict);
+        expect_true(!result && result.error().code == CSerializationErrorCode::TypeMismatch &&
+                        result.error().source == "reflected-properties" && result.error().objectType == owner &&
+                        result.error().propertyPath == path,
+                    "an incompatible object must report the property owner and path in strict mode");
+    };
+
+    const json item{{"class", "CItem"}};
+    const json state{{"class", "CDialogState"}};
+    const json mixedDialog{{"class", "CDialog"}, {"properties", {{"states", json::array({state, item})}}}};
+    check(mixedDialog, "CDialog", "states");
+    const json malformedItem{{"class", "CItem"}, {"properties", {{"bonus", state}}}};
+    check(malformedItem, "CItem", "bonus");
+    check({{"class", "CCreature"}, {"properties", {{"equipped", {{"left", item}, {"right", state}}}}}}, "CCreature",
+          "equipped");
+    check({{"class", "CCreature"}, {"properties", {{"items", json::array({malformedItem})}}}}, "CItem",
+          "items[0].bonus");
+
+    auto lenient = CSerialization::deserializeExpected<Object>(game, mixedDialog);
+    auto dialog = lenient ? std::dynamic_pointer_cast<CDialog>(*lenient) : nullptr;
+    expect_true(dialog && dialog->getStates().empty(),
+                "lenient loads must skip a malformed set as a unit without adding null or partial entries");
+    const json valid{{"class", "CDialog"}, {"properties", {{"states", json::array({state})}}}};
+    auto next = CSerialization::deserializeExpected<Object>(game, valid, strict);
+    auto restored = next ? std::dynamic_pointer_cast<CDialog>(*next) : nullptr;
+    expect_true(restored && restored->getStates().size() == 1 && *restored->getStates().begin(),
+                "the strict context must read a valid set after rejected properties");
+    auto weapon = CSerialization::deserializeExpected<std::shared_ptr<CItem>>(game, json{{"class", "CWeapon"}}, strict);
+    expect_true(weapon && std::dynamic_pointer_cast<CWeapon>(*weapon),
+                "a valid derived item must retain its concrete type when decoded through the base codec");
+}
+
 std::shared_ptr<CCreature> makeEffectActor(const std::shared_ptr<CGame> &game, const std::string &name) {
     auto actor = std::make_shared<CCreature>();
     actor->setGame(game);
@@ -4263,7 +4373,6 @@ void test_proc_restores_clamp_positive_percentages_away_from_full_restore_sentin
     expect_true(creature->getMana() == 7, "addManaProc(0) must keep the restore-to-full sentinel behavior");
 }
 
-
 void testConfiguredAliasChainsReportTheConstructibleClassAndCurrentSubtypes() {
     auto game = game_with_registered_types();
     auto objects = game->getObjectHandler();
@@ -4368,6 +4477,7 @@ int main() {
     test_owned_tile_move_refuses_occupied_destination_atomically();
     test_owned_tile_move_synchronizes_wrapped_equivalent_coordinates_without_navigation_change();
     test_animation_property_events_invalidate_cached_graphics_object();
+    testCreatureExperienceBoundaries();
     test_creature_inventory_equipment_and_ratio_helpers();
     test_creature_armor_caps_mitigation_for_loot_stacks_and_effects();
     test_equip_item_same_instance_is_noop_and_keeps_cursed_lock();
@@ -4399,6 +4509,7 @@ int main() {
     test_game_object_named_comparison_helpers_cover_explicit_semantics();
 
     testDynamicObjectPropertiesPreserveIdentityAndNotifications();
+    testIncompatibleReflectedPropertiesKeepLoadDiagnostics();
 
     return finish_tests();
 }

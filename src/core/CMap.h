@@ -373,6 +373,7 @@ class CMap : public CGameObject {
     std::shared_ptr<const SimulationSnapshot> getSimulationSnapshot();
     SimulationCursor simulationObjects();
     void invalidateObjectSnapshot();
+    void eraseObjectCoordinate(const std::string &registeredName, Coords coords);
     void invalidateSimulationSelection();
 
     // TODO: cleanup and after load initialization

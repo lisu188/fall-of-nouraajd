@@ -76,6 +76,8 @@ void bindCreatures(py::module_ &m) {
         .def("getItemAtSlot", &CCreature::getItemAtSlot, "Return the item equipped in the given slot, or None.")
         .def("equipItem", &CCreature::equipItem, py::arg("slot"), py::arg("item"),
              "Equip an item into the given slot; pass None to unequip whatever is there.")
+        .def("unequipItem", &CCreature::unequipItem, py::arg("slot"),
+             "Return the equipped item to inventory unless the slot is empty or the item is cursed.")
         .def("getEquipped", &CCreature::getEquipped, "Return a {slot id: item} map of currently equipped items.")
         .def("getSlotWithItem", &CCreature::getSlotWithItem,
              "Return the slot id holding the given item, or empty string if not equipped.")

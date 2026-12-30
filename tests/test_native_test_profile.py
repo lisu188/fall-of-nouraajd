@@ -1261,7 +1261,8 @@ class NativeTestProfileSourceTest(unittest.TestCase):
         self.assertNotIn('"DOPPSM"', cleanup)
         setter = map_source.split("void CMap::setSceneRetiredObjects(", 1)[1]
         self.assertIn("sceneRetiredLifetimeOwners.insert(object)", setter)
-        self.assertIn('property->name() == "sceneRetiredObjects"', serializer)
+        self.assertIn("const auto name = property->name();", serializer)
+        self.assertIn('if (map && name == "sceneRetiredObjects")', serializer)
         self.assertIn("std::any_cast<const Retired &>(value).empty()", serializer)
 
     def testSevenSunsWarningPrivateUiFlowOperationsHaveOnlyReadOnlyCapabilityBinding(self):

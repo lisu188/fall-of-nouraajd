@@ -226,6 +226,8 @@ class CCreature : public CMapObject, public CMoveable, public CVisitable {
 
     void equipItem(std::string i, std::shared_ptr<CItem> newItem);
 
+    void unequipItem(const std::string &slot);
+
     bool hasInInventory(std::shared_ptr<CItem> item);
 
     bool hasInInventory(std::function<bool(std::shared_ptr<CItem>)> item);

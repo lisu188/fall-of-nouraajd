@@ -1023,7 +1023,7 @@ class GameplayRouteDialogTest(unittest.TestCase):
             exit_name = definitions[name]["properties"]["exit"]
             on_enter(SimpleNamespace(getExit=lambda: SimpleNamespace(**dict(zip("xyz", positions[exit_name])))), event)
 
-        driver.object = lambda name: name
+        driver.object = lambda name, required=True: name
         driver.coords = lambda handle=None: positions[handle] if handle else state["position"]
         driver.navigateCoords = lambda coords: state.update(position=coords)
         driver.navigateTo = navigateTo

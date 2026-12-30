@@ -22,6 +22,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "core/CJsonUtil.h"
 #include "core/CList.h"
 #include "core/CMap.h"
+#include "core/CScript.h"
 #include "core/CTypes.h"
 #include "handler/CObjectHandler.h"
 #include "object/CCreature.h"
@@ -800,14 +801,16 @@ bool isPrimitiveCollectionPointer(std::type_index property) {
     });
 }
 
-// Strict reads reject a scalar for a collection. Permissive reads keep the property's default.
-bool rejectScalarForPrimitiveCollection(std::type_index property, const std::string &key,
-                                        CSerializationReadContext &context) {
-    if (!isPrimitiveCollectionPointer(property)) {
+// A malformed shorthand must not overwrite an existing reflected object.
+bool rejectInvalidScalar(std::type_index property, const std::string &key, CSerializationReadContext &context) {
+    const bool script = property == typeid(std::shared_ptr<CScript>);
+    if (!script && !isPrimitiveCollectionPointer(property)) {
         return false;
     }
-    const std::string message = "Cannot deserialize scalar value for property '" + key +
-                                "' which expects a primitive collection wrapper (a JSON array or object is required)";
+    const std::string message =
+        "Cannot deserialize scalar value for property '" + key +
+        (script ? "' which expects a script object or a self accessor"
+                : "' which expects a primitive collection wrapper (a JSON array or object is required)");
     if (context.isStrict()) {
         throw CSerializationException(
             {CSerializationErrorCode::InvalidInput, context.source(), context.path(), context.objectType(), message});
@@ -915,7 +918,14 @@ void CSerialization::setProperty(const std::shared_ptr<CGameObject> &object, con
     const auto &value = operation.isRoot() ? context.prepare(object->getGame(), document) : document;
     CSerializationReadContext::PropertyScope propertyScope(context, key,
                                                            CSerializationConstructionGuard::typeName(object));
-    setPropertyValue(object, key, value, context);
+    try {
+        setPropertyValue(object, key, value, context);
+    } catch (const std::bad_any_cast &error) {
+        CSerializationConstructionGuard::rethrowFailure();
+        CSerializationConstructionGuard::check();
+        throw CSerializationException({CSerializationErrorCode::TypeMismatch, context.source(), context.path(),
+                                       context.objectType(), error.what()});
+    }
     if (operation.isRoot())
         context.finish(object->getGame());
     CSerializationConstructionGuard::check();
@@ -934,7 +944,7 @@ void CSerialization::setPropertyValue(const std::shared_ptr<CGameObject> &object
         const auto property = getProperty(object, key);
         if (property == typeid(std::string)) {
             CSerializationConstructionGuard::callback([&] { object->setStringProperty(key, vstd::str(scalar)); });
-        } else if (!rejectScalarForPrimitiveCollection(property, key, context)) {
+        } else if (!rejectInvalidScalar(property, key, context)) {
             CSerializationConstructionGuard::callback([&] {
                 if constexpr (std::same_as<T, bool>)
                     object->setBoolProperty(key, scalar);
@@ -950,9 +960,26 @@ void CSerialization::setPropertyValue(const std::shared_ptr<CGameObject> &object
         setScalar(value.get<int>());
     } else if (value.is_string()) {
         const auto property = getProperty(object, key);
-        auto coerced = coerceStringProperty(property, value.get<std::string>());
+        const auto textValue = value.get<std::string>();
+        if (property == typeid(std::shared_ptr<CScript>)) {
+            std::shared_ptr<json> config;
+            if (textValue.empty() || CScript::isSafeAccessorExpression(textValue)) {
+                config = std::make_shared<json>();
+                (*config)["class"] = "CScript";
+                (*config)["properties"]["script"] = textValue;
+            } else if (auto parsed = CJsonUtil::parseExpectedView(textValue); parsed && CJsonUtil::isObject(&*parsed)) {
+                config = std::make_shared<json>(std::move(*parsed));
+            } else {
+                rejectInvalidScalar(property, key, context);
+                return;
+            }
+            context.keepDocument(config);
+            setOtherProperty(property, object, key, *config, context);
+            return;
+        }
+        auto coerced = coerceStringProperty(property, textValue);
         if (auto *text = std::get_if<std::string>(&coerced)) {
-            if (!rejectScalarForPrimitiveCollection(property, key, context))
+            if (!rejectInvalidScalar(property, key, context))
                 CSerializationConstructionGuard::callback([&] { object->setStringProperty(key, *text); });
         } else if (auto *number = std::get_if<int>(&coerced)) {
             setScalar(*number);
@@ -1051,10 +1078,12 @@ json CSerialization::encodeProperty(const std::any &value, CSerializationWriteCo
     const std::type_index type = value.type();
     if (CTypes::is_pointer_type(type)) {
         auto object = vstd::any_cast<ObjectPtr>(value);
-        if (object && CTypes::isPrimitiveType(typeid(*object)) && object->meta()->has_property("values", object)) {
-            auto wrapper = std::make_shared<json>();
-            setProperty(wrapper, "values", object->getProperty<std::any>("values"), context);
-            return std::move(wrapper->at("values"));
+        if (object && CTypes::isPrimitiveType(typeid(*object))) {
+            if (const auto property = object->meta()->find_property("values", object)) {
+                auto wrapper = std::make_shared<json>();
+                setProperty(wrapper, "values", property->get(object), context);
+                return std::move(wrapper->at("values"));
+            }
         }
     }
 
@@ -1080,23 +1109,26 @@ std::shared_ptr<json> object_serialize(const std::shared_ptr<CGameObject> &objec
     ObjectDepthScope depth(state.objectDepth);
     auto config = std::make_shared<json>();
     if (object) {
-        CSerializationWriteContext::PropertyScope objectScope(context, {}, object->meta()->name());
-        (*config)["class"] = object->getType().empty() ? object->meta()->name() : object->getType();
+        const auto metadata = object->meta();
+        CSerializationWriteContext::PropertyScope objectScope(context, {}, metadata->name());
+        const auto type = object->getType();
+        (*config)["class"] = type.empty() ? metadata->name() : type;
         if (!state.effects.writeRecord(object, config))
             return config;
         auto properties = std::make_shared<json>();
         const auto map = std::dynamic_pointer_cast<CMap>(object);
         const bool omitEmptyStaticTerrain = map && map->getStaticTerrainData().empty();
-        object->meta()->for_all_properties(object, [&](auto property) {
-            if (map && property->name() == "sceneRetiredObjects") {
-                const auto value = object->getProperty<std::any>(property->name());
+        metadata->for_all_properties(object, [&](const auto &property) {
+            const auto name = property->name();
+            if (name == "type" || (omitEmptyStaticTerrain && name == "staticTerrainData"))
+                return;
+            const auto value = property->get(object);
+            if (map && name == "sceneRetiredObjects") {
                 using Retired = std::set<std::shared_ptr<CMapObject>>;
                 if (value.type() == typeid(Retired) && std::any_cast<const Retired &>(value).empty())
                     return;
             }
-            if (property->name() != "type" && !(omitEmptyStaticTerrain && property->name() == "staticTerrainData"))
-                CSerialization::setProperty(properties, property->name(),
-                                            object->getProperty<std::any>(property->name()), context);
+            CSerialization::setProperty(properties, name, value, context);
         });
         (*config)["properties"] = std::move(*properties);
         state.effects.complete(object);
