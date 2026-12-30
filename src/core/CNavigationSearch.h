@@ -33,6 +33,8 @@ struct CNavigationSearchLimits {
     std::size_t maxExpansions = 1'000'000;
     std::size_t maxPathLength = 100'000;
     std::stop_token stopToken;
+    // Pursuit breaks cost ties by route length and then by the start's outgoing edge order.
+    bool matchFlowOrder = false;
 };
 
 struct CNavigationSearchStatistics {
