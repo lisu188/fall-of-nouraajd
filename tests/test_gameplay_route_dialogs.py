@@ -995,6 +995,33 @@ class GameplayRouteDialogTest(unittest.TestCase):
             nouraajd.fleeHostileCoords(driver, {})
         self.assertEqual([], coordinate_reads)
 
+    def testPortalReentryRequiresAWalkableNeighborOnTheArrivalLevel(self):
+        driver = self.driver("ninemarches")
+        arrival = (4, 6, 2)
+        walkable = {(5, 5, 2), (4, 5, 1)}  # A diagonal and a different level cannot serve as exits.
+
+        def call(_handle, method, arg=None):
+            if method == "canStep":
+                return arg in walkable
+            if method == "getObjectByName":
+                return arrival if arg == "monolithCoast" else None
+            self.assertEqual("getName", method)
+            return "hero"
+
+        driver.call = call
+        driver.coords = lambda handle=None: handle or arrival
+        driver._coordinateHandle = lambda coords: coords
+        driver.navigateCoords = Mock()
+        with self.assertRaisesRegex(AssertionError, "No authored re-entry route"):
+            GameplayBranchDriver.revisit(driver, "monolithCoast")
+        driver.navigateCoords.assert_not_called()
+        driver.navigateTo.assert_not_called()
+
+        walkable.add((4, 5, 2))
+        GameplayBranchDriver.revisit(driver, "monolithCoast")
+        driver.navigateCoords.assert_called_once_with((4, 5, 2))
+        driver.navigateTo.assert_called_once_with("monolithCoast")
+
     def testPairedPortalsReenterTheArrivalObjectBeforeTestingItsReverse(self):
         driver = self.driver("ninemarches")
         definitions = json.loads(
