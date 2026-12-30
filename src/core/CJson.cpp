@@ -24,6 +24,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include <limits>
 #include <optional>
 #include <sstream>
+#include <utility>
 
 #include <simdjson.h>
 
@@ -208,7 +209,19 @@ class Decoder {
 namespace {
 void appendEscapedString(std::ostringstream &stream, const std::string &value) {
     stream << '"';
-    for (unsigned char ch : value) {
+    std::size_t begin = 0;
+    const auto writeLiteral = [&](std::size_t end) {
+        if (end > begin) {
+            stream.write(value.data() + begin, static_cast<std::streamsize>(end - begin));
+            GAME_JSON_RECORD(literalWrites);
+        }
+    };
+    for (std::size_t i = 0; i < value.size(); ++i) {
+        const auto ch = static_cast<unsigned char>(value[i]);
+        if (ch >= 0x20 && ch != '"' && ch != '\\')
+            continue;
+        writeLiteral(i);
+        begin = i + 1;
         switch (ch) {
         case '"':
             stream << "\\\"";
@@ -232,15 +245,12 @@ void appendEscapedString(std::ostringstream &stream, const std::string &value) {
             stream << "\\t";
             break;
         default:
-            if (ch < 0x20) {
-                stream << "\\u" << std::hex << std::setw(4) << std::setfill('0') << static_cast<int>(ch) << std::dec
-                       << std::setfill(' ');
-            } else {
-                stream << static_cast<char>(ch);
-            }
+            stream << "\\u" << std::hex << std::setw(4) << std::setfill('0') << static_cast<int>(ch) << std::dec
+                   << std::setfill(' ');
             break;
         }
     }
+    writeLiteral(value.size());
     stream << '"';
 }
 
@@ -509,7 +519,7 @@ json::array_t::const_iterator json::cend() const { return end(); }
 std::string json::dump(int indent) const {
     std::ostringstream stream;
     appendDump(stream, *this, indent, 0);
-    return stream.str();
+    return std::move(stream).str();
 }
 
 json::object_t &json::ensureObject() {
