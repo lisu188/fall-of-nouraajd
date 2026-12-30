@@ -916,10 +916,9 @@ void CMap::restorePublishedWaypoints() {
 
     std::vector<CNavigationEdge> restored;
     for (const auto &[name, object] : mapObjects) {
-        const auto &properties = static_cast<const CGameObject &>(*object).dynamic_props();
         const auto hasField = [&](const std::string &key, const std::type_info &type) {
-            const auto field = properties.find(key);
-            return field != properties.end() && field->second->value_type() == type;
+            const auto field = vstd::meta::find_dynamic_property(key, object);
+            return field && field->value_type() == type;
         };
         if (!hasField("waypoint", typeid(bool)) || !object->getBoolProperty("waypoint"))
             continue;
@@ -930,8 +929,8 @@ void CMap::restorePublishedWaypoints() {
 
         const auto target = normalizeCoords(
             Coords(object->getNumericProperty("x"), object->getNumericProperty("y"), object->getNumericProperty("z")));
-        if (properties.contains("exit")) {
-            if (!hasField("exit", typeid(std::string)))
+        if (const auto field = vstd::meta::find_dynamic_property("exit", object)) {
+            if (field->value_type() != typeid(std::string))
                 continue;
             const auto exit = mapObjects.find(object->getStringProperty("exit"));
             if (exit == mapObjects.end() || normalizeCoords(exit->second->getCoords()) != target)
@@ -1376,6 +1375,24 @@ bool CMap::addObjectWithoutEvents(const std::shared_ptr<CMapObject> &mapObject) 
     return true;
 }
 
+void CMap::eraseObjectCoordinate(const std::string &registeredName, Coords coords) {
+    const auto matches = [&](const auto &entry) {
+        recordCoordinateLookupProbe();
+        return entry.second == registeredName;
+    };
+    if (mapObjectsCache.size() == mapObjects.size()) {
+        const auto [first, last] = mapObjectsCache.equal_range(normalizeCoords(coords));
+        const auto entry = std::find_if(first, last, matches);
+        if (entry != last) {
+            mapObjectsCache.erase(entry);
+            return;
+        }
+    }
+    // A stale position or an extra entry can arise from an out-of-order movement notification.
+    // Preserve the registered name's cleanup even when the caller's coordinates no longer match.
+    std::erase_if(mapObjectsCache, matches);
+}
+
 void CMap::removeObject(const std::shared_ptr<CMapObject> &mapObject) {
     if (auto game = getGame()) {
         game_async::wait(game->getContext()->spawnTask(removeObjectAsync(mapObject)),
@@ -1403,10 +1420,9 @@ vstd::task<void> CMap::removeObjectAsync(std::shared_ptr<CMapObject> mapObject) 
         if (registered == map->mapObjects.end() || registered->second != object) {
             co_return;
         }
-        const auto registeredName = registered->first;
         map->invalidateObjectSnapshot();
+        map->eraseObjectCoordinate(registered->first, object->getCoords());
         map->mapObjects.erase(registered);
-        vstd::erase_if(map->mapObjectsCache, [&registeredName](auto entry) { return entry.second == registeredName; });
         map->bumpNavigationRevision();
         if (!object->getCanStep()) {
             map->routingChanged(object->getCoords());
@@ -1472,16 +1488,17 @@ bool CMap::removeObjectWithoutEvents(const std::shared_ptr<CMapObject> &mapObjec
         return false;
     }
 
-    auto map_object_it = std::ranges::find_if(mapObjects, [&](const auto &entry) { return entry.second == mapObject; });
+    auto map_object_it = mapObjects.find(mapObject->getName());
+    if (map_object_it == mapObjects.end() || map_object_it->second != mapObject)
+        map_object_it = std::ranges::find_if(mapObjects, [&](const auto &entry) { return entry.second == mapObject; });
     if (map_object_it == mapObjects.end()) {
         return false;
     }
 
-    const auto registeredName = map_object_it->first;
     const auto coords = mapObject->getCoords();
     invalidateObjectSnapshot();
+    eraseObjectCoordinate(map_object_it->first, coords);
     mapObjects.erase(map_object_it);
-    vstd::erase_if(mapObjectsCache, [&registeredName](auto it) { return it.second == registeredName; });
     mapObject->clearOwningMap(this->ptr<CMap>());
     bumpNavigationRevision();
     if (!mapObject->getCanStep())
@@ -1556,10 +1573,10 @@ std::shared_ptr<const CMap::SimulationSnapshot> CMap::getSimulationSnapshot() {
     }
     for (std::size_t index = 0; index < snapshot->objects->objects.size(); ++index) {
         const auto object = snapshot->objects->objects[index].lock();
-        const auto &properties = static_cast<const CGameObject &>(*object).dynamic_props();
-        const bool liveProperties =
-            (!properties.contains("simulationRegion") && object->hasProperty("simulationRegion")) ||
-            (!properties.contains("alwaysSimulate") && object->hasProperty("alwaysSimulate"));
+        const auto liveProperty = [&](const std::string &key) {
+            return !vstd::meta::find_dynamic_property(key, object) && object->hasProperty(key);
+        };
+        const bool liveProperties = liveProperty("simulationRegion") || liveProperty("alwaysSimulate");
         // Retained foreign entries and computed getters can change without notifying this map.
         if (object->owningMap.lock().get() != this || liveProperties || isSimulationActive(object)) {
             snapshot->activeIndices.push_back(index);

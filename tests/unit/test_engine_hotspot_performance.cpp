@@ -504,6 +504,57 @@ void test_irrelevant_metadata_activity_does_not_invalidate_navigation() {
                 "irrelevant object metadata changes should keep the spatial cache entry intact");
 }
 
+void testRemovalVisitsOnlyTheRegisteredCoordinate() {
+    auto fixture = make_open_map(32, 16);
+    for (int i = 0; i < 512; ++i) {
+        const Coords coords(i % 32, i / 32, 0);
+        add_object(fixture, make_object(fixture, "removeMarker" + std::to_string(i), coords));
+        add_object(fixture, make_object(fixture, "keepMarker" + std::to_string(i), coords));
+    }
+    const auto revision = fixture.map->getNavigationRevision();
+    performance_guard::resetMapCoordinateLookupProbe();
+    fixture.map->removeObjects([](const auto &object) { return object->getName().starts_with("removeMarker"); });
+    const auto inspected = performance_guard::mapCoordinateLookupProbeCount();
+    performance_guard::disableMapCoordinateLookupProbe();
+    std::cout << "Coordinate entries inspected for 512 removals=" << inspected << "/1024\n";
+    expect_true(inspected >= 512 && inspected <= 1024, "removal should visit only the two collocated candidates");
+    expect_true(fixture.map->getObjects().size() == 512 && fixture.map->getObjectCacheEntryCountForTesting() == 512 &&
+                    fixture.map->getNavigationRevision() == revision + 512,
+                "removing half the objects must keep one cache entry and one revision per change");
+    for (int i = 0; i < 512; ++i) {
+        const auto remaining = fixture.map->getObjectsAtCoords(Coords(i % 32, i / 32, 0));
+        expect_true(remaining.size() == 1 && (*remaining.begin())->getName() == "keepMarker" + std::to_string(i),
+                    "a collocated survivor must stay in the coordinate cache");
+    }
+}
+
+void testRemovalHandlesStalePositionAndDuplicateNotice() {
+    auto fixture = make_open_map(4, 3);
+    auto marker = make_object(fixture, "movedMarker", ZERO);
+    auto neighbor = make_object(fixture, "survivor", EAST);
+    add_object(fixture, marker);
+    add_object(fixture, neighbor);
+    fixture.map->objectMoved(marker, ZERO, EAST);
+    fixture.map->removeObject(marker);
+    expect_true(fixture.map->getObjectCacheEntryCountForTesting() == 1 &&
+                    fixture.map->getObjectsAtCoords(EAST).contains(neighbor),
+                "removal with a stale position must clear only the registered name");
+    add_object(fixture, marker);
+    fixture.map->objectMoved(marker, SOUTH, EAST);
+    fixture.map->removeObject(marker);
+    expect_true(fixture.map->getObjectCacheEntryCountForTesting() == 1 && fixture.map->getObjectsAtCoords(ZERO).empty(),
+                "removal after an out-of-order movement notification must clear all entries for the name");
+    fixture.map->setWrapX({{0, 1}});
+    auto wrapped = make_object(fixture, "wrappedMarker", Coords(-3, 0, 0));
+    add_object(fixture, wrapped);
+    expect_true(fixture.map->getObjectsAtCoords(EAST).contains(wrapped),
+                "the wrapped coordinate must share the survivor's cell");
+    fixture.map->removeObject(wrapped);
+    expect_true(fixture.map->getObjectCacheEntryCountForTesting() == 1 &&
+                    fixture.map->getObjectsAtCoords(EAST).contains(neighbor),
+                "wrapped removal must leave the neighboring object on its normalized square");
+}
+
 void test_coordinate_cache_lookup_cardinality_and_move_updates() {
     auto fixture = make_open_map(12, 12);
     const Coords hotspot(4, 4, 0);
@@ -1033,6 +1084,15 @@ void test_bulk_inventory_property_notifications_are_count_bounded() {
                 "bulk inventory property notification should report only the items property");
     expect_true(probe->inventory_changed_calls == BULK_INVENTORY_ITEM_COUNT,
                 "legacy inventoryChanged remains item-level until GUI refresh migrates to property notifications");
+    creature->setItems({});
+    drain_event_loop();
+    expect_true(probe->properties_changed_calls == 2 && probe->property_changed_calls == 0 &&
+                    probe->inventory_changed_calls == BULK_INVENTORY_ITEM_COUNT + 1,
+                "clearing bulk inventory must cost one property batch and one typed refresh regardless of volume");
+    creature->setItems({});
+    drain_event_loop();
+    expect_true(probe->inventory_changed_calls == BULK_INVENTORY_ITEM_COUNT + 1,
+                "clearing an already empty inventory must not repeat its typed refresh");
 }
 
 class StatCompositionProbe {
@@ -2626,6 +2686,7 @@ void testNativeCombatFactWorkRemainsIndexedAndBounded() {
 // SPDX-License-Identifier: GPL-3.0-or-later
 void testSevenSunsWarningThreeEdgesAnd128ReplaysAreBounded() {
     SevenSunsWarningFixture fixture;
+    const auto talked = vstd::meta::find_dynamic_property("plugin_cityTalked", fixture.map);
     const auto objectCount = fixture.map->getObjects().size();
     const auto triggerCount = fixture.map->getTriggers().size();
     const auto effectOwners = fixture.game->getContext()->getEffectOwnerCount();
@@ -2641,6 +2702,9 @@ void testSevenSunsWarningThreeEdgesAnd128ReplaysAreBounded() {
     session.reset();
     const auto receipt = fixture.map->getStringProperty(SevenSunsWarningFixture::StateKey);
     const auto journal = fixture.journal();
+    expect_true(talked && talked == vstd::meta::find_dynamic_property("plugin_cityTalked", fixture.map) &&
+                    std::any_cast<std::string>(talked->get(fixture.map)) != "city-json:{}",
+                "the warning must update the existing map field through its owner");
     for (int pass = 0; pass < 128; ++pass) {
         auto replay = fixture.begin([&] { ++callerChecks; });
         expect_true(replay && replay->view().at("status").get<std::string>() == "retired",
@@ -2681,6 +2745,12 @@ void testSevenSunsMerchantFourLineagesAnd128CoordinatorReplaysStayBounded() {
     std::array<std::shared_ptr<CCreature>, 4> replacements;
     for (std::size_t i = 0; i < 4; ++i)
         replacements[i] = f.replacement(i);
+    const auto lineage =
+        replacements[0] ? vstd::meta::find_dynamic_property("plugin_citySevenSunsLineage", replacements[0]) : nullptr;
+    for (std::size_t i = 0; i < replacements.size(); ++i)
+        expect_true(lineage && replacements[i] &&
+                        std::any_cast<std::string>(lineage->get(replacements[i])) == SevenSunsMerchantFixture::Names[i],
+                    "a cached stock descriptor must read each replacement's own lineage");
     const auto receipt = f.map->getStringProperty(SevenSunsMerchantFixture::MerchantStateKey);
     const auto effectOwners = f.game->getContext()->getEffectOwnerCount();
     std::size_t scans = first.at("checked").get<int>() + second.at("checked").get<int>();
@@ -2730,6 +2800,8 @@ void run_engine_hotspot_performance_tests() {
     test_relevant_tile_change_invalidates_target_navigation();
     test_navigation_edge_removal_invalidates_target_navigation();
     test_irrelevant_metadata_activity_does_not_invalidate_navigation();
+    testRemovalVisitsOnlyTheRegisteredCoordinate();
+    testRemovalHandlesStalePositionAndDuplicateNotice();
     test_coordinate_cache_lookup_cardinality_and_move_updates();
     test_moderate_actor_map_move_turn_state_and_revision_bounds();
     testCommittedMapMovesReleaseActorReferences();

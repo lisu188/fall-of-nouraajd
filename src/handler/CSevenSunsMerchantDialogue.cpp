@@ -98,7 +98,7 @@ template <class T> std::optional<T> stored(const std::shared_ptr<CGameObject> &o
         return std::nullopt;
     using Slot = vstd::detail::dynamic_property_impl<CGameObject, T>;
     require(typeid(*slot) == typeid(Slot), "DOPMER requires ordinary typed source storage");
-    return std::any_cast<T>(static_cast<const Slot &>(*slot).get(std::any{}));
+    return std::any_cast<T>(slot->get(owner));
 }
 template <class T> struct Field {
     std::shared_ptr<CGameObject> owner;
@@ -119,8 +119,7 @@ template <class T> struct Field {
             metadata(owner)->set_dynamic_property<CGameObject, T>(key, owner, next);
             identity = metadata(owner)->find_property(key, owner);
         } else {
-            using Slot = vstd::detail::dynamic_property_impl<CGameObject, T>;
-            static_cast<Slot &>(*identity).set(std::any{}, next);
+            identity->set(owner, next);
         }
         value = std::move(next);
         check();

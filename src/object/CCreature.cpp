@@ -290,8 +290,12 @@ std::set<std::shared_ptr<CInteraction>> CCreature::getEffectiveInteractions() {
 CItemMap CCreature::getEquipped() { return equipped; }
 
 void CCreature::setEquipped(CItemMap value) {
-    equipped = value; // TODO: rethink equipped changed here
+    const bool changed = equipped != value;
+    equipped = std::move(value);
     recordDirectPropertyChanged("equipped");
+    if (changed) {
+        signal("equippedChanged");
+    }
 }
 
 void CCreature::addItems(std::set<std::shared_ptr<CItem>> items) {
@@ -401,9 +405,14 @@ void CCreature::setLevelling(CInteractionMap value) { levelling = value; }
 
 void CCreature::setItems(std::set<std::shared_ptr<CItem>> value) {
     CGameObject::PropertyNotificationBatch notificationBatch(*this);
-    items.clear(); // TODO: rethink inventory changed here
+    const bool hadItems = !items.empty();
+    items.clear();
     recordDirectPropertyChanged("items");
-    addItems(value);
+    addItems(std::move(value));
+    // Nonempty replacements already send one typed notification per accepted item.
+    if (hadItems && items.empty()) {
+        signal("inventoryChanged");
+    }
 }
 
 std::set<std::shared_ptr<CItem>> CCreature::getItems() { return items; }
@@ -643,7 +652,12 @@ void CCreature::setWeapon(std::shared_ptr<CWeapon> weapon) { this->equipItem(std
 
 void CCreature::setArmor(std::shared_ptr<CArmor> armor) { this->equipItem(std::to_string(3), armor); }
 
-// TODO: make method unequip instead of equip null
+void CCreature::unequipItem(const std::string &slot) {
+    if (getItemAtSlot(slot)) {
+        equipItem(slot, nullptr);
+    }
+}
+
 void CCreature::equipItem(std::string i, std::shared_ptr<CItem> newItem) {
     // Re-equipping the same instance is a no-op: falling through to the swap logic
     // below would unequip the item instead, letting a cursed item escape its slot lock.

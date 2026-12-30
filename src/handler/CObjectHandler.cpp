@@ -448,7 +448,31 @@ void CObjectHandler::beginMapScriptScope() { mapScriptScopeActive = true; }
 
 void CObjectHandler::endMapScriptScope() { mapScriptScopeActive = false; }
 
-// TODO: add option to provide custom configuration from string
+std::shared_ptr<CGameObject> CObjectHandler::createObjectFromString(const std::shared_ptr<CGame> &game,
+                                                                    std::string_view text) {
+    constexpr auto source = "inline object";
+    if (!game || game->getObjectHandler().get() != this) {
+        throw CSerializationException({CSerializationErrorCode::InvalidInput,
+                                       source,
+                                       {},
+                                       {},
+                                       "The object handler must belong to the supplied game"});
+    }
+    auto parsed = CJsonUtil::parseExpectedView(text, source);
+    if (!parsed || !CJsonUtil::isObject(&*parsed)) {
+        throw CSerializationException(
+            {CSerializationErrorCode::InvalidInput,
+             source,
+             {},
+             {},
+             parsed ? "Expected one class or ref with optional properties" : parsed.error().message});
+    }
+    CSerialization::StrictScope context(source);
+    // The full document remains alive while the root reader resolves nested and deferred references.
+    return serializationValueOrThrow(
+        CSerialization::deserializeExpected<std::shared_ptr<CGameObject>>(game, *parsed, context));
+}
+
 std::shared_ptr<CGameObject> CObjectHandler::_createObject(std::shared_ptr<CGame> game, const std::string &type) {
     CSerializationReadContext context(false, type);
     return _createObject(std::move(game), type, context);

@@ -684,7 +684,8 @@ def ownership(d):
     }
     for name, appearance in containers.items():
         d.test.assertEqual(
-            "maps/baldursGate/images/interactions/" + appearance, d.call(d.object(name), "getStringProperty", "animation")
+            "maps/baldursGate/images/interactions/" + appearance,
+            d.call(d.object(name), "getStringProperty", "animation"),
         )
         openContainer(d, name)
     before = resources(d)
@@ -3470,7 +3471,9 @@ def custodyUi(d):
     before, inventory = resources(d), custodyInventory(d, d.player)
     surrender = d.chooseUi(patrol + "Dialog", "talk", dialogue_choices=["0", "5"])
     readers = [panel["title"] for panel in surrender["panels"] if panel["kind"] == "nativeReader"]
-    d.test.assertEqual(["Flaming Fist patrol", "Flaming Fist patrol", "Flaming Fist escort", "Angelo Dosan", "Angelo Dosan"], readers)
+    d.test.assertEqual(
+        ["Flaming Fist patrol", "Flaming Fist patrol", "Flaming Fist escort", "Angelo Dosan", "Angelo Dosan"], readers
+    )
     d.test.assertEqual("jailed", d.string("plugin_cityCustodyState"))
     d.test.assertEqual("AR0607", currentArea(d))
     custody_data = read(d, d.object("cityCustody"), "custodyDefinitions", {})
@@ -6066,6 +6069,8 @@ def voletaConversations(d, *, quest_only=False):
     d.check(VOLETA_PREFIX + "noRewards", before == resources(d), gold=before[0], experience=before[1])
     d.saveAndReload("voleta-all-branches")
     d.check(VOLETA_PREFIX + "reload", entry == archive() and before == resources(d), originalJournal=11735)
+
+
 CHARM_PERSON_PREFIX = "baldursGate.charmPerson."
 CHARM_PERSON_BRANCHES = tuple(
     CHARM_PERSON_PREFIX + key for key in ("paid", "cancel", "resists", "charmed", "attack", "reload", "expires")
@@ -6216,7 +6221,9 @@ CASES += (
     ),
 )
 SOURCE_BRANCHES["res/maps/baldursGate/script.py:BaldursGateCharmPersonScroll.onUse"] = CHARM_PERSON_BRANCHES
-SOURCE_BRANCHES["res/maps/baldursGate/script.py:BaldursGateCharmBreakTrigger.trigger"] = (CHARM_PERSON_PREFIX + "attack",)
+SOURCE_BRANCHES["res/maps/baldursGate/script.py:BaldursGateCharmBreakTrigger.trigger"] = (
+    CHARM_PERSON_PREFIX + "attack",
+)
 
 SCAR_AUDIENCE_PREFIX = "baldursGate.scarAudience."
 
