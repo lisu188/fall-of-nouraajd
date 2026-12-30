@@ -949,13 +949,63 @@ void CMap::restorePublishedWaypoints() {
     routingChanged();
 }
 
+std::uint8_t CNavigationWalls::direction(Coords from, Coords to) {
+    if (from.z != to.z)
+        return 0;
+    const auto dx = static_cast<std::int64_t>(to.x) - from.x;
+    const auto dy = static_cast<std::int64_t>(to.y) - from.y;
+    if (dy == 0)
+        return dx == 1 ? East : dx == -1 ? West : 0;
+    if (dx == 0)
+        return dy == 1 ? South : dy == -1 ? North : 0;
+    return 0;
+}
+
+std::uint8_t CNavigationWalls::at(Coords coords) const {
+    const auto it = sides.find(coords);
+    return it == sides.end() ? 0 : it->second;
+}
+
+bool CNavigationWalls::blocks(Coords from, Coords to) const { return (at(from) & direction(from, to)) != 0; }
+
+void CMap::setNavigationWalls(const std::vector<std::array<int, 5>> &walls) {
+    auto next = std::make_shared<CNavigationWalls>();
+    std::lock_guard lock(navigationMutex);
+    for (const auto &[x, y, z, otherX, otherY] : walls) {
+        const Coords rawFrom(x, y, z), rawTo(otherX, otherY, z);
+        const auto from = normalizeCoords(rawFrom), to = normalizeCoords(rawTo);
+        const auto side = CNavigationWalls::direction(from, to);
+        if (!side || side != CNavigationWalls::direction(rawFrom, rawTo))
+            throw std::invalid_argument("A navigation wall must separate adjacent cardinal cells within one map copy");
+        next->sides[from] |= side;
+        next->sides[to] |= CNavigationWalls::direction(to, from);
+    }
+    if (navigationWalls ? navigationWalls->sides == next->sides : walls.empty())
+        return;
+    navigationWalls = walls.empty() ? nullptr : std::move(next);
+    bumpNavigationRevision();
+    routingChanged();
+}
+
+std::uint8_t CMap::navigationWallsAt(Coords coords) const {
+    std::lock_guard lock(navigationMutex);
+    return navigationWalls ? navigationWalls->at(normalizeCoords(coords)) : 0;
+}
+
+bool CMap::isNavigationBlocked(Coords from, Coords to) const {
+    std::lock_guard lock(navigationMutex);
+    return navigationWalls && navigationWalls->blocks(normalizeCoords(from), normalizeCoords(to));
+}
+
 std::vector<Coords> CMap::getNavigationNeighbors(Coords coords, bool includeSelf) const {
     std::lock_guard lock(navigationMutex);
     coords = normalizeCoords(coords);
     auto neighbors = getAdjacentCoords(coords, includeSelf);
 
-    auto add_unique = [&neighbors, this](Coords candidate) {
+    auto add_unique = [&neighbors, this, coords](Coords candidate) {
         candidate = normalizeCoords(candidate);
+        if (navigationWalls && navigationWalls->blocks(coords, candidate))
+            return;
         if (std::ranges::find(neighbors, candidate) == neighbors.end()) {
             neighbors.push_back(candidate);
         }
@@ -1883,7 +1933,7 @@ vstd::task<void> CMap::moveOwnedAsync(std::shared_ptr<CMap> map, CMovementPresen
                 controller_ptr->interrupt(creature);
                 continue;
             }
-            if (!map->canStep(target)) {
+            if (map->isNavigationBlocked(current, target) || !map->canStep(target)) {
                 controller_ptr->interrupt(creature);
                 continue;
             }
@@ -1900,7 +1950,8 @@ vstd::task<void> CMap::moveOwnedAsync(std::shared_ptr<CMap> map, CMovementPresen
                 }
                 if (!canApplyDeferredMoveWork() || creature->getController() != controller_ptr ||
                     !is_active_creature(creature) || map->normalizeCoords(creature->getCoords()) != current ||
-                    !map->canStep(target) || (player_controller && player_controller->getMovementSuspended())) {
+                    map->isNavigationBlocked(current, target) || !map->canStep(target) ||
+                    (player_controller && player_controller->getMovementSuspended())) {
                     controller_ptr->interrupt(creature);
                     continue;
                 }
@@ -2410,10 +2461,14 @@ Coords CMap::normalizeCoords(Coords coords) const {
 }
 
 std::vector<Coords> CMap::getAdjacentCoords(Coords coords, bool includeSelf) const {
+    const auto walls = navigationWallsAt(coords);
+    const auto origin = walls ? normalizeCoords(coords) : coords;
     std::vector<Coords> adjacent;
     adjacent.reserve(includeSelf ? 5 : 4);
     auto add = [&](Coords candidate) {
         candidate = normalizeCoords(candidate);
+        if (walls && (walls & CNavigationWalls::direction(origin, candidate)))
+            return;
         if (std::ranges::find(adjacent, candidate) == adjacent.end())
             adjacent.push_back(candidate);
     };

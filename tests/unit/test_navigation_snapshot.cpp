@@ -30,6 +30,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include <climits>
 #include <chrono>
 #include <future>
+#include <iostream>
 #include <random>
 #include <thread>
 #include <pybind11/embed.h>
@@ -458,6 +459,108 @@ void testChunkClearDoesNotWaitForCellConstruction() {
     expect_true(budget->peak() <= budget->limit(), "chunk construction retains the shared allocation limit");
 }
 
+void testWallsSeparateWalkableNeighborsAndRetireCachedRoutes() {
+    Fixture fixture(4);
+    const Coords from(1, 1, 0), to(2, 1, 0);
+    auto &map = *fixture.map;
+    auto original = fixture.snapshot();
+    const auto direct = CNavigationSearch::findPath(original, from, to);
+    expect_true(direct.status == CNavigationSearchStatus::Found && direct.cost == 1, "adjacent cells start connected");
+    const auto revision = map.getNavigationRevision();
+    map.setNavigationWalls({{1, 1, 0, 2, 1}, {1, 1, 0, 1, 2}});
+    auto split = fixture.snapshot();
+    expect_true(map.getNavigationRevision() != revision && !original->isCurrent() && split != original,
+                "installing a partition invalidates existing paths and snapshots");
+    expect_true(map.canStep(from) && map.canStep(to) && split->canStep(from) && split->canStep(to),
+                "a wall blocks a crossing without consuming either floor");
+    auto separated = [&](Coords u, Coords v) {
+        const auto live = map.getNavigationNeighbors(u, true);
+        const auto next = flattened(split->neighbors(u));
+        const auto incoming = flattened(split->neighbors(v, true));
+        return std::ranges::contains(live, u) && !std::ranges::contains(live, v) && !std::ranges::contains(next, v) &&
+               !std::ranges::contains(incoming, u) && map.getNavigationNeighbors(u) == next;
+    };
+    expect_true(separated(from, to) && separated(to, from) && separated(from, Coords(1, 2, 0)) &&
+                    separated(Coords(1, 2, 0), from),
+                "the live map and both snapshot directions agree at wall corners");
+    const auto detour = CNavigationSearch::findPath(split, from, to);
+    expect_true(detour.status == CNavigationSearchStatus::Found && detour.cost == 3 && detour.path.size() == 3,
+                "navigation must go around the north end of the wall");
+    map.setNavigationWalls({{1, 2, 0, 1, 1}, {2, 1, 0, 1, 1}, {1, 1, 0, 2, 1}});
+    expect_true(fixture.snapshot() == split && split->isCurrent(),
+                "order, reversed endpoints and duplicates do not disturb cached paths");
+    for (const std::array<int, 5> bad :
+         {std::array{1, 1, 0, 1, 1}, std::array{1, 1, 0, 2, 2}, std::array{INT_MIN, 1, 0, INT_MAX, 1}}) {
+        bool rejected = false;
+        try {
+            map.setNavigationWalls({{3, 1, 0, 4, 1}, bad});
+        } catch (const std::invalid_argument &) {
+            rejected = true;
+        }
+        expect_true(rejected && fixture.snapshot() == split && separated(from, to),
+                    "invalid input cannot replace the last valid wall set");
+    }
+    map.registerNavigationEdge({from, to, true, true});
+    split = fixture.snapshot();
+    expect_true(separated(from, to) && separated(to, from), "a duplicate connector cannot reopen a wall");
+    map.setNavigationWalls({});
+    auto open = fixture.snapshot();
+    expect_true(!split->isCurrent() && std::ranges::contains(map.getNavigationNeighbors(from), to) &&
+                    CNavigationSearch::findPath(open, from, to).cost == 1,
+                "clearing an opt-in wall restores ordinary adjacency");
+
+    map.setWrapX({{0, 1}});
+    map.setNavigationWalls({{6, 1, 0, 7, 1}});
+    split = fixture.snapshot();
+    expect_true(separated(from, to) && separated(to, from) && map.isNavigationBlocked(Coords(6, 1, 0), to),
+                "wrapped aliases must address the same partition as the canonical cells");
+    map.setNavigationWalls({{1, 1, 0, 2, 1}});
+    expect_true(fixture.snapshot() == split, "canonical wall input must preserve an equivalent wrapped snapshot");
+    bool rejected = false;
+    try {
+        map.setNavigationWalls({{4, 1, 0, 5, 1}});
+    } catch (const std::invalid_argument &) {
+        rejected = true;
+    }
+    expect_true(rejected && fixture.snapshot() == split, "a wall across a wrap seam cannot silently disappear");
+}
+
+void testPartitionedRouteWorkIsBoundedByCellCount() {
+    constexpr int width = 32, height = 16, cells = width * height;
+    Fixture fixture(width - 1);
+    auto &map = *fixture.map;
+    map.setYBounds({{0, height - 1}});
+    const Coords start(0, 0, 0), goal(0, height - 1, 0);
+    const auto direct = CNavigationSearch::findPath(fixture.snapshot(), start, goal);
+    expect_true(direct.status == CNavigationSearchStatus::Found && direct.cost == height - 1,
+                "ordinary floor has a direct vertical path");
+
+    // Alternate row openings at the far and near ends. The unique route visits every cell.
+    std::vector<std::array<int, 5>> walls;
+    for (int y = 0; y + 1 < height; ++y)
+        for (int x = 0; x < width; ++x)
+            if (x != (y % 2 == 0 ? width - 1 : 0))
+                walls.push_back({x, y, 0, x, y + 1});
+    map.setNavigationWalls(walls);
+    auto split = fixture.snapshot();
+    const auto route = CNavigationSearch::findPath(split, start, goal);
+    const auto &work = route.statistics;
+    expect_true(route.status == CNavigationSearchStatus::Found && route.path.size() == cells - 1 &&
+                    route.cost == cells - 1 && route.firstStep == Coords(1, 0, 0),
+                "navigation must pass every alternating gap");
+    // The search can also discover one blocked exterior neighbor per boundary side.
+    expect_true(work.records <= cells + 2 * (width + height) && work.expansions <= cells &&
+                    work.neighborCalls <= cells && work.costCalls <= 2 * cells && work.reopened == 0,
+                "a one-cell corridor takes at most one expansion and two passable transitions per cell");
+    std::cout << "partitioned " << cells << " cells, " << walls.size() << " walls, " << work.records << " records, "
+              << work.expansions << " expansions, " << work.costCalls << " priced neighbors\n";
+    map.setNavigationWalls(walls);
+    expect_true(fixture.snapshot() == split, "reinstalling unchanged walls must retain the snapshot");
+    map.setNavigationWalls({});
+    expect_true(CNavigationSearch::findPath(fixture.snapshot(), start, goal).path == direct.path,
+                "removing walls returns the exact original path");
+}
+
 void testNeighborsAndConnectorLowerBounds() {
     Fixture fixture;
     auto add = [&](Coords from, Coords to, bool bidirectional = false) {
@@ -766,6 +869,8 @@ int main() {
     testReindexedOccupancyLookupKeepsLocalProbeBudget();
     testConfigAndFactoryInvalidation();
     testChunkClearDoesNotWaitForCellConstruction();
+    testWallsSeparateWalkableNeighborsAndRetireCachedRoutes();
+    testPartitionedRouteWorkIsBoundedByCellCount();
     testNeighborsAndConnectorLowerBounds();
     testConnectorCostsRemainDirectedFrozenAndWide();
     testWeightedWrappedMapOracle();
