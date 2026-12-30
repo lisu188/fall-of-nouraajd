@@ -872,9 +872,7 @@ std::shared_ptr<CItem> CMonsterFightController::getLeastPowerfulItemWithTag(std:
     auto cmp = [](const std::shared_ptr<CItem> &a, const std::shared_ptr<CItem> &b) {
         return a->getPower() < b->getPower();
     };
-    auto pred = [tag](const std::shared_ptr<CItem> &it) {
-        return it->hasTag(tag);
-    };
+    auto pred = [tag](const std::shared_ptr<CItem> &it) { return it->hasTag(tag); };
     std::set<std::shared_ptr<CItem>> items = cr->getItems();
     auto rng = items | std::views::filter(pred);
     auto max = std::ranges::min_element(rng, cmp);
@@ -1303,6 +1301,7 @@ void CPlayerFightController::start(std::shared_ptr<CCreature> me, std::shared_pt
     controlledCreature = me;
     auto context = map->getGame()->getContext();
     encounterGeneration = context->captureTransitionGeneration();
+    encounterBinding = map->getGame()->getMapBindingEpoch();
     hasEncounterGeneration = true;
     fightPanel = me->getGame()->createObject<CGameFightPanel>("fightPanel");
     fightPanel->resetCancellation();
@@ -1337,23 +1336,37 @@ vstd::task<bool> CPlayerFightController::controlAsync(std::shared_ptr<CCreature>
         cancelled = true;
         co_return false;
     }
-
     confirmedOpponent.reset();
+    const auto stop = co_await vstd::thisTaskStopToken();
     auto panel = fightPanel;
-    auto selection = co_await panel->selectInteractionAsync();
-    if (fightPanel != panel || hasCancelledContext(me) || !selection || !selection->target ||
-        !selection->target->isAlive() ||
-        me->getMap()->getObjectByName(selection->target->getName()) != selection->target) {
-        cancelled = true;
+    const auto installed = me->getFightController();
+    auto choice = co_await panel->selectActionAsync();
+    const auto canAct = [&] {
+        return !stop.stop_requested() && fightPanel == panel && me->getFightController() == installed &&
+               !hasCancelledContext(me) && panel->canCommit(me, choice) &&
+               me->getMap()->getObjectByName(choice.target->getName()) == choice.target;
+    };
+    bool valid = canAct();
+    const bool present = valid && panel->canPresent();
+    const bool selfTarget = present && choice.action->effectRoutesToCaster(choice.action->getEffect());
+    if (present) {
+        co_await panel->presentAttackAsync(selfTarget);
+        valid = canAct();
+    }
+    if (!valid) {
+        if (fightPanel == panel)
+            cancelled = true;
         co_return false;
     }
-    const auto available = me->getEffectiveInteractions();
-    if (!available.contains(selection->action)) {
-        cancelled = true;
-        co_return false;
+    auto victim = selfTarget ? me : choice.target;
+    const int beforeHp = present ? victim->getHp() : 0;
+    confirmedOpponent = choice.target;
+    me->useAction(choice.action, choice.target);
+    if (present && fightPanel == panel && !hasCancelledContext(me)) {
+        panel->recordHit(victim, beforeHp);
+        if (me->isAlive() && choice.target->isAlive())
+            co_await panel->presentHitAsync(victim);
     }
-    confirmedOpponent = selection->target;
-    me->useAction(selection->action, selection->target);
     co_return true;
 }
 
@@ -1383,8 +1396,10 @@ bool CPlayerFightController::isCancelled(std::shared_ptr<CCreature> me, std::sha
 
 void CPlayerFightController::setOpponents(std::shared_ptr<CCreature> me,
                                           const std::vector<std::shared_ptr<CCreature>> &opponents) {
-    if (fightPanel && !opponents.empty()) {
-        fightPanel->setEnemies(opponents);
+    if (const auto panel = fightPanel) {
+        panel->setEnemies(opponents);
+        if (!panel->getEnemy())
+            panel->cancel();
     }
 }
 
@@ -1408,7 +1423,7 @@ bool CPlayerFightController::hasCancelledContext(std::shared_ptr<CCreature> me) 
     }
 
     auto game = me->getGame();
-    if (!game || game->getMap() != startedMap) {
+    if (!game || game->getMap() != startedMap || game->getMapBindingEpoch() != encounterBinding) {
         return true;
     }
     auto context = game->getContext();

@@ -92,7 +92,8 @@ struct MapFixture {
 class NotificationCountProbe : public CGameObject {
     V_META(NotificationCountProbe, CGameObject, V_METHOD(NotificationCountProbe, onPropertyChanged, void, std::string),
            V_METHOD(NotificationCountProbe, onPropertiesChanged, void, std::set<std::string>),
-           V_METHOD(NotificationCountProbe, onInventoryChanged))
+           V_METHOD(NotificationCountProbe, onInventoryChanged),
+           V_METHOD(NotificationCountProbe, onObjectChanged, void, Coords))
 
   public:
     void onPropertyChanged(std::string property_name) {
@@ -106,6 +107,9 @@ class NotificationCountProbe : public CGameObject {
     }
 
     void onInventoryChanged() { ++inventory_changed_calls; }
+    void onObjectChanged(Coords coords) { changedCells.push_back(coords); }
+
+    std::vector<Coords> changedCells;
 
     int property_changed_calls = 0;
     int properties_changed_calls = 0;
@@ -504,6 +508,57 @@ void test_irrelevant_metadata_activity_does_not_invalidate_navigation() {
                 "irrelevant object metadata changes should keep the spatial cache entry intact");
 }
 
+void testRemovalVisitsOnlyTheRegisteredCoordinate() {
+    auto fixture = make_open_map(32, 16);
+    for (int i = 0; i < 512; ++i) {
+        const Coords coords(i % 32, i / 32, 0);
+        add_object(fixture, make_object(fixture, "removeMarker" + std::to_string(i), coords));
+        add_object(fixture, make_object(fixture, "keepMarker" + std::to_string(i), coords));
+    }
+    const auto revision = fixture.map->getNavigationRevision();
+    performance_guard::resetMapCoordinateLookupProbe();
+    fixture.map->removeObjects([](const auto &object) { return object->getName().starts_with("removeMarker"); });
+    const auto inspected = performance_guard::mapCoordinateLookupProbeCount();
+    performance_guard::disableMapCoordinateLookupProbe();
+    std::cout << "Coordinate entries inspected for 512 removals=" << inspected << "/1024\n";
+    expect_true(inspected >= 512 && inspected <= 1024, "removal should visit only the two collocated candidates");
+    expect_true(fixture.map->getObjects().size() == 512 && fixture.map->getObjectCacheEntryCountForTesting() == 512 &&
+                    fixture.map->getNavigationRevision() == revision + 512,
+                "removing half the objects must keep one cache entry and one revision per change");
+    for (int i = 0; i < 512; ++i) {
+        const auto remaining = fixture.map->getObjectsAtCoords(Coords(i % 32, i / 32, 0));
+        expect_true(remaining.size() == 1 && (*remaining.begin())->getName() == "keepMarker" + std::to_string(i),
+                    "a collocated survivor must stay in the coordinate cache");
+    }
+}
+
+void testRemovalHandlesStalePositionAndDuplicateNotice() {
+    auto fixture = make_open_map(4, 3);
+    auto marker = make_object(fixture, "movedMarker", ZERO);
+    auto neighbor = make_object(fixture, "survivor", EAST);
+    add_object(fixture, marker);
+    add_object(fixture, neighbor);
+    fixture.map->objectMoved(marker, ZERO, EAST);
+    fixture.map->removeObject(marker);
+    expect_true(fixture.map->getObjectCacheEntryCountForTesting() == 1 &&
+                    fixture.map->getObjectsAtCoords(EAST).contains(neighbor),
+                "removal with a stale position must clear only the registered name");
+    add_object(fixture, marker);
+    fixture.map->objectMoved(marker, SOUTH, EAST);
+    fixture.map->removeObject(marker);
+    expect_true(fixture.map->getObjectCacheEntryCountForTesting() == 1 && fixture.map->getObjectsAtCoords(ZERO).empty(),
+                "removal after an out-of-order movement notification must clear all entries for the name");
+    fixture.map->setWrapX({{0, 1}});
+    auto wrapped = make_object(fixture, "wrappedMarker", Coords(-3, 0, 0));
+    add_object(fixture, wrapped);
+    expect_true(fixture.map->getObjectsAtCoords(EAST).contains(wrapped),
+                "the wrapped coordinate must share the survivor's cell");
+    fixture.map->removeObject(wrapped);
+    expect_true(fixture.map->getObjectCacheEntryCountForTesting() == 1 &&
+                    fixture.map->getObjectsAtCoords(EAST).contains(neighbor),
+                "wrapped removal must leave the neighboring object on its normalized square");
+}
+
 void test_coordinate_cache_lookup_cardinality_and_move_updates() {
     auto fixture = make_open_map(12, 12);
     const Coords hotspot(4, 4, 0);
@@ -606,6 +661,30 @@ void testRetainedPlayerHasOneSpatialEntryPerMap() {
         performance_guard::disableMapCoordinateLookupProbe();
         std::swap(old, next);
     }
+
+    const Coords destination(1, 1, 0);
+    for (int i = 0; i < 16; ++i)
+        add_object(first, make_object(first, "stationary" + std::to_string(i), Coords(2, 2, 0)));
+    enter(second.map, destination);
+    expect_true(first.map->getLocationByName("player") == old && second.map->getLocationByName("player") == destination,
+                "named lookups must use the player's position in the queried map");
+    CTypes::register_type_metadata<NotificationCountProbe, CGameObject>();
+    auto probe = std::make_shared<NotificationCountProbe>();
+    first.map->connect("objectChanged", probe, "onObjectChanged");
+    performance_guard::resetMapCoordinateLookupProbe();
+    auto detached = first.map->detachPlayer();
+    const auto inspected = performance_guard::mapCoordinateLookupProbeCount();
+    performance_guard::disableMapCoordinateLookupProbe();
+    vstd::event_loop<>::instance()->runReady();
+    first.map->disconnect("objectChanged", probe, "onObjectChanged");
+    std::cout << "Retained player removal probes=" << inspected << " budget=1\n";
+    expect_true(inspected == 1, "detaching a retained player must inspect only its local coordinate bucket");
+    expect_true(probe->changedCells == std::vector<Coords>{old},
+                "a retained map must invalidate the cell its player occupied on that map");
+    expect_true(detached == player && first.map->getObjectCacheEntryCountForTesting() == 16 &&
+                    first.map->getObjectsAtCoords(old).empty() && player->getMap() == second.map &&
+                    second.map->getObjectsAtCoords(destination).contains(player),
+                "detaching the retained registration must leave the active player in place");
     game->getContext()->shutdown();
 }
 
@@ -2822,6 +2901,8 @@ void run_engine_hotspot_performance_tests() {
     test_relevant_tile_change_invalidates_target_navigation();
     test_navigation_edge_removal_invalidates_target_navigation();
     test_irrelevant_metadata_activity_does_not_invalidate_navigation();
+    testRemovalVisitsOnlyTheRegisteredCoordinate();
+    testRemovalHandlesStalePositionAndDuplicateNotice();
     test_coordinate_cache_lookup_cardinality_and_move_updates();
     testRetainedPlayerHasOneSpatialEntryPerMap();
     test_moderate_actor_map_move_turn_state_and_revision_bounds();

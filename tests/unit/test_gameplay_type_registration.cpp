@@ -160,6 +160,15 @@ static_assert(std::same_as<CWrapper<CPotion>::meta_base_type, CPotion>);
 static_assert(std::same_as<CMapStringInt::meta_type, CMapStringInt>);
 static_assert(std::same_as<CMapStringInt::meta_base_type, CGameObject>);
 
+template <typename Target> bool rejectsIncompatibleCast(const std::any &source) {
+    try {
+        static_cast<void>(vstd::any_cast<Target>(source));
+        return false;
+    } catch (const std::bad_any_cast &) {
+        return true;
+    }
+}
+
 template <typename Derived, typename Base> void checkInferredBaseConversions(const std::shared_ptr<Derived> &object) {
     using DerivedPointer = std::shared_ptr<Derived>;
     using BasePointer = std::shared_ptr<Base>;
@@ -198,12 +207,12 @@ template <typename Derived, typename Base> void checkInferredBaseConversions(con
                 "inferred map conversions preserve empty collections");
 
     const auto other = std::make_shared<Base>();
-    expect_true(vstd::any_cast<DerivedPointer>(std::any(other)) == nullptr,
+    expect_true(rejectsIncompatibleCast<DerivedPointer>(other),
                 "an inferred downcast rejects an object with the wrong dynamic type");
-    expect_true(vstd::any_cast<DerivedSet>(std::any(BaseSet{other})) == DerivedSet{nullptr},
-                "a failed inferred set downcast preserves the existing null-element behavior");
-    expect_true(vstd::any_cast<DerivedMap>(std::any(BaseMap{{"other", other}})) == DerivedMap{{"other", nullptr}},
-                "a failed inferred map downcast preserves the key and produces a null value");
+    expect_true(rejectsIncompatibleCast<DerivedSet>(BaseSet{base, other}),
+                "an inferred set downcast rejects a non-null entry with the wrong dynamic type");
+    expect_true(rejectsIncompatibleCast<DerivedMap>(BaseMap{{"object", base}, {"other", other}}),
+                "an inferred map downcast rejects a non-null value with the wrong dynamic type");
 }
 
 void testInferredRegistrationPreservesEveryAncestor() {

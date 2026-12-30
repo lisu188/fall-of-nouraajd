@@ -8754,6 +8754,8 @@ class GameTest(unittest.TestCase):
         self.assertEqual(9, ritual_map.getTurn())
         self.assertTrue(store.contains("test", "camp"))
         self.assertTrue(store.get("test", "camp") == game_map)
+        self.assertEqual(coords_tuple(origin), coords_tuple(game_map.getLocationByName("player")))
+        self.assertIn(player, game_map.getObjectsAtCoords(origin))
         self.assertEqual(
             (ritual_map.getEntryX(), ritual_map.getEntryY(), ritual_map.getEntryZ()),
             coords_tuple(player.getCoords()),
@@ -8780,6 +8782,9 @@ class GameTest(unittest.TestCase):
         self.assertEqual(9, restored_map.getTurn())
         self.assertTrue(restored_map.getPlayer() == player)
         self.assertEqual(coords_tuple(return_target), coords_tuple(player.getCoords()))
+        self.assertEqual(coords_tuple(return_target), coords_tuple(restored_map.getLocationByName("player")))
+        self.assertNotIn(player, restored_map.getObjectsAtCoords(origin))
+        self.assertIn(player, restored_map.getObjectsAtCoords(return_target))
         self.assertEqual(1, count_player_objects(restored_map))
         self.assertEqual("Idle", scene_manager.getTransitionStateName())
 

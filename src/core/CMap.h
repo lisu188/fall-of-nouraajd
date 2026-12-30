@@ -363,6 +363,7 @@ class CMap : public CGameObject {
 
     void replaceObjectsLocked(const auto &objects);
     void registerObjectLocked(const std::shared_ptr<CMapObject> &object);
+    Coords indexedCoordsLocked(const std::string &name, const std::shared_ptr<CMapObject> &object) const;
     void renameObject(CGameObject &object, std::string name);
     std::unordered_map<std::string, std::shared_ptr<CMapObject>> mapObjects;
     struct ObjectSnapshot;
@@ -375,6 +376,7 @@ class CMap : public CGameObject {
     std::shared_ptr<const SimulationSnapshot> getSimulationSnapshot();
     SimulationCursor simulationObjects();
     void invalidateObjectSnapshot();
+    void eraseObjectCoordinate(const std::string &registeredName, Coords coords);
     void invalidateSimulationSelection();
 
     std::unordered_multimap<Coords, std::string> mapObjectsCache;

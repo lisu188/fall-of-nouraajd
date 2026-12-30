@@ -26,6 +26,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "core/CSerialization.h"
 #include "object/CGameObject.h"
 #include <atomic>
+#include <string_view>
 
 class CMap;
 class CConfigurationProvider;
@@ -71,6 +72,9 @@ class CObjectHandler : public CGameObject {
     std::shared_ptr<T> createObject(std::shared_ptr<CGame> game) {
         return vstd::cast<T>(_createObject(game, T::static_meta()->name()));
     }
+
+    // Construct one inline class or configured ref without adding a temporary id to the registry.
+    std::shared_ptr<CGameObject> createObjectFromString(const std::shared_ptr<CGame> &game, std::string_view text);
 
     template <fn::GameObjectDerived T> std::shared_ptr<T> clone(std::shared_ptr<T> object) {
         return vstd::cast<T>(_clone(object));
