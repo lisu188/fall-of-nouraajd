@@ -62,6 +62,11 @@ struct CMapTransitionRequest {
     // before the map swap. Loading/rejection never calls it; completion reports every exit.
     std::function<void()> beforePlayerEntry;
     std::function<void(bool)> onFinished;
+
+    // Independent instance keys opt out of the shared anchor. An explicit target is an exact lookup,
+    // including "" for the default instance. A miss loads a fresh copy instead of reusing a different one.
+    std::optional<std::string> sourceInstanceId;
+    std::optional<std::string> targetInstanceId;
 };
 
 namespace scene_detail {

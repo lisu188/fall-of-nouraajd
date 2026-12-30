@@ -53,7 +53,9 @@ class PlayerControllerSuspensionSourceTest(unittest.TestCase):
 
     def testCacheRestorationPreservesActualControllersAndCommitChecksSuspension(self):
         source = (ROOT / "src/core/CMap.cpp").read_text(encoding="utf-8")
-        body = functionBody(source, "std::shared_ptr<CPlayer> CMap::getPlayer()")
+        cached = functionBody(source, "std::shared_ptr<CPlayer> CMap::getPlayer()")
+        self.assertIn("adoptRegisteredPlayer(candidate)", cached)
+        body = functionBody(source, "void CMap::adoptRegisteredPlayer(")
         for class_name, getter, setter in (
             ("CPlayerController", "getController", "setController"),
             ("CPlayerFightController", "getFightController", "setFightController"),
@@ -62,9 +64,9 @@ class PlayerControllerSuspensionSourceTest(unittest.TestCase):
                 body,
                 r"if \(!std::dynamic_pointer_cast<"
                 + class_name
-                + r">\(player->"
+                + r">\(restoredPlayer->"
                 + getter
-                + r"\(\)\)\)\s*\{\s*player->"
+                + r"\(\)\)\)\s*\{\s*restoredPlayer->"
                 + setter,
             )
         self.assertGreaterEqual(source.count("player_controller->getMovementSuspended()"), 2)

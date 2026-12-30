@@ -18,7 +18,7 @@ def load(self, context):
             self.setNumericProperty("observedY", coords.y)
             self.setNumericProperty("observedZ", coords.z)
 
-    # TODO: replace with onLoad event
+    # Turn zero survives a save taken before play. Loading a later save must not spawn a second party.
     @trigger(context, "onTurn", "triggerAnchor")
     class TurnTrigger(CTrigger):
         def trigger(self, object, event):

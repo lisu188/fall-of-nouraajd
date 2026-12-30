@@ -354,23 +354,7 @@ std::string CGameInventoryPanel::getSelectionDetails(std::shared_ptr<CGui> gui) 
             comparison += "\n\nItem bonus changes versus " + (equipped ? equipped->getLabel() : "empty slot") + ":";
             auto bonus = item->getBonus();
             auto previous = equipped ? equipped->getBonus() : nullptr;
-            bool changed = false;
-            if (bonus) {
-                bonus->meta()->for_all_properties(bonus, [&](auto property) {
-                    if (property->value_type() != std::type_index(typeid(int))) {
-                        return;
-                    }
-                    const auto key = property->name();
-                    const int difference =
-                        bonus->getNumericProperty(key) - (previous ? previous->getNumericProperty(key) : 0);
-                    if (difference != 0) {
-                        comparison += "\n" + CTooltipHandler::getStatLabel(key) + ": " + (difference > 0 ? "+" : "") +
-                                      std::to_string(difference);
-                        changed = true;
-                    }
-                });
-            }
-            if (!changed) {
+            if (!CTooltipHandler::appendStatChanges(comparison, bonus, previous)) {
                 comparison += "\nNo numeric item bonus changes.";
             }
         }

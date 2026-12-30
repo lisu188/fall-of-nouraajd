@@ -38,6 +38,10 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include <vector>
 
 struct CRandomMapGeneratorTestAccess {
+    static void installTerrain(std::shared_ptr<CMap> &map, const rdg::Dungeon &dungeon) {
+        CRandomMapGenerator::installTerrain(map, dungeon);
+    }
+
     static void generateTiles(std::shared_ptr<CMap> &map, const rdg::Dungeon &dungeon) {
         CRandomMapGenerator::generateTiles(map, dungeon);
     }
@@ -226,6 +230,45 @@ void testRandomDungeonTilesMatchIndividualCreation() {
     tile->setMovementCost(tile->getMovementCost() + 1);
     expect_true(actual->getRoutingEpoch() == actual_epoch + 1 && reference->getRoutingEpoch() == reference_epoch,
                 "generated tiles invalidate their owning map even while another map is active in the game");
+
+    options = CRandomMapGenerator::defaultDungeonOptions();
+    expect_true(options.n_rows == 555 && options.n_cols == 555 && options.corridor_layout == rdg::CorridorLayout::BENT,
+                "sync and async map generation must share the original production defaults");
+    options.n_rows = 33;
+    options.n_cols = 35;
+    auto build = [&] {
+        auto map = std::make_shared<CMap>();
+        map->setGame(game);
+        std::mt19937 terrain_rng{123};
+        vstd::rng() = before_rng;
+        const auto terrain = rdg::create_dungeon(options, terrain_rng);
+        CSerialization::NameFixtureScopeForTests names(912);
+        CRandomMapGeneratorTestAccess::installTerrain(map, terrain);
+        const auto entry = map->getEntry();
+        if (options.add_stairs) {
+            expect_true(
+                std::ranges::any_of(terrain.getStairs(),
+                                    [&](const auto &stair) { return entry == Coords(stair.row, stair.col, 0); }),
+                "the selected entry must be an actual stair on the generated floor");
+        } else {
+            expect_true(terrain.getStairs().empty() && entry.z == 0 && terrain.cellAt(entry.x, entry.y).isOpenspace() &&
+                            vstd::rng() == before_rng,
+                        "a stairless dungeon must have a walkable entry without a random pick");
+        }
+        return map;
+    };
+    const auto first = build();
+    const auto second = build();
+    expect_true(first->getEntry() == second->getEntry() && first->getTiles().size() == 33 * 35 &&
+                    second->getTiles().size() == 33 * 35 && first->getNavigationRevision() == 1 &&
+                    second->getNavigationRevision() == 1,
+                "seeded small maps must preserve entry, tile count and a single terrain installation");
+    for (const auto &cell : first->getTiles()) {
+        expect_true(second->getTile(cell->getCoords())->getTypeId() == cell->getTypeId(),
+                    "same-seed terrain must agree at every coordinate");
+    }
+    options.add_stairs = 0;
+    build();
 }
 
 void testTileInstallationWorkBudget() {

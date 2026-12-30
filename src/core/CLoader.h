@@ -116,12 +116,18 @@ class CPluginLoader {
 
 class CRandomMapGenerator {
   public:
-    static std::shared_ptr<CMap> loadRandomMap(const std::shared_ptr<CGame> &game);
+    static rdg::Options defaultDungeonOptions();
 
-    static vstd::task<std::shared_ptr<CMap>> loadRandomMapAsync(std::weak_ptr<CGame> game);
+    static std::shared_ptr<CMap> loadRandomMap(const std::shared_ptr<CGame> &game,
+                                               rdg::Options options = defaultDungeonOptions());
+
+    static vstd::task<std::shared_ptr<CMap>> loadRandomMapAsync(std::weak_ptr<CGame> game,
+                                                                rdg::Options options = defaultDungeonOptions());
 
   private:
     friend struct CRandomMapGeneratorTestAccess;
+
+    static void installTerrain(std::shared_ptr<CMap> &map, const rdg::Dungeon &dungeon);
 
     static void generateTiles(std::shared_ptr<CMap> &map, const rdg::Dungeon &dungeon);
 

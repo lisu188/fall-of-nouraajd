@@ -244,11 +244,12 @@ class PermanentPlayerDefeatSourceTest(unittest.TestCase):
         source = self.source("src/core/CMap.cpp")
         cached = cppRegion(source, "std::shared_ptr<CPlayer> CMap::getPlayer()")
         restored = cppRegion(source, "bool CMap::restorePlayerAfterLoad(")
-        self.assertIn("!std::dynamic_pointer_cast<CPlayerController>(player->getController())", cached)
-        self.assertIn("!std::dynamic_pointer_cast<CPlayerFightController>(player->getFightController())", cached)
-        self.assertIn("!std::dynamic_pointer_cast<CPlayerController>(restoredPlayer->getController())", restored)
+        self.assertIn("adoptRegisteredPlayer(candidate)", cached)
+        self.assertIn("adoptRegisteredPlayer(restoredPlayer)", restored)
+        adoption = cppRegion(source, "void CMap::adoptRegisteredPlayer(")
+        self.assertIn("!std::dynamic_pointer_cast<CPlayerController>(restoredPlayer->getController())", adoption)
         self.assertIn(
-            "!std::dynamic_pointer_cast<CPlayerFightController>(restoredPlayer->getFightController())", restored
+            "!std::dynamic_pointer_cast<CPlayerFightController>(restoredPlayer->getFightController())", adoption
         )
 
     def testFourRealNativeCasesAreRegisteredOnceAndUseSupportedJsonOperations(self):

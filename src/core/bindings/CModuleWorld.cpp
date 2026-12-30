@@ -308,6 +308,9 @@ void bindGraphicsAndWorld(py::module_ &m) {
         .def("registerNavigationEdge", &map_register_navigation_edge, py::arg("source"), py::arg("target"),
              py::arg("enabled") = true, py::arg("bidirectional") = false, py::arg("movementCost") = 1,
              py::arg("sourceObjectName") = py::none(), "Register a navigation edge for map pathing.")
+        .def("setVerticalRoute", &CMap::setVerticalRoute, py::arg("owner"), py::arg("first"), py::arg("lastLevel"),
+             py::arg("bidirectional") = true, py::arg("movementCost") = 1,
+             "Connect consecutive declared floors at a column. Replace only this owner's edges and report a change.")
         .def("hasNavigationEdge", &map_has_navigation_edge, py::arg("source"), py::arg("target"),
              py::arg("sourceObjectName") = py::none(), "Return whether a matching navigation edge exists.")
         .def("unregisterNavigationEdgesForObject", &CMap::unregisterNavigationEdgesForObject,
@@ -427,6 +430,17 @@ void bindGraphicsAndWorld(py::module_ &m) {
     py::class_<CRngHandler, CGameObject, std::shared_ptr<CRngHandler>>(m, "CRngHandler",
                                                                        "Random loot and encounter generator.")
         .def("addRandomLoot", addRandomLoot, "Generate random loot for a creature and apply/show it.")
+        .def(
+            "addRandomEncounter",
+            [](CRngHandler &handler, const std::shared_ptr<CMap> &map, int x, int y, int z, int value,
+               bool keepTemplateMovement) {
+                using Movement = CRngHandler::EncounterMovement;
+                handler.addEncounterWithMovement(map, x, y, z, value,
+                                                 keepTemplateMovement ? Movement::FromTemplate : Movement::Random);
+            },
+            py::arg("map"), py::arg("x"), py::arg("y"), py::arg("z"), py::arg("value"), py::kw_only(),
+            py::arg("keepTemplateMovement"),
+            "Place a party sharing one affiliation. Keep authored movement on request without changing combat AI.")
         .def("addRandomEncounter", &CRngHandler::addRandomEncounter,
              "Generate and place random enemy creatures on a map.");
 }
