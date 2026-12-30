@@ -38,6 +38,6 @@ record remaining time, configured bonuses, or actor identity. Loading preserves
 their existing initialization behavior instead of guessing an originating spell
 or changing which effects are active.
 
-New saves use schema 2. Older game builds reject that version rather than load it
-and silently discard effect references. The campaign-manifest schema is
-independent and remains unchanged.
+Schema 2 introduced effect references. New saves use [schema 3](serialization.md#saved-map-tiles)
+and keep the same effect graph. Older game builds reject unsupported save
+versions. The campaign-manifest schema is independent and remains unchanged.

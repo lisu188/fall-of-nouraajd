@@ -473,7 +473,7 @@ def unique_map_name(prefix):
 
 
 SAVE_FORMAT = "fall-of-nouraajd-save"
-SAVE_SCHEMA_VERSION = 2
+SAVE_SCHEMA_VERSION = 3
 SAVE_FIXTURE_DIR = REPO_ROOT / "tests" / "fixtures" / "save_compatibility"
 
 
@@ -3242,14 +3242,9 @@ def get_map_proxy_child_counts(g):
     ]
 
 
-def materialized_tile_type(game, game_map, coords):
-    game_map.getMovementCost(coords)
-    serialized_map = json.loads(game.jsonify(game_map))
-    for tile in serialized_map.get("properties", {}).get("tiles", []):
-        properties = tile.get("properties", {})
-        if (properties.get("posx"), properties.get("posy"), properties.get("posz")) == (coords.x, coords.y, coords.z):
-            return properties.get("typeId")
-    return None
+def materializedTileType(game_map, coords):
+    tile = game_map.getTile(coords.x, coords.y, coords.z)
+    return tile.getTypeId() if tile is not None else None
 
 
 MAPS_DIR = REPO_ROOT / "res/maps"
@@ -9664,7 +9659,8 @@ class GameTest(unittest.TestCase):
         player = game_map.getPlayer()
 
         initial_coords = game.Coords(-1, player.getCoords().y, 0)
-        self.assertEqual("WaterTile", materialized_tile_type(game, game_map, initial_coords))
+        initial_type = materializedTileType(game_map, initial_coords)
+        self.assertEqual("WaterTile", initial_type)
 
         save_name = unique_save_name("out_of_bounds_tile_override_regression")
         try:
@@ -9676,18 +9672,19 @@ class GameTest(unittest.TestCase):
             loaded_player = loaded_map.getPlayer()
 
             loaded_coords = game.Coords(25, loaded_player.getCoords().y, 0)
-            self.assertEqual("WaterTile", materialized_tile_type(game, loaded_map, loaded_coords))
+            loaded_type = materializedTileType(loaded_map, loaded_coords)
+            self.assertEqual("WaterTile", loaded_type)
 
             return True, json.dumps(
                 {
                     "save_slot": save_name,
                     "initial_out_of_bounds_tile": {
                         "coords": [initial_coords.x, initial_coords.y, initial_coords.z],
-                        "typeId": materialized_tile_type(game, game_map, initial_coords),
+                        "typeId": initial_type,
                     },
                     "loaded_out_of_bounds_tile": {
                         "coords": [loaded_coords.x, loaded_coords.y, loaded_coords.z],
-                        "typeId": materialized_tile_type(game, loaded_map, loaded_coords),
+                        "typeId": loaded_type,
                     },
                 }
             )

@@ -20,6 +20,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include <algorithm>
 #include <cctype>
+#include <limits>
 #include <map>
 #include <utility>
 #include <vector>
@@ -98,6 +99,40 @@ namespace {
 
 constexpr int LEGACY_SCHEMA_VERSION = 0;
 
+bool fitsTileInteger(const json &value) {
+    if (!value.is_number_integer())
+        return false;
+    if (value.is_number_unsigned())
+        return value.get<unsigned long long>() <= std::numeric_limits<int>::max();
+    const auto number = value.get<long long>();
+    return number >= std::numeric_limits<int>::min() && number <= std::numeric_limits<int>::max();
+}
+
+std::optional<std::string> validateTileRows(const json &snapshot, std::size_t &extraNodes) {
+    if (!snapshot["class"].is_string() || snapshot["class"].get<std::string>() != "CMap" ||
+        !snapshot["properties"].is_object())
+        return "saved tile palettes require a map snapshot";
+    const auto &palette = snapshot["tilePalette"];
+    const auto &rows = snapshot["properties"]["tiles"];
+    if (!palette.is_array() || palette.empty() || palette.size() > MAX_TILE_PROTOTYPES || !rows.is_array() ||
+        rows.size() > MAX_CONTAINER_ENTRIES)
+        return "invalid saved tile palette or placement array";
+    for (const auto &prototype : palette)
+        if (!isTilePrototype(prototype))
+            return "invalid saved tile prototype";
+    for (const auto &row : rows) {
+        if (row.is_object())
+            continue;
+        if (!row.is_array() || row.size() != 5 || !fitsTileInteger(row[0]) || row[0].get<int>() < 0 ||
+            row[0].get<std::size_t>() >= palette.size() || !row[1].is_string() || !fitsTileInteger(row[2]) ||
+            !fitsTileInteger(row[3]) || !fitsTileInteger(row[4]))
+            return "invalid saved tile placement";
+        // A complete tile has 15 nodes. Its placement already accounts for six of them.
+        extraNodes += 9;
+    }
+    return std::nullopt;
+}
+
 struct SourceDocument {
     int schemaVersion = SCHEMA_VERSION;
     std::shared_ptr<json> snapshot;
@@ -125,6 +160,7 @@ const std::map<int, Migration> &migrationRegistry() {
     static const std::map<int, Migration> registry = {
         {LEGACY_SCHEMA_VERSION, migrateLegacySchema},
         {1, migrateCurrentSchema},
+        {2, migrateCurrentSchema},
         {SCHEMA_VERSION, migrateCurrentSchema},
     };
     return registry;
@@ -152,10 +188,30 @@ std::expected<DecodedDocument, std::string> migrateToCurrentSnapshot(const Sourc
     if (*snapshotMapName != source.mapName) {
         return std::unexpected("save envelope mapName does not match snapshot mapName");
     }
+    if (source.schemaVersion < 3 && (*snapshot)->contains("tilePalette"))
+        return std::unexpected("saved tile palettes require schema version 3");
     return DecodedDocument{*snapshot, source.mapName, source.encoding};
 }
 
 } // namespace
+
+bool isTilePrototype(const json &value) {
+    if (!value.is_object() || value.size() != 2 || !value["class"].is_string() ||
+        value["class"].get<std::string>() != "CTile")
+        return false;
+    const auto &props = value["properties"];
+    if (!props.is_object() || props.size() != 8 || !props["canStep"].is_boolean() ||
+        !fitsTileInteger(props["movementCost"]) || props["movementCost"].get<int>() < 1 || !props["tags"].is_array() ||
+        !props["tags"].empty())
+        return false;
+    auto text = value["class"].size();
+    for (const auto *key : {"animation", "description", "label", "tileType", "typeId"}) {
+        if (!props[key].is_string())
+            return false;
+        text += props[key].size();
+    }
+    return text <= MAX_TILE_PROTOTYPE_TEXT;
+}
 
 std::optional<std::string> validateDocumentStructure(const json &document) {
     // Explicit work stack instead of recursion so adversarial nesting cannot exhaust the C++ call
@@ -168,6 +224,13 @@ std::optional<std::string> validateDocumentStructure(const json &document) {
     std::vector<Frame> pending;
     pending.push_back({&document, 1});
     std::size_t visited = 0;
+    if (document.contains("format") && document.contains("tilePalette"))
+        return "saved tile palettes belong inside the map snapshot";
+    const auto &snapshot = document.contains("format") ? document["snapshot"] : document;
+    if (snapshot.contains("tilePalette")) {
+        if (auto error = validateTileRows(snapshot, visited))
+            return error;
+    }
 
     while (!pending.empty()) {
         const Frame frame = pending.back();
@@ -221,10 +284,14 @@ std::expected<DecodedDocument, std::string> decodeDocument(const std::shared_ptr
         if (!document->contains("schemaVersion") || !(*document)["schemaVersion"].is_number_integer()) {
             return std::unexpected("save envelope is missing integer schemaVersion");
         }
-        const int schemaVersion = (*document)["schemaVersion"].get<int>();
-        if (schemaVersion > SCHEMA_VERSION) {
+        const auto &version = document->at("schemaVersion");
+        if ((version.is_number_unsigned() && version.get<unsigned long long>() > SCHEMA_VERSION) ||
+            version.get<long long>() > SCHEMA_VERSION) {
             return std::unexpected("save schema version is newer than this game build");
         }
+        if (version.get<long long>() < LEGACY_SCHEMA_VERSION)
+            return std::unexpected("unsupported save schema version");
+        const int schemaVersion = version.get<int>();
         if (!document->contains("mapName") || !(*document)["mapName"].is_string()) {
             return std::unexpected("save envelope is missing string mapName");
         }
