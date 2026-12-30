@@ -1016,6 +1016,9 @@ class GameplayRouteDialogTest(unittest.TestCase):
         event = SimpleNamespace(getCause=lambda: creature)
 
         def navigateTo(name, **kwargs):
+            if name in ("monolithCoast", "monolithCold"):
+                distance = sum(abs(a - b) for a, b in zip(state["position"], positions[name]))
+                self.assertEqual(1, distance, f"Expected a single step back onto {name}")
             if state["position"] == positions[name]:
                 return
             state["position"] = positions[name]
@@ -1023,30 +1026,14 @@ class GameplayRouteDialogTest(unittest.TestCase):
             exit_name = definitions[name]["properties"]["exit"]
             on_enter(SimpleNamespace(getExit=lambda: SimpleNamespace(**dict(zip("xyz", positions[exit_name])))), event)
 
-        departures = []
-
-        def navigateCoords(coords):
-            departures.append(state["position"])
-            state.update(position=coords)
-
-        def portalCall(handle, method, *args):
-            if method == "getName":
-                self.assertEqual(driver.player, handle)
-                return "player"
-            self.assertEqual(driver.game_map, handle)
-            if method == "getObjectByName":
-                return args[0] if args[0] in positions else None
-            self.assertEqual("canStep", method)
-            return True
-
-        driver.call = portalCall
+        driver.object = lambda name, required=True: name
         driver.coords = lambda handle=None: positions[handle] if handle else state["position"]
-        driver.navigateCoords = navigateCoords
+        driver.navigateCoords = lambda coords: state.update(position=coords)
         driver.navigateTo = navigateTo
         driver._coordinateHandle = lambda coords: coords
+        driver.call = lambda handle, method, *args: True if method == "canStep" else None
         driver.revisit = lambda name: GameplayBranchDriver.revisit(driver, name)
         driver.check = lambda branch_id, condition, **evidence: self.assertTrue(condition, branch_id)
         with patch.object(marches, "start"):
             marches.portals(driver)
         self.assertEqual(list(names), entered)
-        self.assertEqual([positions["monolithCoast"], positions["monolithCold"]], departures)
