@@ -44,6 +44,7 @@ class CWidget : public CGameGraphicsObject {
     std::string getClick();
 
     void setClick(std::string click);
+    bool mouseCancelEvent(std::shared_ptr<CGui> gui, SDL_EventType type) override;
 
     std::string getRender();
 
@@ -86,5 +87,10 @@ class CButton : public CTextWidget {
     CButton();
     void renderObject(std::shared_ptr<CGui> gui, std::shared_ptr<SDL_Rect> rect, int frameTime) override;
 
-    bool mouseEvent(std::shared_ptr<CGui> sharedPtr, SDL_EventType type, int button, int x, int y) override;
+    bool mouseEvent(std::shared_ptr<CGui> gui, SDL_EventType type, int button, int x, int y) override;
+    bool mouseCancelEvent(std::shared_ptr<CGui> gui, SDL_EventType type) override;
+
+  private:
+    void releasePress();
+    bool modalForPress = false;
 };

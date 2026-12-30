@@ -4457,6 +4457,72 @@ void testModalBlocksUnhandledInputButPreservesWindowEvents() {
     expect_true(gui->event(&button) && underlying == 1, "closing the modal must restore ordinary dispatch");
 }
 
+void testOnlyActionableButtonsClaimTheMouseRelease() {
+    auto gui = std::make_shared<WindowlessModalTestGui>();
+    auto game = create_gui_game(gui);
+    auto panel = std::make_shared<WidgetCallbackPanel>();
+    panel->setLayout(fixed_layout(0, 0, 320, 220));
+    panel->setCloseable(false);
+    gui->pushChild(panel);
+    auto button = std::make_shared<CButton>();
+    button->setLayout(fixed_layout(10, 70, 160, 50));
+    panel->addChild(button);
+
+    int rowPresses = 0;
+    int rowReleases = 0;
+    panel->registerEventCallback(
+        [](auto, auto, SDL_Event *event) {
+            return event->type == SDL_EVENT_MOUSE_BUTTON_DOWN || event->type == SDL_EVENT_MOUSE_BUTTON_UP;
+        },
+        [&](auto, auto, SDL_Event *event) {
+            if (event->type == SDL_EVENT_MOUSE_BUTTON_DOWN)
+                ++rowPresses;
+            else
+                ++rowReleases;
+            return true;
+        });
+    const auto send = [&](SDL_EventType type, int x = 40) {
+        SDL_Event event{};
+        event.type = type;
+        event.button.button = SDL_BUTTON_LEFT;
+        event.button.x = static_cast<float>(x);
+        event.button.y = 90;
+        gui->event(&event);
+    };
+
+    for (const bool decorative : {true, false}) {
+        button->setClick(decorative ? "" : "clickWidget");
+        button->setEnabled(decorative);
+        send(SDL_EVENT_MOUSE_BUTTON_DOWN);
+        expect_true(!button->getModal(), "a row background or disabled button must never claim the gesture");
+        send(SDL_EVENT_MOUSE_BUTTON_UP);
+    }
+    expect_true(rowPresses == 2 && rowReleases == 2 && panel->clicks == 0,
+                "both halves of each unclaimed click must reach the row");
+
+    button->setEnabled(true);
+    send(SDL_EVENT_MOUSE_BUTTON_DOWN);
+    expect_true(button->getModal(), "an enabled action must receive its release outside the button");
+    send(SDL_EVENT_MOUSE_BUTTON_UP, 220);
+    expect_true(!button->getModal() && rowReleases == 2 && panel->clicks == 0,
+                "an outside release must cancel the action without selecting the row");
+    send(SDL_EVENT_MOUSE_BUTTON_DOWN);
+    SDL_Event lost{};
+    lost.type = SDL_EVENT_WINDOW_FOCUS_LOST;
+    gui->event(&lost);
+    expect_true(!button->getModal(), "losing focus must release the button");
+    send(SDL_EVENT_MOUSE_BUTTON_UP);
+    expect_true(panel->clicks == 0, "an interrupted press must never activate on a later release");
+    send(SDL_EVENT_MOUSE_BUTTON_DOWN);
+    send(SDL_EVENT_MOUSE_BUTTON_UP);
+    expect_true(panel->clicks == 1 && !button->getModal(), "a fresh press must activate exactly once");
+
+    button->setModal(true);
+    send(SDL_EVENT_MOUSE_BUTTON_DOWN);
+    send(SDL_EVENT_MOUSE_BUTTON_UP);
+    expect_true(panel->clicks == 2 && button->getModal(), "a click must preserve a button's explicit modality");
+}
+
 void testWidgetSearchAndCallbackSnapshots() {
     auto gui = std::make_shared<WindowlessModalTestGui>();
     auto parent = std::make_shared<CGameGraphicsObject>();
@@ -6299,6 +6365,7 @@ int main() {
     test_list_view_below_threshold_candidate_panel_removal_leaves_no_session();
     test_list_view_active_drag_panel_removal_leaves_no_session();
     test_panel_event_callbacks_stop_after_close();
+    testOnlyActionableButtonsClaimTheMouseRelease();
     testWidgetSearchAndCallbackSnapshots();
     testModalBlocksUnhandledInputButPreservesWindowEvents();
     test_gui_routes_mouse_motion_to_target_child();
