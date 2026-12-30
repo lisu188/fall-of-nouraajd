@@ -22,6 +22,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "core/CJsonUtil.h"
 #include "core/CList.h"
 #include "core/CMap.h"
+#include "core/CScript.h"
 #include "core/CTypes.h"
 #include "handler/CObjectHandler.h"
 #include "object/CCreature.h"
@@ -800,14 +801,16 @@ bool isPrimitiveCollectionPointer(std::type_index property) {
     });
 }
 
-// Strict reads reject a scalar for a collection. Permissive reads keep the property's default.
-bool rejectScalarForPrimitiveCollection(std::type_index property, const std::string &key,
-                                        CSerializationReadContext &context) {
-    if (!isPrimitiveCollectionPointer(property)) {
+// A malformed shorthand must not overwrite an existing reflected object.
+bool rejectInvalidScalar(std::type_index property, const std::string &key, CSerializationReadContext &context) {
+    const bool script = property == typeid(std::shared_ptr<CScript>);
+    if (!script && !isPrimitiveCollectionPointer(property)) {
         return false;
     }
-    const std::string message = "Cannot deserialize scalar value for property '" + key +
-                                "' which expects a primitive collection wrapper (a JSON array or object is required)";
+    const std::string message =
+        "Cannot deserialize scalar value for property '" + key +
+        (script ? "' which expects a script object or a self accessor"
+                : "' which expects a primitive collection wrapper (a JSON array or object is required)");
     if (context.isStrict()) {
         throw CSerializationException(
             {CSerializationErrorCode::InvalidInput, context.source(), context.path(), context.objectType(), message});
@@ -941,7 +944,7 @@ void CSerialization::setPropertyValue(const std::shared_ptr<CGameObject> &object
         const auto property = getProperty(object, key);
         if (property == typeid(std::string)) {
             CSerializationConstructionGuard::callback([&] { object->setStringProperty(key, vstd::str(scalar)); });
-        } else if (!rejectScalarForPrimitiveCollection(property, key, context)) {
+        } else if (!rejectInvalidScalar(property, key, context)) {
             CSerializationConstructionGuard::callback([&] {
                 if constexpr (std::same_as<T, bool>)
                     object->setBoolProperty(key, scalar);
@@ -957,9 +960,26 @@ void CSerialization::setPropertyValue(const std::shared_ptr<CGameObject> &object
         setScalar(value.get<int>());
     } else if (value.is_string()) {
         const auto property = getProperty(object, key);
-        auto coerced = coerceStringProperty(property, value.get<std::string>());
+        const auto textValue = value.get<std::string>();
+        if (property == typeid(std::shared_ptr<CScript>)) {
+            std::shared_ptr<json> config;
+            if (textValue.empty() || CScript::isSafeAccessorExpression(textValue)) {
+                config = std::make_shared<json>();
+                (*config)["class"] = "CScript";
+                (*config)["properties"]["script"] = textValue;
+            } else if (auto parsed = CJsonUtil::parseExpectedView(textValue); parsed && CJsonUtil::isObject(&*parsed)) {
+                config = std::make_shared<json>(std::move(*parsed));
+            } else {
+                rejectInvalidScalar(property, key, context);
+                return;
+            }
+            context.keepDocument(config);
+            setOtherProperty(property, object, key, *config, context);
+            return;
+        }
+        auto coerced = coerceStringProperty(property, textValue);
         if (auto *text = std::get_if<std::string>(&coerced)) {
-            if (!rejectScalarForPrimitiveCollection(property, key, context))
+            if (!rejectInvalidScalar(property, key, context))
                 CSerializationConstructionGuard::callback([&] { object->setStringProperty(key, *text); });
         } else if (auto *number = std::get_if<int>(&coerced)) {
             setScalar(*number);
