@@ -115,7 +115,7 @@ MCP_ALLOWED_HANDLE_METHODS = {
     "CListView": {"getRuntimeGridSize", "getCellSize", "getProxiedObjects", "mouseEvent"},
     "CButton": {"getResolvedRect", "mouseEvent"},
     "CAnimation": {"getObject"},
-    "CGui": {"startMapTurn"},
+    "CGui": {"getUiHistory", "startMapTurn"},
     "CGuiMapTurn": {"poll"},
     "CGameQuestPanel": {"getText"},
     "CGameCampaignPanel": {

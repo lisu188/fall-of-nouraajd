@@ -5204,10 +5204,11 @@ def load(self, context):
                 return False
             if world(self).getBoolProperty("plugin_cityFlag_jalanthaSummoned"):
                 return True
-            if hero(self).getGold() < 50:
-                notify(self, "The priestess asks for50gold before granting an audience.")
+            fee = 50
+            if hero(self).getGold() < fee:
+                notify(self, f"The priestess asks for {fee} gold before granting an audience.")
                 return False
-            hero(self).addGold(-50)
+            hero(self).addGold(-fee)
             world(self).setBoolProperty("plugin_cityFlag_jalanthaSummoned", True)
             clock(self).spawnActors()
             return True

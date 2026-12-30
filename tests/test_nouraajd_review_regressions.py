@@ -108,10 +108,13 @@ class NouraajdReviewRegressionTest(unittest.TestCase):
         self.assertIn("getReturnCoords", context_h)
         self.assertIn("returnCoordinates", context_h)
         self.assertIn("returnCoordinates.clear();", context_cpp)
-        self.assertIn(
-            "store->setReturnCoords(oldMap->getMapName(), request.returnAnchor, player->getCoords())",
-            scene_cpp,
-        )
+        self.assertIn("request.sourceInstanceId.value_or(request.returnAnchor)", scene_cpp)
+        self.assertIn("request.targetInstanceId.value_or(request.returnAnchor)", scene_cpp)
+        capture = scene_cpp.index("std::optional(player->getCoords())")
+        retention = scene_cpp.index("store->setReturnCoords(oldMap->getMapName(), sourceId, *departure)")
+        self.assertLess(capture, scene_cpp.index("co_await map->attachPlayerAsync(player,"))
+        self.assertLess(scene_cpp.index("The game session changed during destination entry"), retention)
+        self.assertLess(retention, scene_cpp.index("game->getContext()->advanceTransitionGeneration();", retention))
         self.assertIn("reusedSession && retainedReturnCoords", scene_cpp)
         self.assertIn("co_await map->attachPlayerAsync(player, *retainedReturnCoords)", scene_cpp)
 

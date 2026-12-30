@@ -34,7 +34,7 @@ template <typename T>
 concept Number =
     std::same_as<T, int> || std::same_as<T, unsigned int> || std::same_as<T, long> || std::same_as<T, unsigned long> ||
     std::same_as<T, long long> || std::same_as<T, unsigned long long> || std::same_as<T, double>;
-}
+} // namespace game::json_detail
 
 class json {
   public:
@@ -146,12 +146,10 @@ class json {
 
     storage_t data;
 
-    object_t &ensureObject();
-    array_t &ensureArray();
+    template <typename Container> Container &ensureContainer();
+    template <typename Container> const Container &containerOrEmpty() const;
     const json *findMember(const std::string &key) const;
     const object_t *objectPtr() const;
     const array_t *arrayPtr() const;
     static const json &nullValue();
-    static const object_t &emptyObject();
-    static const array_t &emptyArray();
 };

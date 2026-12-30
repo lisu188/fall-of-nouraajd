@@ -18,6 +18,8 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "core/CJson.h"
 #include "core/CJsonParseDiagnostics.h"
 
+#include <algorithm>
+#include <bit>
 #include <cmath>
 #include <cstring>
 #include <iomanip>
@@ -56,13 +58,8 @@ struct ParseContext {
     ParseContext() { GAME_JSON_RECORD(parserCreations); }
 
     void prepare(std::string_view text) {
-        std::size_t capacity = text.size();
-        if (capacity <= retainedInputLimit) {
-            capacity = 64;
-            while (capacity < text.size()) {
-                capacity *= 2;
-            }
-        }
+        const auto capacity =
+            text.size() <= retainedInputLimit ? std::bit_ceil(std::max<std::size_t>(64, text.size())) : text.size();
         if (capacity > input.max_size() - simdjson::SIMDJSON_PADDING) {
             throw simdjsonError("failed to parse JSON", simdjson::CAPACITY);
         }
@@ -96,10 +93,8 @@ class ParseLease {
         }
     }
 
-    ParseLease(const ParseLease &) = delete;
-    ParseLease &operator=(const ParseLease &) = delete;
-    ParseLease(ParseLease &&) = delete;
-    ParseLease &operator=(ParseLease &&) = delete;
+    ParseLease(const ParseLease &) = delete("A parser lease must release its context exactly once");
+    ParseLease &operator=(const ParseLease &) = delete("A parser lease cannot take over an active context");
 
     ~ParseLease() {
         if (context == &retainedContext) {
@@ -134,13 +129,19 @@ void resetParseDiagnostics() noexcept {
 }
 
 class Decoder {
+    template <typename T> static T checked(simdjson::simdjson_result<T> result) {
+        T value{};
+        checkParseError(std::move(result).get(value));
+        return value;
+    }
+
   public:
     static json decode(const simdjson::dom::element &element) {
         GAME_JSON_RECORD(valuesDecoded);
+        using Type = simdjson::dom::element_type;
         switch (element.type()) {
-        case simdjson::dom::element_type::ARRAY: {
-            simdjson::dom::array array;
-            checkParseError(element.get_array().get(array));
+        case Type::ARRAY: {
+            const auto array = checked(element.get_array());
             json result = json::array();
             auto &values = std::get<json::array_t>(result.data);
             if (array.size() != 0) {
@@ -153,9 +154,8 @@ class Decoder {
             }
             return result;
         }
-        case simdjson::dom::element_type::OBJECT: {
-            simdjson::dom::object object;
-            checkParseError(element.get_object().get(object));
+        case Type::OBJECT: {
+            const auto object = checked(element.get_object());
             json result = json::object();
             auto &fields = std::get<json::object_t>(result.data);
             for (simdjson::dom::key_value_pair field : object) {
@@ -168,40 +168,21 @@ class Decoder {
             }
             return result;
         }
-        case simdjson::dom::element_type::STRING: {
-            std::string_view value;
-            checkParseError(element.get_string().get(value));
-            return json(std::string(value));
+        case Type::STRING:
+        case Type::BIGINT:
+            return std::string(checked(element.get_string()));
+        case Type::INT64:
+            return checked(element.get_int64());
+        case Type::UINT64:
+            return checked(element.get_uint64());
+        case Type::DOUBLE:
+            return checked(element.get_double());
+        case Type::BOOL:
+            return checked(element.get_bool());
+        case Type::NULL_VALUE:
+            return nullptr;
         }
-        case simdjson::dom::element_type::INT64: {
-            std::int64_t value = 0;
-            checkParseError(element.get_int64().get(value));
-            return json(static_cast<long long>(value));
-        }
-        case simdjson::dom::element_type::UINT64: {
-            std::uint64_t value = 0;
-            checkParseError(element.get_uint64().get(value));
-            return json(static_cast<unsigned long long>(value));
-        }
-        case simdjson::dom::element_type::DOUBLE: {
-            double value = 0;
-            checkParseError(element.get_double().get(value));
-            return json(value);
-        }
-        case simdjson::dom::element_type::BOOL: {
-            bool value = false;
-            checkParseError(element.get_bool().get(value));
-            return json(value);
-        }
-        case simdjson::dom::element_type::NULL_VALUE:
-            return json(nullptr);
-        case simdjson::dom::element_type::BIGINT: {
-            std::string_view value;
-            checkParseError(element.get_string().get(value));
-            return json(std::string(value));
-        }
-        }
-        return json(nullptr);
+        return nullptr;
     }
 };
 } // namespace game::json_detail
@@ -254,71 +235,31 @@ void appendEscapedString(std::ostringstream &stream, const std::string &value) {
     stream << '"';
 }
 
-void appendIndent(std::ostringstream &stream, int count) {
-    for (int i = 0; i < count; ++i) {
-        stream << ' ';
-    }
-}
-
-void appendDump(std::ostringstream &stream, const json &value, int indent, int depth) {
-    if (value.is_null()) {
-        stream << "null";
-    } else if (value.is_string()) {
-        appendEscapedString(stream, value.get<std::string>());
-    } else if (value.is_boolean()) {
-        stream << (value.get<bool>() ? "true" : "false");
-    } else if (value.is_number_unsigned()) {
-        stream << value.get<unsigned long long>();
-    } else if (value.is_number_integer()) {
-        stream << value.get<long long>();
-    } else if (value.is_number()) {
-        const double number = value.get<double>();
-        if (!std::isfinite(number)) {
-            stream << "null";
-        } else {
-            stream << std::setprecision(std::numeric_limits<double>::max_digits10) << number;
-        }
-    } else if (value.is_array()) {
-        stream << '[';
-        bool first = true;
-        for (const auto &entry : value) {
-            if (!first) {
-                stream << ',';
-            }
-            if (indent >= 0) {
-                stream << '\n';
-                appendIndent(stream, (depth + 1) * indent);
-            }
-            appendDump(stream, entry, indent, depth + 1);
-            first = false;
-        }
-        if (!first && indent >= 0) {
-            stream << '\n';
-            appendIndent(stream, depth * indent);
-        }
-        stream << ']';
-    } else if (value.is_object()) {
-        stream << '{';
-        bool first = true;
-        for (const auto &[key, entry] : value.items()) {
-            if (!first) {
-                stream << ',';
-            }
-            if (indent >= 0) {
-                stream << '\n';
-                appendIndent(stream, (depth + 1) * indent);
-            }
-            appendEscapedString(stream, key);
+template <typename Range>
+void appendCollection(std::ostringstream &stream, const Range &entries, int indent, int depth, auto &write) {
+    constexpr bool object = std::same_as<Range, json::object_t>;
+    auto newline = [&](int level) {
+        if (indent >= 0)
+            stream << '\n' << std::setw(level * indent) << "";
+    };
+    stream << (object ? '{' : '[');
+    bool first = true;
+    for (const auto &entry : entries) {
+        if (!first)
+            stream << ',';
+        first = false;
+        newline(depth + 1);
+        if constexpr (object) {
+            appendEscapedString(stream, entry.first);
             stream << (indent >= 0 ? ": " : ":");
-            appendDump(stream, entry, indent, depth + 1);
-            first = false;
+            write(entry.second, depth + 1);
+        } else {
+            write(entry, depth + 1);
         }
-        if (!first && indent >= 0) {
-            stream << '\n';
-            appendIndent(stream, depth * indent);
-        }
-        stream << '}';
     }
+    if (!entries.empty())
+        newline(depth);
+    stream << (object ? '}' : ']');
 }
 } // namespace
 
@@ -359,16 +300,11 @@ json json::object() {
     return value;
 }
 
-json json::array() {
-    json value;
-    value.data = array_t{};
-    return value;
-}
+json json::array() { return array({}); }
 
 json json::array(std::initializer_list<json> values) {
-    json value = json::array();
-    auto &array = std::get<array_t>(value.data);
-    array.assign(values.begin(), values.end());
+    json value;
+    value.data.emplace<array_t>(values);
     return value;
 }
 
@@ -430,7 +366,20 @@ const json *json::findMember(const std::string &key) const {
 
 bool json::contains(const std::string &key) const { return findMember(key) != nullptr; }
 
-json &json::operator[](const std::string &key) { return ensureObject()[key]; }
+template <typename Container> Container &json::ensureContainer() {
+    if (!std::holds_alternative<Container>(data))
+        data = Container{};
+    return std::get<Container>(data);
+}
+
+template <typename Container> const Container &json::containerOrEmpty() const {
+    if (const auto *container = std::get_if<Container>(&data))
+        return *container;
+    static const Container empty;
+    return empty;
+}
+
+json &json::operator[](const std::string &key) { return ensureContainer<object_t>()[key]; }
 
 json &json::operator[](const char *key) { return (*this)[std::string(key == nullptr ? "" : key)]; }
 
@@ -450,7 +399,7 @@ json &json::operator[](unsigned int index) { return (*this)[static_cast<std::siz
 const json &json::operator[](unsigned int index) const { return (*this)[static_cast<std::size_t>(index)]; }
 
 json &json::operator[](std::size_t index) {
-    auto &array = ensureArray();
+    auto &array = ensureContainer<array_t>();
     if (index >= array.size()) {
         array.resize(index + 1);
     }
@@ -465,7 +414,7 @@ const json &json::operator[](std::size_t index) const {
     return (*array)[index];
 }
 
-json &json::at(const std::string &key) { return ensureObject().at(key); }
+json &json::at(const std::string &key) { return ensureContainer<object_t>().at(key); }
 
 const json &json::at(const std::string &key) const {
     const auto object = objectPtr();
@@ -475,7 +424,7 @@ const json &json::at(const std::string &key) const {
     return object->at(key);
 }
 
-json &json::at(std::size_t index) { return ensureArray().at(index); }
+json &json::at(std::size_t index) { return ensureContainer<array_t>().at(index); }
 
 const json &json::at(std::size_t index) const {
     const auto array = arrayPtr();
@@ -491,26 +440,17 @@ void json::erase(const std::string &key) {
     }
 }
 
-json::object_t &json::items() { return ensureObject(); }
+json::object_t &json::items() { return ensureContainer<object_t>(); }
 
-const json::object_t &json::items() const {
-    const auto object = objectPtr();
-    return object == nullptr ? emptyObject() : *object;
-}
+const json::object_t &json::items() const { return containerOrEmpty<object_t>(); }
 
-json::array_t::iterator json::begin() { return ensureArray().begin(); }
+json::array_t::iterator json::begin() { return ensureContainer<array_t>().begin(); }
 
-json::array_t::iterator json::end() { return ensureArray().end(); }
+json::array_t::iterator json::end() { return ensureContainer<array_t>().end(); }
 
-json::array_t::const_iterator json::begin() const {
-    const auto array = arrayPtr();
-    return array == nullptr ? emptyArray().begin() : array->begin();
-}
+json::array_t::const_iterator json::begin() const { return containerOrEmpty<array_t>().begin(); }
 
-json::array_t::const_iterator json::end() const {
-    const auto array = arrayPtr();
-    return array == nullptr ? emptyArray().end() : array->end();
-}
+json::array_t::const_iterator json::end() const { return containerOrEmpty<array_t>().end(); }
 
 json::array_t::const_iterator json::cbegin() const { return begin(); }
 
@@ -518,22 +458,26 @@ json::array_t::const_iterator json::cend() const { return end(); }
 
 std::string json::dump(int indent) const {
     std::ostringstream stream;
-    appendDump(stream, *this, indent, 0);
+    auto write = [&](this auto &self, const json &node, int depth) -> void {
+        if (const auto *object = node.objectPtr())
+            appendCollection(stream, *object, indent, depth, self);
+        else if (const auto *array = node.arrayPtr())
+            appendCollection(stream, *array, indent, depth, self);
+        else if (const auto *text = std::get_if<std::string>(&node.data))
+            appendEscapedString(stream, *text);
+        else if (node.is_boolean())
+            stream << (node.get<bool>() ? "true" : "false");
+        else if (node.is_number_unsigned())
+            stream << node.get<unsigned long long>();
+        else if (node.is_number_integer())
+            stream << node.get<long long>();
+        else if (const auto *number = std::get_if<double>(&node.data); number && std::isfinite(*number))
+            stream << std::setprecision(std::numeric_limits<double>::max_digits10) << *number;
+        else
+            stream << "null";
+    };
+    write(*this, 0);
     return std::move(stream).str();
-}
-
-json::object_t &json::ensureObject() {
-    if (!is_object()) {
-        data = object_t{};
-    }
-    return std::get<object_t>(data);
-}
-
-json::array_t &json::ensureArray() {
-    if (!is_array()) {
-        data = array_t{};
-    }
-    return std::get<array_t>(data);
 }
 
 const json::object_t *json::objectPtr() const { return std::get_if<object_t>(&data); }
@@ -542,15 +486,5 @@ const json::array_t *json::arrayPtr() const { return std::get_if<array_t>(&data)
 
 const json &json::nullValue() {
     static const json value(nullptr);
-    return value;
-}
-
-const json::object_t &json::emptyObject() {
-    static const object_t value;
-    return value;
-}
-
-const json::array_t &json::emptyArray() {
-    static const array_t value;
     return value;
 }

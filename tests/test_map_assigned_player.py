@@ -46,14 +46,15 @@ class MapAssignedPlayerSourceTest(unittest.TestCase):
     def testExistingLazyGetterKeepsItsExplicitRecoveryPolicy(self):
         source = (ROOT / "src/core/CMap.cpp").read_text(encoding="utf-8")
         body = functionBody(source, "std::shared_ptr<CPlayer> CMap::getPlayer()")
-        for policy in (
-            "restorePlayerAfterLoad",
-            "player = vstd::cast<CPlayer>(object)",
-            "setController",
-            "setFightController",
-            "registerPlayerTriggers",
-        ):
-            self.assertIn(policy, body)
+        self.assertIn("restorePlayerAfterLoad", body)
+        self.assertIn('std::dynamic_pointer_cast<CPlayer>(getObjectByName("player"))', body)
+        self.assertIn("adoptRegisteredPlayer(candidate)", body)
+        self.assertNotIn("getObjects()", body)
+        restore = functionBody(source, "bool CMap::restorePlayerAfterLoad(std::string &error)")
+        self.assertIn("adoptRegisteredPlayer(restoredPlayer)", restore)
+        adoption = functionBody(source, "void CMap::adoptRegisteredPlayer(")
+        for policy in ("player = restoredPlayer", "setController", "setFightController", "registerPlayerTriggers"):
+            self.assertIn(policy, adoption)
         self.assertNotIn("getAssignedPlayer", body)
 
     def testOrdinaryNativeCasesCoverUnassignedMismatchRemovalAndTransfer(self):

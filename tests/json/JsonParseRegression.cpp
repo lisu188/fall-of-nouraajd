@@ -17,6 +17,7 @@
 #include <vector>
 
 namespace {
+thread_local std::size_t allocations = 0;
 thread_local bool parse_on_allocation = false;
 thread_local bool nested_parse_passed = false;
 } // namespace
@@ -26,6 +27,7 @@ void *operator new(std::size_t size) {
     if (!result) {
         throw std::bad_alloc();
     }
+    ++allocations;
     if (parse_on_allocation) {
         parse_on_allocation = false;
         try {
@@ -347,7 +349,27 @@ void stringDumpGuard() {
             "a single ordinary byte between escapes is exactly one span");
 }
 
+void testDumpWork() {
+    json strings = json::array();
+    for (int i = 0; i < 128; ++i)
+        strings[i] = std::string(64, 'x');
+    const auto bytes = strings.dump().size();
+    auto count = [bytes](const json &value) {
+        const auto before = allocations;
+        const auto encoded = value.dump();
+        const auto calls = allocations - before;
+        require(encoded.size() == bytes, "dump workloads must have equal output size");
+        return calls;
+    };
+    const auto single = count(std::string(bytes - 2, 'x'));
+    const auto many = count(strings);
+    std::cout << "write allocations for " << bytes << " bytes, one string=" << single << " 128 strings=" << many
+              << '\n';
+    require(many <= single, "writing more strings must not allocate a copy per value");
+}
+
 void performanceGuards() {
+    testDumpWork();
     using namespace game::json_detail;
     const std::string text = "{\"a\":[1,2,3],\"b\":{\"c\":true,\"d\":\"owned\"}}";
     json::parse(text);
@@ -437,6 +459,10 @@ int main(int argc, char **argv) {
             }
             require(threw, "null C-string unexpectedly parsed");
             regressionTests();
+            const json nested{{"k\n", json::array({1, json::object(), json::array()})}};
+            require(nested.dump(0) == "{\n\"k\\n\": [\n1,\n{},\n[]\n]\n}", "zero indentation must keep newlines");
+            require(nested.dump(2) == "{\n  \"k\\n\": [\n    1,\n    {},\n    []\n  ]\n}",
+                    "nested indentation changed");
             integerDumpTests();
             stringDumpTests();
             concurrencyTests();

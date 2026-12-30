@@ -4549,6 +4549,8 @@ void test_loader_gui_sessions_shutdown_stale_callbacks() {
     auto firstGame = create_loader_gui_game();
     CGameLoader::loadGui(firstGame);
     auto firstGui = firstGame->getGui();
+    expect_true(firstGui && firstGame->getContext()->getGui() == firstGui,
+                "GUI attachment must be visible to the owning game context");
     auto firstContext = firstGame->getContext();
     expect_true(firstGui != nullptr, "first loader GUI session should create a GUI");
 
@@ -4559,6 +4561,7 @@ void test_loader_gui_sessions_shutdown_stale_callbacks() {
     firstContext->shutdown();
     expect_true(!firstContext->isActive(), "first context should be inactive after explicit shutdown");
     expect_true(firstGame->getGui() == nullptr, "first shutdown should detach the game GUI");
+    expect_true(!firstGame->getContext()->getGui(), "a closed context must release its GUI");
     expect_true(firstGui->getChildren().empty(), "first shutdown should clear GUI children");
     drain_event_loop();
     expect_true(firstRecorder->button_count == 0, "first shutdown should prevent stale event dispatch");

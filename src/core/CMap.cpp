@@ -511,7 +511,6 @@ Coords CMap::getLocationByName(std::string name) {
 std::shared_ptr<CPlayer> CMap::getAssignedPlayer() const { return player; }
 
 std::shared_ptr<CPlayer> CMap::getPlayer() {
-    // TODO: think of better solution after save
     if (!player && permanentPlayerDeath && defeatedPlayer) {
         std::string error;
         if (!restorePlayerAfterLoad(error)) {
@@ -519,22 +518,11 @@ std::shared_ptr<CPlayer> CMap::getPlayer() {
         }
         return player;
     }
+    // Full validation runs in restorePlayerAfterLoad. Legacy callers can still adopt a registered player.
     if (!player) {
-        for (auto object : getObjects()) {
-            if (object && object->getName() == "player") {
-                player = vstd::cast<CPlayer>(object);
-                invalidateSimulationSelection();
-                if (player) {
-                    if (!std::dynamic_pointer_cast<CPlayerController>(player->getController())) {
-                        player->setController(getGame()->createObject<CPlayerController>());
-                    }
-                    if (!std::dynamic_pointer_cast<CPlayerFightController>(player->getFightController())) {
-                        player->setFightController(getGame()->createObject<CPlayerFightController>());
-                    }
-                    registerPlayerTriggers();
-                }
-                break;
-            }
+        const auto candidate = std::dynamic_pointer_cast<CPlayer>(getObjectByName("player"));
+        if (candidate && candidate->getName() == "player") {
+            adoptRegisteredPlayer(candidate);
         }
     }
     return player;
@@ -742,6 +730,11 @@ bool CMap::restorePlayerAfterLoad(std::string &error) {
         return false;
     }
 
+    adoptRegisteredPlayer(restoredPlayer);
+    return true;
+}
+
+void CMap::adoptRegisteredPlayer(const std::shared_ptr<CPlayer> &restoredPlayer) {
     if (!std::dynamic_pointer_cast<CPlayerController>(restoredPlayer->getController())) {
         restoredPlayer->setController(getGame()->createObject<CPlayerController>());
     }
@@ -751,7 +744,6 @@ bool CMap::restorePlayerAfterLoad(std::string &error) {
     player = restoredPlayer;
     invalidateSimulationSelection();
     registerPlayerTriggers();
-    return true;
 }
 
 std::shared_ptr<CEventHandler> CMap::getEventHandler() {
@@ -983,6 +975,47 @@ void CMap::registerNavigationEdge(CNavigationEdge edge) {
     navigationEdges.push_back(std::move(edge));
     bumpNavigationRevision();
     routingChanged();
+}
+
+bool CMap::setVerticalRoute(const std::string &owner, Coords first, int lastLevel, bool bidirectional,
+                            int movementCost) {
+    std::lock_guard lock(navigationMutex);
+    const std::int64_t delta = std::int64_t{lastLevel} - first.z;
+    const auto steps = static_cast<std::size_t>(delta < 0 ? -delta : delta);
+    if (owner.empty() || !steps || steps >= std::min(xBounds.size(), yBounds.size())) {
+        throw std::invalid_argument("A vertical route needs an owner and at least two declared floors");
+    }
+
+    // Validate the entire column before invalidating a usable route. Normalize each floor independently.
+    std::vector<CNavigationEdge> route;
+    route.reserve(steps);
+    Coords previous{};
+    for (int level = first.z;; level += delta > 0 ? 1 : -1) {
+        const auto cell = normalizeCoords(Coords(first.x, first.y, level));
+        if (!hasBounds(level) || isOutOfBounds(cell)) {
+            throw std::invalid_argument("A vertical route crosses a missing floor or a cell outside its bounds");
+        }
+        if (level != first.z) {
+            route.push_back({previous, cell, true, bidirectional, std::max(1, movementCost), owner});
+        }
+        if (level == lastLevel) {
+            break;
+        }
+        previous = cell;
+    }
+
+    const auto owned = [&](const CNavigationEdge &edge) { return edge.sourceObjectName == owner; };
+    if (std::ranges::equal(navigationEdges | std::views::filter(owned), route)) {
+        return false;
+    }
+    navigationEdges.reserve(navigationEdges.size() + route.size());
+    std::erase_if(navigationEdges, owned);
+    for (auto &edge : route) {
+        navigationEdges.push_back(std::move(edge));
+    }
+    bumpNavigationRevision();
+    routingChanged();
+    return true;
 }
 
 void CMap::addNavigationEdge(CNavigationEdge edge) { registerNavigationEdge(std::move(edge)); }
@@ -2225,9 +2258,10 @@ void CMap::objectMoved(const std::shared_ptr<CMapObject> &object, Coords _old, C
     }
     recordDirectPropertyChanged("objects");
 
-    // TODO: check if it`s correct
     signal("objectChanged", _old);
-    signal("objectChanged", _new);
+    if (_old != _new) {
+        signal("objectChanged", _new);
+    }
 }
 
 std::set<std::shared_ptr<CMapObject>> CMap::getObjectsAtCoords(Coords coords) {

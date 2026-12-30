@@ -2438,6 +2438,31 @@ class BaldursGateCityRoutesTest(unittest.TestCase):
                         self.assertEqual(item["name"], receipts["baldursGate.companions.nativeItemTransfer"]["item"])
                     driver.choose.assert_not_called()
 
+    def testTempleShortfallUsesNativeStockAndPreservesAnUnpaidAudience(self):
+        import mcp
+
+        self.assertIn("getUiHistory", mcp.MCP_ALLOWED_HANDLE_METHODS["CGui"])
+        self.assertNotIn("notify", mcp.MCP_ALLOWED_HANDLE_METHODS["CGui"])
+        case = next(case for case in routes.CASES if case.id == "baldurs-gate-temple-audience-shortfall")
+        self.assertTrue(case.isolated_gui)
+        self.assertEqual(("Inquisitor",), case.classes)
+        branch = "baldursGate.temple.audienceShortfall"
+        self.assertEqual((branch,), case.branches)
+        callback = "res/maps/baldursGate/script.py:BaldursGateDialog.requestJalanthaAudience"
+        self.assertEqual(("baldursGate.temple.audience", branch), routes.SOURCE_BRANCHES[callback])
+        config = routes.documents()["config"]
+        stores = routes.decodeCityData(config["cityClock"]["properties"]["storeDefinitions"])
+        spent = 0
+        for owner, purchases in routes.AUDIENCE_PURCHASES:
+            store = stores[config[owner]["properties"]["sourceStore"]]
+            self.assertTrue(store["flags"] & 1)
+            for index in purchases:
+                row = store["stock"][index]
+                self.assertLess(index, 8)
+                self.assertGreaterEqual(row["stock"], purchases.count(index))
+                spent += row["price"]
+        self.assertEqual(49, 1000 - spent)
+
     def testInventorySelectionCallbacksHaveExplicitIsolatedNativePlans(self):
         cases = {case.id: case for case in routes.CASES if case.isolated_gui}
         inventory_ids = {
@@ -2480,6 +2505,7 @@ class BaldursGateCityRoutesTest(unittest.TestCase):
                 "baldurs-gate-fenten-shells",
                 "baldurs-gate-fenten-departure",
                 "baldurs-gate-maltz-shop",
+                "baldurs-gate-temple-audience-shortfall",
                 "baldurs-gate-book08-disabled-use",
                 "baldurs-gate-history-helped",
                 "baldurs-gate-history-killed",

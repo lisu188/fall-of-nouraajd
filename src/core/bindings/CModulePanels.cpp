@@ -16,6 +16,7 @@ You should have received a copy of the GNU General Public License
 along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 #include "CModuleBindings.h"
+#include "core/CLoader.h"
 #include "core/CPlaytestTrace.h"
 #include "core/CRuntimeBridge.h"
 #include "gui/panel/CGameCampaignBrowserPanel.h"
@@ -29,6 +30,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "gui/panel/CGameTextPanel.h"
 #include "gui/panel/CGameTradePanel.h"
 #include "object/CObject.h"
+#include <algorithm>
 #include <cctype>
 
 namespace py = pybind11;
@@ -44,8 +46,30 @@ std::string jsonify_py(const py::handle &value) {
     throw py::type_error("jsonify() expects a CGameObject instance");
 }
 
+std::string scriptLogOrigin() {
+    // The plugin loader sets __file__ to a relative resource id. Other Python callers often have absolute paths.
+    auto *globals = PyEval_GetGlobals();
+    auto *file = globals ? PyDict_GetItemString(globals, "__file__") : nullptr;
+    if (!file || !PyUnicode_Check(file) || !PyUnicode_IS_ASCII(file) || PyUnicode_GetLength(file) > 256) {
+        return {};
+    }
+    auto path = py::cast<std::string>(py::handle(file));
+    std::ranges::replace(path, '\\', '/');
+    if (path.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-./") !=
+            std::string::npos ||
+        path.contains("..") || path.contains("//") || path.starts_with("./") || path.contains("/./") ||
+        !CPluginLoader::isTrustedPluginPath(path)) {
+        return {};
+    }
+    return path;
+}
+
 void logger(std::string s) {
-    CRuntimeBridge::log_info(std::move(s)); // TODO: add script name
+    const auto origin = scriptLogOrigin();
+    if (!origin.empty()) {
+        s = "[" + origin + "] " + s;
+    }
+    CRuntimeBridge::log_info(std::move(s));
 }
 
 static vstd::logger::sink parse_logger_sink(const std::string &sink_name) {
