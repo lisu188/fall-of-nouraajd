@@ -31,7 +31,7 @@ def neighbors(point):
     return ((x - 1, y, z), (x + 1, y, z), (x, y - 1, z), (x, y + 1, z))
 
 
-def labelComponents(walkable):
+def labelComponents(walkable, crossings):
     """Visit each native collision cell once; portals are deliberately not ordinary transit."""
     labels, expanded, examined = {}, 0, 0
     for seed in sorted(walkable):
@@ -45,7 +45,7 @@ def labelComponents(walkable):
             expanded += 1
             for adjacent in neighbors(point):
                 examined += 1
-                if adjacent in walkable and adjacent not in labels:
+                if adjacent in walkable and adjacent not in labels and (point, adjacent) not in crossings:
                     labels[adjacent] = component
                     pending.append(adjacent)
     return labels, expanded, examined
@@ -755,7 +755,57 @@ class BaldursGateCityGeometryTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "departure rule requires a new behavior audit"):
                     module.compileCity(source)
 
+    def testMazePreservesThinWallsWithoutSplittingTheFloorsOrChangingPortalPositions(self):
+        x, y, z, width, height = self.atlas["AR0146"]["bounds"]
+        floor = {(u, v, z) for v in range(y, y + height) for u in range(x, x + width) if self.canStep((u, v, z))}
+        start, end = (self.objects["cityAr0146Portal" + str(i)] for i in (1, 2))
+        self.assertEqual(((111, 50, 2), (108, 77, 2)), (start, end))
+        self.assertEqual(1183, len(floor))
+        crossings = self.wallCrossings()
+        for first, second in crossings:
+            self.assertIn(first, floor)
+            self.assertIn(second, floor)
+            self.assertIn(second, neighbors(first))
+        distance = {start: 0}
+        pending = deque([start])
+        while pending:
+            point = pending.popleft()
+            for adjacent in neighbors(point):
+                if adjacent in floor and adjacent not in distance and (point, adjacent) not in crossings:
+                    distance[adjacent] = distance[point] + 1
+                    pending.append(adjacent)
+        self.assertEqual(floor, set(distance))
+        self.assertEqual(370, distance[end])
+        self.assertEqual(2 * 709, len(crossings))
+
+    def wallCrossings(self):
+        config = self.config.get("cityMazeWalls", {}).get("properties", {})
+        rows = decodeCityData(config.get("plugin_cityWallCells", "[]"))
+        crossings = set()
+        for x, y, z, u, v in rows:
+            first, second = (x, y, z), (u, v, z)
+            self.assertNotIn((first, second), crossings)
+            crossings.update(((first, second), (second, first)))
+        return crossings
+
+    def testMazeWallsAreInstalledOnCreationAndVerifiedReloadFromStaticResources(self):
+        from tests.test_baldurs_gate_city_content import CityModel
+
+        model = CityModel()
+        model.resources = self.config
+        model.clock.setStringProperty("areaAtlas", json.dumps(self.atlas))
+        model.clock.setNumericProperty("plugin_cityTicks", 19)
+        rows = decodeCityData(self.config["cityMazeWalls"]["properties"]["plugin_cityWallCells"])
+        model.clock.onCreate(None)
+        self.assertEqual(rows, model.game_map.navigationWalls)
+        model.game_map.navigationWalls = []
+        with patch.object(type(model.clock), "ensureCitySourceKillXp", return_value=True):
+            list(model.clock.resumeAfterVerifiedLoadFlow())
+        self.assertEqual(rows, model.game_map.navigationWalls)
+        self.assertEqual(19, model.clock.getNumericProperty("plugin_cityTicks"))
+
     def testNativeCollisionComponentsReachEveryInteractionWithoutWalkingThroughPortals(self):
+        crossings = self.wallCrossings()
         labels, expanded, examined, allocated = {}, 0, 0, 0
         for area_id, metadata in self.atlas.items():
             x, y, z, width, height = metadata["bounds"]
@@ -766,7 +816,7 @@ class BaldursGateCityGeometryTest(unittest.TestCase):
                 for col in range(x, x + width)
                 if self.canStep((col, row, z)) and (col, row, z) not in self.portal_positions
             }
-            components, visits, checks = labelComponents(walkable)
+            components, visits, checks = labelComponents(walkable, crossings)
             self.assertEqual(len(walkable), visits)
             self.assertEqual(4 * visits, checks)
             expanded += visits
@@ -783,6 +833,8 @@ class BaldursGateCityGeometryTest(unittest.TestCase):
             if target is None:
                 continue
             for adjacent in neighbors(tuple(link["origin"])):
+                if (adjacent, tuple(link["origin"])) in crossings:
+                    continue
                 source = labels.get(adjacent)
                 if source and source[0] == link["from"]:
                     edges[source].add(target)

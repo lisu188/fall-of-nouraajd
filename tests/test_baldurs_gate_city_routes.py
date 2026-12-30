@@ -177,6 +177,43 @@ class BaldursGateCityRoutesTest(unittest.TestCase):
         self.assertNotIn((80, 121, 1), streets)  # The unrelated BAT_OUT is still an incidental contact.
         self.assertNotIn((45, 121, 1), streets)
 
+    def testMazeWallsKeepTheFullWindingRouteAndTheAuthoredPortalGates(self):
+        data = routes.documents()
+        atlas = data["geometry"]["atlas"]
+        bounds = atlas["AR0146"]["bounds"]
+        cells, portals = routes.cityMovementCells(avoid_interactions=True)
+        paths = []
+        for start, end, steps in (
+            ((109, 76, 2), (111, 50, 2), 368),
+            ((112, 50, 2), (108, 77, 2), 369),
+        ):
+            path = routes.cityApproachPath(start, end, bounds, cells, portals)
+            self.assertEqual(steps, len(path))
+            self.assertEqual(end, path[-1])
+            self.assertFalse(set(path[:-1]) & portals)
+            for first, second in zip((start,) + path, path):
+                self.assertEqual(1, sum(abs(a - b) for a, b in zip(first, second)))
+                self.assertNotIn((first, second), routes.cityWalls())
+                self.assertNotIn((second, first), routes.cityWalls())
+            paths.append(path)
+        # A guard and trap region in the one-cell passage cannot be jumped.
+        self.assertTrue(all({(145, 60, 2), (147, 57, 2)} <= set(path) for path in paths))
+        self.assertNotIn((110, 74, 2), cells)
+        self.assertNotIn((111, 51, 2), cells)
+
+    def testMazeTransitRejectsUnreviewedIdentitiesAndNewInteractions(self):
+        config = routes.documents()["config"]
+        for name, changes in (
+            ("cityAr0146Actor1", {"sourceActor": "AR0146#actor8", "npc": True, "sourceDialogue": "VOLETA"}),
+            ("cityAr0146Region16", {"sourceRegion": "AR0146#region1", "regionEffectApproved": True, "cueText": "!"}),
+        ):
+            definition = config[name]
+            self.assertFalse(routes.blocksCityTransit(definition))
+            for key, changed in {**changes, "sourceArea": "AR0123", "canStep": False}.items():
+                with self.subTest(name=name, key=key):
+                    mutated = {**definition, "properties": {**definition["properties"], key: changed}}
+                    self.assertTrue(routes.blocksCityTransit(mutated))
+
     def testDoorBatTransitRequiresThePassableNonSpeakingUndercityNpc(self):
         bat = routes.documents()["config"]["cityAr0123Actor12"]
         self.assertFalse(routes.blocksCityTransit(bat))
@@ -2576,6 +2613,31 @@ class BaldursGateCityRoutesTest(unittest.TestCase):
                     with self.assertRaisesRegex(AssertionError, message):
                         routes.waitForVoletaTurn(driver, "turn", "loop", opening=opening)
                 driver.call.assert_has_calls([mock.call("turn", "poll"), mock.call("loop", "run")])
+
+    def testMazeEntryRequiresTheNativePartitionBeforeAndAfterReload(self):
+        for exposed_side in (75, 76):
+            for after_reload in (False, True):
+                with self.subTest(y=exposed_side, after_reload=after_reload):
+                    driver = mock.Mock(test=self)
+                    driver._coordinateHandle.side_effect = tuple
+                    driver.canStep.return_value = True
+                    with (
+                        mock.patch.object(routes, "voletaApproach"),
+                        mock.patch.object(routes, "voletaConversations") as talk,
+                    ):
+
+                        def neighbors(handle, method, point):
+                            self.assertIs(driver.game_map, handle)
+                            self.assertEqual("getNavigationNeighbors", method)
+                            x, y, z = point
+                            result = [(x - 1, y, z), (x + 1, y, z)]
+                            if y == exposed_side and talk.called == after_reload:
+                                result.append((x, 76 if y == 75 else 75, z))
+                            return result
+
+                        driver.call.side_effect = neighbors
+                        with self.assertRaisesRegex(AssertionError, "Maze wall"):
+                            routes.voletaRoute(driver)
 
     def testVoletaNativeRouteMatchesEveryIndexedClassicChoice(self):
         quest = next(row for row in routes.documents()["quests"] if row["id"] == "voletaMaze")

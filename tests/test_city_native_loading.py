@@ -448,6 +448,14 @@ class CityNativeLoadingRuntimeTest(unittest.TestCase):
                         expected = (label, entry['bounds'])
                         for point in ((x, y, z), (x + width - 1, y + height - 1, z)):
                             assert world.getViewAreaAt(game.Coords(*point)) == expected, (code, point)
+                    walls = clock.getGame().createObject('cityMazeWalls')
+                    rows = decodeCityData(walls.getStringProperty('plugin_cityWallCells'))
+                    assert len(rows) == 709
+                    for x, y, z, other_x, other_y in rows:
+                        a, b = (x, y, z), (other_x, other_y, z)
+                        for start, blocked in ((a, b), (b, a)):
+                            neighbors = world.getNavigationNeighbors(game.Coords(*start))
+                            assert neighbors and blocked not in {(p.x, p.y, p.z) for p in neighbors}, (start, blocked)
                 verifyViewAreas(world, clock)
                 # Getting a wall in unused atlas space must promote a real, persistent native tile.
                 for level in range(5):

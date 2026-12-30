@@ -237,6 +237,26 @@ The city additionally enables `plugin_cityFixedLoot`: defeated NPCs transfer onl
 
 `tests/unit/test_allied_combat.cpp` covers native ally actions, exact rewards, invalid candidates, participant limits, mover perspectives, ally death, hero respawn, effects, cancellation and stale map contexts.
 
+### Thin walls in the Thieves' Maze
+
+The city keeps both floor tiles when a thin barrier runs between them. The generator uses the
+existing AR0146 search raster to choose one open sample per tile, closest to its centre in
+source pixels. Ties use the sample coordinates. Two neighbors share a crossing only when their
+samples connect by cardinal steps inside those two tiles. A detour through a third tile must
+also take a detour in the game.
+
+The generated `cityMazeWalls` template stores 709 two-way walls. The city clock installs them
+when the map opens and after a verified load, including older saves. The map uses the same
+edges for movement, path previews and visible stone borders. Other areas retain their existing
+terrain and portals. All 1,183 maze floor cells remain connected. The shortest floor path
+between the portal tiles is 370 steps, up from 46 with the floor mask alone.
+
+The two landing-to-exit routes take 368 and 369 steps before combat interruptions. In this
+area the test driver reserves the longer of its ordinary travel allowance and the planned
+steps plus 128 turns. The stall limit, whole-route limit and individual movement assertions
+still apply. Encounter cells use normal movement. Silent region visits provide no proof of
+trap damage, disarming, or original-game timing.
+
 ## Content and acceptance contracts
 
 The map generator aggregates factual source collision metadata into native cells, places individually identified objects, and records any placement adjustment. Source actor schedules, locks, traps, ownership, stock and door states must have an implemented outcome or an explicit unresolved ledger obligation. Merely drawing a container or offering a generic conversation does not satisfy that obligation.
