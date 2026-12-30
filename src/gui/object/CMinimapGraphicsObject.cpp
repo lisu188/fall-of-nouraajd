@@ -330,7 +330,7 @@ fn::sdl::TexturePtr build_terrain_texture(SDL_Renderer *renderer, const std::sha
 
     auto texture = fn::sdl::createSpriteTexture(renderer, surface.get());
     if (texture) {
-        SDL_SAFE(SDL_SetTextureBlendMode(texture.get(), SDL_BLENDMODE_NONE));
+        SDL_SAFE(fn::sdl::disableTextureBlending(texture.get()));
     }
     return texture;
 }
