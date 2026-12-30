@@ -3,6 +3,7 @@ fall-of-nouraajd c++ dark fantasy game
 Copyright (C) 2026 Andrzej Lis
 SPDX-License-Identifier: GPL-3.0-or-later
 */
+#include "core/CController.h"
 #include "core/CGame.h"
 #include "test_sdl_helpers.h"
 #include "core/CGameContext.h"
@@ -187,6 +188,26 @@ void testEquipmentRequiresAnExplicitActionAndKeepsCurses() {
     expect_true(coveredLabel, "compound-covered equipment rows must identify their occupying artifact");
 }
 
+void testOverkillUsesTheEmptyHealthBarWithoutChangingDamage() {
+    ManagementHarness h;
+    const SDL_Rect region{0, 0, 300, 112};
+    auto capture = [&](int hp) {
+        h.player->setHp(hp);
+        auto renderer = h.gui->getRenderer();
+        SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+        SDL_RenderClear(renderer);
+        CStatsGraphicsUtil::drawStats(h.gui, h.player, 0, 0, region.w, region.h, true, false);
+        std::vector<Uint32> pixels(region.w * region.h);
+        expect_true(readTestPixels(renderer, &region, SDL_PIXELFORMAT_RGBA32, pixels.data(), region.w * sizeof(Uint32)),
+                    "the combat health bar must be readable on the dummy renderer");
+        return pixels;
+    };
+    const auto empty = capture(0);
+    expect_true(empty != capture(1), "health-bar comparison must exercise a visible difference");
+    expect_true(empty == capture(-31) && h.player->getHp() == -31,
+                "a lethal hit must show zero remaining HP while preserving the original overkill damage");
+}
+
 void testCombatInspectionAndUnavailableActionFeedback() {
     ManagementHarness h;
     auto panel = std::make_shared<CGameFightPanel>();
@@ -220,6 +241,92 @@ void testCombatInspectionAndUnavailableActionFeedback() {
     panel->cancel();
     panel->executeSelectedAction(h.gui);
     expect_true(panel->isCancelled(), "an explicit action must not revive a cancelled encounter");
+}
+
+enum class PendingStrikeChange {
+    None,
+    ReplaceOpponent,
+    LoseAction,
+    LoseMana,
+    ClosePanel,
+    ChangeRoster,
+    ReplaceController
+};
+void testCombatCommitsTheConfirmedTarget(PendingStrikeChange change) {
+    struct Strike : CInteraction {
+        int uses = 0;
+        std::weak_ptr<CCreature> hit;
+        void performAction(std::shared_ptr<CCreature>, std::shared_ptr<CCreature> target) override {
+            ++uses;
+            hit = target;
+        }
+    };
+    ManagementHarness h;
+    h.game->getObjectHandler()->registerConfig("fightPanel", CJsonUtil::from_string(R"({"class":"CGameFightPanel"})"));
+    auto enemy = [&](const std::string &name) {
+        auto creature = std::make_shared<CCreature>();
+        creature->setGame(h.game);
+        creature->setName(name);
+        creature->setBaseStats(h.player->getBaseStats());
+        creature->setHp(creature->getHpMax());
+        h.map->addObject(creature);
+        return creature;
+    };
+    auto first = enemy("firstTarget");
+    auto second = enemy("secondTarget");
+    auto controller = std::make_shared<CPlayerFightController>();
+    h.player->setFightController(controller);
+    auto action = std::make_shared<Strike>();
+    action->setGame(h.game);
+    action->setName("confirmedStrike");
+    h.player->addAction(action);
+    controller->start(h.player, first);
+    controller->setOpponents(h.player, {first, second});
+    auto panel = vstd::cast<CGameFightPanel>(h.gui->findChild("CGameFightPanel"));
+    expect_true(panel != nullptr, "a registered encounter must open its selection panel");
+    if (!panel)
+        return;
+
+    auto task = h.game->getContext()->spawnTask(controller->controlAsync(h.player, first));
+    auto loop = vstd::event_loop<>::instance();
+    loop->runReady();
+    expect_true(!task.finished(), "combat must wait for an explicit action");
+    panel->enemiesCallback(h.gui, 1, second);
+    panel->interactionsCallback(h.gui, 0, action);
+    panel->executeSelectedAction(h.gui);
+    panel->enemiesCallback(h.gui, 0, first);
+    panel->executeSelectedAction(h.gui);
+    if (change == PendingStrikeChange::ReplaceOpponent) {
+        h.map->removeObject(second);
+        enemy("secondTarget");
+    } else if (change == PendingStrikeChange::LoseAction) {
+        h.player->setActions({});
+    } else if (change == PendingStrikeChange::LoseMana) {
+        action->setManaCost(h.player->getMana() + 1);
+    } else if (change == PendingStrikeChange::ClosePanel) {
+        panel->close();
+    } else if (change == PendingStrikeChange::ChangeRoster) {
+        controller->setOpponents(h.player, {first});
+    } else if (change == PendingStrikeChange::ReplaceController) {
+        h.player->setFightController(std::make_shared<CPlayerFightController>());
+    }
+
+    for (int i = 0; i < 32 && !task.finished(); ++i)
+        loop->runReady();
+    expect_true(task.finished(), "headless execution must finish without waiting for animation frames");
+    if (task.finished()) {
+        try {
+            const bool used = task.get();
+            if (change == PendingStrikeChange::None)
+                expect_true(used && action->uses == 1 && action->hit.lock() == second,
+                            "execute must bind the action and current enemy together exactly once");
+            else
+                expect_true(!used && action->uses == 0, "a stale action or opponent must never commit a strike");
+        } catch (const std::exception &error) {
+            expect_true(false, error.what());
+        }
+    }
+    controller->end(h.player, first);
 }
 
 void testAbilityInspectionExplainsTargetingAndCurrentAvailabilityWithoutExecuting() {
@@ -1882,7 +1989,12 @@ int main() {
     type_registration::registerGuiAnimationTypes();
     testInventoryInspectionNeverConsumesAnItem();
     testEquipmentRequiresAnExplicitActionAndKeepsCurses();
+    testOverkillUsesTheEmptyHealthBarWithoutChangingDamage();
     testCombatInspectionAndUnavailableActionFeedback();
+    for (auto change : {PendingStrikeChange::None, PendingStrikeChange::ReplaceOpponent,
+                        PendingStrikeChange::LoseAction, PendingStrikeChange::LoseMana, PendingStrikeChange::ClosePanel,
+                        PendingStrikeChange::ChangeRoster, PendingStrikeChange::ReplaceController})
+        testCombatCommitsTheConfirmedTarget(change);
     testAbilityInspectionExplainsTargetingAndCurrentAvailabilityWithoutExecuting();
     testCombatLogIsBoundedOrderedAndReadOnly();
     testTradeInspectionAndExactQuantities();
