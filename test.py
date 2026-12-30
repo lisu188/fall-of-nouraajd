@@ -27622,8 +27622,14 @@ runpy.run_path("test.py", run_name="__main__")
         return_target = types.SimpleNamespace(x=2, y=1, z=0)
         player = Mock()
         player.isPlayer.return_value = True
-        player.getCoords.return_value = origin
+
+        def placePlayer(game_map, position):
+            player.getCoords.return_value = position
+            game_map.getLocationByName.side_effect = {"player": position}.get
+            game_map.getObjectsAtCoords.side_effect = lambda coords: [player] if coords == position else []
+
         original_map = Mock(mapName="test")
+        placePlayer(original_map, origin)
         original_map.getTurn.return_value = 9
         original_map.getBoolProperty.return_value = True
         original_map.getPlayer.return_value = player
@@ -27634,10 +27640,12 @@ runpy.run_path("test.py", run_name="__main__")
         ritual_map.getEntryY.return_value = entry.y
         ritual_map.getEntryZ.return_value = entry.z
         state = {"map": original_map, "request": None, "time": 0.0}
-        store = Mock()
-        store.contains.return_value = True
-        store.get.return_value = original_map
-        store.size.return_value = 1
+        retained = {}
+        store = types.SimpleNamespace(
+            contains=lambda name, key: (name, key) in retained,
+            get=lambda name, key: retained.get((name, key)),
+            size=lambda: len(retained),
+        )
         scene_manager = Mock()
         scene_manager.isTransitionPending.side_effect = lambda: state["request"] is not None
         scene_manager.getTransitionStateName.side_effect = lambda: "TransitionPending" if state["request"] else "Idle"
@@ -27655,15 +27663,26 @@ runpy.run_path("test.py", run_name="__main__")
             request = state["request"]
             self.assertIsNotNone(request)
             state["time"] += 3.0
-            state["map"] = ritual_map if request.targetMap == "ritual" else original_map
-            player.getCoords.return_value = entry if request.targetMap == "ritual" else request.targetCoords
+            if request.retainSourceMap:
+                source = state["map"]
+                key = request.sourceInstanceId if request.sourceInstanceId is not None else request.returnAnchor
+                retained[(source.mapName, key)] = source
+            if request.reuseLoadedMap:
+                key = request.targetInstanceId if request.targetInstanceId is not None else request.returnAnchor
+                state["map"] = retained[(request.targetMap, key)]
+            else:
+                self.assertEqual("ritual", request.targetMap)
+                state["map"] = ritual_map
+            placePlayer(state["map"], entry if request.targetMap == "ritual" else request.targetCoords)
             state["request"] = None
 
         g.requestMapTransition.side_effect = requestTransition
         loop = Mock()
         loop.run.side_effect = completeTransition
         game = types.SimpleNamespace(
-            CMapTransitionRequest=types.SimpleNamespace,
+            CMapTransitionRequest=lambda: types.SimpleNamespace(
+                sourceInstanceId=None, targetInstanceId=None, retainSourceMap=False, reuseLoadedMap=False
+            ),
             event_loop=types.SimpleNamespace(instance=lambda: loop),
         )
         result = unittest.TestResult()
@@ -27676,6 +27695,11 @@ runpy.run_path("test.py", run_name="__main__")
         ):
             GameTest("test_explicit_transition_request_round_trips_persistent_session").run(result)
         self.assertTrue(result.wasSuccessful(), result.failures + result.errors)
+        self.assertEqual({("test", "camp"): original_map, ("ritual", "shrine"): ritual_map}, retained)
+        self.assertEqual(entry, ritual_map.getLocationByName("player"))
+        self.assertEqual(return_target, original_map.getLocationByName("player"))
+        self.assertNotIn(player, original_map.getObjectsAtCoords(origin))
+        self.assertIn(player, original_map.getObjectsAtCoords(return_target))
         self.assertEqual(2, loop.run.call_count)
         self.assertEqual(6.0, state["time"])
         sleep.assert_not_called()
