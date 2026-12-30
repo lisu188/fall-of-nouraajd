@@ -1023,14 +1023,30 @@ class GameplayRouteDialogTest(unittest.TestCase):
             exit_name = definitions[name]["properties"]["exit"]
             on_enter(SimpleNamespace(getExit=lambda: SimpleNamespace(**dict(zip("xyz", positions[exit_name])))), event)
 
-        driver.object = lambda name: name
+        departures = []
+
+        def navigateCoords(coords):
+            departures.append(state["position"])
+            state.update(position=coords)
+
+        def portalCall(handle, method, *args):
+            if method == "getName":
+                self.assertEqual(driver.player, handle)
+                return "player"
+            self.assertEqual(driver.game_map, handle)
+            if method == "getObjectByName":
+                return args[0] if args[0] in positions else None
+            self.assertEqual("canStep", method)
+            return True
+
+        driver.call = portalCall
         driver.coords = lambda handle=None: positions[handle] if handle else state["position"]
-        driver.navigateCoords = lambda coords: state.update(position=coords)
+        driver.navigateCoords = navigateCoords
         driver.navigateTo = navigateTo
         driver._coordinateHandle = lambda coords: coords
-        driver.call = lambda handle, method, *args: True if method == "canStep" else None
         driver.revisit = lambda name: GameplayBranchDriver.revisit(driver, name)
         driver.check = lambda branch_id, condition, **evidence: self.assertTrue(condition, branch_id)
         with patch.object(marches, "start"):
             marches.portals(driver)
         self.assertEqual(list(names), entered)
+        self.assertEqual([positions["monolithCoast"], positions["monolithCold"]], departures)
