@@ -56,7 +56,9 @@ SDL_Texture *CTextureCache::getTexture(std::string path) {
     return _textures.emplace(std::move(path), std::move(texture)).first->second.get();
 }
 
-SDL_Texture *CTextureCache::getTileTexture(std::string path, const SDL_Rect &target) {
+SDL_Texture *CTextureCache::getTileTexture(std::string path, const SDL_Rect &target, TerrainFrame *frame) {
+    if (frame)
+        frame->source = {};
     auto gui = _gui.lock();
     if (!gui || !gui->getRenderer()) {
         _textures.clear();
@@ -77,22 +79,37 @@ SDL_Texture *CTextureCache::getTileTexture(std::string path, const SDL_Rect &tar
             return original->second.get();
         }
     }
+    // Keep a single scaled extent per path. Promote it only for quarter turns, and cap the
+    // entire 2x2 texture at the same maximum dimensions as a single scaled tile.
+    const bool packRotations = frame && frame->rotation != 0 && frame->rotation % 90 == 0 && target.w == target.h &&
+                               target.w <= fn::sdl::maxTileTextureExtent / 2;
+    const auto selectFrame = [&](const TileTexture &tile) {
+        if (tile.rotations) {
+            if (!frame || frame->rotation % 90 != 0)
+                return getTexture(path);
+            const int turn = (frame->rotation / 90 % 4 + 4) % 4;
+            frame->source = {turn % 2 * target.w, turn / 2 * target.h, target.w, target.h};
+        }
+        return tile.texture.get();
+    };
     auto found = tileTextures.find(path);
     if (found != tileTextures.end()) {
         if (!found->second.scaleSafe) {
             return getTexture(std::move(path));
         }
-        if (found->second.width == target.w && found->second.height == target.h) {
-            return found->second.texture.get();
+        if (found->second.width == target.w && found->second.height == target.h &&
+            (!packRotations || found->second.rotations)) {
+            return selectFrame(found->second);
         }
     }
 
     bool scaleSafe = false;
-    auto texture = loadTexture(path, target.w, target.h, &scaleSafe);
+    auto texture = loadTexture(path, target.w, target.h, &scaleSafe, packRotations);
     auto &entry = tileTextures[path];
     entry.width = target.w;
     entry.height = target.h;
     entry.scaleSafe = scaleSafe && texture != nullptr;
+    entry.rotations = entry.scaleSafe && packRotations;
     if (!entry.scaleSafe) {
         entry.texture.reset();
         if (!texture) {
@@ -102,11 +119,11 @@ SDL_Texture *CTextureCache::getTileTexture(std::string path, const SDL_Rect &tar
     }
     entry.texture = std::move(texture);
     ++tileTextureBuildCount;
-    return entry.texture.get();
+    return selectFrame(entry);
 }
 
 fn::sdl::GuiTexturePtr CTextureCache::loadTexture(const std::string &path, int targetWidth, int targetHeight,
-                                                  bool *scaleSafe) {
+                                                  bool *scaleSafe, bool packRotations) {
     auto gui = _gui.lock();
     // Resolve through the owning game's per-session resources provider; fall back to the process
     // singleton only when the cache is detached from a live GUI/game (compatibility path).
@@ -135,8 +152,8 @@ fn::sdl::GuiTexturePtr CTextureCache::loadTexture(const std::string &path, int t
     if (!gui) {
         return nullptr;
     }
-    auto texture =
-        CTextureUtil::calculateAlpha(gui->getRenderer(), std::move(surface), targetWidth, targetHeight, scaleSafe);
+    auto texture = CTextureUtil::calculateAlpha(gui->getRenderer(), std::move(surface), targetWidth, targetHeight,
+                                                scaleSafe, packRotations);
     return fn::sdl::adoptGuiTexture(std::move(texture), _gui);
 }
 

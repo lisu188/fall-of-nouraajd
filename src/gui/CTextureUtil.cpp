@@ -177,6 +177,28 @@ CTextureUtil::Mask calculateTextureMask(const SurfacePixels &pixels) {
     return result;
 }
 
+fn::sdl::SurfacePtr quarterTurnAtlas(SDL_Surface *tile) {
+    const int size = tile->w;
+    if (size != tile->h || size > fn::sdl::maxTileTextureExtent / 2)
+        return nullptr;
+    auto atlas = fn::sdl::createRgbaSurface(2 * size, 2 * size);
+    if (!atlas)
+        return nullptr;
+    SurfacePixels source(tile), destination(atlas.get());
+    if (!source || !destination)
+        return nullptr;
+    for (int y = 0; y < size; ++y) {
+        for (int x = 0; x < size; ++x) {
+            const auto pixel = source.rgba(x, y);
+            destination.write(x, y, pixel);
+            destination.write(2 * size - 1 - y, x, pixel);
+            destination.write(size - 1 - x, 2 * size - 1 - y, pixel);
+            destination.write(y + size, 2 * size - 1 - x, pixel);
+        }
+    }
+    return atlas;
+}
+
 bool copyWithAlphaMask(SDL_Surface *source, SDL_Surface *target, bool &binaryAlpha) {
     SurfacePixels pixels(source), destination(target);
     if (!pixels || !destination)
@@ -215,9 +237,11 @@ CTextureUtil::Mask CTextureUtil::calculateMask(SDL_Surface *surface) {
 }
 
 fn::sdl::TexturePtr CTextureUtil::calculateAlpha(SDL_Renderer *renderer, fn::sdl::SurfacePtr surface, int targetWidth,
-                                                 int targetHeight, bool *scaleSafe) {
-    if (scaleSafe)
-        *scaleSafe = false;
+                                                 int targetHeight, bool *scaleSafe, bool packRotations) {
+    bool localScale = false;
+    if (!scaleSafe)
+        scaleSafe = &localScale;
+    *scaleSafe = false;
     if (!renderer || !validSurfaceSize(surface.get())) {
         textureError("CTextureUtil::calculateAlpha: invalid renderer or surface");
         return nullptr;
@@ -243,10 +267,16 @@ fn::sdl::TexturePtr CTextureUtil::calculateAlpha(SDL_Renderer *renderer, fn::sdl
             *scaleSafe = scaled;
     }
 
+    if (packRotations && *scaleSafe) {
+        secondSurface = quarterTurnAtlas(secondSurface.get());
+        if (!secondSurface) {
+            *scaleSafe = false;
+            return nullptr;
+        }
+    }
     auto texture = fn::sdl::createSpriteTexture(renderer, secondSurface.get());
     if (!texture) {
-        if (scaleSafe)
-            *scaleSafe = false;
+        *scaleSafe = false;
         textureError("CTextureUtil::calculateAlpha: cannot create texture");
     }
     return texture;

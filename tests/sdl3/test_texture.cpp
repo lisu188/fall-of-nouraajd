@@ -17,6 +17,51 @@ void require(bool condition, const char *message) {
         throw std::runtime_error(std::string(message) + ": " + SDL_GetError());
 }
 
+fn::sdl::SurfacePtr pattern(bool partialAlpha);
+
+void testQuarterTurnAtlas(SDL_Renderer *renderer) {
+    auto asymmetric = [] {
+        auto surface = pattern(false);
+        CTextureUtil::setPixelColor(surface.get(), 1, 2, {5, 147, 63, 255});
+        return surface;
+    };
+    for (int edge : {9, 10}) {
+        bool scaled = false;
+        auto direct = CTextureUtil::calculateAlpha(renderer, asymmetric(), edge, edge, &scaled);
+        require(direct && scaled, "scale asymmetric reference");
+        auto atlas = CTextureUtil::calculateAlpha(renderer, asymmetric(), edge, edge, &scaled, true);
+        require(atlas && scaled, "pack masked terrain");
+        const auto size = static_cast<float>(edge);
+        const SDL_FRect left{0, 0, size, size}, right{14, 0, size, size};
+        for (int turn = 0; turn < 4; ++turn) {
+            const SDL_FRect region{(turn % 2) * size, (turn / 2) * size, size, size};
+            require(SDL_SetRenderDrawColor(renderer, 23, 45, 99, 255) && SDL_RenderClear(renderer), "clear both views");
+            require(SDL_RenderTextureRotated(renderer, direct.get(), nullptr, &left, turn * 90, nullptr, SDL_FLIP_NONE),
+                    "draw reference rotation");
+            require(SDL_RenderTexture(renderer, atlas.get(), &region, &right), "draw packed rotation");
+            fn::sdl::SurfacePtr pixels(SDL_RenderReadPixels(renderer, nullptr));
+            require(pixels != nullptr, "read rotated tiles");
+            for (int y = 0; y < edge; ++y)
+                for (int x = 0; x < edge; ++x)
+                    require(CTextureUtil::getPixelRgba(pixels.get(), x, y) ==
+                                CTextureUtil::getPixelRgba(pixels.get(), x + 14, y),
+                            "packed rotation must preserve every pixel including the transparent mask");
+        }
+    }
+    bool scaled = true;
+    require(!CTextureUtil::calculateAlpha(renderer, asymmetric(), 9, 10, &scaled, true) && !scaled,
+            "a packed tile must be square");
+    const int overLimit = fn::sdl::maxTileTextureExtent / 2 + 1;
+    require(!CTextureUtil::calculateAlpha(renderer, asymmetric(), overLimit, overLimit, &scaled, true) && !scaled,
+            "the whole atlas must fit within the tile extent limit");
+    auto packed = CTextureUtil::calculateAlpha(renderer, asymmetric(), 10, 10, nullptr, true);
+    float width = 0, height = 0;
+    require(packed && SDL_GetTextureSize(packed.get(), &width, &height) && width == 20 && height == 20,
+            "packing also works without requesting a scale flag");
+    auto translucent = CTextureUtil::calculateAlpha(renderer, pattern(true), 10, 10, &scaled, true);
+    require(translucent && !scaled, "partial alpha must retain the original renderer path");
+}
+
 void testFormats() {
     for (auto format : {SDL_PIXELFORMAT_RGB565, SDL_PIXELFORMAT_RGB24, SDL_PIXELFORMAT_RGBA32}) {
         fn::sdl::SurfacePtr surface(SDL_CreateSurface(5, 3, format));
@@ -96,6 +141,7 @@ void testTexture() {
     require(target != nullptr, "render target");
     fn::sdl::RendererPtr renderer(SDL_CreateSoftwareRenderer(target.get()));
     require(renderer != nullptr, "software renderer");
+    testQuarterTurnAtlas(renderer.get());
     bool scaled = false;
     auto direct = CTextureUtil::calculateAlpha(renderer.get(), std::move(loaded));
     auto prescaled = CTextureUtil::calculateAlpha(renderer.get(), pattern(false), 10, 10, &scaled);
