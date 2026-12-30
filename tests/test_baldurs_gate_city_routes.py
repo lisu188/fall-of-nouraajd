@@ -2308,11 +2308,26 @@ class BaldursGateCityRoutesTest(unittest.TestCase):
         from types import SimpleNamespace
 
         name = "cityCampaignNpc13"
-        for fault in (None, "earlyJoin", "changedKit", "orphan", "duplicate", "restoredItem", "lostAlly"):
+        for fault in (
+            None,
+            "earlyJoin",
+            "changedKit",
+            "orphan",
+            "duplicate",
+            "restoredItem",
+            "lostAlly",
+            "renamedType",
+            "duplicateName",
+            "healed",
+            "readerChangedQuantity",
+            "temporaryEquipmentLoss",
+        ):
             with self.subTest(fault=fault):
                 item = {"name": "backpackItem", "plugin_citySourceItem": "DART02", "plugin_cityQuantity": 3}
                 hero = {"items": [], "affiliation": "ally"}
                 actor = {"items": [item], "affiliation": "guest", "npc": True, "label": "Quayle"}
+                equipped = {"rightHand": {"name": "retainedWeapon", "plugin_citySourceItem": "SW1H01"}}
+                actor["equipped"] = equipped
                 clock = {"plugin_cityRoster": "[]"}
                 panels, saves, receipts = [], [], {}
                 objects = {"cityClock": clock, name: actor}
@@ -2327,9 +2342,11 @@ class BaldursGateCityRoutesTest(unittest.TestCase):
                     if method == "isPlayer":
                         return owner is hero
                     if method == "getHp":
-                        return 17
+                        return owner.get("hp", 17)
+                    if method == "getTypeId":
+                        return owner.get("typeId", "cityItemDart02")
                     if method == "getEquipped":
-                        return {}
+                        return owner.get("equipped", {})
                     self.assertIn(
                         method, {"getStringProperty", "getBoolProperty", "getNumericProperty", "getObjectProperty"}
                     )
@@ -2349,10 +2366,15 @@ class BaldursGateCityRoutesTest(unittest.TestCase):
                         clock["plugin_cityRoster"] = json.dumps([name])
                         clock["plugin_cityCompanion_" + name] = actor
                     if action == "inspectCompanion":
-                        self.assertEqual(["DART02 x3"], kwargs["reader_lines"])
+                        self.assertCountEqual(["DART02 x3", "SW1H01 x1"], kwargs["reader_lines"])
+                        if fault == "readerChangedQuantity":
+                            item["plugin_cityQuantity"] = 4
                     if action == "takeCompanionItem":
                         self.assertEqual(item["name"], kwargs["selected_id"])
+                        item["plugin_cityQuantity"] = 3
                         hero["items"].append(actor["items"].pop())
+                        if fault == "temporaryEquipmentLoss":
+                            actor["equipped"] = {}
                     return {"action": action}
 
                 def reload(label):
@@ -2365,6 +2387,13 @@ class BaldursGateCityRoutesTest(unittest.TestCase):
                     if label == "city-before-companion-inventory" and fault == "orphan":
                         clock["plugin_cityCompanion_" + name] = None
                     if label == "city-after-companion-item-transfer":
+                        actor["equipped"] = equipped
+                        if fault == "renamedType":
+                            item["typeId"] = "cityItemDart03"
+                        if fault == "duplicateName":
+                            hero["items"].append({"name": item["name"]})
+                        if fault == "healed":
+                            actor["hp"] = 18
                         if fault == "duplicate":
                             clock["plugin_cityRoster"] = json.dumps([name, name])
                         if fault == "lostAlly":
