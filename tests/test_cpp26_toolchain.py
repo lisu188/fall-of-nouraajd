@@ -163,6 +163,14 @@ class DefaultBuildConsumerTest(unittest.TestCase):
                     os.chdir(previous_cwd)
 
 
+class CoverageWorkflowTest(unittest.TestCase):
+    def testCoverageJobUsesTheRunnerSourceDefaults(self):
+        workflow = (ROOT / ".github/workflows/build.yml").read_text(encoding="utf-8")
+        coverage_job = workflow.split("\n  linux-coverage:\n", 1)[1].split("\n  windows-deps:", 1)[0]
+        self.assertIn("run: ./scripts/run_coverage.sh", coverage_job)
+        self.assertNotIn("COVERAGE_INCLUDE_PREFIXES", coverage_job)
+
+
 @unittest.skipUnless(os.name == "posix" and shutil.which("bash"), "Shell probes require POSIX Bash")
 class ConfigureShellTest(unittest.TestCase):
     def setUp(self):
@@ -239,6 +247,64 @@ class ConfigureShellTest(unittest.TestCase):
                 link_flags = matches[0]
                 self.assertIn("--coverage", link_flags.split())
                 self.assertIn("-Wl,--strip-all", link_flags.split())
+
+    def testCoverageUsesAvailableProductionRootsAndKeepsTheLineGate(self):
+        import gzip
+        import json
+        import sys
+
+        shutil.copyfile(ROOT / "scripts/coverage_report.py", self.root / "scripts/coverage_report.py")
+        (self.root / "cmake-build-gcc15-coverage").mkdir()
+        (self.root / "src").mkdir()
+        fixture = self.root / "input.gcov.json.gz"
+        lines = [{"line_number": i, "count": int(i < 10)} for i in range(1, 11)]
+        with gzip.open(fixture, "wt", encoding="utf-8") as output:
+            json.dump(
+                {
+                    "files": [
+                        {"file": "src/game.cpp", "lines": lines},
+                        {"file": "native_plugins/item.cpp", "lines": [{"line_number": 1, "count": 0}]},
+                    ]
+                },
+                output,
+            )
+        # Exercise the actual shell defaults and Python reporter without building a game.
+        self.makeTool("ctest", "touch cmake-build-gcc15-coverage/unit.gcda\n")
+        self.makeTool("python3", 'if [[ "$1" == */coverage_report.py ]]; then exec "$GAME_TEST_PYTHON" "$@"; fi\n')
+        self.makeTool(
+            "gcov-15",
+            'if [[ "$1" == --version ]]; then echo "gcov (GCC) 15.2.0"\n'
+            'else cp "$GAME_GCOV_FIXTURE" result.gcov.json.gz; fi\n',
+        )
+        self.environment.update(GAME_TEST_PYTHON=sys.executable, GAME_GCOV_FIXTURE=str(fixture))
+        for key in ("MIN_COVERAGE", "COVERAGE_INCLUDE_PREFIXES", "COVERAGE_REPORTER", "GAME_TEST_OUTPUT_DIR"):
+            self.environment.pop(key, None)
+
+        def runCoverage(**overrides):
+            return subprocess.run(
+                ["bash", "scripts/run_coverage.sh"],
+                cwd=self.root,
+                env={**self.environment, **overrides},
+                capture_output=True,
+                text=True,
+                timeout=15,
+            )
+
+        result = runCoverage()
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        self.assertIn("90.00% (9 out of 10)", result.stdout)
+        result = runCoverage(COVERAGE_INCLUDE_PREFIXES="src missing")
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("coverage include prefix does not exist: missing", result.stderr)
+        (self.root / "native_plugins").mkdir()
+        result = runCoverage()
+        self.assertEqual(2, result.returncode, result.stdout + result.stderr)
+        self.assertIn("81.82% (9 out of 11)", result.stdout)
+        self.assertIn("below required 90.00%", result.stdout)
+        (self.root / "src").rmdir()
+        result = runCoverage()
+        self.assertNotEqual(0, result.returncode)
+        self.assertIn("coverage include prefix does not exist: src", result.stderr)
 
     def testCoverageShowsStagedLibrarySizesBeforeTesting(self):
         self.makeTool("gcov-15", "echo 'gcov (GCC) 15.2.0'\n")
