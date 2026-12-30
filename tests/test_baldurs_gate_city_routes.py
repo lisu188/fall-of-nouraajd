@@ -2410,6 +2410,10 @@ class BaldursGateCityRoutesTest(unittest.TestCase):
                     driver.choose.assert_not_called()
 
     def testTempleShortfallUsesNativeStockAndPreservesAnUnpaidAudience(self):
+        import mcp
+
+        self.assertIn("getUiHistory", mcp.MCP_ALLOWED_HANDLE_METHODS["CGui"])
+        self.assertNotIn("notify", mcp.MCP_ALLOWED_HANDLE_METHODS["CGui"])
         case = next(case for case in routes.CASES if case.id == "baldurs-gate-temple-audience-shortfall")
         self.assertTrue(case.isolated_gui)
         self.assertEqual(("Inquisitor",), case.classes)
