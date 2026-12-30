@@ -7,6 +7,7 @@ import ast
 from collections import deque
 import json
 from pathlib import Path
+import sys
 import tempfile
 import types
 import unittest
@@ -553,8 +554,13 @@ class GameplayBranchCatalogTest(unittest.TestCase):
                 if "type_params" not in node._fields:
                     node._fields = (*node._fields, "type_params")
                 node.type_params = []
-        self.assertNotEqual(ast.dump(legacy), ast.dump(modern), "The fixture must reproduce the version mismatch")
-        self.assertEqual(ast.dump(legacy), catalog.stableAstDump(legacy))
+        # Python 3.13 and later omit empty lists by default, hiding the type_params difference.
+        dump_options = {"show_empty": True} if sys.version_info >= (3, 13) else {}
+        legacy_dump = ast.dump(legacy, **dump_options)
+        self.assertNotEqual(
+            legacy_dump, ast.dump(modern, **dump_options), "The fixture must reproduce the version mismatch"
+        )
+        self.assertEqual(legacy_dump, catalog.stableAstDump(legacy))
         self.assertEqual(catalog.stableAstDump(legacy), catalog.stableAstDump(modern))
         modern.body[0].type_params = [ast.Name(id="QuestState", ctx=ast.Load())]
         self.assertNotEqual(catalog.stableAstDump(legacy), catalog.stableAstDump(modern))
