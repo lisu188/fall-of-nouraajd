@@ -275,6 +275,9 @@ void bindGraphicsAndWorld(py::module_ &m) {
         .def("getMovementCost", getMovementCost, "Return the pathfinding movement cost at coordinates.")
         .def("getTile", getTile, "Return the tile at coordinates, creating the layer default when missing.")
         .def("setViewAreas", &CMap::setViewAreas, "Frame the map display by named [x, y, z, width, height] rectangles.")
+        .def("setNavigationWalls", &CMap::setNavigationWalls,
+             "Replace two-way walls [x, y, z, otherX, otherY] between cardinal neighbors in one map copy. "
+             "Reinstall on load.")
         .def(
             "getViewAreaAt",
             [](CMap &map, Coords viewer) -> std::optional<std::pair<std::string, std::array<int, 5>>> {
@@ -287,7 +290,7 @@ void bindGraphicsAndWorld(py::module_ &m) {
             "Return the named display rectangle containing the coordinates, if any.")
         .def("dumpPaths", &CMap::dumpPaths, "Write pathfinding diagnostics to a file path.")
         .def("getNavigationRevision", &CMap::getNavigationRevision,
-             "Return the revision counter for registered navigation edges.")
+             "Return the revision counter for registered navigation edges and walls.")
         .def("getEntryX", &CMap::getEntryX, "Return map entry X coordinate.")
         .def("getEntryY", &CMap::getEntryY, "Return map entry Y coordinate.")
         .def("getEntryZ", &CMap::getEntryZ, "Return map entry Z coordinate.")

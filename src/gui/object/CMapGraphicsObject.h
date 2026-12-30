@@ -76,6 +76,8 @@ class CMapGraphicsObject : public CProxyTargetGraphicsObject {
   private:
     struct ProxyAnimationSlot {
         std::shared_ptr<CAnimation> tile;
+        std::shared_ptr<CGameGraphicsObject> partition;
+        std::uint8_t wallSides = 0;
         std::vector<std::shared_ptr<CAnimation>> objects;
     };
 

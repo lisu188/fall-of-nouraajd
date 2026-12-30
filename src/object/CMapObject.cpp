@@ -73,7 +73,7 @@ vstd::task<void> CMapObject::moveOwnedAsync(std::shared_ptr<CMapObject> object, 
             navigationLock.unlock();
             const bool can_step = map->canStep(target);
             navigationLock.lock();
-            if (!can_step) {
+            if (!can_step || map->isNavigationBlocked(current, target)) {
                 vstd::logger::debug(object->getName(), "cannot step on:", target.x, target.y, target.z);
                 co_return;
             }
@@ -103,7 +103,7 @@ vstd::task<void> CMapObject::moveOwnedAsync(std::shared_ptr<CMapObject> object, 
             navigationLock.unlock();
             const bool canStep = map->canStep(target);
             navigationLock.lock();
-            if (!canStep) {
+            if (!canStep || map->isNavigationBlocked(current, target)) {
                 navigationLock.unlock();
                 moveable->cancelMove();
                 co_return;
