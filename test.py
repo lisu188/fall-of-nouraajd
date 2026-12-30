@@ -10697,7 +10697,8 @@ class GameTest(unittest.TestCase):
         # low-stamina Wayfarer ticking Wayfarer's Stride (2% hp regen per round) was
         # fully healed every combat round instead of gaining 1 hp.
         g, _game_map, player = load_game_map_with_player("test", "Wayfarer")
-        player.equipItem("0", None)
+        player.unequipItem("0")
+        self.assertIsNone(player.getItemAtSlot("0"))
         player.unequipArmor()
         player.baseStats.stamina = 5
 

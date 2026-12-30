@@ -1039,6 +1039,9 @@ void test_equip_item_same_instance_is_noop_and_keeps_cursed_lock() {
     expect_true(!creature->hasInInventory(cursed_armor),
                 "re-equipping the equipped cursed instance must not move it into the inventory");
 
+    creature->unequipItem("3");
+    expect_true(CGameObject::sameInstance(creature->getItemAtSlot("3"), cursed_armor),
+                "the named unequip operation must honor cursed locks");
     creature->equipItem("3", nullptr);
     expect_true(CGameObject::sameInstance(creature->getItemAtSlot("3"), cursed_armor),
                 "cursed items must stay locked against explicit unequip");
@@ -1053,8 +1056,10 @@ void test_equip_item_same_instance_is_noop_and_keeps_cursed_lock() {
     expect_true(!creature->hasInInventory(plain_sword),
                 "a same-instance re-equip must not duplicate the item into the inventory");
 
-    creature->equipItem("0", nullptr);
+    creature->unequipItem("0");
+    creature->unequipItem("0");
     expect_true(creature->getItemAtSlot("0") == nullptr, "ordinary items must still unequip normally");
+    expect_true(creature->getItems().size() == 1, "an empty slot must stay a no-op");
     expect_true(creature->hasInInventory(plain_sword), "a normal unequip must return the item to the inventory");
 
     cursed_armor->removeTag(CTag::Cursed);

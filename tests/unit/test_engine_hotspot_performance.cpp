@@ -1084,6 +1084,15 @@ void test_bulk_inventory_property_notifications_are_count_bounded() {
                 "bulk inventory property notification should report only the items property");
     expect_true(probe->inventory_changed_calls == BULK_INVENTORY_ITEM_COUNT,
                 "legacy inventoryChanged remains item-level until GUI refresh migrates to property notifications");
+    creature->setItems({});
+    drain_event_loop();
+    expect_true(probe->properties_changed_calls == 2 && probe->property_changed_calls == 0 &&
+                    probe->inventory_changed_calls == BULK_INVENTORY_ITEM_COUNT + 1,
+                "clearing bulk inventory must cost one property batch and one typed refresh regardless of volume");
+    creature->setItems({});
+    drain_event_loop();
+    expect_true(probe->inventory_changed_calls == BULK_INVENTORY_ITEM_COUNT + 1,
+                "clearing an already empty inventory must not repeat its typed refresh");
 }
 
 class StatCompositionProbe {
