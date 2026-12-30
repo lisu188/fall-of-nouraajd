@@ -423,11 +423,17 @@ class DefeatContinuationSourceTest(unittest.TestCase):
 
     def testSerializerChecksLatchedFailureBeforeLegacySkipAndAfterCodecBeforeSetter(self):
         source = (ROOT / "src/core/CSerialization.cpp").read_text()
-        method = self.requiredBlock(
+        entry = self.requiredBlock(
             source,
             "std::shared_ptr<CGameObject> object_deserialize(const std::shared_ptr<CGame> &game, const json *config,",
         )
+        self.assertIn("return readGameObject(game, config, context, false);", entry)
+        method = self.requiredBlock(source, "static std::shared_ptr<CGameObject> readGameObject(")
         text = " ".join(method.split())
+        self.assertIn("savedPlacement && CSerializationConstructionGuard::restoreTile(", text)
+        restore = self.requiredBlock(source, "static bool restoreTile(")
+        self.assertLess(restore.index("CObjectHandler::defeatConstructionState"), restore.index("return false;"))
+        self.assertLess(restore.index("return false;"), restore.index("tile.setAnimation("))
         self.assertIn("CSerializationConstructionGuard::check(); try { CSerialization::setProperty", text)
         self.assertIn(
             "catch (const std::exception &exception) { CSerializationConstructionGuard::rethrowFailure(); CSerializationConstructionGuard::check(); if (context.isStrict())",
