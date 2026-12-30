@@ -439,9 +439,8 @@ encounter_type sanitize_allies(const std::shared_ptr<CMap> &map, const std::shar
             break;
         }
     }
-    std::sort(allies.begin(), allies.end(), [](const auto &left, const auto &right) {
-        return left->getName() < right->getName();
-    });
+    std::sort(allies.begin(), allies.end(),
+              [](const auto &left, const auto &right) { return left->getName() < right->getName(); });
     return allies;
 }
 
@@ -465,7 +464,7 @@ encounter_type configured_allies(const std::shared_ptr<CMap> &map, const std::sh
 }
 
 encounter_type living_side(const std::shared_ptr<CMap> &map, const std::shared_ptr<CCreature> &hero,
-                            const encounter_type &allies) {
+                           const encounter_type &allies) {
     encounter_type side;
     if (is_active_participant(map, hero)) {
         side.push_back(hero);
@@ -478,8 +477,8 @@ encounter_type living_side(const std::shared_ptr<CMap> &map, const std::shared_p
     return side;
 }
 
-std::shared_ptr<CCreature> nearest_target(const std::shared_ptr<CMap> &map,
-                                         const std::shared_ptr<CCreature> &actor, const encounter_type &side) {
+std::shared_ptr<CCreature> nearest_target(const std::shared_ptr<CMap> &map, const std::shared_ptr<CCreature> &actor,
+                                          const encounter_type &side) {
     if (side.empty()) {
         return nullptr;
     }
@@ -706,7 +705,7 @@ std::string final_status_message(CFightOutcome outcome, const std::string &attac
 vstd::task<CFightResult> resolveConfiguredFightAsync(std::shared_ptr<CCreature> attacker, encounter_type opponents);
 
 vstd::task<CFightResult> resolveFightManyAsync(std::shared_ptr<CCreature> attacker, encounter_type encounterOpponents,
-                                             encounter_type encounterAllies = {}, bool useConfiguredAllies = true) {
+                                               encounter_type encounterAllies = {}, bool useConfiguredAllies = true) {
     auto loop = vstd::event_loop<>::instance();
     if (!loop->isMainThread()) {
         co_await vstd::post(loop);
@@ -815,6 +814,7 @@ vstd::task<CFightResult> resolveFightManyAsync(std::shared_ptr<CCreature> attack
     auto allOpponents = opponents;
     auto current = opponents.front();
     auto attackerController = attacker->getFightController();
+    const auto playerController = std::dynamic_pointer_cast<CPlayerFightController>(attackerController);
     if (!attackerController) {
         clear_combat_status(encounterMap);
         co_return settle_result(result);
@@ -939,7 +939,9 @@ vstd::task<CFightResult> resolveFightManyAsync(std::shared_ptr<CCreature> attack
                     cancel_fight(result, attacker, current);
                     co_return finish_result();
                 }
-                status(combat_name(attacker) + " acts against " + combat_name(current) + ".");
+                const bool choosingTarget = playerController && opponents.size() > 1;
+                status(choosingTarget ? combat_name(attacker) + " is choosing an action."
+                                      : combat_name(attacker) + " acts against " + combat_name(current) + ".");
 
                 if (nativeAdmission && !contextIsCurrent()) {
                     cancel_fight(result, attacker, current);
@@ -973,6 +975,14 @@ vstd::task<CFightResult> resolveFightManyAsync(std::shared_ptr<CCreature> attack
                         co_return finish_result();
                     }
                     co_await attackerController->controlAsync(attacker, current);
+                    if (choosingTarget) {
+                        auto confirmed = playerController->getConfirmedOpponent();
+                        if (confirmed && contains_participant(opponents, confirmed)) {
+                            current = confirmed;
+                            if (contextIsCurrent())
+                                status(combat_name(attacker) + " acts against " + combat_name(current) + ".", false);
+                        }
+                    }
                     if (factEncounter && !factParticipantsRegistered(attacker, current)) {
                         cancel_fight(result, attacker, current);
                         co_return finish_result();
@@ -1046,7 +1056,8 @@ vstd::task<CFightResult> resolveFightManyAsync(std::shared_ptr<CCreature> attack
                     status(combat_name(actor) + " is stunned.");
                     continue;
                 }
-                auto target = resolve_target(encounterMap, actor, opponents, nearest_target(encounterMap, actor, opponents));
+                auto target =
+                    resolve_target(encounterMap, actor, opponents, nearest_target(encounterMap, actor, opponents));
                 auto controller = actor->getFightController();
                 if (!contextIsCurrent()) {
                     cancel_fight(result, attacker, target);
@@ -1079,7 +1090,8 @@ vstd::task<CFightResult> resolveFightManyAsync(std::shared_ptr<CCreature> attack
                 }
                 if (CPlaytestTrace::enabled()) {
                     json fields = {{"actor", CPlaytestTrace::objectRef(actor)},
-                                   {"target", CPlaytestTrace::objectRef(target)}, {"round", result.rounds}};
+                                   {"target", CPlaytestTrace::objectRef(target)},
+                                   {"round", result.rounds}};
                     CPlaytestTrace::addMapContext(fields, encounterMap);
                     CPlaytestTrace::record("combat_ally_acted", fields);
                 }
@@ -1269,7 +1281,9 @@ vstd::task<CFightResult> resolveConfiguredFightAsync(std::shared_ptr<CCreature> 
         co_return co_await resolveFightManyAsync(std::move(hero), std::move(opponents), std::move(allies), false);
     }
     const bool alliedMover = contains_participant(allies, attacker);
-    const auto onHeroSide = [&](const auto &candidate) { return candidate == hero || contains_participant(allies, candidate); };
+    const auto onHeroSide = [&](const auto &candidate) {
+        return candidate == hero || contains_participant(allies, candidate);
+    };
     if (alliedMover && std::none_of(opponents.begin(), opponents.end(), onHeroSide)) {
         auto result = co_await resolveFightManyAsync(hero, std::move(opponents), std::move(allies), false);
         if (result.outcome == CFightOutcome::AttackerVictory && is_active_participant(map, attacker)) {
@@ -1384,20 +1398,20 @@ vstd::task<CFightResult> CFightHandler::fightManyResultAsync(std::shared_ptr<CCr
 }
 
 bool CFightHandler::fightManyWithAllies(std::shared_ptr<CCreature> hero,
-                                       const std::vector<std::shared_ptr<CCreature>> &opponents,
-                                       const std::vector<std::shared_ptr<CCreature>> &allies) {
+                                        const std::vector<std::shared_ptr<CCreature>> &opponents,
+                                        const std::vector<std::shared_ptr<CCreature>> &allies) {
     return fightManyWithAlliesResult(std::move(hero), opponents, allies).resolved();
 }
 
 CFightOutcome CFightHandler::fightManyWithAlliesOutcome(std::shared_ptr<CCreature> hero,
-                                                       const std::vector<std::shared_ptr<CCreature>> &opponents,
-                                                       const std::vector<std::shared_ptr<CCreature>> &allies) {
+                                                        const std::vector<std::shared_ptr<CCreature>> &opponents,
+                                                        const std::vector<std::shared_ptr<CCreature>> &allies) {
     return fightManyWithAlliesResult(std::move(hero), opponents, allies).outcome;
 }
 
 CFightResult CFightHandler::fightManyWithAlliesResult(std::shared_ptr<CCreature> hero,
-                                                     const std::vector<std::shared_ptr<CCreature>> &opponents,
-                                                     const std::vector<std::shared_ptr<CCreature>> &allies) {
+                                                      const std::vector<std::shared_ptr<CCreature>> &opponents,
+                                                      const std::vector<std::shared_ptr<CCreature>> &allies) {
     auto task = fightManyWithAlliesResultAsync(hero, opponents, allies);
     try {
         if (auto game = hero ? hero->getGame() : nullptr) {
@@ -1415,9 +1429,10 @@ CFightResult CFightHandler::fightManyWithAlliesResult(std::shared_ptr<CCreature>
     }
 }
 
-vstd::task<CFightResult> CFightHandler::fightManyWithAlliesResultAsync(
-    std::shared_ptr<CCreature> hero, std::vector<std::shared_ptr<CCreature>> opponents,
-    std::vector<std::shared_ptr<CCreature>> allies) {
+vstd::task<CFightResult>
+CFightHandler::fightManyWithAlliesResultAsync(std::shared_ptr<CCreature> hero,
+                                              std::vector<std::shared_ptr<CCreature>> opponents,
+                                              std::vector<std::shared_ptr<CCreature>> allies) {
     return resolveFightManyAsync(std::move(hero), std::move(opponents), std::move(allies), false);
 }
 

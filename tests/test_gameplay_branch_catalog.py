@@ -823,6 +823,23 @@ class TownDialog:
         self.assertIn("before", entries["test.market.insufficientGold"]["prerequisites"])
         self.assertIn("enough earned gold", entries["test.market.purchased"]["prerequisites"])
 
+    def testOnlyTheFirstCandlekeepArmorScrollHasAnAuthoredSource(self):
+        path = catalog.ROOT / "res/maps/candlekeep/config.json"
+        config = json.loads(path.read_text(encoding="utf-8"))
+        sources = [
+            name
+            for name, entry in config.items()
+            for item in entry.get("properties", {}).get("contents", "").split(",")
+            if item == "candlekeepArmorScroll"
+        ]
+        self.assertEqual(["innOffice"], sources)
+        callback = "res/maps/candlekeep/script.py:CandlekeepSpellScroll.onUse"
+        self.assertIn("candlekeep.scroll.armorConsumed", catalog.sourceBranches()[callback])
+        duplicate = "candlekeep.scroll.armorAlreadyActive"
+        self.assertNotIn(duplicate, catalog.branchCatalog())
+        self.assertIn(duplicate, catalog.defensiveContracts())
+        self.assertEqual("source-double", catalog.contractEvidence()[duplicate][0])
+
     def testLegacyTransitionHasNoAuthoredActor(self):
         directory = catalog.ROOT / "res/maps/nouraajd"
         resources = {}
