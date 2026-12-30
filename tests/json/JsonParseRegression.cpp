@@ -329,6 +329,22 @@ void stringDumpGuard() {
     require(writes == 4, "dump must write each nonempty unescaped span once, including keys");
     require(output == "{\"" + run + "\":[\"" + run + "\",\"\",\"\\n" + run + "\\\\\\\"" + run + "\\t\"]}",
             "batched output lost or duplicated a byte");
+
+    const std::string quotes(1024, '"');
+    resetParseDiagnostics();
+    const auto quoted = json(quotes).dump();
+    require(parseDiagnostics().literalWrites == 0 && quoted.size() == 2 + 2 * quotes.size(),
+            "a sequence of escapes must not write empty literal spans");
+
+    std::string alternating;
+    for (std::size_t i = 0; i < quotes.size(); ++i)
+        alternating += "x\n";
+    resetParseDiagnostics();
+    const auto mixed = json(alternating).dump();
+    const auto shortWrites = parseDiagnostics().literalWrites;
+    std::cout << "JSON single-byte spans=" << shortWrites << '/' << quotes.size() << '\n';
+    require(shortWrites == quotes.size() && json::parse(mixed).get<std::string>() == alternating,
+            "a single ordinary byte between escapes is exactly one span");
 }
 
 void performanceGuards() {
