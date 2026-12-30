@@ -500,7 +500,7 @@ void CGameFightPanel::renderSelectionDetails(std::shared_ptr<CGui> gui, std::sha
 bool CGameFightPanel::canCommit(const std::shared_ptr<CCreature> &actor, const Choice &choice) const {
     const auto &[action, target] = choice;
     if (cancelled || !actor || !actor->isAlive() || !action || !target || !target->isAlive() ||
-        action->getManaCost() < 0 || action->getManaCost() > actor->getMana() || target != enemy.lock() ||
+        !actor->canPayManaCost(action->getManaCost()) || target != enemy.lock() ||
         !std::ranges::contains(enemies, target))
         return false;
     return std::ranges::any_of(actor->getEffectiveInteractions(),
@@ -524,8 +524,8 @@ void CGameFightPanel::executeSelectedAction(std::shared_ptr<CGui> gui) {
         actionMessage = "This action is no longer available.";
         return;
     }
-    if (action->getManaCost() > player->getMana()) {
-        actionMessage = "Not enough mana.";
+    if (!player->canPayManaCost(action->getManaCost())) {
+        actionMessage = action->getManaCost() < 0 ? "Invalid mana cost." : "Not enough mana.";
         return;
     }
     confirmed = {action, target};

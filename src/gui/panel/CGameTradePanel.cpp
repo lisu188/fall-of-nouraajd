@@ -140,7 +140,7 @@ bool CGameTradePanel::validatePendingTrade(std::shared_ptr<CGui> gui, bool sale,
     const auto stock = market->getItems();
     for (const auto &entry : selection) {
         const auto item = entry.lock();
-        if (!item || (sale ? !player->hasInInventory(item) || item->hasTag(CTag::Quest) : !stock.count(item))) {
+        if (!item || (sale ? !player->hasInInventory(item) || !player->canReleaseItem(item) : !stock.count(item))) {
             actionMessage = "The selected items changed. Clear the basket and select available items.";
             return false;
         }
@@ -321,7 +321,7 @@ std::vector<std::shared_ptr<CItem>> CGameTradePanel::getSellableInventoryStack(s
     }
     const auto typeId = selection->getTypeId();
     for (const auto &item : player->getItems()) {
-        if (item && item->getTypeId() == typeId && !item->hasTag(CTag::Quest)) {
+        if (item && item->getTypeId() == typeId && player->canReleaseItem(item)) {
             stack.push_back(item);
         }
     }
