@@ -151,6 +151,8 @@ class CCreature : public CMapObject, public CMoveable, public CVisitable {
 
     void addAction(std::shared_ptr<CInteraction> action);
 
+    bool hasEffectOfType(const std::shared_ptr<CEffect> &effect) const;
+
     void addEffect(std::shared_ptr<CEffect> effect);
 
     void removeEffect(std::shared_ptr<CEffect> effect);

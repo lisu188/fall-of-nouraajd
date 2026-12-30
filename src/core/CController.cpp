@@ -753,6 +753,10 @@ bool caster_already_has_effect(const std::shared_ptr<CCreature> &me, const std::
     return false;
 }
 
+bool atOrBelowHalfHealth(const std::shared_ptr<CCreature> &creature) {
+    return static_cast<std::int64_t>(creature->getHp()) * 2 <= creature->getHpMax();
+}
+
 std::shared_ptr<CInteraction> monsterRoleAction(const std::shared_ptr<CCreature> &me,
                                                 const std::shared_ptr<CCreature> &opponent) {
     if (me->isPlayer() || me->isNpc() || !me->isAlive() || !opponent->isAlive() || me->isAffiliatedWith(opponent) ||
@@ -774,9 +778,9 @@ std::shared_ptr<CInteraction> monsterRoleAction(const std::shared_ptr<CCreature>
         const int criticalHpMax = trigger == "critical" ? me->getHpMax() : 0;
         const bool criticalHealth = criticalHpMax > 0 && static_cast<std::int64_t>(me->getHp()) * 4 <= criticalHpMax;
         const bool eligible =
-            trigger == "opening" || (trigger == "wounded" && me->getHpRatio() <= 50) ||
+            trigger == "opening" || (trigger == "wounded" && atOrBelowHalfHealth(me)) ||
             (trigger == "critical" && criticalHealth) ||
-            (trigger == "guarded" && (opponent->getStats()->getBlock() > 0 || me->getHpRatio() <= 50));
+            (trigger == "guarded" && (opponent->getStats()->getBlock() > 0 || atOrBelowHalfHealth(me)));
         const auto effect = action->hasProperty("roleEffect")
                                 ? vstd::cast<CEffect>(action->getObjectProperty<CGameObject>("roleEffect"))
                                 : action->getEffect();
@@ -837,7 +841,7 @@ vstd::task<bool> CMonsterFightController::controlAsync(std::shared_ptr<CCreature
                     return false;
                 };
                 const auto phase = me->getStringProperty("octobogzCombatPhase");
-                if ((phase.empty() || phase == "predator") && (huntRole == "shadow" || me->getHpRatio() <= 50) &&
+                if ((phase.empty() || phase == "predator") && (huntRole == "shadow" || atOrBelowHalfHealth(me)) &&
                     use("octobogzCharge")) {
                     me->setStringProperty("octobogzCombatPhase", "charged");
                     co_return true;
@@ -889,7 +893,7 @@ std::shared_ptr<CItem> CMonsterFightController::getLeastPowerfulItemWithTag(std:
 std::shared_ptr<CInteraction> CMonsterFightController::selectInteraction(std::shared_ptr<CCreature> me,
                                                                          std::shared_ptr<CCreature> opponent) {
     auto selfTargetUseful = [me](const std::shared_ptr<CInteraction> &it) {
-        if (it->getBoolProperty("enemySignature") || it->getManaCost() > me->getMana()) {
+        if (it->getBoolProperty("enemySignature") || !it->getBlockReason(me).empty()) {
             return false;
         }
         const auto effect = it->getEffect();
@@ -928,9 +932,7 @@ std::shared_ptr<CInteraction> CMonsterFightController::selectInteraction(std::sh
     auto pFunction = [](const std::shared_ptr<CInteraction> &it) {
         return !it->hasTag(CTag::Buff) && !it->getBoolProperty("enemySignature");
     };
-    auto pFunction2 = [me](const std::shared_ptr<CInteraction> &it) {
-        return it->getManaCost() <= me->getMana();
-    };
+    auto pFunction2 = [me](const std::shared_ptr<CInteraction> &it) { return it->getBlockReason(me).empty(); };
     // Exclude every self-routing interaction (a Buff-tagged effect or an explicit selfTarget) from
     // offensive selection: those are handled by the self-target pass above, so a self-heal or self-buff
     // never leaks into the offensive ranking (where, crediting only its incidental hit, it could tie a
@@ -1274,6 +1276,7 @@ void CPlayerFightController::start(std::shared_ptr<CCreature> me, std::shared_pt
     }
     encounterMap.reset();
     controlledCreature.reset();
+    confirmedOpponent.reset();
     encounterGeneration = 0;
     hasEncounterGeneration = false;
     if (!me || !opponent || !me->getMap() || !me->getMap()->getGame()) {
@@ -1334,30 +1337,24 @@ vstd::task<bool> CPlayerFightController::controlAsync(std::shared_ptr<CCreature>
         cancelled = true;
         co_return false;
     }
-    bool used = false;
-    auto gui = me->getMap()->getGame()->getGui();
-    if (!gui) {
+
+    confirmedOpponent.reset();
+    auto panel = fightPanel;
+    auto selection = co_await panel->selectInteractionAsync();
+    if (fightPanel != panel || hasCancelledContext(me) || !selection || !selection->target ||
+        !selection->target->isAlive() ||
+        me->getMap()->getObjectByName(selection->target->getName()) != selection->target) {
         cancelled = true;
         co_return false;
     }
-
-    // TODO: what about mana cost?
-    auto panel = fightPanel;
-    auto target = panel && panel->getEnemy() ? panel->getEnemy() : opponent;
-    if (panel && target) {
-        auto action = co_await panel->selectInteractionAsync();
-        if (fightPanel != panel || panel->isCancelled() || hasCancelledContext(me)) {
-            cancelled = true;
-            co_return false;
-        }
-        if (action) {
-            me->useAction(action, target);
-            used = true;
-        }
-    } else {
+    const auto available = me->getEffectiveInteractions();
+    if (!available.contains(selection->action)) {
         cancelled = true;
+        co_return false;
     }
-    co_return used;
+    confirmedOpponent = selection->target;
+    me->useAction(selection->action, selection->target);
+    co_return true;
 }
 
 void CPlayerFightController::end(std::shared_ptr<CCreature> me, std::shared_ptr<CCreature> opponent) {

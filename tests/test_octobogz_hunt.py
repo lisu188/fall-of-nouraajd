@@ -2473,7 +2473,8 @@ class OctobogzHuntTest(unittest.TestCase):
         phases = controller.split('const auto phase = me->getStringProperty("octobogzCombatPhase")', 1)[1].split(
             '} else if (action->getTypeId() == "Attack")', 1
         )[0]
-        self.assertIn('(huntRole == "shadow" || me->getHpRatio() <= 50)', phases)
+        self.assertIn('(huntRole == "shadow" || atOrBelowHalfHealth(me))', phases)
+        self.assertIn("static_cast<std::int64_t>(creature->getHp()) * 2 <= creature->getHpMax()", controller)
         self.assertIn(
             "testRolePacketKeepsRandomStreamsAndConfiguredAttackWeaponCallbacks(true, false, false, true)", source
         )

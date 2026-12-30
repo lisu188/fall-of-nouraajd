@@ -1534,6 +1534,12 @@ void testOpponentEffectCreditSelectionWorkIsBounded() {
     unaffordableAction->setTypeId("unaffordableDirectAction");
     unaffordableAction->setManaCost(actor->getManaMax() + 1);
     actor->addAction(unaffordableAction);
+    auto weaponAction = std::make_shared<EffectCreditActionProbe>();
+    weaponAction->setGame(fixture.game);
+    weaponAction->setTypeId("weaponAction");
+    weaponAction->setBoolProperty("requiresWeapon", true);
+    actor->addAction(weaponAction);
+    expect_true(!actor->getWeapon(), "the offensive selection fixture must be unarmed");
     performance_guard::InteractionSelectionWork directWork;
     {
         SelectionProbeScope probe;
@@ -1548,8 +1554,8 @@ void testOpponentEffectCreditSelectionWorkIsBounded() {
                     directWork.admissionLookups == 0 &&
                     directWork.weakeningEvaluations == 2 * (actionCount - 1) * turns && directCalls == turns,
                 "pure direct actions must preserve a zero target-effect work budget");
-    expect_true(unaffordableAction->calls == 0,
-                "unaffordable direct actions must be excluded before ranking and execution");
+    expect_true(unaffordableAction->calls == 0 && weaponAction->calls == 0,
+                "unaffordable and weapon-gated actions must be excluded before ranking and execution");
     actor->setActions({});
     std::vector<std::shared_ptr<EffectCreditActionProbe>> anonymousProbes;
     for (std::size_t index = 0; index < actionCount; ++index) {

@@ -809,6 +809,7 @@ vstd::task<CFightResult> resolveFightManyAsync(std::shared_ptr<CCreature> attack
     auto allOpponents = opponents;
     auto current = opponents.front();
     auto attackerController = attacker->getFightController();
+    const auto playerController = std::dynamic_pointer_cast<CPlayerFightController>(attackerController);
     if (!attackerController) {
         clear_combat_status(encounterMap);
         co_return settle_result(result);
@@ -933,7 +934,9 @@ vstd::task<CFightResult> resolveFightManyAsync(std::shared_ptr<CCreature> attack
                     cancel_fight(result, attacker, current);
                     co_return finish_result();
                 }
-                status(combat_name(attacker) + " acts against " + combat_name(current) + ".");
+                const bool choosingTarget = playerController && opponents.size() > 1;
+                status(choosingTarget ? combat_name(attacker) + " is choosing an action."
+                                      : combat_name(attacker) + " acts against " + combat_name(current) + ".");
 
                 if (nativeAdmission && !contextIsCurrent()) {
                     cancel_fight(result, attacker, current);
@@ -967,6 +970,14 @@ vstd::task<CFightResult> resolveFightManyAsync(std::shared_ptr<CCreature> attack
                         co_return finish_result();
                     }
                     co_await attackerController->controlAsync(attacker, current);
+                    if (choosingTarget) {
+                        auto confirmed = playerController->getConfirmedOpponent();
+                        if (confirmed && contains_participant(opponents, confirmed)) {
+                            current = confirmed;
+                            if (contextIsCurrent())
+                                status(combat_name(attacker) + " acts against " + combat_name(current) + ".", false);
+                        }
+                    }
                     if (factEncounter && !factParticipantsRegistered(attacker, current)) {
                         cancel_fight(result, attacker, current);
                         co_return finish_result();

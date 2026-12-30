@@ -179,7 +179,8 @@ void CGameFightPanel::updateActionAvailability(const std::shared_ptr<CGui> &gui)
     auto action = selected.lock();
     auto target = enemy.lock();
     bool available = false;
-    if (!cancelled && player && action && target && target->isAlive() && action->getManaCost() <= player->getMana()) {
+    if (!cancelled && !finalSelected && player && action && target && target->isAlive() &&
+        action->getBlockReason(player).empty()) {
         const auto actions = player->getEffectiveInteractions();
         available = std::any_of(actions.begin(), actions.end(), [action](const auto &candidate) {
             return CGameObject::sameInstance(candidate, action);
@@ -188,8 +189,8 @@ void CGameFightPanel::updateActionAvailability(const std::shared_ptr<CGui> &gui)
     ManagementActions::updateButtons(
         this->ptr<CGameGraphicsObject>(),
         {{"executeSelectedAction", available},
-         {"useSelectedItem",
-          !cancelled && !usingItem && ManagementActions::itemUseReason(player, selectedItem.lock()).empty()}});
+         {"useSelectedItem", !cancelled && !finalSelected && !usingItem &&
+                                 ManagementActions::itemUseReason(player, selectedItem.lock()).empty()}});
 }
 
 bool CGameFightPanel::mouseEvent(std::shared_ptr<CGui> gui, SDL_EventType type, int button, int x, int y) {
@@ -206,11 +207,11 @@ std::shared_ptr<CInteraction> CGameFightPanel::selectInteraction() {
     if (!result) {
         cancel();
     }
-    return result;
+    return result ? result->action : nullptr;
 }
 
-vstd::task<std::shared_ptr<CInteraction>> CGameFightPanel::selectInteractionAsync() {
-    return [](std::shared_ptr<CGameFightPanel> self) -> vstd::task<std::shared_ptr<CInteraction>> {
+vstd::task<std::optional<CGameFightPanel::Selection>> CGameFightPanel::selectInteractionAsync() {
+    return [](std::shared_ptr<CGameFightPanel> self) -> vstd::task<std::optional<Selection>> {
         auto loop = vstd::event_loop<>::instance();
         if (!loop->isMainThread()) {
             co_await vstd::post(loop);
@@ -228,7 +229,7 @@ vstd::task<std::shared_ptr<CInteraction>> CGameFightPanel::selectInteractionAsyn
         gui.reset();
         try {
             auto ready = [=]() {
-                if (self->finalSelected.lock()) {
+                if (self->finalSelected) {
                     return true;
                 }
                 if (self->isCancelled()) {
@@ -259,8 +260,10 @@ vstd::task<std::shared_ptr<CInteraction>> CGameFightPanel::selectInteractionAsyn
             self->cancel();
             throw;
         }
-        auto ret = self->finalSelected.lock();
+        auto ret = std::move(self->finalSelected);
         self->finalSelected.reset();
+        if (ret && std::find(self->enemies.begin(), self->enemies.end(), ret->target) == self->enemies.end())
+            ret.reset();
         self->selected.reset();
         self->refreshEncounterViews();
         co_return ret;
@@ -413,7 +416,8 @@ std::string CGameFightPanel::getSelectionDetails(std::shared_ptr<CGui> gui) {
     auto target = enemy.lock();
     const bool selfTarget = action->getSelfTarget() || action->effectRoutesToCaster(action->getEffect());
     text += "\nTarget: " + (selfTarget ? std::string("Yourself") : target ? target->getLabel() : "No target");
-    text += "\nChoose Execute action to commit.";
+    if (action->getBlockReason(player).empty())
+        text += "\nChoose Execute action to commit.";
     return text;
 }
 
@@ -426,6 +430,8 @@ void CGameFightPanel::executeSelectedAction(std::shared_ptr<CGui> gui) {
     auto player = active_player(gui);
     auto action = selected.lock();
     auto target = enemy.lock();
+    if (finalSelected)
+        return;
     if (cancelled || !player || !action || !target || !target->isAlive()) {
         actionMessage = "Select an available action and a living target.";
         return;
@@ -437,11 +443,11 @@ void CGameFightPanel::executeSelectedAction(std::shared_ptr<CGui> gui) {
         actionMessage = "This action is no longer available.";
         return;
     }
-    if (action->getManaCost() > player->getMana()) {
-        actionMessage = "Not enough mana.";
+    if (const auto reason = action->getBlockReason(player); !reason.empty()) {
+        actionMessage = reason;
         return;
     }
-    finalSelected = action;
+    finalSelected = Selection{action, target};
     actionMessage.clear();
     details.reset();
 }

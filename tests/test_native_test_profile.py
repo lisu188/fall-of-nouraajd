@@ -31,6 +31,7 @@ ADDITIONAL_CASES = {
         "testObjectEntryTracePreservesActualCauseAndContactBeforeNpcDeparture",
         "testObjectEntryTraceRequiresOptInAndCanonicalColocatedCause",
         "testAsyncObjectEntryTraceWaitsForHooksAndPreservesContactOnResume",
+        "testFightPanelUsesTheTargetAtConfirmation",
         "testEffectTickCappingAndExpiryIgnoreAllocationOrder",
         "testEffectTickLethalityTimingAndCasterIgnoreAllocationOrder",
         "testDuplicateDefeatRejectsDuringRealLootAndRemoval",

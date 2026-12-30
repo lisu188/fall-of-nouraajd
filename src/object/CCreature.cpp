@@ -509,13 +509,19 @@ void CCreature::addAction(std::shared_ptr<CInteraction> action) {
     signal("interactionsChanged");
 }
 
+bool CCreature::hasEffectOfType(const std::shared_ptr<CEffect> &effect) const {
+    std::lock_guard lock(effectOwnershipMutex);
+    return std::any_of(effects.begin(), effects.end(),
+                       [&effect](const auto &candidate) { return CGameObject::sameConfiguredType(candidate, effect); });
+}
+
 void CCreature::addEffect(std::shared_ptr<CEffect> effect) {
     std::lock_guard lock(effectOwnershipMutex);
     if (!effect) {
         vstd::logger::warning("Skipping null effect for", to_string());
         return;
     }
-    if (vstd::ctn(effects, effect, CGameObject::sameConfiguredType)) {
+    if (hasEffectOfType(effect)) {
         vstd::logger::debug(effect->to_string(), "skipping already present effect for", this->to_string());
     } else {
         vstd::logger::debug(effect->to_string(), "starts for", this->to_string());
@@ -1062,7 +1068,7 @@ void CCreature::useAction(std::shared_ptr<CInteraction> action, std::shared_ptr<
         !std::any_of(effective.begin(), effective.end(),
                      [action](const auto &candidate) { return CGameObject::sameInstance(candidate, action); }),
         "Tried to use action not in effective interaction set!");
-    if (action->getManaCost() < 0 || getMana() < action->getManaCost()) {
+    if (!action->getBlockReason(this->ptr<CCreature>()).empty()) {
         return;
     }
     CNativeCombatScope combatScope(getGame());

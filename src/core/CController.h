@@ -152,7 +152,10 @@ class CPlayerFightController : public CFightController {
                                               const std::vector<std::shared_ptr<CCreature>> &opponents,
                                               std::shared_ptr<CCreature> opponent) override;
 
+    std::shared_ptr<CCreature> getConfirmedOpponent() const { return confirmedOpponent.lock(); }
+
   private:
+    std::weak_ptr<CCreature> confirmedOpponent;
     std::shared_ptr<CGameFightPanel> fightPanel;
     std::weak_ptr<CMap> encounterMap;
     std::weak_ptr<CCreature> controlledCreature;

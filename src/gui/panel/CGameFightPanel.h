@@ -17,6 +17,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 #pragma once
 
+#include <optional>
 #include <vector>
 
 #include "CGamePanel.h"
@@ -52,7 +53,12 @@ class CGameFightPanel : public CGamePanel {
 
     std::shared_ptr<CInteraction> selectInteraction();
 
-    vstd::task<std::shared_ptr<CInteraction>> selectInteractionAsync();
+    struct Selection {
+        std::shared_ptr<CInteraction> action;
+        std::shared_ptr<CCreature> target;
+    };
+
+    vstd::task<std::optional<Selection>> selectInteractionAsync();
 
     bool isCancelled() const;
 
@@ -94,7 +100,7 @@ class CGameFightPanel : public CGamePanel {
     std::weak_ptr<CInteraction> selected;
     bool usingItem = false;
     std::weak_ptr<CItem> selectedItem;
-    std::weak_ptr<CInteraction> finalSelected;
+    std::optional<Selection> finalSelected;
     bool cancelled = false;
     std::string actionMessage;
     std::weak_ptr<CGamePanel> combatLogReader;

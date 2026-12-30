@@ -1042,6 +1042,40 @@ void testManagementButtonsExposeAuthoritativeAvailability() {
     fight->renderObject(h.gui, rect, 0);
     expect_true(!execute->getEnabled(), "unaffordable combat actions must remain disabled");
 
+    auto enemy = std::make_shared<CCreature>();
+    enemy->setGame(h.game);
+    enemy->setHp(10);
+    fight->setEnemy(enemy);
+    action->setGame(h.game);
+    action->setTypeId("unitConditionalAction");
+    action->setManaCost(0);
+    action->setBoolProperty("requiresWeapon", true);
+    h.player->addAction(action);
+    fight->interactionsCallback(h.gui, 0, action);
+    fight->renderObject(h.gui, rect, 0);
+    expect_true(execute->getEnabled(), "a weapon must enable its attack");
+    weapon->removeTag(CTag::Cursed);
+    h.player->equipItem("0", nullptr);
+    fight->renderObject(h.gui, rect, 0);
+    expect_true(!execute->getEnabled() && fight->getSelectionDetails(h.gui).find("Equip a weapon") != std::string::npos,
+                "disarming must disable Strike and explain the missing weapon");
+
+    auto buff = std::make_shared<CEffect>();
+    buff->setTypeId("unitBarrier");
+    action->setBoolProperty("requiresWeapon", false);
+    action->setBoolProperty("preventEffectRecast", true);
+    action->setSelfTarget(true);
+    action->setEffect(buff);
+    auto active = std::make_shared<CEffect>();
+    active->setTypeId("unitBarrier");
+    h.player->addEffect(active);
+    fight->renderObject(h.gui, rect, 0);
+    expect_true(!execute->getEnabled() && fight->getSelectionDetails(h.gui).find("already active") != std::string::npos,
+                "the panel must explain why a matching active effect prevents recasting");
+    h.player->removeEffect(active);
+    fight->renderObject(h.gui, rect, 0);
+    expect_true(execute->getEnabled(), "expiry must re-enable casting without another selection");
+
     auto trade = std::make_shared<CGameTradePanel>();
     auto addSale = button(trade, "addSelectedForSale");
     auto reviewSale = button(trade, "finalizeSell");

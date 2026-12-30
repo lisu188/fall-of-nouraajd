@@ -4370,6 +4370,59 @@ void test_fight_handler_reports_cancelled_closed_fight_panel() {
                 "panel cancellation should publish the cancelled status text");
 }
 
+void testFightPanelUsesTheTargetAtConfirmation() {
+    struct TargetProbe final : CInteraction {
+        std::shared_ptr<CCreature> recipient;
+        void performAction(std::shared_ptr<CCreature>, std::shared_ptr<CCreature> target) override {
+            recipient = std::move(target);
+        }
+    };
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
+    auto game = load_empty_game();
+    attachFightPanelGuiFixture(game);
+    auto player = add_test_player(game);
+    auto first = add_test_creature(game, "unitFirstTarget", 1, 0);
+    auto second = add_test_creature(game, "unitSecondTarget", 0, 1);
+    auto action = std::make_shared<TargetProbe>();
+    action->setGame(game);
+    action->setName("unitPlayerTargetProbe");
+    action->setTypeId("unitPlayerTargetProbe");
+    player->addAction(action);
+    auto controller = std::dynamic_pointer_cast<CPlayerFightController>(player->getFightController());
+    controller->start(player, first);
+    controller->setOpponents(player, {first, second});
+    auto gui = game->getGui();
+    auto panel = vstd::cast<CGameFightPanel>(gui->findChild("CGameFightPanel"));
+    expect_true(panel && panel->getEnemy() == first, "the fight must start on the first enemy");
+    if (!panel)
+        return;
+
+    auto pending = game->getContext()->spawnTask(controller->controlAsync(player, first));
+    vstd::event_loop<>::instance()->runReady();
+    expect_true(!pending.finished(), "player control must be waiting for input");
+    panel->enemiesCallback(gui, 1, second);
+    panel->interactionsCallback(gui, 0, action);
+    panel->executeSelectedAction(gui);
+    panel->enemiesCallback(gui, 0, first);
+    expect_true(pumpHandlerUntil([&] { return pending.finished(); }) && pending.get(),
+                "confirming the selected action must complete player control");
+    expect_true(action->recipient == second && controller->getConfirmedOpponent() == second,
+                "the action and encounter result must use the target selected when Execute was pressed");
+
+    action->recipient.reset();
+    auto stale = game->getContext()->spawnTask(controller->controlAsync(player, first));
+    vstd::event_loop<>::instance()->runReady();
+    panel->enemiesCallback(gui, 1, second);
+    panel->interactionsCallback(gui, 0, action);
+    panel->executeSelectedAction(gui);
+    controller->setOpponents(player, {first});
+    expect_true(pumpHandlerUntil([&] { return stale.finished(); }) && !stale.get() &&
+                    controller->isCancelled(player, first) && !action->recipient && !controller->getConfirmedOpponent(),
+                "removing the confirmed target must cancel the action instead of redirecting it");
+    controller->end(player, first);
+}
+
 void test_player_fight_controller_returns_cancelled_when_attached_fight_panel_cancels() {
     SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
@@ -9336,6 +9389,7 @@ int main() {
         runTimedGuiCancellationTest("test_fight_handler_reports_cancelled_closed_fight_panel",
                                     test_fight_handler_reports_cancelled_closed_fight_panel);
     });
+    nativeTestProfile().run("testFightPanelUsesTheTargetAtConfirmation", testFightPanelUsesTheTargetAtConfirmation);
     nativeTestProfile().run("test_player_fight_controller_returns_cancelled_when_attached_fight_panel_cancels", [&] {
         runTimedGuiCancellationTest("test_player_fight_controller_returns_cancelled_when_attached_fight_panel_cancels",
                                     test_player_fight_controller_returns_cancelled_when_attached_fight_panel_cancels);
