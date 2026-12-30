@@ -18,10 +18,12 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <atomic>
 #include <array>
 #include <mutex>
 #include <span>
+#include <unordered_map>
 #include <vlazy.h>
 
 #include "core/CGameContext.h"
@@ -63,6 +65,17 @@ struct CNavigationEdge {
     std::optional<std::string> sourceObjectName;
 
     bool operator==(const CNavigationEdge &other) const = default;
+};
+
+// A partition is narrower than a tile. Both cells stay walkable and the same immutable
+// crossing rules are shared by live movement, drawing and asynchronous path searches.
+struct CNavigationWalls {
+    enum Side : std::uint8_t { East = 1, West = 2, South = 4, North = 8 };
+    std::unordered_map<Coords, std::uint8_t> sides;
+
+    static std::uint8_t direction(Coords from, Coords to);
+    std::uint8_t at(Coords coords) const;
+    bool blocks(Coords from, Coords to) const;
 };
 
 struct CMapViewArea {
@@ -317,6 +330,10 @@ class CMap : public CGameObject {
 
     std::vector<Coords> getNavigationNeighbors(Coords coords, bool includeSelf = false) const;
 
+    void setNavigationWalls(const std::vector<std::array<int, 5>> &walls);
+    std::uint8_t navigationWallsAt(Coords coords) const;
+    bool isNavigationBlocked(Coords from, Coords to) const;
+
     void registerNavigationEdge(CNavigationEdge edge);
 
     // Replace one owner's links with a staircase through every declared floor, including both endpoints.
@@ -389,6 +406,7 @@ class CMap : public CGameObject {
 
     std::unordered_map<Coords, std::shared_ptr<CTile>> tiles;
     std::vector<CNavigationEdge> navigationEdges;
+    std::shared_ptr<const CNavigationWalls> navigationWalls;
 
     struct StaticTerrainLevel {
         int width;

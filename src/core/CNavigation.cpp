@@ -99,6 +99,7 @@ struct CNavigationSnapshot::Data {
     std::shared_ptr<CNavigationBudget> budget;
     std::weak_ptr<CMap> map;
     std::weak_ptr<CNavigationService> service;
+    std::shared_ptr<const CNavigationWalls> walls;
     std::uint64_t epoch = 0;
     bool finite = false;
     bool cacheable = true;
@@ -132,6 +133,7 @@ CNavigationSnapshot::CNavigationSnapshot(std::shared_ptr<CNavigationBudget> budg
         data->service = std::move(service);
         std::lock_guard mapLock(map->getNavigationMutex());
         data->epoch = map->getRoutingEpoch();
+        data->walls = map->navigationWalls;
         data->finite = map->navigationDomainCanonical && !map->xBounds.empty();
         auto game = map->getGame();
         auto scalar = [&](const std::string &type) -> std::optional<CNavigationCell> {
@@ -203,6 +205,8 @@ CNavigationSnapshot::CNavigationSnapshot(std::shared_ptr<CNavigationBudget> budg
                 continue;
             auto source = normalize(edge.source);
             auto target = normalize(edge.target);
+            if (data->walls && data->walls->blocks(source, target))
+                continue;
             if (edge.source == source) {
                 add(data->outgoing, source, target);
                 add(data->incoming, target, source);
@@ -350,6 +354,7 @@ CNavigationNeighbors CNavigationSnapshot::neighbors(Coords coords, bool reverse)
     coords = normalize(coords);
     CNavigationNeighbors result;
     const auto level = data->wraps ? data->levels.find(coords.z) : data->levels.end();
+    const auto walls = data->walls ? data->walls->at(coords) : 0;
     for (auto delta : {EAST, WEST, SOUTH, NORTH}) {
         auto x = static_cast<std::int64_t>(coords.x) + delta.x;
         auto y = static_cast<std::int64_t>(coords.y) + delta.y;
@@ -367,6 +372,8 @@ CNavigationNeighbors CNavigationSnapshot::neighbors(Coords coords, bool reverse)
         if (x < INT_MIN || x > INT_MAX || y < INT_MIN || y > INT_MAX)
             continue;
         const Coords next(static_cast<int>(x), static_cast<int>(y), coords.z);
+        if (walls && (walls & CNavigationWalls::direction(coords, next)))
+            continue;
         if (std::find(result.cardinal.begin(), result.cardinal.begin() + result.count, next) ==
             result.cardinal.begin() + result.count)
             result.cardinal[result.count++] = next;
