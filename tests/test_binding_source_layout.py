@@ -90,6 +90,17 @@ class BindingSourceLayoutTest(unittest.TestCase):
     def testNativeCombatBindingAdditionsPreserveEveryOriginalRegistrationToken(self):
         source = (ROOT / "src/core/bindings/CModuleCreatures.cpp").read_text(encoding="utf-8")
         tokens = registrationTokens(registrationBody(source, "bindCreatures"))
+        unequip = registrationTokens(
+            '.def("unequipItem", &CCreature::unequipItem, py::arg("slot"), '
+            '"Return the equipped item to inventory unless the slot is empty or the item is cursed.")'
+        )
+        self.assertEqual(1, tokens.count(unequip))
+        tokens = tokens.replace(unequip, "", 1)
+        self.assertEqual(
+            "ec2dfb904e4637c13ef974f053a732082fa78c16c8d1c685748a285e73132ad7",
+            hashlib.sha256(tokens.encode()).hexdigest(),
+            "The named unequip operation must preserve all existing creature registrations",
+        )
         additions = (
             '.def("hurtVictim", py::overload_cast<int>(&CEffect::hurtVictim))',
             '.def("hurtVictim", py::overload_cast<float>(&CEffect::hurtVictim))',

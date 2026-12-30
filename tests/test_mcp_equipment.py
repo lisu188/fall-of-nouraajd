@@ -45,6 +45,9 @@ class McpEquipmentContractTest(unittest.TestCase):
             def equipItem(self, slot, item):
                 self.calls.append((slot, item))
 
+            def unequipItem(self, slot):
+                self.calls.append((slot, None))
+
             def getItems(self):
                 return self.items
 
@@ -61,8 +64,36 @@ class McpEquipmentContractTest(unittest.TestCase):
 
     def testEquipmentAccessUsesTheExistingCreatureSurface(self):
         self.assertTrue(
-            {"equipItem", "getEquipped", "getItemAtSlot"}.issubset(mcp.MCP_ALLOWED_HANDLE_METHODS["CCreature"])
+            {"equipItem", "unequipItem", "getEquipped", "getItemAtSlot"}.issubset(
+                mcp.MCP_ALLOWED_HANDLE_METHODS["CCreature"]
+            )
         )
+
+    def testNamedUnequipValidatesOneSlotAndTheMapBeforeNativeDispatch(self):
+        server, creature, item, configuration = self.equipmentServer()
+        creature.equipped["3"] = item
+
+        def call(**arguments):
+            return server._engine_handle_call({"handle": "player", "method": "unequipItem", **arguments})
+
+        for invalid in (
+            {},
+            {"args": ["3", None]},
+            {"args": ["3"], "kwargs": {"slot": "3"}},
+            {"kwargs": {"slot": "3", "item": None}},
+            {"kwargs": {"slot": 3}},
+        ):
+            with self.subTest(invalid=invalid):
+                self.assertTrue(call(**invalid)["isError"])
+        self.assertEqual([], creature.calls)
+        self.assertFalse(call(kwargs={"slot": "3"})["isError"])
+        creature.getMap = Mock(return_value=None)
+        refused = call(args=["3"])
+        self.assertTrue(refused["isError"])
+        self.assertIn("no map", refused["structuredContent"]["error"])
+        self.assertFalse(call(args=["2"])["isError"])
+        self.assertEqual([("3", None), ("2", None)], creature.calls)
+        configuration.canFit.assert_not_called()
 
     def testEquipmentDispatchResolvesOwnedItemHandlesAndAllowsUnequip(self):
         server, creature, item, configuration = self.equipmentServer()
@@ -369,6 +400,8 @@ class McpEquipmentRuntimeTest(unittest.TestCase):
                 selected = call('getItemAtSlot', '3')['structuredContent']['result']
                 assert server.handles[selected['__handle__']] is armor, selected
                 armor.addTag(game.CTag.CURSED)
+                assert not call('unequipItem', '3')['isError']
+                assert player.getItemAtSlot('3') is armor
                 for value in ({'__handle__': 'armor'}, None):
                     result = call('equipItem', '3', value)
                     assert not result['isError'], result
@@ -393,6 +426,10 @@ class McpEquipmentRuntimeTest(unittest.TestCase):
                 assert player.getItemAtSlot('3') is armor
                 assert replacement in player.getItems()
                 armor.removeTag(game.CTag.CURSED)
+                assert not call('unequipItem', '3')['isError']
+                assert player.getItemAtSlot('3') is None
+                assert armor in player.getItems()
+                assert not call('equipItem', '3', {'__handle__': 'armor'})['isError']
                 result = server._engine_handle_call({
                     'handle': 'player', 'method': 'equipItem', 'kwargs': {'slot': '3', 'item': None}
                 })

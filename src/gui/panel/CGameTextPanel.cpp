@@ -89,7 +89,7 @@ void CGameTextPanel::renderObject(std::shared_ptr<CGui> gui, std::shared_ptr<SDL
                                 std::max(1, rect->h - top - footer));
     measureContent(gui, viewport->w, viewport->h);
     bodyRect = viewport;
-    if (centered && scrollMaximum == 0 && text.size() <= 1024) {
+    if (centered && scrollMaximum == 0 && text.size() <= TextLayout::paragraphChunkBytes) {
         textManager->drawTextStyled(text, viewport, "body", UiTheme::Text, true);
     } else {
         for (const auto &row : TextLayout::visibleParagraphs(paragraphs, scrollOffset, viewport->h))

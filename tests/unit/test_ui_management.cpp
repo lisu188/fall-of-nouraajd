@@ -15,6 +15,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 #include "gui/CAnimation.h"
 #include "gui/CGui.h"
 #include "gui/CLayout.h"
+#include "gui/CStatsGraphicsUtil.h"
 #include "gui/CTextManager.h"
 #include "gui/CTextureCache.h"
 #include "gui/CUiTheme.h"
@@ -233,6 +234,11 @@ void testCombatInspectionAndUnavailableActionFeedback() {
     const auto costPosition = details.find("Mana cost:");
     expect_true(costPosition != std::string::npos && details.find("Mana cost:", costPosition + 1) == std::string::npos,
                 "the action inspector must show its authoritative mana cost exactly once");
+    action->setManaCost(-1);
+    const auto invalid = panel->getSelectionDetails(h.gui);
+    expect_true(invalid.find("Invalid mana cost") != std::string::npos &&
+                    invalid.find("Available in combat") == std::string::npos,
+                "the inspector must not present a rejected negative-cost action as playable");
     panel->cancel();
     panel->executeSelectedAction(h.gui);
     expect_true(panel->isCancelled(), "an explicit action must not revive a cancelled encounter");

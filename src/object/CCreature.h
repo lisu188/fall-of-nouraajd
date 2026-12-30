@@ -159,6 +159,8 @@ class CCreature : public CMapObject, public CMoveable, public CVisitable {
 
     int getMana();
 
+    bool canPayManaCost(int cost) const { return cost >= 0 && mana >= cost; }
+
     void setMana(int mana);
 
     void addMana(int i);
@@ -204,6 +206,9 @@ class CCreature : public CMapObject, public CMoveable, public CVisitable {
 
     void addItem(std::string item);
 
+    // Permission for ordinary inventory transfers, independent of whether the creature is attached to a map.
+    virtual bool canReleaseItem(const std::shared_ptr<CItem> &item) const;
+
     void removeItem(std::shared_ptr<CItem> item, bool quest = false);
 
     void removeItem(std::function<bool(std::shared_ptr<CItem>)> item, bool quest = false);
@@ -227,6 +232,8 @@ class CCreature : public CMapObject, public CMoveable, public CVisitable {
     bool hasEquipped(std::function<bool(std::shared_ptr<CItem>)> item);
 
     void equipItem(std::string i, std::shared_ptr<CItem> newItem);
+
+    void unequipItem(const std::string &slot);
 
     bool hasInInventory(std::shared_ptr<CItem> item);
 

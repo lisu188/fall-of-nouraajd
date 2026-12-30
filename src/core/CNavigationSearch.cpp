@@ -181,8 +181,9 @@ class ChunkRecords {
 
 template <IndexedRecords Records> class IndexedHeap {
   public:
-    IndexedHeap(Records &records, std::pmr::vector<Index> &entries, CNavigationSearchStatistics &statistics)
-        : records(records), entries(entries), statistics(statistics) {
+    IndexedHeap(Records &records, std::pmr::vector<Index> &entries, CNavigationSearchStatistics &statistics,
+                Cost relaxedStepLimit)
+        : records(records), entries(entries), statistics(statistics), relaxedStepLimit(relaxedStepLimit) {
         entries.clear();
     }
     bool empty() const { return entries.empty(); }
@@ -235,6 +236,19 @@ template <IndexedRecords Records> class IndexedHeap {
         const auto &b = records.at(second);
         if (a.priority != b.priority)
             return a.priority < b.priority;
+        if (relaxedStepLimit) {
+            // The relaxed graph charges one per cardinal step and at most the largest connector fee
+            // per shortcut. Dividing its remaining cost gives an admissible lower bound on hops.
+            const auto estimatedHops = [&](const Node &node) {
+                return node.hops + (node.priority - node.cost) / relaxedStepLimit;
+            };
+            const auto aHops = estimatedHops(a);
+            const auto bHops = estimatedHops(b);
+            if (aHops != bHops)
+                return aHops < bHops;
+            if (a.firstStep != b.firstStep)
+                return records.at(a.firstStep).order < records.at(b.firstStep).order;
+        }
         if (a.cost != b.cost)
             return a.cost > b.cost;
         return a.order < b.order;
@@ -247,6 +261,7 @@ template <IndexedRecords Records> class IndexedHeap {
     Records &records;
     std::pmr::vector<Index> &entries;
     CNavigationSearchStatistics &statistics;
+    Cost relaxedStepLimit;
 };
 
 struct GenericGraph {
@@ -271,10 +286,11 @@ struct GenericGraph {
 
 struct MapGraph {
     const CNavigationSnapshot &snapshot;
+    mutable CNavigationSnapshot::Reader reader{snapshot};
     bool current() const { return snapshot.isCurrent(); }
-    bool canStep(Coords coords) const { return snapshot.canStep(coords); }
+    bool canStep(Coords coords) const { return reader.cell(coords).walkable; }
     double heuristic(Coords from, Coords goal) const { return snapshot.heuristic(from, goal); }
-    Cost cost(Coords from, Coords to) const { return std::max<Cost>(1, snapshot.stepCost(from, to)); }
+    Cost cost(Coords from, Coords to) const { return snapshot.stepCost(from, to, reader.cell(to).cost); }
     template <typename Visitor>
         requires std::invocable<Visitor &, const Coords &>
     void visit(Coords coords, Visitor visitor) const {
@@ -302,7 +318,7 @@ static_assert(SearchGraph<MapGraph>);
 
 template <SearchRecords Records, SearchGraph Graph>
 void search(Records &records, std::pmr::vector<Index> &entries, const Graph &graph, Coords start, Coords goal,
-            bool fullPath, CNavigationSearchLimits limits, CNavigationSearchResult &result) {
+            bool fullPath, CNavigationSearchLimits limits, CNavigationSearchResult &result, Cost relaxedStepLimit = 0) {
     result.firstStep = start;
     if (limits.stopToken.stop_requested() || !graph.current())
         throw SearchFailure{CNavigationSearchStatus::Cancelled};
@@ -329,7 +345,7 @@ void search(Records &records, std::pmr::vector<Index> &entries, const Graph &gra
     initial.cost = 0;
     initial.priority = heuristicCost(graph.heuristic(start, goal));
     initial.firstStep = startIndex;
-    IndexedHeap heap(records, entries, result.statistics);
+    IndexedHeap heap(records, entries, result.statistics, relaxedStepLimit);
     heap.update(startIndex);
     while (!heap.empty()) {
         if (limits.stopToken.stop_requested() || !graph.current())
@@ -368,7 +384,12 @@ void search(Records &records, std::pmr::vector<Index> &entries, const Graph &gra
             ++result.statistics.costCalls;
             const Cost nextCost = checkedAdd(current.cost, graph.cost(current.coords, next));
             auto &node = records.at(nextIndex);
-            if (nextCost >= node.cost)
+            const auto firstStep = currentIndex == startIndex ? nextIndex : current.firstStep;
+            if (nextCost > node.cost)
+                return;
+            if (nextCost == node.cost &&
+                (!relaxedStepLimit || current.hops + 1 > node.hops ||
+                 (current.hops + 1 == node.hops && records.at(firstStep).order >= records.at(node.firstStep).order)))
                 return;
             ++result.statistics.heuristicCalls;
             const auto priority = checkedAdd(nextCost, heuristicCost(graph.heuristic(next, goal)));
@@ -377,7 +398,7 @@ void search(Records &records, std::pmr::vector<Index> &entries, const Graph &gra
             node.cost = nextCost;
             node.priority = priority;
             node.parent = currentIndex;
-            node.firstStep = currentIndex == startIndex ? nextIndex : current.firstStep;
+            node.firstStep = firstStep;
             if (current.hops == NO_INDEX)
                 throw SearchFailure{CNavigationSearchStatus::ResourceLimit};
             node.hops = current.hops + 1;
@@ -505,7 +526,8 @@ CNavigationSearchResult mapSearch(const std::shared_ptr<CNavigationSnapshot> &sn
             const MapGraph graph{*snapshot};
             if (snapshot->isFiniteFor(start, goal)) {
                 workspace.prepare(snapshot);
-                search(*workspace.records, *workspace.frontier, graph, start, goal, fullPath, limits, result);
+                search(*workspace.records, *workspace.frontier, graph, start, goal, fullPath, limits, result,
+                       limits.matchFlowOrder ? snapshot->maxConnectorCost() : 0);
             } else {
                 SparseRecords records(snapshot->budget().get());
                 std::pmr::vector<Index> frontier(snapshot->budget().get());

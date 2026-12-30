@@ -32,8 +32,8 @@ std::string_view CInteraction::getBlockReason(const std::shared_ptr<CCreature> &
         return "Equip a weapon in your right hand.";
     if (preventEffectRecast && effect && effectRoutesToCaster(effect) && actor->hasEffectOfType(effect))
         return "That effect is already active.";
-    if (manaCost < 0 || manaCost > actor->getMana())
-        return "Not enough mana.";
+    if (!actor->canPayManaCost(manaCost))
+        return manaCost < 0 ? "Invalid mana cost." : "Not enough mana.";
     return {};
 }
 

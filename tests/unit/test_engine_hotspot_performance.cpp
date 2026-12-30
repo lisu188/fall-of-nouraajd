@@ -27,6 +27,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "core/CMap.h"
 #include "core/CNavigation.h"
 #include "core/CNavigationFlow.h"
+#include "core/CProvider.h"
 #include "core/CStats.h"
 #include "core/CSlotConfig.h"
 #include "core/CTypes.h"
@@ -38,9 +39,10 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "handler/CObjectHandler.h"
 #include "gui/CGui.h"
 #include "gui/CTextManager.h"
+#include "gui/CTextureCache.h"
 #include "gui/CMovementBatch.h"
 #include "gui/object/CMinimapGraphicsObject.h"
-#include "gui/object/CStatsGraphicsObject.h"
+#include "gui/CStatsGraphicsUtil.h"
 #include "object/CCreature.h"
 #include "object/CCreatureClass.h"
 #include "object/CEffect.h"
@@ -1159,6 +1161,15 @@ void test_bulk_inventory_property_notifications_are_count_bounded() {
                 "bulk inventory property notification should report only the items property");
     expect_true(probe->inventory_changed_calls == BULK_INVENTORY_ITEM_COUNT,
                 "legacy inventoryChanged remains item-level until GUI refresh migrates to property notifications");
+    creature->setItems({});
+    drain_event_loop();
+    expect_true(probe->properties_changed_calls == 2 && probe->property_changed_calls == 0 &&
+                    probe->inventory_changed_calls == BULK_INVENTORY_ITEM_COUNT + 1,
+                "clearing bulk inventory must cost one property batch and one typed refresh regardless of volume");
+    creature->setItems({});
+    drain_event_loop();
+    expect_true(probe->inventory_changed_calls == BULK_INVENTORY_ITEM_COUNT + 1,
+                "clearing an already empty inventory must not repeat its typed refresh");
 }
 
 class StatCompositionProbe {
@@ -2439,6 +2450,40 @@ void testAssignedPlayerQueriesAreMutationAndCallbackBounded() {
     fixture.game->getContext()->shutdown();
 }
 
+void testScopedTextureDecodesFollowOnlyEffectiveMapChanges() {
+    constexpr int FRAMES = 128;
+    SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "dummy", SDL_HINT_OVERRIDE);
+    SDL_SetHintWithPriority(SDL_HINT_RENDER_DRIVER, "software", SDL_HINT_OVERRIDE);
+    const auto game = std::make_shared<CGame>();
+    const auto gui = std::make_shared<CGui>();
+    gui->setGame(game);
+    if (!isSoftwareRenderer(gui->getRenderer())) {
+        expect_true(false, "texture reuse requires the isolated software renderer");
+        return;
+    }
+    const auto provider = game->getResourcesProvider();
+    const auto root = provider->getPath("images/tiles");
+    const auto cache = gui->getTextureCache();
+    const auto global = cache->getTexture("images/tiles/grass");
+    expect_true(global && !root.empty(), "the texture guard requires the shipped grass PNG");
+    int stableFrames = 0;
+    for (const auto &scope : {"first", "second"}) {
+        provider->addScopedRoot(scope, root);
+        provider->setActiveScope(scope);
+        const auto local = cache->getTexture("grass");
+        for (int frame = 0; frame < FRAMES; ++frame) {
+            provider->setActiveScope(scope);
+            if (local && cache->getTexture("grass.png") == local && cache->getTexture("images/tiles/grass") == global) {
+                ++stableFrames;
+            }
+        }
+    }
+    const auto loads = cache->getTextureLoadCountForTesting();
+    std::cout << "map texture reuse frames=" << stableFrames << " decodes=" << loads << " budget=3\n";
+    expect_true(stableFrames == 2 * FRAMES && loads == 3,
+                "one global texture and two independent map visits must decode exactly three PNGs");
+}
+
 void testEmptyTextMetricsKeepZeroTextureWork() {
     constexpr int EMPTY_REQUESTS = 1024;
     SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "dummy", SDL_HINT_OVERRIDE);
@@ -2929,5 +2974,6 @@ void run_engine_hotspot_performance_tests() {
     testSevenSunsWarningThreeEdgesAnd128ReplaysAreBounded();
     testSevenSunsMerchantFourLineagesAnd128CoordinatorReplaysStayBounded();
     testEmptyTextMetricsKeepZeroTextureWork();
+    testScopedTextureDecodesFollowOnlyEffectiveMapChanges();
     testEqualPowerHealingTieSelectionKeepsFixedWork();
 }

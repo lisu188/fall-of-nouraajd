@@ -83,6 +83,10 @@ void CNavigationBudget::do_deallocate(void *pointer, std::size_t bytes, std::siz
 }
 bool CNavigationBudget::do_is_equal(const std::pmr::memory_resource &other) const noexcept { return this == &other; }
 
+struct CNavigationSnapshot::Chunk {
+    std::array<CNavigationCell, 1024> cells;
+};
+
 struct CNavigationSnapshot::Data {
     struct Level {
         int x = -1;
@@ -92,15 +96,14 @@ struct CNavigationSnapshot::Data {
         std::optional<CNavigationCell> normal;
         std::optional<CNavigationCell> outside;
     };
-    struct Chunk {
-        std::array<CNavigationCell, 1024> cells;
-    };
     std::shared_ptr<CNavigationBudget> budget;
     std::weak_ptr<CMap> map;
     std::weak_ptr<CNavigationService> service;
     std::uint64_t epoch = 0;
     bool finite = false;
     bool cacheable = true;
+    bool wraps = false;
+    int maxConnectorCost = 1;
     std::pmr::map<int, Level> levels;
     std::pmr::unordered_map<Coords, std::pmr::vector<Coords>, CNavigationCoordsHash> outgoing;
     std::pmr::unordered_map<Coords, std::pmr::vector<Coords>, CNavigationCoordsHash> incoming;
@@ -144,6 +147,7 @@ CNavigationSnapshot::CNavigationSnapshot(std::shared_ptr<CNavigationBudget> budg
             level.y = map->yBounds.contains(z) ? map->yBounds.at(z) : -1;
             level.wrapX = map->wrapsX(z);
             level.wrapY = map->wrapsY(z);
+            data->wraps |= level.wrapX || level.wrapY;
             const auto normal = map->defaultTiles.contains(z) && !map->defaultTiles.at(z).empty()
                                     ? map->defaultTiles.at(z)
                                     : "GrassTile";
@@ -188,6 +192,7 @@ CNavigationSnapshot::CNavigationSnapshot(std::shared_ptr<CNavigationBudget> budg
             if (std::find(adjacent.cardinal.begin(), adjacent.cardinal.begin() + adjacent.count, to) !=
                 adjacent.cardinal.begin() + adjacent.count)
                 return;
+            data->maxConnectorCost = std::max(data->maxConnectorCost, cost);
             auto [source, inserted] = data->connectorCosts.try_emplace(from);
             auto [destination, added] = source->second.try_emplace(to, std::max(1, cost));
             if (!added)
@@ -254,6 +259,8 @@ CNavigationSnapshot::~CNavigationSnapshot() {
     resource->release(sizeof(Data));
 }
 Coords CNavigationSnapshot::normalize(Coords coords) const {
+    if (!data->wraps)
+        return coords;
     const auto level = data->levels.find(coords.z);
     if (level != data->levels.end()) {
         coords.x = wrapAxis(coords.x, level->second.x, level->second.wrapX);
@@ -261,11 +268,9 @@ Coords CNavigationSnapshot::normalize(Coords coords) const {
     }
     return coords;
 }
-CNavigationCell CNavigationSnapshot::cell(Coords coords) const {
+CNavigationCell CNavigationSnapshot::cell(Coords coords) const { return readCell(coords, nullptr); }
+CNavigationCell CNavigationSnapshot::readCell(Coords coords, Reader *reader) const {
     coords = normalize(coords);
-    auto map = data->map.lock();
-    if (!map)
-        return {};
     std::optional<CNavigationCell> fallback;
     auto level = data->levels.find(coords.z);
     if (level != data->levels.end()) {
@@ -274,8 +279,19 @@ CNavigationCell CNavigationSnapshot::cell(Coords coords) const {
             value.x >= 0 && value.y >= 0 && (coords.x < 0 || coords.y < 0 || coords.x > value.x || coords.y > value.y);
         fallback = outside ? value.outside : value.normal;
         if (outside && data->finite)
-            return value.outside.value_or(CNavigationCell{});
+            return data->map.expired() ? CNavigationCell{} : value.outside.value_or(CNavigationCell{});
     }
+    const auto key = chunkKey(coords);
+    const auto index = (coords.y - key.y * 32) * 32 + (coords.x - key.x * 32);
+    // Adjacent chunks use different slots, so crossing a seam does not evict the previous cell's chunk.
+    Reader::Entry *slot = reader ? &reader->entries[(key.x & 1) + 2 * (key.y & 1)] : nullptr;
+    if (slot && slot->chunk && slot->key == key) {
+        ++reader->hits;
+        return slot->chunk->cells[index];
+    }
+    auto map = data->map.lock();
+    if (!map)
+        return {};
     if (!data->cacheable || level == data->levels.end()) {
         if (!isCurrent())
             return {};
@@ -285,15 +301,18 @@ CNavigationCell CNavigationSnapshot::cell(Coords coords) const {
     std::lock_guard mapLock(map->getNavigationMutex());
     if (!isCurrent())
         return {};
-    const auto key = chunkKey(coords);
-    const auto index = (coords.y - key.y * 32) * 32 + coords.x - key.x * 32;
+    const auto read = [&](const std::shared_ptr<const Chunk> &chunk) {
+        if (slot)
+            *slot = {key, chunk};
+        return chunk->cells[index];
+    };
     {
         std::lock_guard chunkLock(data->chunksMutex);
         auto found = data->chunks.find(key);
         if (found != data->chunks.end())
-            return found->second->cells[index];
+            return read(found->second);
     }
-    auto chunk = std::allocate_shared<Data::Chunk>(CNavigationAllocator<Data::Chunk>(data->budget));
+    auto chunk = std::allocate_shared<Chunk>(CNavigationAllocator<Chunk>(data->budget));
     for (int y = 0; y < 32; ++y)
         for (int x = 0; x < 32; ++x) {
             const Coords candidate(key.x * 32 + x, key.y * 32 + y, key.z);
@@ -306,7 +325,7 @@ CNavigationCell CNavigationSnapshot::cell(Coords coords) const {
         return {};
     std::lock_guard chunkLock(data->chunksMutex);
     auto found = data->chunks.emplace(key, std::move(chunk)).first;
-    return found->second->cells[index];
+    return read(found->second);
 }
 bool CNavigationSnapshot::canStep(Coords coords) const { return cell(coords).walkable; }
 int CNavigationSnapshot::movementCost(Coords coords) const { return cell(coords).cost; }
@@ -314,6 +333,8 @@ std::int64_t CNavigationSnapshot::stepCost(Coords from, Coords to) const {
     return stepCost(from, to, movementCost(to));
 }
 std::int64_t CNavigationSnapshot::stepCost(Coords from, Coords to, int terrainCost) const {
+    if (data->connectorCosts.empty())
+        return std::max(1, terrainCost);
     from = normalize(from);
     to = normalize(to);
     terrainCost = std::max(1, terrainCost);
@@ -328,10 +349,10 @@ std::int64_t CNavigationSnapshot::stepCost(Coords from, Coords to, int terrainCo
 CNavigationNeighbors CNavigationSnapshot::neighbors(Coords coords, bool reverse) const {
     coords = normalize(coords);
     CNavigationNeighbors result;
+    const auto level = data->wraps ? data->levels.find(coords.z) : data->levels.end();
     for (auto delta : {EAST, WEST, SOUTH, NORTH}) {
         auto x = static_cast<std::int64_t>(coords.x) + delta.x;
         auto y = static_cast<std::int64_t>(coords.y) + delta.y;
-        auto level = data->levels.find(coords.z);
         if (level != data->levels.end()) {
             const auto &value = level->second;
             if (value.wrapX && value.x >= 0) {
@@ -345,7 +366,7 @@ CNavigationNeighbors CNavigationSnapshot::neighbors(Coords coords, bool reverse)
         }
         if (x < INT_MIN || x > INT_MAX || y < INT_MIN || y > INT_MAX)
             continue;
-        auto next = normalize(Coords(static_cast<int>(x), static_cast<int>(y), coords.z));
+        const Coords next(static_cast<int>(x), static_cast<int>(y), coords.z);
         if (std::find(result.cardinal.begin(), result.cardinal.begin() + result.count, next) ==
             result.cardinal.begin() + result.count)
             result.cardinal[result.count++] = next;
@@ -359,18 +380,20 @@ CNavigationNeighbors CNavigationSnapshot::neighbors(Coords coords, bool reverse)
 std::int64_t CNavigationSnapshot::walkingLowerBound(Coords from, Coords to) const {
     if (from.z != to.z)
         return NAVIGATION_INFINITE_COST;
-    from = normalize(from);
-    to = normalize(to);
-    auto dx = std::abs(static_cast<std::int64_t>(from.x) - to.x);
-    auto dy = std::abs(static_cast<std::int64_t>(from.y) - to.y);
     auto level = data->levels.find(from.z);
     if (level == data->levels.end())
         return NAVIGATION_INFINITE_COST;
-    if (level->second.wrapX && level->second.x >= 0)
-        dx = std::min(dx, static_cast<std::int64_t>(level->second.x) + 1 - dx);
-    if (level->second.wrapY && level->second.y >= 0)
-        dy = std::min(dy, static_cast<std::int64_t>(level->second.y) + 1 - dy);
-    return dx + dy;
+    const auto axis = [](int a, int b, int maximum, bool wraps) {
+        auto distance = std::abs(static_cast<std::int64_t>(a) - b);
+        if (wraps && maximum >= 0) {
+            const auto size = static_cast<std::int64_t>(maximum) + 1;
+            distance %= size;
+            distance = std::min(distance, size - distance);
+        }
+        return distance;
+    };
+    const auto &bounds = level->second;
+    return axis(from.x, to.x, bounds.x, bounds.wrapX) + axis(from.y, to.y, bounds.y, bounds.wrapY);
 }
 double CNavigationSnapshot::heuristic(Coords from, Coords goal) const {
     if (!data->finite || data->endpoints.size() > 64)
@@ -394,6 +417,7 @@ double CNavigationSnapshot::heuristic(Coords from, Coords goal) const {
     }
     return best >= NAVIGATION_INFINITE_COST ? 0 : static_cast<double>(best);
 }
+int CNavigationSnapshot::maxConnectorCost() const { return data->maxConnectorCost; }
 bool CNavigationSnapshot::isCurrent() const {
     auto map = data->map.lock();
     try {

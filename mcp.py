@@ -203,6 +203,7 @@ MCP_ALLOWED_HANDLE_METHODS = {
         "isPlayer",
         "takeGold",
         "takeMana",
+        "unequipItem",
         "useAction",
         "useItem",
     },
@@ -2571,18 +2572,21 @@ class EngineMcpServer:
     def _validateEquipmentCall(
         target: Any, method: str, resolved_args: list[Any], resolved_kwargs: dict[str, Any]
     ) -> dict[str, Any] | None:
-        if method != "equipItem":
+        if method not in ("equipItem", "unequipItem"):
             return None
-        if len(resolved_args) > 2 or set(resolved_kwargs) - {"slot", "item"}:
-            return {"error": "equipItem requires exactly slot and item arguments"}
-        arguments = dict(zip(("slot", "item"), resolved_args))
+        names = ("slot",) if method == "unequipItem" else ("slot", "item")
+        if len(resolved_args) > len(names) or set(resolved_kwargs).difference(names):
+            return {"error": f"{method} requires exactly {' and '.join(names)} arguments"}
+        arguments = dict(zip(names, resolved_args))
         for name, value in resolved_kwargs.items():
             if name in arguments:
-                return {"error": f"equipItem received multiple values for {name}"}
+                return {"error": f"{method} received multiple values for {name}"}
             arguments[name] = value
-        if set(arguments) != {"slot", "item"} or not isinstance(arguments["slot"], str):
+        if set(arguments) != set(names) or not isinstance(arguments["slot"], str):
+            if method == "unequipItem":
+                return {"error": "unequipItem requires a string slot"}
             return {"error": "equipItem requires a string slot and an item handle or None"}
-        slot, item = arguments["slot"], arguments["item"]
+        slot, item = arguments["slot"], arguments.get("item")
         try:
             equipped = target.getEquipped()
             if equipped.get(slot) is item:
@@ -2601,14 +2605,14 @@ class EngineMcpServer:
                         return {"error": "equipItem rejected: player quest-tagged items cannot leave inventory"}
             game_map = target.getMap()
             if game_map is None:
-                return {"error": "equipItem rejected: creature has no map"}
+                return {"error": f"{method} rejected: creature has no map"}
             if item is None:
                 return None
             configuration = game_map.getGame().getSlotConfiguration()
             if not configuration.canFit(slot, item):
                 return {"error": f"equipItem rejected: item does not fit slot {slot}"}
         except Exception as exc:
-            return {"error": f"equipItem rejected: cannot validate equipment context: {exc}"}
+            return {"error": f"{method} rejected: cannot validate equipment context: {exc}"}
         return None
 
     def _validate_pathfinding_call(

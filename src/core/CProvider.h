@@ -126,6 +126,13 @@ class CResourcesProvider {
 
     std::string getPath(std::string path);
 
+    struct ResolvedPath {
+        std::string path;
+        bool fromBase = false;
+    };
+    ResolvedPath resolvePath(std::string path);
+    std::size_t getScopeRevision() const { return scopeRevision; }
+
     // Resolve only through packaged/base resource roots. This deliberately bypasses any active
     // map scope and is intended for resources that must resolve from a base resource root.
     std::string getPathFromBaseSearchPath(std::string path);
@@ -177,6 +184,7 @@ class CResourcesProvider {
 
     std::map<std::string, ScopedRoot> scopedRoots;
     std::string activeScope;
+    std::size_t scopeRevision = 0;
 };
 
 class CConfigurationProvider {

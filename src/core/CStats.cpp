@@ -170,6 +170,14 @@ std::string CStats::getText(int level) {
     return stream.str();
 }
 
+int CDamage::roundedAmount(float amount) {
+    if (!(amount > 0)) {
+        return 0;
+    }
+    const double rounded = std::round(static_cast<double>(amount));
+    return static_cast<int>(std::min(rounded, static_cast<double>(std::numeric_limits<int>::max())));
+}
+
 CDamage &CDamage::apply(const DamageValue &value) {
     incProperty("normal", value.normal);
     incProperty("fire", value.fire);

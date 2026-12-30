@@ -9,10 +9,19 @@ SPDX-License-Identifier: GPL-3.0-or-later
 #include <ranges>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 namespace TextLayout {
+inline std::size_t utf8PrefixSize(std::string_view text, std::size_t limit) {
+    if (limit >= text.size())
+        return text.size();
+    while (limit > 0 && (static_cast<unsigned char>(text[limit]) & 0xc0) == 0x80)
+        --limit;
+    return limit;
+}
+
 struct Paragraph {
     std::string text;
     int y;
@@ -37,22 +46,21 @@ inline std::string visibleText(const Paragraphs &rows, int offset, int height) {
     return text;
 }
 
+inline constexpr std::size_t paragraphChunkBytes = 1024;
+
 // Keep each texture below the text manager's byte limit without splitting a UTF-8 character.
 inline void forEachChunk(const std::string &text, auto visit) {
-    constexpr std::size_t chunkSize = 1024;
     std::istringstream lines(text);
     std::string line;
     while (std::getline(lines, line)) {
         std::size_t offset = 0;
         do {
-            const auto limit = std::min(offset + chunkSize, line.size());
-            auto end = limit;
-            while (end < line.size() && end > offset && (static_cast<unsigned char>(line[end]) & 0xc0) == 0x80)
-                --end;
-            if (end == offset)
-                end = limit;
-            visit(line.substr(offset, end - offset));
-            offset = end;
+            const auto remaining = std::string_view(line).substr(offset);
+            auto size = utf8PrefixSize(remaining, paragraphChunkBytes);
+            if (size == 0)
+                size = std::min(paragraphChunkBytes, remaining.size());
+            visit(line.substr(offset, size));
+            offset += size;
         } while (offset < line.size());
     }
 }

@@ -19,6 +19,8 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "object/CGameObject.h"
 
+#include <list>
+
 class CGui;
 
 class CLayout;
@@ -31,18 +33,11 @@ class CScript;
 
 class CGameGraphicsObject;
 
-// TODO: generify
 struct priority_comparator {
     bool operator()(const std::shared_ptr<CGameGraphicsObject> &a, const std::shared_ptr<CGameGraphicsObject> &b) const;
 };
 
 class CGameGraphicsObject : public CGameObject {
-    // TODO: replace with interceptor
-    friend class CGui;
-
-    friend class CProxyGraphicsObject;
-
-    friend class CProxyTargetGraphicsObject;
 
     V_META(CGameGraphicsObject, CGameObject, V_PROPERTY(CGameGraphicsObject, int, priority, getPriority, setPriority),
            V_PROPERTY(CGameGraphicsObject, std::shared_ptr<CLayout>, layout, getLayout, setLayout),
@@ -88,7 +83,11 @@ class CGameGraphicsObject : public CGameObject {
         std::function<bool(std::shared_ptr<CGui>, std::shared_ptr<CGameGraphicsObject>, SDL_Event *)> pred,
         std::function<bool(std::shared_ptr<CGui>, std::shared_ptr<CGameGraphicsObject>, SDL_Event *)> func);
 
-    // TODO: add posibility to search for parent with type or name
+    using WidgetPredicate = std::function<bool(const std::shared_ptr<CGameGraphicsObject> &)>;
+
+    // Both searches exclude the current object. Ancestors are visited nearest first.
+    std::shared_ptr<CGameGraphicsObject> findAncestor(const WidgetPredicate &matches);
+
     std::shared_ptr<CGameGraphicsObject> getParent();
 
     std::shared_ptr<CGameGraphicsObject> getTopParent();
@@ -96,6 +95,8 @@ class CGameGraphicsObject : public CGameObject {
     void setParent(std::shared_ptr<CGameGraphicsObject> _parent);
 
     std::shared_ptr<CLayout> getLayout();
+
+    std::shared_ptr<SDL_Rect> getRect();
 
     void setLayout(std::shared_ptr<CLayout> layout);
 
@@ -108,7 +109,9 @@ class CGameGraphicsObject : public CGameObject {
 
     void removeChild(const std::shared_ptr<CGameGraphicsObject> &child);
 
-    // TODO: more flexible
+    // Preserve findChild's descendant-before-parent traversal of each child snapshot.
+    std::shared_ptr<CGameGraphicsObject> findChildIf(const WidgetPredicate &matches);
+
     std::shared_ptr<CGameGraphicsObject> findChild(const std::string &type);
 
     std::shared_ptr<CGameGraphicsObject> findChild(const std::shared_ptr<CGameGraphicsObject> &type);
@@ -141,6 +144,9 @@ class CGameGraphicsObject : public CGameObject {
     vstd::task_group &getGuiTaskGroup() { return guiTasks; }
 
   protected:
+    // Let proxies test whether their membership is current without copying the ordered child set.
+    bool hasSameChildren(const std::list<std::shared_ptr<CGameGraphicsObject>> &objects) const;
+
     // Called by the parent before this object's own mouse/keyboard hooks; the default forwards to the
     // children (highest priority first) and only then to this object. Overridable so a subclass can
     // claim an event ahead of its children (e.g. a panel's resize handle under a covering child).
@@ -151,8 +157,6 @@ class CGameGraphicsObject : public CGameObject {
 
   private:
     int getTopPriority();
-
-    std::shared_ptr<SDL_Rect> getRect();
 
     std::shared_ptr<CScript> visible;
 

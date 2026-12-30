@@ -771,7 +771,7 @@ std::shared_ptr<CInteraction> monsterRoleAction(const std::shared_ptr<CCreature>
     std::shared_ptr<CInteraction> selected;
     for (const auto &action : me->getInteractions()) {
         if (!action->getBoolProperty("enemySignature") || action->getStringProperty("enemyRole") != role ||
-            action->getManaCost() > me->getMana() || action->getNumericProperty("minimumMana") > me->getMana()) {
+            !action->getBlockReason(me).empty() || action->getNumericProperty("minimumMana") > me->getMana()) {
             continue;
         }
         const auto trigger = action->getStringProperty("enemyRoleTrigger");
@@ -833,7 +833,7 @@ vstd::task<bool> CMonsterFightController::controlAsync(std::shared_ptr<CCreature
             if (action->getTypeId() == "Attack" && huntActor) {
                 auto use = [me, opponent](const std::string &typeId) {
                     for (const auto &signature : me->getInteractions()) {
-                        if (signature->getTypeId() == typeId && signature->getManaCost() <= me->getMana()) {
+                        if (signature->getTypeId() == typeId && signature->getBlockReason(me).empty()) {
                             me->useAction(signature, opponent);
                             return true;
                         }

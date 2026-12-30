@@ -18,6 +18,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "CAnimation.h"
 #include "gui/CSdlDraw.h"
+#include "gui/CSdlTexture.h"
 #include "CLayout.h"
 #include "CTextManager.h"
 #include "CTooltip.h"
@@ -40,7 +41,7 @@ std::shared_ptr<CGameObject> CAnimation::getObject() { return object.lock(); }
 
 void CStaticAnimation::renderObject(std::shared_ptr<CGui> gui, std::shared_ptr<SDL_Rect> rect, int frameTime) {
     auto currentObject = getObject();
-    if (!currentObject) {
+    if (!currentObject || currentObject->getAnimation().empty() || !gui) {
         return;
     }
     auto cache = gui->getTextureCache();
@@ -51,21 +52,16 @@ void CStaticAnimation::renderObject(std::shared_ptr<CGui> gui, std::shared_ptr<S
     auto texture = prescaleTile ? cache->getTileTexture(currentObject->getAnimation(), *rect)
                                 : cache->getTexture(currentObject->getAnimation());
     if (!texture) {
-        vstd::logger::error("CStaticAnimation: missing texture", currentObject->getAnimation());
+        if (rect && gui->getRenderer()) {
+            gui->getTextManager()->drawTextStyled("?", rect, "body", UiTheme::Ivory, true);
+        }
         return;
     }
-    if (useColorMod) {
-        SDL_SetTextureColorMod(texture, colorR, colorG, colorB);
-        SDL_SetTextureAlphaMod(texture, colorA);
-    }
+    const fn::sdl::ScopedTextureTint tint(useColorMod ? texture : nullptr, {colorR, colorG, colorB, colorA});
     if (renderRotation == 0) {
         gui->getRenderContext().copy(texture, nullptr, rect.get());
     } else {
         gui->getRenderContext().copyEx(texture, nullptr, rect.get(), renderRotation, nullptr, SDL_FLIP_NONE);
-    }
-    if (useColorMod) {
-        SDL_SetTextureColorMod(texture, 255, 255, 255);
-        SDL_SetTextureAlphaMod(texture, 255);
     }
 }
 

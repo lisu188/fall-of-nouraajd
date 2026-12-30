@@ -19,7 +19,7 @@ SPDX-License-Identifier: GPL-3.0-or-later
 #include "gui/CTextureCache.h"
 #include "gui/object/CMapGraphicsObject.h"
 #include "gui/object/CMinimapGraphicsObject.h"
-#include "gui/object/CStatsGraphicsObject.h"
+#include "gui/CStatsGraphicsUtil.h"
 #include "gui/object/CWidget.h"
 #include "gui/panel/CGameInventoryPanel.h"
 #include "gui/panel/CGameQuestPanel.h"

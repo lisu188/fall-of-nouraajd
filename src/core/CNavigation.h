@@ -98,7 +98,28 @@ struct CNavigationNeighbors {
 };
 
 class CNavigationSnapshot {
+    struct Chunk;
+
   public:
+    // For one bounded search only. The caller must pin the snapshot, check isCurrent()
+    // during the search and discard all results if it changed before publication.
+    class Reader {
+      public:
+        explicit Reader(const CNavigationSnapshot &snapshot) : snapshot(snapshot) {}
+        CNavigationCell cell(Coords coords) { return snapshot.readCell(coords, this); }
+        std::size_t cacheHits() const { return hits; }
+
+      private:
+        friend class CNavigationSnapshot;
+        const CNavigationSnapshot &snapshot;
+        struct Entry {
+            Coords key;
+            std::shared_ptr<const Chunk> chunk;
+        };
+        std::array<Entry, 4> entries;
+        std::size_t hits = 0;
+    };
+
     CNavigationSnapshot(std::shared_ptr<CNavigationBudget> budget, std::shared_ptr<CMap> map,
                         std::weak_ptr<CNavigationService> service);
     ~CNavigationSnapshot();
@@ -110,6 +131,7 @@ class CNavigationSnapshot {
     Coords normalize(Coords coords) const;
     CNavigationNeighbors neighbors(Coords coords, bool reverse = false) const;
     double heuristic(Coords from, Coords goal) const;
+    int maxConnectorCost() const;
     bool isCurrent() const;
     bool isFinite() const;
     bool isFiniteFor(Coords start, Coords goal) const;
@@ -125,6 +147,7 @@ class CNavigationSnapshot {
   private:
     struct Data;
     std::unique_ptr<Data> data;
+    CNavigationCell readCell(Coords coords, Reader *reader) const;
     std::int64_t walkingLowerBound(Coords from, Coords to) const;
 };
 

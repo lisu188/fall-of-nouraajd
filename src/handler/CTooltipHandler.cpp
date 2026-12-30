@@ -23,6 +23,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "object/CInteraction.h"
 #include "object/CEffect.h"
 
+#include <cstdint>
 #include <set>
 #include <string>
 #include <algorithm>
@@ -132,9 +133,11 @@ std::string CTooltipHandler::buildAbilityDetails(const std::shared_ptr<CInteract
         });
         if (!owned) {
             vstd::add_line(text, "Unavailable: This ability is no longer available to this hero.");
-        } else if (action->getManaCost() > actor->getMana()) {
-            vstd::add_line(text, "Unavailable: Needs " + std::to_string(action->getManaCost() - actor->getMana()) +
-                                     " more mana.");
+        } else if (action->getManaCost() < 0) {
+            vstd::add_line(text, "Unavailable: Invalid mana cost.");
+        } else if (!actor->canPayManaCost(action->getManaCost())) {
+            const auto shortfall = std::int64_t{action->getManaCost()} - actor->getMana();
+            vstd::add_line(text, "Unavailable: Needs " + std::to_string(shortfall) + " more mana.");
         } else if (const auto reason = action->getBlockReason(actor); !reason.empty()) {
             vstd::add_line(text, std::string(reason));
         } else {

@@ -169,7 +169,7 @@ void CGameInventoryPanel::inventoryDrop(std::shared_ptr<CGui> gui, int index, st
     }
     auto player = inventory_player(gui);
     const std::string slotName = vstd::str(gui->getDragSession()->sourceIndex);
-    player->equipItem(slotName, nullptr);
+    player->unequipItem(slotName);
     selectedInventory.reset();
     selectedEquipped.reset();
     refreshViews();
@@ -482,7 +482,7 @@ void CGameInventoryPanel::unequipSelected(std::shared_ptr<CGui> gui) {
         selectedEquipped.reset();
         return;
     }
-    player->equipItem(slot, nullptr);
+    player->unequipItem(slot);
     if (player->hasInInventory(item)) {
         selectedInventory = item;
         selectedEquipped.reset();

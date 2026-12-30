@@ -187,6 +187,8 @@ class CDamage : public CGameObject {
   public:
     CDamage() = default;
 
+    static int roundedAmount(float amount);
+
     CDamage &operator+=(const CDamage &other);
 
     CDamage &apply(const DamageValue &damage);
