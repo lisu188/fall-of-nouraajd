@@ -4,6 +4,127 @@
 > the coverage gate as 80% or 95%; those were the gates at the time each batch
 > ran. The current gate is **90%** (`MIN_COVERAGE` in `scripts/run_coverage.sh`).
 
+## December 2026 source review
+
+The locations below refer to the 54 first-party reminders in `78ad7690`.
+Five had already been superseded on the main branch when the review began.
+The table includes those decisions so all 54 locations remain traceable.
+GitHub has closed the ten gameplay issues from #1506 through #1515 as completed.
+The older worklog entries, recovery snapshots and upstream comments retain their
+original meaning.
+
+### Design decisions
+
+- **D1** (Session ownership) — The game context owns the GUI, scene manager and
+  navigation service alongside the handlers and providers. The process owns the
+  platform roots. Detached callers retain a fallback provider.
+- **D2** (Rendering) — SDL adapters handle clear, present, colors, nested tint,
+  mask scaling and opaque minimap textures. Temporary modulation restores the
+  previous floating-point color and alpha. Binary masks use nearest-neighbor
+  scaling without blending. Partial alpha keeps its original size.
+- **D3** (Returning to a map) — For a persistent visit, set `sourceInstanceId` and
+  `targetInstanceId` independently or omit either to inherit `returnAnchor`.
+  An omitted target also allows fallback to the default visit. An explicit
+  target matches exactly, including the empty default key. A miss loads a fresh
+  destination. Explicit coordinates take precedence over a retained position and
+  then the map entry. Retention commits after successful entry.
+  Retained maps live in the session until eviction or shutdown.
+- **D4** (Map assets) — A map owns its resource registration. Packaged resources
+  take precedence. An effective scope change drops map-local original and prescaled
+  textures and cached misses. Global images stay warm.
+- **D5** (Serialization) — Primitive lists and maps accept flat and wrapped
+  forms. Script properties accept a self accessor, an empty string or a legacy
+  object document. Saves keep the canonical object form. Invalid scalars cannot
+  silently replace a script.
+- **D6** (Multilevel routes) — `setVerticalRoute` connects adjacent floors at one
+  position. Validate the entire column before replacing an owner's links. Routes
+  support one-way and two-way travel, traversal cost, wrapping and blocked landings.
+  The multilevel map uses the same API for aligned single-floor stairs. Explicit
+  nonvertical connections keep their existing API.
+- **D7** (Text layout) — Widgets and the message panel use common paragraph and
+  styled text rendering helpers. Each control still owns its interaction behavior.
+
+### Source locations and outcomes
+
+| ID | Original location | Decision |
+| --- | --- | --- |
+| T01 | `configure.sh:55` | Removed the obsolete Xming setup hint. Offscreen tests select their own driver. |
+| T02 | `docs/design/compound_artifacts.md:167` | Assigned separate transparent sprites to both assembled armors. See the [art prompts](art/compound_armor_prompts.json). |
+| T03 | `res/maps/siege/script.py:214` | Kept the siege gate’s image and enabled state together through the existing property API. |
+| T04 | `res/maps/test/script.py:21` | Spawn the test party once at turn zero, even across a save made before the first turn. |
+| T05 | `src/core/CController.cpp:980` | Check mana at resolution, including after a suspended choice. Distinguish invalid costs in previews. |
+| T06 | `src/core/CLoader.cpp:1434` | Validate the player before a swap. The map installs its controller and triggers. |
+| T07 | `src/core/CLoader.cpp:1654` | Share `rdg::Options` and defaults across both random-map loaders. A missing stair uses the first open cell. |
+| T08 | `src/core/CMap.cpp:187` | Restore a valid registered player through one adoption path. Keep the compatibility lookup by indexed name. |
+| T09 | `src/core/CMap.cpp:1286` | Publish one change per distinct normalized cell, including zero-length moves and wrapping aliases. |
+| T10 | `src/core/CMap.h:262` | Use `forObjects` for predicate traversal, including siege. Keep full-set queries available. |
+| T11 | `src/core/CMap.h:295` | Rebuild spatial indexes from the registered objects at load time. |
+| T12 | `src/core/CModule.cpp:313` | Include the relative script path in native logs when available. Plain callers keep their message. |
+| T13 | `src/core/CProvider.cpp:628` | Leave empty animation paths invisible. Use the existing fallback for a missing named sprite. |
+| T14 | `src/core/CUtil.cpp:90` | Retain inventory drag and drop, including slot checks, invalid drops and modal cancellation. |
+| T15 | `src/gui/CGui.cpp:161` | Use the packaged skull icon on desktop windows. Exempt dummy and offscreen drivers. |
+| T16 | `src/gui/CGui.cpp:162` | Keep validated window sizes and the existing resizable and hidden flags. |
+| T17 | `src/gui/CLayout.h:133` | Keep `CProxyGraphicsLayout` for registered layouts, map proxies and default proxy targets. |
+| T18 | `src/gui/CTextureCache.cpp:216` | Preserve the current corner-connected mask traversal and partial alpha. |
+| T19 | `src/gui/CTextureCache.h:25` | Keep separate eviction rules for the prescaled tile and text caches. Map-local entries follow the active scope. |
+| T20 | `src/gui/object/CConsoleGraphicsObject.h:43` | Snapshot the latest 64 console commands, preserving duplicates and UTF-8 boundaries. |
+| T21 | `src/gui/object/CGameGraphicsObject.cpp:78` | Retain callback snapshots and recheck attachment when a callback changes the tree. |
+| T22 | `src/gui/object/CGameGraphicsObject.cpp:111` | Stop modal input before the map. Route quit and application events and respect window focus ownership. |
+| T23 | `src/gui/object/CGameGraphicsObject.h:34` | Preserve child priority order during traversal. |
+| T24 | `src/gui/object/CGameGraphicsObject.h:40` | Compare proxy child snapshots through an interface without exposing the private child container. |
+| T25 | `src/gui/object/CGameGraphicsObject.h:91` | Search ancestors from the nearest parent and exclude the starting widget. |
+| T26 | `src/gui/object/CGameGraphicsObject.h:111` | Share predicate lookup with existing child searches and keep descendant-before-parent traversal. |
+| T27 | `src/gui/object/CStatsGraphicsObject.h:26` | Move shared statistics declarations out of the HUD widget header. |
+| T28 | `src/gui/object/CWidget.h:59` | Share text layout with widgets while preserving text roles, centering and button labels. |
+| T29 | `src/gui/panel/CGameTextPanel.h:24` | Keep titles and scrolling in the message panel. Reuse shared text measurement. |
+| T30 | `src/gui/panel/CGameTradePanel.h:28` | Keep trading and equipment actions separate. Validate the selected item before committing a sale. |
+| T31 | `src/gui/panel/CListView.cpp:327` | Reuse the immutable collection index only while owner, session and revision still match. |
+| T32 | `src/gui/panel/CListView.cpp:379` | Use the scaled cell size when computing grid width. |
+| T33 | `src/gui/panel/CListView.cpp:388` | Use the same cell size when computing grid height. |
+| T34 | `src/gui/panel/CListView.h:303` | Count the first traversal separately from subsequent index reuse. |
+| T35 | `src/gui/panel/CListView.h:310` | Retain the existing invalidation policy. Remove unused list helpers. |
+| T36 | `src/handler/CEventHandler.cpp:84` | Select lifecycle callbacks by typed event kind and preserve dispatch order. |
+| T37 | `src/handler/CFightHandler.cpp:761` | Retain guarded defeat settlement and its cancellation handling. |
+| T38 | `src/handler/CObjectHandler.cpp:304` | Parse inline class and reference documents strictly without shadowing registered templates. |
+| T39 | `src/handler/CRngHandler.cpp:81` | Preserve one party affiliation across saves. Independent runs can assign different IDs. |
+| T40 | `src/handler/CRngHandler.cpp:88` | Keep random movement by default. `keepTemplateMovement=True` retains authored movement independently of fight AI. |
+| T41 | `src/handler/CRngHandler.cpp:160` | Present loot only to the active player. Other recipients receive it directly. |
+| T42 | `src/handler/CRngHandler.cpp:206` | Keep explicit power buckets and exclude player and noncombatant templates. |
+| T43 | `src/handler/CTooltipHandler.cpp:87` | Share signed stat differences between inventory and tooltips while retaining display labels. |
+| T44 | `src/object/CCreature.cpp:133` | Saturate scaled experience and bound the progress ratio at the last reachable threshold. |
+| T45 | `src/object/CCreature.cpp:180` | Protect quest items during ordinary player transfers and keep explicit quest consumption available. |
+| T46 | `src/object/CCreature.cpp:359` | Notify equipment views on a changed replacement, including a clear. |
+| T47 | `src/object/CCreature.cpp:429` | Bound integer and floating damage. Preserve resistance, armor, block draws and per-channel minimums. |
+| T48 | `src/object/CCreature.cpp:459` | Notify inventory views once on a nonempty clear. Repeated empty clears stay silent. |
+| T49 | `src/object/CCreature.cpp:679` | Provide `unequipItem(slot)` alongside `equipItem(slot, None)` with the same curse and ownership checks. |
+| T50 | `src/object/CCreature.cpp:776` | Keep level grants and unlocks explicit. Stop at the highest representable threshold. |
+| T51 | `src/object/CCreature.cpp:799` | Preserve both legacy and archetype-derived actions through save and load. |
+| T52 | `src/object/CCreature.cpp:1096` | Keep one action dispatch path. Resolve the target’s armor after the action can change it. |
+| T53 | `src/object/CGameObject.h:89` | Keep the weak game reference outside serialized properties. |
+| T54 | `src/object/CMarket.cpp:78` | Replace stock through the market’s existing add and remove operations so observers see changes. |
+
+### Implementation and regression references
+
+- [Armor art](https://github.com/lisu188/fall-of-nouraajd/pull/1827) has a resource
+  and alpha check in `tests/test_image_alpha.py`.
+- [Experience](https://github.com/lisu188/fall-of-nouraajd/pull/1832),
+  [inventory](https://github.com/lisu188/fall-of-nouraajd/pull/1836) and
+  [combat](https://github.com/lisu188/fall-of-nouraajd/pull/1847) have boundary
+  tests in `tests/unit/test_object.cpp` and `tests/unit/test_controller.cpp`.
+  Equipment contract checks also live in `tests/test_mcp_equipment.py`.
+- [Configuration and script values](https://github.com/lisu188/fall-of-nouraajd/pull/1843)
+  have round-trip and rejection cases in `tests/unit/test_core.cpp`.
+- [Input and rendering](https://github.com/lisu188/fall-of-nouraajd/pull/1842) and
+  [texture blending](https://github.com/lisu188/fall-of-nouraajd/pull/1853) have
+  SDL tests in `tests/sdl3/`. The GUI tests switch between two PNGs at the same
+  relative path and compare pixels through one renderer.
+- [Sessions, maps and encounters](https://github.com/lisu188/fall-of-nouraajd/pull/1845)
+  have transition and route cases in `tests/unit/test_map.cpp` and
+  `tests/unit/test_navigation_flow.cpp`. See `test.py` for saves, encounter
+  movement, the turn-zero spawn and the scene-manager walkthrough.
+- `tests/unit/test_engine_hotspot_performance.cpp` counts inventory notifications,
+  route revisions and texture decodes. These guards use fixed workloads.
+
 ## October 2026 TODO review
 
 The active backlog is the repository's GitHub issue list. PR #1491 retired the
