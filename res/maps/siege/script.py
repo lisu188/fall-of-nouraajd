@@ -103,11 +103,14 @@ def load(self, context):
             )
             (yield from campaign.complete_scenarioFlow(self.getGame(), "completed"))
 
+    def setGateOpen(gate, enabled):
+        gate.setBoolProperty("enabled", enabled)
+        gate.setStringProperty("animation", "images/misc/open_door" if enabled else "images/misc/closed_door")
+
     @register(context)
     class SpawnPoint(CEvent):
         def onCreate(self, event):
-            self.setStringProperty("animation", "images/misc/closed_door")
-            self.setBoolProperty("enabled", False)
+            setGateOpen(self, False)
             self.setBoolProperty("destroyed", False)
             self.setBoolProperty("pendingSeal", False)
 
@@ -147,10 +150,9 @@ def load(self, context):
             if not player.hasItem(lambda item: item.hasTag(CTag.WAND)):
                 return False
             player.removeQuestItem(lambda item: item.hasTag(CTag.WAND))
-            self.setBoolProperty("enabled", False)
+            setGateOpen(self, False)
             self.setBoolProperty("destroyed", True)
             self.setBoolProperty("pendingSeal", True)
-            self.setStringProperty("animation", "images/misc/closed_door")
             self.completePendingSeal()
             (yield uiRequest("gui.checkQuests", player))
             return True
@@ -210,9 +212,7 @@ def load(self, context):
                 def enableSpawn(spawnObject):
                     logger("Spawning gate")
                     spawnObject.getMap().replaceTile("SwampTile", spawnObject.getCoords())
-                    spawnObject.setBoolProperty("enabled", True)
-                    # TODO: autoexport set get property
-                    spawnObject.setStringProperty("animation", "images/misc/open_door")
+                    setGateOpen(spawnObject, True)
                     event.cont = False
 
                 object.getMap().forObjects(

@@ -41,6 +41,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include <limits>
 #include <map>
 #include <queue>
+#include <stdexcept>
 #include <thread>
 #include <vector>
 
@@ -641,6 +642,57 @@ void testBlockingObjectsAndBlockedGoalsInvalidateTheirCells() {
     expectExact(fixture, start, 3);
     fixture.target->setCanStep(true);
     expectExact(fixture, start, 4);
+}
+
+void testVerticalRouteIsAtomicAndAgreesWithDijkstra() {
+    const Coords start(1, 1, 0), middle(1, 1, 1), goal(1, 1, 2);
+    Fixture fixture(5, 3, goal);
+    const auto map = fixture.map;
+    map->setXBounds({{0, 4}, {1, 4}, {2, 4}, {4, 4}});
+    map->setYBounds({{0, 2}, {1, 2}, {2, 2}, {4, 2}});
+    map->setWrapX({{0, 1}, {1, 1}, {2, 1}});
+    const auto landing = fixture.tile(middle, 3);
+    map->registerNavigationEdge({Coords(0, 0, 0), Coords(0, 0, 0), false, false, 1, "other"});
+    const auto revision = map->getNavigationRevision();
+    const auto epoch = map->getRoutingEpoch();
+    expect_true(map->setVerticalRoute("shaft", Coords(6, 1, 0), 2, true, 4) &&
+                    map->hasNavigationEdge(start, middle, "shaft") && map->hasNavigationEdge(middle, goal, "shaft") &&
+                    !map->hasNavigationEdge(start, goal, "shaft"),
+                "each connected level must be entered rather than skipped");
+    const auto snapshot = map->navigationEdgesSnapshot();
+    for (int repeat = 0; repeat < 128; ++repeat) {
+        expect_true(!map->setVerticalRoute("shaft", start, 2, true, 4), "repeated publication must be a no-op");
+    }
+    expect_true(map->navigationEdgesSnapshot() == snapshot && snapshot.size() == 3 &&
+                    map->getNavigationRevision() == revision + 1 && map->getRoutingEpoch() == epoch + 1,
+                "a whole route needs one revision, one epoch and one stored edge per gap");
+    expectExact(fixture, start);
+    expect_true(fixture.step(start).cost == 10 && oracle(map, goal, start) == 10,
+                "both directions must charge intermediate terrain and two connector fees");
+    const auto path = fixture.service->findPath(map, start, goal);
+    expect_true(path.size() == 2 && path.front() == middle && path.back() == goal,
+                "forward search must agree with reverse pursuit about intermediate landings");
+    for (const int invalid : {0, 3, std::numeric_limits<int>::min(), std::numeric_limits<int>::max()}) {
+        bool rejected = false;
+        try {
+            map->setVerticalRoute("shaft", start, invalid);
+        } catch (const std::invalid_argument &) {
+            rejected = true;
+        }
+        expect_true(rejected && map->navigationEdgesSnapshot() == snapshot && map->getRoutingEpoch() == epoch + 1,
+                    "invalid or absent floors must leave a previously published route intact");
+    }
+    landing->setCanStep(false);
+    expectExact(fixture, start, 1);
+    expect_true(oracle(map, start, goal) == NO_ROUTE, "a blocked middle landing must interrupt the route");
+    landing->setCanStep(true);
+    expect_true(map->setVerticalRoute("shaft", goal, 0, false, 2), "direction and price can be changed together");
+    expectExact(fixture, start, 2);
+    expect_true(oracle(map, start, goal) == NO_ROUTE && oracle(map, goal, start) == 6,
+                "one-way descent must not leave the old ascent behind");
+    expect_true(map->unregisterNavigationEdgesForObject("shaft") == 2 && map->getNavigationEdges().size() == 1 &&
+                    map->getNavigationEdges().front().sourceObjectName == "other",
+                "removing the column must leave other owners' links untouched");
 }
 
 void testDirectedConnectorCostsAndTopologyRebuilds() {
@@ -1254,6 +1306,7 @@ int main() {
     testMovingGoalAndDirectTerrainChangesRepairTheField();
     testBlockingObjectsAndBlockedGoalsInvalidateTheirCells();
     testDirectedConnectorCostsAndTopologyRebuilds();
+    testVerticalRouteIsAtomicAndAgreesWithDijkstra();
     testSeededRepairsMatchDijkstraOnWrappedWeightedTerrain();
     testWorkLimitDefersAndResumesWithoutProvisionalSteps();
     testEvictionCannotRenewSameTurnWork();

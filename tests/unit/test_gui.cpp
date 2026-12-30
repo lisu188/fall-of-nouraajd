@@ -1383,9 +1383,8 @@ void test_repeated_gui_creation_preserves_live_window_and_renderer() {
     expect_true(SDL_RenderClear(survivor->getRenderer()), "the surviving renderer should clear its surface");
     Uint32 pixel = 0;
     SDL_Rect sample{0, 0, 1, 1};
-    expect_true(
-        readTestPixels(survivor->getRenderer(), &sample, SDL_PIXELFORMAT_ARGB8888, &pixel, sizeof(pixel)),
-        "the surviving renderer should support pixel readback");
+    expect_true(readTestPixels(survivor->getRenderer(), &sample, SDL_PIXELFORMAT_ARGB8888, &pixel, sizeof(pixel)),
+                "the surviving renderer should support pixel readback");
     expect_true((pixel & 0x00ffffffu) == 0x00112233u, "the surviving surface should contain the rendered color");
 }
 
@@ -1817,7 +1816,7 @@ void test_quest_journal_navigation_reaches_history_beyond_texture_limit() {
     SDL_Event wheel{};
     wheel.type = SDL_EVENT_MOUSE_WHEEL;
     wheel.wheel.y = -1;
-        wheel.wheel.integer_y = -1;
+    wheel.wheel.integer_y = -1;
     gui->event(&wheel);
     expect_true(panel->getScrollOffset() > 0, "mouse-wheel scrolling should navigate the journal");
     key.key.key = SDLK_HOME;
@@ -2378,9 +2377,9 @@ void testMinimapFreshTraversalPreservesTerrainUpdates() {
         minimap->renderObject(harness.gui, rect, 0);
         Uint32 pixel = 0;
         const SDL_Rect sample{80, 80, 1, 1};
-        expect_true(readTestPixels(harness.gui->getRenderer(), &sample, SDL_PIXELFORMAT_ARGB8888, &pixel,
-                                         sizeof(pixel)),
-                    "fresh minimap regression must read an actual terrain pixel from the isolated renderer");
+        expect_true(
+            readTestPixels(harness.gui->getRenderer(), &sample, SDL_PIXELFORMAT_ARGB8888, &pixel, sizeof(pixel)),
+            "fresh minimap regression must read an actual terrain pixel from the isolated renderer");
         return pixel & 0x00ffffffu;
     };
     expect_true(render_pixel() == 0x002d6f37u, "native minimap must initially draw the registered grass tile");
@@ -2529,9 +2528,9 @@ void testSharedMinimapTilesInvalidateEveryRetainingMap() {
         view->renderObject(harness.gui, rect, 0);
         Uint32 pixel = 0;
         const SDL_Rect sample{x, 80, 1, 1};
-        expect_true(readTestPixels(harness.gui->getRenderer(), &sample, SDL_PIXELFORMAT_ARGB8888, &pixel,
-                                         sizeof(pixel)),
-                    "shared terrain regression must read actual isolated-renderer pixels");
+        expect_true(
+            readTestPixels(harness.gui->getRenderer(), &sample, SDL_PIXELFORMAT_ARGB8888, &pixel, sizeof(pixel)),
+            "shared terrain regression must read actual isolated-renderer pixels");
         return pixel & 0x00ffffffu;
     };
     expect_true(readPixel(first, firstView) == 0x002d6f37u && readPixel(second, secondView) == 0x002d6f37u,
@@ -2719,8 +2718,8 @@ void testSharedMinimapMarkersUseFreshElevationAndDerivedBounds() {
         auto markerPixels = [&](MinimapHarness &harness, const std::shared_ptr<CMinimapGraphicsObject> &view) {
             view->renderObject(harness.gui, rect, 0);
             std::vector<Uint32> pixels(128 * 128);
-            expect_true(readTestPixels(harness.gui->getRenderer(), rect.get(), SDL_PIXELFORMAT_ARGB8888,
-                                             pixels.data(), 128 * sizeof(Uint32)),
+            expect_true(readTestPixels(harness.gui->getRenderer(), rect.get(), SDL_PIXELFORMAT_ARGB8888, pixels.data(),
+                                       128 * sizeof(Uint32)),
                         "shared marker regression must read actual isolated-renderer pixels");
             std::size_t count = 0;
             int minX = 128;
@@ -2868,9 +2867,9 @@ void testCollapsedMinimapPreservesOrderedRasterWinner() {
     minimap->renderObject(harness.gui, CUtil::rect(0, 0, 128, 128), 0);
     Uint32 pixel = 0;
     const SDL_Rect shared_pixel{57, 66, 1, 1};
-    expect_true(readTestPixels(harness.gui->getRenderer(), &shared_pixel, SDL_PIXELFORMAT_ARGB8888, &pixel,
-                                     sizeof(pixel)),
-                "collapsed native terrain overlap must support actual isolated-renderer pixel readback");
+    expect_true(
+        readTestPixels(harness.gui->getRenderer(), &shared_pixel, SDL_PIXELFORMAT_ARGB8888, &pixel, sizeof(pixel)),
+        "collapsed native terrain overlap must support actual isolated-renderer pixel readback");
     const Uint32 expected = ordered_last == grass ? 0x002d6f37u : 0x001d5694u;
     const Uint32 unordered = unordered_last == grass ? 0x002d6f37u : 0x001d5694u;
     expect_true((pixel & 0x00ffffffu) == expected && (pixel & 0x00ffffffu) != unordered,
@@ -2917,9 +2916,9 @@ void testMinimapReplacementIdentityRefreshesCollapsedRaster() {
         minimap->renderObject(harness.gui, rect, 0);
         Uint32 pixel = 0;
         const SDL_Rect shared_pixel{57, 66, 1, 1};
-        expect_true(readTestPixels(harness.gui->getRenderer(), &shared_pixel, SDL_PIXELFORMAT_ARGB8888, &pixel,
-                                         sizeof(pixel)),
-                    "replacement collision regression must read its actual isolated renderer pixel");
+        expect_true(
+            readTestPixels(harness.gui->getRenderer(), &shared_pixel, SDL_PIXELFORMAT_ARGB8888, &pixel, sizeof(pixel)),
+            "replacement collision regression must read its actual isolated renderer pixel");
         return pixel & 0x00ffffffu;
     };
     expect_true(render_pixel() == 0x001d5694u, "the initial collapsed water winner must be visibly blue");
@@ -3191,7 +3190,6 @@ void test_minimap_consumes_inside_pointer_events_and_preserves_outside_and_wheel
         expect_true(harness.gui->event(&wheel), "wheel over the minimap should be handled by the map layer");
         expect_true(harness.map->wheel_count == 1,
                     "wheel over the minimap should fall through to the underlying map layer (no wheel override)");
-
     }
 
     // 6. A hidden minimap must consume nothing: a visible script that fails to resolve makes isVisible() false,
@@ -4416,6 +4414,8 @@ void test_loader_gui_sessions_shutdown_stale_callbacks() {
     auto firstGame = create_loader_gui_game();
     CGameLoader::loadGui(firstGame);
     auto firstGui = firstGame->getGui();
+    expect_true(firstGui && firstGame->getContext()->getGui() == firstGui,
+                "GUI attachment must be visible to the owning game context");
     auto firstContext = firstGame->getContext();
     expect_true(firstGui != nullptr, "first loader GUI session should create a GUI");
 
@@ -4426,6 +4426,7 @@ void test_loader_gui_sessions_shutdown_stale_callbacks() {
     firstContext->shutdown();
     expect_true(!firstContext->isActive(), "first context should be inactive after explicit shutdown");
     expect_true(firstGame->getGui() == nullptr, "first shutdown should detach the game GUI");
+    expect_true(!firstGame->getContext()->getGui(), "a closed context must release its GUI");
     expect_true(firstGui->getChildren().empty(), "first shutdown should clear GUI children");
     drain_event_loop();
     expect_true(firstRecorder->button_count == 0, "first shutdown should prevent stale event dispatch");
@@ -4511,7 +4512,8 @@ void test_gui_routes_mouse_motion_to_target_child() {
 
     expect_true(gui->event(&event), "mouse motion over a child should be consumed by that child");
     expect_true(recorder->motion_count == 1, "mouse motion should be routed to the child handler");
-    expect_true(recorder->last_type == SDL_EVENT_MOUSE_MOTION, "mouse motion handler should receive the SDL event type");
+    expect_true(recorder->last_type == SDL_EVENT_MOUSE_MOTION,
+                "mouse motion handler should receive the SDL event type");
     expect_true(recorder->last_x == 25 && recorder->last_y == 35,
                 "mouse motion coordinates should be relative to the child layout");
     expect_true(recorder->last_xrel == 4 && recorder->last_yrel == -3,
@@ -4533,7 +4535,8 @@ void test_gui_routes_mouse_button_up_without_drag_to_target_child() {
 
     expect_true(gui->event(&event), "mouse button up without a drag should use normal hit testing");
     expect_true(recorder->button_count == 1, "mouse button up should be routed to the target child");
-    expect_true(recorder->last_type == SDL_EVENT_MOUSE_BUTTON_UP, "mouse button handler should receive the SDL event type");
+    expect_true(recorder->last_type == SDL_EVENT_MOUSE_BUTTON_UP,
+                "mouse button handler should receive the SDL event type");
     expect_true(recorder->last_button == SDL_BUTTON_LEFT, "mouse button handler should receive the SDL button");
     expect_true(recorder->last_x == 25 && recorder->last_y == 35,
                 "mouse button coordinates should be relative to the child layout");
@@ -4549,12 +4552,11 @@ void test_gui_routes_mouse_wheel_to_target_child() {
     SDL_Event event{};
     event.type = SDL_EVENT_MOUSE_WHEEL;
     event.wheel.x = -1;
-        event.wheel.integer_x = -1;
+    event.wheel.integer_x = -1;
     event.wheel.y = 2;
-        event.wheel.integer_y = 2;
+    event.wheel.integer_y = 2;
     event.wheel.mouse_x = 40;
     event.wheel.mouse_y = 70;
-
 
     expect_true(gui->event(&event), "mouse wheel over a child should be consumed by that child");
     expect_true(recorder->wheel_count == 1, "mouse wheel should be routed to the child handler");
@@ -4562,7 +4564,6 @@ void test_gui_routes_mouse_wheel_to_target_child() {
     expect_true(recorder->last_wheel_x == -1 && recorder->last_wheel_y == 2, "mouse wheel deltas should be preserved");
     expect_true(recorder->last_x == 30 && recorder->last_y == 50,
                 "mouse wheel coordinates should be relative to the child layout");
-
 }
 
 void test_gui_routes_window_leave_as_mouse_cancel() {
@@ -4577,7 +4578,8 @@ void test_gui_routes_window_leave_as_mouse_cancel() {
 
     expect_true(gui->event(&event), "window leave should be consumed by a child cancel handler");
     expect_true(recorder->cancel_count == 1, "window leave should be routed as mouse cancellation");
-    expect_true(recorder->last_type == SDL_EVENT_WINDOW_MOUSE_LEAVE, "mouse cancel handler should receive the SDL event type");
+    expect_true(recorder->last_type == SDL_EVENT_WINDOW_MOUSE_LEAVE,
+                "mouse cancel handler should receive the SDL event type");
 }
 
 void test_gui_pointer_capture_routes_drag_release_and_clears_session() {
@@ -4696,9 +4698,7 @@ struct NearestTileTextureFixture {
         game = create_gui_game(gui);
     }
 
-    ~NearestTileTextureFixture() {
-        game->getContext()->shutdown();
-    }
+    ~NearestTileTextureFixture() { game->getContext()->shutdown(); }
 };
 
 void clearTilePixels(const std::shared_ptr<CGui> &gui) {
@@ -4710,9 +4710,9 @@ void clearTilePixels(const std::shared_ptr<CGui> &gui) {
 std::vector<Uint32> readTilePixels(const std::shared_ptr<CGui> &gui) {
     const SDL_Rect sample{0, 0, 96, 96};
     std::vector<Uint32> pixels(sample.w * sample.h);
-    expect_true(readTestPixels(gui->getRenderer(), &sample, SDL_PIXELFORMAT_ARGB8888, pixels.data(),
-                                     sample.w * sizeof(Uint32)),
-                "tile parity must read all pixels from the isolated software renderer");
+    expect_true(
+        readTestPixels(gui->getRenderer(), &sample, SDL_PIXELFORMAT_ARGB8888, pixels.data(), sample.w * sizeof(Uint32)),
+        "tile parity must read all pixels from the isolated software renderer");
     return pixels;
 }
 
@@ -4729,8 +4729,7 @@ void testTileTextureCacheReusesOneVariantAndRejectsUnsafeCopies() {
     SDL_Rect target{11, 17, 50, 50};
     auto scaled = cache->getTileTexture("images/tiles/grass", target);
     int width = 0, height = 0;
-    expect_true(scaled && fn::sdl::queryTextureSize(scaled, width, height) && width == 50 &&
-                    height == 50,
+    expect_true(scaled && fn::sdl::queryTextureSize(scaled, width, height) && width == 50 && height == 50,
                 "the first eligible tile must retain only its target-size texture");
     expect_true(cache->getTextureLoadCountForTesting() == 1 && cache->getTileTextureBuildCountForTesting() == 1,
                 "a scaled-only first request must decode once without loading a full-size fallback texture");
@@ -4998,8 +4997,7 @@ void testShippedSpriteTexturesLoadAndRenderWithinSizeLimit() {
     auto game = create_gui_game(gui);
     auto cache = gui->getTextureCache();
     auto renderer = gui->getRenderer();
-    expect_true(isSoftwareRenderer(renderer),
-                "sprite texture regression must render in software");
+    expect_true(isSoftwareRenderer(renderer), "sprite texture regression must render in software");
     const SDL_Rect target{0, 0, 64, 64};
     constexpr Uint32 background = 0x00ff00ff;
     for (const auto path : {"images/items/quest/holyRelic", "images/monsters/nightGaunt", "images/npc/elderMaren"}) {
@@ -5018,8 +5016,8 @@ void testShippedSpriteTexturesLoadAndRenderWithinSizeLimit() {
         expect_true(gui->getRenderContext().copy(texture, nullptr, target),
                     (prefix + "shipped sprite must render successfully").c_str());
         std::vector<Uint32> pixels(target.w * target.h);
-        const bool read = readTestPixels(renderer, &target, SDL_PIXELFORMAT_ARGB8888, pixels.data(),
-                                               target.w * sizeof(Uint32));
+        const bool read =
+            readTestPixels(renderer, &target, SDL_PIXELFORMAT_ARGB8888, pixels.data(), target.w * sizeof(Uint32));
         expect_true(read, (prefix + "rendered sprite must support pixel readback").c_str());
         if (!read) {
             continue;
@@ -5271,8 +5269,7 @@ void testTextureMaskPreservesPixelsAcrossSurfaceFormats() {
         SDL_Rect target{0, 0, 3, 3};
         expect_true(gui->getRenderContext().copy(texture.get(), nullptr, target), "masked texture must render");
         Uint32 pixels[9]{};
-        expect_true(readTestPixels(gui->getRenderer(), &target, SDL_PIXELFORMAT_ARGB8888, pixels,
-                                         3 * sizeof(Uint32)),
+        expect_true(readTestPixels(gui->getRenderer(), &target, SDL_PIXELFORMAT_ARGB8888, pixels, 3 * sizeof(Uint32)),
                     "masked texture must support pixel readback");
         expect_true((pixels[0] & 0x00ffffff) == 0x0000ff && (pixels[4] & 0x00ffffff) == 0xff0000,
                     "the connected corner mask must be transparent while the red center remains visible");
@@ -5295,7 +5292,8 @@ void testPinnedTooltipConsumesInputAndDismissesExplicitly() {
     expect_true(!tooltip->getParent(), "an explicit click must dismiss pinned inspection");
     tooltip->mouseEvent(nullptr, SDL_EVENT_MOUSE_BUTTON_UP, SDL_BUTTON_RIGHT, 0, 0);
     parent->addChild(tooltip);
-    expect_true(tooltip->keyboardEvent(nullptr, SDL_EVENT_KEY_DOWN, SDLK_ESCAPE), "Escape dismissal must consume its input");
+    expect_true(tooltip->keyboardEvent(nullptr, SDL_EVENT_KEY_DOWN, SDLK_ESCAPE),
+                "Escape dismissal must consume its input");
     expect_true(!tooltip->getParent(), "Escape must dismiss pinned inspection without an item action");
 }
 

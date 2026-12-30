@@ -252,9 +252,9 @@ vstd::task<void> CSceneManager::performMapChangeAsync(std::weak_ptr<CGame> weakG
         std::optional<Coords> retainedReturnCoords;
         if (request.reuseLoadedMap) {
             auto store = game->getContext()->getMapSessionStore();
-            std::string matchedAnchor = request.returnAnchor;
+            std::string matchedAnchor = request.targetInstanceId.value_or(request.returnAnchor);
             map = store->get(mapName, matchedAnchor);
-            if (!map && !request.returnAnchor.empty()) {
+            if (!map && !request.targetInstanceId && !request.returnAnchor.empty()) {
                 matchedAnchor.clear();
                 map = store->get(mapName);
             }
@@ -296,13 +296,7 @@ vstd::task<void> CSceneManager::performMapChangeAsync(std::weak_ptr<CGame> weakG
                 }
             }
         }
-        if (request.retainSourceMap && oldMap) {
-            auto store = game->getContext()->getMapSessionStore();
-            store->put(oldMap, request.returnAnchor);
-            if (player) {
-                store->setReturnCoords(oldMap->getMapName(), request.returnAnchor, player->getCoords());
-            }
-        }
+        const auto departure = player && request.retainSourceMap ? std::optional(player->getCoords()) : std::nullopt;
         game->setMap(map);
         if (oldMap && game->getMap()) {
             // Transfer the existing player into the destination map without mutating the
@@ -331,6 +325,15 @@ vstd::task<void> CSceneManager::performMapChangeAsync(std::weak_ptr<CGame> weakG
         }
         if (oldMap && map && request.carryTurn) {
             map->setTurn(oldMap->getTurn());
+        }
+        // A failed destination entry must leave a previously cached visit and its return point untouched.
+        if (request.retainSourceMap && oldMap) {
+            const auto sourceId = request.sourceInstanceId.value_or(request.returnAnchor);
+            auto store = game->getContext()->getMapSessionStore();
+            store->put(oldMap, sourceId);
+            if (departure) {
+                store->setReturnCoords(oldMap->getMapName(), sourceId, *departure);
+            }
         }
         game->getContext()->advanceTransitionGeneration();
         if (CPlaytestTrace::enabled()) {

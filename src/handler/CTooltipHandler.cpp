@@ -16,6 +16,7 @@ You should have received a copy of the GNU General Public License
 along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 #include "CTooltipHandler.h"
+#include "core/CStats.h"
 #include "object/CCreature.h"
 #include "object/CCreatureClass.h"
 #include "object/CCreatureRace.h"
@@ -23,6 +24,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "object/CInteraction.h"
 #include "object/CEffect.h"
 
+#include <cstdint>
 #include <set>
 #include <string>
 #include <algorithm>
@@ -53,6 +55,27 @@ std::string CTooltipHandler::getStatLabel(const std::string &key) {
     return label == labels.end() ? vstd::camel(key) : label->second;
 }
 
+bool CTooltipHandler::appendStatChanges(std::string &text, const std::shared_ptr<CStats> &bonus,
+                                        const std::shared_ptr<CStats> &previous) {
+    const auto &metadata = bonus ? bonus : previous;
+    if (!metadata) {
+        return false;
+    }
+    const auto before = text.size();
+    metadata->meta()->for_all_properties(metadata, [&](auto property) {
+        if (property->value_type() != std::type_index(typeid(int))) {
+            return;
+        }
+        const auto key = property->name();
+        const std::int64_t current = bonus ? bonus->getNumericProperty(key) : 0;
+        const auto difference = current - (previous ? previous->getNumericProperty(key) : 0);
+        if (difference) {
+            vstd::add_line(text, getStatLabel(key) + ": " + (difference > 0 ? "+" : "") + std::to_string(difference));
+        }
+    });
+    return text.size() != before;
+}
+
 std::string CTooltipHandler::getSlotLabel(const std::string &slotName) {
     static const std::map<std::string, std::string> labels = {
         {"RightHand", "Right hand"}, {"LeftHand", "Left hand"}, {"Head", "Head"}, {"Chest", "Chest"},
@@ -81,20 +104,8 @@ std::string CTooltipHandler::buildTooltip(std::shared_ptr<CGameObject> object) {
         }
     }
     if (object->meta()->inherits("CItem")) {
-        auto bonus = vstd::cast<CItem>(object)->getBonus();
-        if (bonus) {
-            bonus->meta()->for_all_properties(bonus, [&](auto prop) {
-                // TODO: move to meta
-                if (prop->value_type() == std::type_index(typeid(int))) {
-                    auto value = bonus->getNumericProperty(prop->name());
-                    if (value != 0) {
-                        vstd::add_line(tooltip,
-                                       getStatLabel(prop->name()) + ": " + (value > 0 ? "+" : "") + vstd::str(value));
-                    }
-                }
-            });
-        }
         auto item = vstd::cast<CItem>(object);
+        appendStatChanges(tooltip, item->getBonus());
         if (item->hasTag(CTag::Quest)) {
             vstd::add_line(tooltip, "Quest item");
         }

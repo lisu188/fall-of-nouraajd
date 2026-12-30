@@ -187,13 +187,17 @@ void bindFoundationAndSession(py::module_ &m, const std::shared_ptr<CPythonEvent
         .def(py::init<>())
         .def_readwrite("targetMap", &CMapTransitionRequest::targetMap, "Destination map name.")
         .def_readwrite("targetCoords", &CMapTransitionRequest::targetCoords,
-                       "Optional player placement; None places the player at the destination entry.")
+                       "Optional player placement. None uses the retained return point or the map entry.")
         .def_readwrite("reuseLoadedMap", &CMapTransitionRequest::reuseLoadedMap,
                        "Reuse a retained destination session instead of reloading it from content.")
         .def_readwrite("retainSourceMap", &CMapTransitionRequest::retainSourceMap,
                        "Retain the source map session so it can be revisited later.")
         .def_readwrite("returnAnchor", &CMapTransitionRequest::returnAnchor,
                        "Optional session anchor used to retain and look up map sessions.")
+        .def_readwrite("sourceInstanceId", &CMapTransitionRequest::sourceInstanceId,
+                       "Override the key used to retain the departing map. None uses returnAnchor.")
+        .def_readwrite("targetInstanceId", &CMapTransitionRequest::targetInstanceId,
+                       "Reuse only this instance when set. None preserves the shared anchor and default fallback.")
         .def_readwrite("carryTurn", &CMapTransitionRequest::carryTurn,
                        "Copy the source map turn onto the destination map (legacy behavior).");
 

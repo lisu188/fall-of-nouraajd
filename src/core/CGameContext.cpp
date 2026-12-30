@@ -400,6 +400,38 @@ std::shared_ptr<CConfigurationProvider> CGameContext::getConfigurationProvider()
     return configurationProvider;
 }
 
+std::shared_ptr<CGui> CGameContext::getGui() const {
+    std::lock_guard lock(*resourceMutex);
+    return gui;
+}
+
+void CGameContext::setGui(std::shared_ptr<CGui> replacement) {
+    std::lock_guard lock(*resourceMutex);
+    if (replacement && !isActive()) {
+        throw std::runtime_error("Cannot set an active GUI after the game session has closed");
+    }
+    gui = std::move(replacement);
+}
+
+std::shared_ptr<CNavigationService> CGameContext::getNavigationService() {
+    std::lock_guard lock(*resourceMutex);
+    requireActiveService("CNavigationService");
+    if (!navigationService) {
+        navigationService = std::make_shared<CNavigationService>();
+    }
+    return navigationService;
+}
+
+std::shared_ptr<CSceneManager> CGameContext::getSceneManager() {
+    std::lock_guard lock(*resourceMutex);
+    // Even a first request after shutdown must report rejection through its completion callback.
+    // The manager holds transition status only. requestMapChange checks the active context before scheduling.
+    if (!sceneManager) {
+        sceneManager = std::make_shared<CSceneManager>();
+    }
+    return sceneManager;
+}
+
 std::shared_ptr<CMapSessionStore> CGameContext::getMapSessionStore() {
     std::lock_guard lock(*resourceMutex);
     requireActiveService("CMapSessionStore");
@@ -580,15 +612,14 @@ void CGameContext::shutdown(CGame *owner) {
         state = std::make_shared<ShutdownState>();
         shutdownState = state;
         state->tasks = tasks;
+        if (gui) {
+            gui->deactivate();
+            state->gui = std::move(gui);
+        }
+        state->sceneManager = sceneManager;
+        state->navigationService = std::move(navigationService);
         if (owner) {
-            if (owner->_gui) {
-                owner->_gui->deactivate();
-                state->gui = std::move(owner->_gui);
-            }
-            state->sceneManager = owner->sceneManager;
             state->map = std::move(owner->map);
-            std::lock_guard lock(owner->navigationServiceMutex);
-            state->navigationService = std::move(owner->navigationService);
         }
         state->effectOwners = std::move(effectOwners);
         state->effectOwnerIdentity = effectOwnerIdentity;

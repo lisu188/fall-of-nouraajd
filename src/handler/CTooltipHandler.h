@@ -21,6 +21,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 class CCreature;
 class CInteraction;
+class CStats;
 
 class CTooltipHandler : public CGameObject {
 
@@ -28,6 +29,8 @@ class CTooltipHandler : public CGameObject {
     static std::string buildTooltip(std::shared_ptr<CGameObject> object);
     static std::string buildAbilityDetails(const std::shared_ptr<CInteraction> &action,
                                            const std::shared_ptr<CCreature> &actor);
+    static bool appendStatChanges(std::string &text, const std::shared_ptr<CStats> &bonus,
+                                  const std::shared_ptr<CStats> &previous = {});
     static std::string getStatLabel(const std::string &key);
     static std::string getSlotLabel(const std::string &slotName);
 };

@@ -2174,6 +2174,15 @@ void test_game_context_shutdown_is_idempotent_and_preserves_other_game_services(
     auto survivor_gui_handler = survivor_game->getGuiHandler();
     auto survivor_resources = survivor_game->getResourcesProvider();
     auto survivor_configuration = survivor_game->getConfigurationProvider();
+    const auto navigation = survivor_map->getNavigationService();
+    const auto scenes = survivor_game->getSceneManager();
+    const auto closing_scenes = closing_game->getSceneManager();
+    expect_true(navigation == survivor_context->getNavigationService() &&
+                    navigation == survivor_game->getNavigationService() &&
+                    navigation != closing_game->getNavigationService(),
+                "each game and its attached maps must share only their own context's navigation service");
+    expect_true(scenes == survivor_context->getSceneManager() && scenes != closing_scenes,
+                "transition state must be isolated between game contexts");
     auto survivor_items = survivor_configuration->getConfiguration("items.json");
     expect_true(survivor_items && survivor_items->is_object(),
                 "surviving game resource provider should load configuration before shutdown");
@@ -2200,6 +2209,11 @@ void test_game_context_shutdown_is_idempotent_and_preserves_other_game_services(
     expect_runtime_error([&]() { closing_game->getGuiHandler(); }, "closed game should reject GUI handler access");
     expect_runtime_error([&]() { closing_game->getResourcesProvider(); },
                          "closed game should reject resource provider access");
+    expect_runtime_error([&]() { closing_game->getNavigationService(); },
+                         "shutdown must not recreate a released navigation service");
+    expect_true(closing_game->getSceneManager() == closing_scenes, "existing transition status remains inspectable");
+    expect_true(survivor_game->getNavigationService() == navigation && survivor_game->getSceneManager() == scenes,
+                "closing a peer must preserve both services of the active game");
     expect_runtime_error([&]() { closing_game->getConfigurationProvider(); },
                          "closed game should reject configuration provider access");
 
