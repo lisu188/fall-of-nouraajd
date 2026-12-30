@@ -75,7 +75,8 @@ void CMarket::remove(std::shared_ptr<CItem> item) {
 }
 
 void CMarket::setItems(std::set<std::shared_ptr<CItem>> _items) {
-    while (items.size() > 0) { // TODO: extract this to macro
+    // Use the ordinary operations so stock observers still see each removal and addition.
+    while (!items.empty()) {
         remove(*items.begin());
     }
     for (auto item : _items) {
@@ -115,15 +116,14 @@ int CMarket::getSellCost(std::shared_ptr<CItem> item) {
 }
 
 void CMarket::buyItem(std::shared_ptr<CCreature> cre, std::shared_ptr<CItem> item) {
-    if (!cre || !item) {
+    if (!cre || !item || !cre->canReleaseItem(item)) {
         return;
     }
     int price = getBuyCost(item);
     if (price <= 0) {
         return;
     }
-    std::set<std::shared_ptr<CItem>> items = cre->getInInventory();
-    if (!vstd::ctn(items, item)) {
+    if (!cre->hasInInventory(item)) {
         return;
     }
     cre->addGold(price);

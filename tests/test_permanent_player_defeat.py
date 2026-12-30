@@ -4,13 +4,11 @@
 
 import ast
 from pathlib import Path
-import os
 import re
-import shutil
-import subprocess
 import unittest
 
 from tests.cpp_bindings import CPP_TOKENS, registrationBody
+from tests.json_probe import checkJsonSyntax
 
 ROOT = Path(__file__).resolve().parents[1]
 MAP_CASES = (
@@ -246,11 +244,12 @@ class PermanentPlayerDefeatSourceTest(unittest.TestCase):
         source = self.source("src/core/CMap.cpp")
         cached = cppRegion(source, "std::shared_ptr<CPlayer> CMap::getPlayer()")
         restored = cppRegion(source, "bool CMap::restorePlayerAfterLoad(")
-        self.assertIn("!std::dynamic_pointer_cast<CPlayerController>(player->getController())", cached)
-        self.assertIn("!std::dynamic_pointer_cast<CPlayerFightController>(player->getFightController())", cached)
-        self.assertIn("!std::dynamic_pointer_cast<CPlayerController>(restoredPlayer->getController())", restored)
+        self.assertIn("adoptRegisteredPlayer(candidate)", cached)
+        self.assertIn("adoptRegisteredPlayer(restoredPlayer)", restored)
+        adoption = cppRegion(source, "void CMap::adoptRegisteredPlayer(")
+        self.assertIn("!std::dynamic_pointer_cast<CPlayerController>(restoredPlayer->getController())", adoption)
         self.assertIn(
-            "!std::dynamic_pointer_cast<CPlayerFightController>(restoredPlayer->getFightController())", restored
+            "!std::dynamic_pointer_cast<CPlayerFightController>(restoredPlayer->getFightController())", adoption
         )
 
     def testFourRealNativeCasesAreRegisteredOnceAndUseSupportedJsonOperations(self):
@@ -283,19 +282,7 @@ class PermanentPlayerDefeatSourceTest(unittest.TestCase):
 
 class PermanentDefeatJsonSyntaxTest(unittest.TestCase):
     def testActualDefeatFixtureJsonOperationsMatchTheProjectHeader(self):
-        if os.name != "posix":
-            self.skipTest("Header-only syntax regression requires a POSIX C++ compiler")
-        compiler = shutil.which("c++") or shutil.which("g++") or shutil.which("clang++")
-        if not compiler:
-            self.skipTest("No C++ compiler is available for the header-only syntax regression")
-        result = subprocess.run(
-            [compiler, "-std=c++23", "-fsyntax-only", "-x", "c++", "-", "-I" + str(ROOT / "src")],
-            input=jsonFixtureProbeSource(),
-            text=True,
-            capture_output=True,
-            timeout=30,
-        )
-        self.assertEqual(0, result.returncode, result.stderr)
+        checkJsonSyntax(self, jsonFixtureProbeSource())
 
 
 if __name__ == "__main__":

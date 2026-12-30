@@ -211,19 +211,21 @@ void testJsonMapClassificationHasZeroEntryCopies() {
               << " copies=" << copies << " copyBudget=0\n";
 }
 
-class ScalarMetadataTile : public CTile {
+template <typename Base> class MetadataCountingObject : public Base {
   public:
     mutable std::size_t metadataCalls = 0;
 
     std::shared_ptr<vstd::meta> meta() override {
         ++metadataCalls;
-        return CTile::meta();
+        return Base::meta();
     }
     std::shared_ptr<const vstd::meta> meta() const override {
         ++metadataCalls;
-        return CTile::meta();
+        return Base::meta();
     }
 };
+
+using ScalarMetadataTile = MetadataCountingObject<CTile>;
 
 class SaveAdmissionBudgetMap : public CMap {
   public:
@@ -422,6 +424,20 @@ void testSerializationUsesEnumeratedProperties() {
                 "writing through enumerated descriptors must preserve every reflected value");
     expect_true(populatedCalls <= baselineCalls,
                 "serializing extra dynamic properties must not repeat metadata lookups for each property");
+}
+
+void testPrimitiveCollectionReusesValuesDescriptor() {
+    using List = MetadataCountingObject<CListInt>;
+    CTypes::registerPrimitiveType<List, std::set<int>>();
+    auto list = std::make_shared<List>();
+    list->setValues({8, 2, 5});
+    auto document = std::make_shared<json>();
+    list->metadataCalls = 0;
+    CSerialization::setProperty(document, "numbers", std::static_pointer_cast<CGameObject>(list));
+    std::cout << "[performance] primitive collection metadata calls=" << list->metadataCalls << " budget=1\n";
+    expect_true(document->dump() == R"({"numbers":[2,5,8]})",
+                "a reflected primitive collection must serialize as the original flat array");
+    expect_true(list->metadataCalls <= 1, "writing a primitive collection must reuse its values descriptor");
 }
 
 void testSerializationProgressRecordBudget() {
@@ -1248,6 +1264,7 @@ void run_serialization_performance_tests() {
     testMutualEffectGraphSerializationHasBoundedActorDefinitions();
     testScalarPropertyMetadataWorkIsBounded();
     testSerializationUsesEnumeratedProperties();
+    testPrimitiveCollectionReusesValuesDescriptor();
     testRejectedSaveAdmissionHasZeroSnapshotWork();
     testSnapshotAdmissionRejectsEncountersBeforeMutation();
     testRetainedTerminalPlayerWorkIsBounded();

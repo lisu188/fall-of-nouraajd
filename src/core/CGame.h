@@ -115,12 +115,8 @@ class CGame : public CGameObject {
 
     std::shared_ptr<std::recursive_mutex> resourceMutex = std::make_shared<std::recursive_mutex>();
     std::shared_ptr<CGameContext> context;
-    std::shared_ptr<CSceneManager> sceneManager;
     std::shared_ptr<CMap> map;
     std::uint64_t mapBindingEpoch = 0;
-    std::shared_ptr<CGui> _gui;
-    std::shared_ptr<CNavigationService> navigationService;
-    std::mutex navigationServiceMutex;
 
   public:
     std::shared_ptr<CGui> getGui() const;

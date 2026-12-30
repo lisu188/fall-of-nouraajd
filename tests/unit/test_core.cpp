@@ -2203,6 +2203,15 @@ void test_game_context_shutdown_is_idempotent_and_preserves_other_game_services(
     auto survivor_gui_handler = survivor_game->getGuiHandler();
     auto survivor_resources = survivor_game->getResourcesProvider();
     auto survivor_configuration = survivor_game->getConfigurationProvider();
+    const auto navigation = survivor_map->getNavigationService();
+    const auto scenes = survivor_game->getSceneManager();
+    const auto closing_scenes = closing_game->getSceneManager();
+    expect_true(navigation == survivor_context->getNavigationService() &&
+                    navigation == survivor_game->getNavigationService() &&
+                    navigation != closing_game->getNavigationService(),
+                "each game and its attached maps must share only their own context's navigation service");
+    expect_true(scenes == survivor_context->getSceneManager() && scenes != closing_scenes,
+                "transition state must be isolated between game contexts");
     auto survivor_items = survivor_configuration->getConfiguration("items.json");
     expect_true(survivor_items && survivor_items->is_object(),
                 "surviving game resource provider should load configuration before shutdown");
@@ -2229,6 +2238,11 @@ void test_game_context_shutdown_is_idempotent_and_preserves_other_game_services(
     expect_runtime_error([&]() { closing_game->getGuiHandler(); }, "closed game should reject GUI handler access");
     expect_runtime_error([&]() { closing_game->getResourcesProvider(); },
                          "closed game should reject resource provider access");
+    expect_runtime_error([&]() { closing_game->getNavigationService(); },
+                         "shutdown must not recreate a released navigation service");
+    expect_true(closing_game->getSceneManager() == closing_scenes, "existing transition status remains inspectable");
+    expect_true(survivor_game->getNavigationService() == navigation && survivor_game->getSceneManager() == scenes,
+                "closing a peer must preserve both services of the active game");
     expect_runtime_error([&]() { closing_game->getConfigurationProvider(); },
                          "closed game should reject configuration provider access");
 
@@ -3943,6 +3957,31 @@ void testConsoleHistoryCodecPreservesOrderedGuiSnapshots() {
     expect_true(gui_document && (*gui_document)["properties"]["children"][0]["properties"]["consoleHistory"].dump() ==
                                     expected.dump(),
                 "a real headless GUI snapshot containing its console serializes without a missing-codec error");
+
+    const std::string prefix(1023, 'a');
+    const std::string unicode = "\xc5\x82";
+    console->setConsoleState(prefix + unicode);
+    expect_true(console->getConsoleState() == prefix, "truncating input must not split a UTF-8 code point");
+    const auto exact = prefix.substr(1) + unicode;
+    std::list<std::string> long_history{"discarded", "also discarded"};
+    for (int i = 0; i < 62; ++i) {
+        long_history.push_back(std::to_string(i % 7));
+    }
+    long_history.push_back(exact);
+    long_history.push_back(prefix + unicode);
+    console->setConsoleHistory(long_history);
+    long_history.pop_front();
+    long_history.pop_front();
+    long_history.back() = prefix;
+    const auto bounded = console->getConsoleHistory();
+    expect_true(bounded == long_history, "the newest 64 commands must stay ordered with intact UTF-8 boundaries");
+    if (bounded == long_history) {
+        auto saved = CSerialization::serializeExpected(console, "bounded-console");
+        const auto expected_history = CSerialization::serializeExpected(long_history, "bounded-history");
+        expect_true(saved && expected_history &&
+                        (*saved)["properties"]["consoleHistory"].dump() == expected_history->dump(),
+                    "the clipped history must be valid JSON and preserve duplicate commands");
+    }
 }
 
 void test_serialization_collection_and_error_helpers() {

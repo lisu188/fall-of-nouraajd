@@ -6030,8 +6030,32 @@ class GameTest(unittest.TestCase):
                     game.logger("stderr logger coverage")
                     game.set_logger_sink("file", str(log_path))
                     game.logger("file logger coverage")
+                    for filename, message in (
+                        ("maps/test/script.py", "map origin"),
+                        ("plugins/tiles.py", "plugin origin"),
+                        ("C:/private/work/plugins/tiles.py", "drive path"),
+                        ("/private/work/maps/test/script.py", "absolute path"),
+                        ("private/../plugins/tiles.py", "traversal"),
+                        ("plugins/bad\nline.py", "newline"),
+                        (None, "no module"),
+                    ):
+                        exec("logger(message)", {"__file__": filename, "logger": game.logger, "message": message})
                 finally:
                     game.set_logger_sink("disabled", None)
+                log = log_path.read_text(encoding="utf-8")
+                self.assertIn("INFO: [maps/test/script.py] map origin", log)
+                self.assertIn("INFO: [plugins/tiles.py] plugin origin", log)
+                for message in (
+                    "file logger coverage",
+                    "drive path",
+                    "absolute path",
+                    "traversal",
+                    "newline",
+                    "no module",
+                ):
+                    self.assertIn(f"INFO: {message}", log)
+                self.assertNotIn("private", log)
+                self.assertNotIn("plugins/bad", log)
 
             with self.assertRaisesRegex(ValueError, "Unknown logger sink"):
                 game.set_logger_sink("unit-test-invalid-sink", None)
@@ -8037,6 +8061,33 @@ class GameTest(unittest.TestCase):
         )
 
     @game_test
+    def test_player_quest_item_rejects_direct_sale_drop_and_equip(self):
+        g, _game_map, player = load_game_map_with_player("test", "Warrior")
+        market = g.createObject("CMarket")
+        item = g.createObject("LeatherArmor")
+        self.assertGreater(market.getBuyCost(item), 0)
+        item.addTag("quest")
+        player.addItem(item)
+        before_gold = player.getGold()
+        before_slot = player.getItemAtSlot("3")
+        before_items = set(player.getItems())
+        self.assertIn(item, before_items)
+        market.buyItem(player, item)
+        self.assertEqual(before_gold, player.getGold())
+        self.assertEqual([], list(market.getItems()))
+        player.removeItem(lambda candidate: candidate == item, False)
+        player.equipItem("3", item)
+        self.assertEqual(before_slot, player.getItemAtSlot("3"))
+        self.assertEqual(before_items, set(player.getItems()))
+        player.removeQuestItem(lambda candidate: candidate == item)
+        self.assertEqual(before_items - {item}, set(player.getItems()))
+        other = g.createObject("CCreature")
+        other.addItem(item)
+        other.removeItem(lambda candidate: candidate == item, False)
+        self.assertNotIn(item, other.getItems())
+        return True, json.dumps({"gold": before_gold, "questConsumed": True})
+
+    @game_test
     def test_unequipping_armor_clamps_hp_and_mana_to_new_caps(self):
         _g_hp, _game_map_hp, warrior = load_game_map_with_player("test", "Warrior")
         warrior_hp_with_armor = warrior.getHpMax()
@@ -8738,6 +8789,8 @@ class GameTest(unittest.TestCase):
         retain_request.targetMap = "ritual"
         retain_request.retainSourceMap = True
         retain_request.returnAnchor = "camp"
+        self.assertIsNone(retain_request.sourceInstanceId)
+        self.assertIsNone(retain_request.targetInstanceId)
         self.assertTrue(g.requestMapTransition(retain_request))
         self.assertEqual("TransitionPending", scene_manager.getTransitionStateName())
         self.assertEqual("ritual", scene_manager.getPendingMapName())
@@ -8761,7 +8814,10 @@ class GameTest(unittest.TestCase):
         reuse_request = game.CMapTransitionRequest()
         reuse_request.targetMap = "test"
         reuse_request.reuseLoadedMap = True
-        reuse_request.returnAnchor = "camp"
+        reuse_request.returnAnchor = "unrelated"
+        reuse_request.targetInstanceId = "camp"
+        reuse_request.sourceInstanceId = "shrine"
+        reuse_request.retainSourceMap = True
         reuse_request.targetCoords = return_target
         reuse_request.carryTurn = False
         self.assertTrue(g.requestMapTransition(reuse_request))
@@ -8774,6 +8830,11 @@ class GameTest(unittest.TestCase):
 
         restored_map = g.getMap()
         self.assertTrue(restored_map == game_map)
+        self.assertEqual(ritual_map, store.get("ritual", "shrine"))
+        self.assertFalse(store.contains("ritual", "unrelated"))
+        self.assertFalse(store.contains("ritual", "camp"))
+        self.assertEqual("camp", reuse_request.targetInstanceId)
+        self.assertEqual("shrine", reuse_request.sourceInstanceId)
         self.assertTrue(restored_map.getBoolProperty("session_marker"))
         self.assertEqual(9, restored_map.getTurn())
         self.assertTrue(restored_map.getPlayer() == player)
@@ -10431,6 +10492,32 @@ class GameTest(unittest.TestCase):
         )
 
     @game_test
+    def test_multilevel_vertical_route_replaces_one_owner(self):
+        game = load_game_module()
+        _g, game_map, _player = load_game_map_with_player("multilevel")
+        advance_map_only(game_map, 1)
+        lower = game.Coords(6, 1, 0)
+        middle = game.Coords(6, 1, 1)
+        upper = game.Coords(6, 1, 2)
+        owner = "verticalRouteFixture"
+        revision = game_map.getNavigationRevision()
+        self.assertTrue(game_map.setVerticalRoute(owner, lower, 2, movementCost=3))
+        self.assertFalse(game_map.setVerticalRoute(owner, lower, 2, movementCost=3))
+        self.assertEqual(revision + 1, game_map.getNavigationRevision())
+        self.assertTrue(game_map.hasNavigationEdge(lower, middle, owner))
+        self.assertTrue(game_map.hasNavigationEdge(middle, upper, owner))
+        self.assertFalse(game_map.hasNavigationEdge(lower, upper, owner))
+        self.assertIn((6, 1, 1), [coords_tuple(c) for c in game_map.getNavigationNeighbors(upper)])
+        with self.assertRaises(ValueError):
+            game_map.setVerticalRoute(owner, lower, 15)
+        self.assertEqual(revision + 1, game_map.getNavigationRevision())
+        self.assertTrue(game_map.setVerticalRoute(owner, upper, 0, bidirectional=False))
+        self.assertNotIn((6, 1, 1), [coords_tuple(c) for c in game_map.getNavigationNeighbors(lower)])
+        self.assertEqual(2, game_map.unregisterNavigationEdgesForObject(owner))
+        self.assertTrue(game_map.hasNavigationEdge(game.Coords(4, 1, 0), game.Coords(4, 1, 1), "stairsUp"))
+        return True, json.dumps({"owner": owner, "levels": [0, 1, 2]})
+
+    @game_test
     def test_multilevel_map_disables_stairs_when_target_is_blocked(self):
         game = load_game_module()
         g, game_map, _player = load_game_map_with_player("multilevel")
@@ -11621,6 +11708,55 @@ class GameTest(unittest.TestCase):
         rolls = [creature.getDmg() for i in range(25)]
         valid_rolls = all(3 <= roll <= 8 for roll in rolls)
         return valid_rolls, json.dumps({"rolls": rolls})
+
+    @game_test
+    def test_damage_resistance_scales_without_overflow(self):
+        game = load_game_module()
+        g = game.CGameLoader.loadGame()
+        creature = g.createObject("CCreature")
+        stats = g.createObject("CStats")
+        stats.mainStat = "strength"
+        stats.block = 0
+        stats.armor = 0
+        creature.baseStats = stats
+        limit = 2**31 - 1
+        cases = [(0, limit, 0), (50, limit, 1073741824), (100, limit, limit), (-100, limit, 0)]
+        for resist, damage, expected in cases:
+            stats.normalResist = resist
+            creature.setHp(limit)
+            creature.hurt(damage)
+            self.assertEqual(expected, creature.getNumericProperty("hp"), (resist, damage))
+        stats.normalResist = 0
+        creature.setHp(1)
+        creature.hurt(limit)
+        creature.hurt(limit)
+        self.assertEqual(-limit - 1, creature.getNumericProperty("hp"))
+        return True, json.dumps({"checked": len(cases)})
+
+    @game_test
+    def test_large_floating_damage_uses_the_same_conversion_for_effects_and_attacks(self):
+        game = load_game_module()
+        g = game.CGameLoader.loadGame()
+        victim = g.createObject("CCreature")
+        attacker = g.createObject("CCreature")
+        stats = g.createObject("CStats")
+        stats.mainStat = "strength"
+        victim.baseStats = stats
+        effect = g.createObject("CEffect")
+        effect.setCaster(attacker)
+        effect.setVictim(victim)
+        limit = 2**31 - 1
+        for amount, expected in ((float(2**32), 0), (1.5, limit - 2), (float("nan"), limit)):
+            for name, apply in (
+                ("direct", victim.hurt),
+                ("attack", lambda value: victim.hurtFrom(attacker, value)),
+                ("effect", effect.hurtVictim),
+            ):
+                with self.subTest(path=name, amount=amount):
+                    victim.setHp(limit)
+                    apply(amount)
+                    self.assertEqual(expected, victim.getHp())
+        return True, json.dumps({"routes": 3})
 
     @game_test
     def test_block_chance_uses_percentage_scale(self):
@@ -15177,6 +15313,80 @@ class GameTest(unittest.TestCase):
                 provider_backup_path.unlink(missing_ok=True)
 
         return True, json.dumps(resolved, sort_keys=True)
+
+    @game_test
+    def test_encounter_movement_override_preserves_template_and_fight_controller(self):
+        g, game_map, _player = load_game_map_with_player("test", "Warrior")
+        handler = g.getRngHandler()
+
+        def place(**options):
+            before = set(game_map.getObjects())
+            handler.addRandomEncounter(game_map, 2, 2, 0, 1, **options)
+            members = set(game_map.getObjects()) - before
+            self.assertEqual(1, len(members))
+            return members.pop()
+
+        def movement(creature):
+            controller = creature.getController()
+            return controller.getType() if controller is not None else None
+
+        default = place()
+        authored = place(keepTemplateMovement=True)
+        override = place(keepTemplateMovement=False)
+        self.assertEqual("CRandomController", movement(default))
+        self.assertEqual("CRandomController", movement(override))
+        self.assertEqual(movement(g.createObject(authored.getTypeId())), movement(authored))
+        for member in (default, authored, override):
+            self.assertEqual("CMonsterFightController", member.getFightController().getType())
+            self.assertTrue(member.getStringProperty("affiliation"))
+        with self.assertRaises(TypeError):
+            handler.addRandomEncounter(game_map, 2, 2, 0, 1, True)
+        return True, json.dumps({"authored": authored.getTypeId()})
+
+    @game_test
+    def test_encounter_has_one_turn_zero_spawn_across_saves(self):
+        game = load_game_module()
+        saves = []
+
+        def members(game_map):
+            return sorted(
+                (obj.getName(), obj.getStringProperty("affiliation"))
+                for obj in game_map.getObjects()
+                if hasattr(obj, "isPlayer") and not obj.isPlayer()
+            )
+
+        def firstTurn(game_map):
+            self.assertEqual(0, game_map.getTurn())
+            self.assertEqual([], members(game_map))
+            game_map.move()
+            pump_event_loop(2)
+            self.assertEqual(1, game_map.getTurn())
+            encounter = members(game_map)
+            self.assertTrue(encounter)
+            self.assertEqual(1, len({group for _, group in encounter}))
+            self.assertTrue(encounter[0][1])
+            return encounter
+
+        try:
+            fresh, start, _ = load_game_map_with_player("test", "Warrior")
+            fresh_party = firstTurn(start)
+            before, source, _ = load_game_map_with_player("test", "Warrior")
+            self.assertEqual([], members(source))
+            path, resumed, restored, _ = save_load_roundtrip(game, source, "unitEncounterPending")
+            saves.append(path.stem)
+            party = firstTurn(restored)
+            path, later, saved, _ = save_load_roundtrip(game, restored, "unitEncounterStarted")
+            saves.append(path.stem)
+            self.assertEqual(party, members(saved))
+            self.assertEqual(1, saved.getTurn())
+            saved.move()
+            pump_event_loop(2)
+            self.assertEqual(2, saved.getTurn())
+            self.assertEqual(party, members(saved))
+            return True, json.dumps({"fresh": len(fresh_party), "restored": len(party)})
+        finally:
+            for name in saves:
+                cleanup_save_slot(name)
 
     @game_test
     def test_map_turn_progress_binding_tracks_real_turn_hooks(self):
@@ -22048,6 +22258,11 @@ class ConsoleEventProcessTest(unittest.TestCase):
         push_sdl_key_event(SDLK_BACKSPACE, 0)
         pump_event_loop(2)
         self.assertEqual("firs", console.consoleState)
+        console.consoleState = "Ał🌙"
+        for expected in ("Ał", "A", "", ""):
+            push_sdl_key_event(SDLK_BACKSPACE, 0)
+            pump_event_loop(2)
+            self.assertEqual(expected, console.consoleState)
         push_sdl_key_event(SDLK_F12, 0)
         pump_event_loop(2)
         self.assertEqual("", console.consoleState)

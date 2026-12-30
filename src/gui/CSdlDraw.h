@@ -36,6 +36,14 @@ inline SDL_FRect toFloatRect(const SDL_Rect &rect) {
             static_cast<float>(rect.h)};
 }
 
+inline bool setDrawColor(SDL_Renderer *renderer, SDL_Color color) {
+    return SDL_SetRenderDrawColor(renderer, color.r, color.g, color.b, color.a);
+}
+
+inline bool clearRenderer(SDL_Renderer *renderer) { return SDL_RenderClear(renderer); }
+
+inline bool presentRenderer(SDL_Renderer *renderer) { return SDL_RenderPresent(renderer); }
+
 inline bool fillRect(SDL_Renderer *renderer, const SDL_Rect *rect) {
     const auto converted = rect ? toFloatRect(*rect) : SDL_FRect{};
     return SDL_RenderFillRect(renderer, rect ? &converted : nullptr);
@@ -55,17 +63,11 @@ inline bool drawRect(SDL_Renderer *renderer, const SDL_Rect *rect) {
     return SDL_RenderRect(renderer, rect ? &converted : nullptr);
 }
 
-inline bool clipEnabled(SDL_Renderer *renderer) {
-    return SDL_RenderClipEnabled(renderer);
-}
+inline bool clipEnabled(SDL_Renderer *renderer) { return SDL_RenderClipEnabled(renderer); }
 
-inline bool getClipRect(SDL_Renderer *renderer, SDL_Rect *rect) {
-    return SDL_GetRenderClipRect(renderer, rect);
-}
+inline bool getClipRect(SDL_Renderer *renderer, SDL_Rect *rect) { return SDL_GetRenderClipRect(renderer, rect); }
 
-inline bool setClipRect(SDL_Renderer *renderer, const SDL_Rect *rect) {
-    return SDL_SetRenderClipRect(renderer, rect);
-}
+inline bool setClipRect(SDL_Renderer *renderer, const SDL_Rect *rect) { return SDL_SetRenderClipRect(renderer, rect); }
 
 inline bool intersectRects(const SDL_Rect &a, const SDL_Rect &b, SDL_Rect &result) {
     SDL_Rect intersection{};

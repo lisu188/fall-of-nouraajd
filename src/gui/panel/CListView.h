@@ -347,13 +347,6 @@ class CListView : public CProxyTargetGraphicsObject {
 
     std::shared_ptr<const CollectionIndex> calculateIndices(const std::shared_ptr<CGui> &gui);
 
-    std::shared_ptr<SDL_Rect> calculateIndexPosition(const std::shared_ptr<CGui> &gui,
-                                                     const std::shared_ptr<SDL_Rect> &loc, int index);
-
-    // TODO: cache method calls // note to self, seems like no performance impact,
-    // even in debug
-    bool isOversized(const std::shared_ptr<CGui> &gui);
-
     auto getArrowCallback(bool left);
 
     void addItemBox(const std::shared_ptr<CGui> &gui,

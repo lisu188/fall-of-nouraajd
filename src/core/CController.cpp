@@ -767,7 +767,7 @@ std::shared_ptr<CInteraction> monsterRoleAction(const std::shared_ptr<CCreature>
     std::shared_ptr<CInteraction> selected;
     for (const auto &action : me->getInteractions()) {
         if (!action->getBoolProperty("enemySignature") || action->getStringProperty("enemyRole") != role ||
-            action->getManaCost() > me->getMana() || action->getNumericProperty("minimumMana") > me->getMana()) {
+            !me->canPayManaCost(action->getManaCost()) || action->getNumericProperty("minimumMana") > me->getMana()) {
             continue;
         }
         const auto trigger = action->getStringProperty("enemyRoleTrigger");
@@ -829,7 +829,7 @@ vstd::task<bool> CMonsterFightController::controlAsync(std::shared_ptr<CCreature
             if (action->getTypeId() == "Attack" && huntActor) {
                 auto use = [me, opponent](const std::string &typeId) {
                     for (const auto &signature : me->getInteractions()) {
-                        if (signature->getTypeId() == typeId && signature->getManaCost() <= me->getMana()) {
+                        if (signature->getTypeId() == typeId && me->canPayManaCost(signature->getManaCost())) {
                             me->useAction(signature, opponent);
                             return true;
                         }
@@ -887,7 +887,7 @@ std::shared_ptr<CItem> CMonsterFightController::getLeastPowerfulItemWithTag(std:
 std::shared_ptr<CInteraction> CMonsterFightController::selectInteraction(std::shared_ptr<CCreature> me,
                                                                          std::shared_ptr<CCreature> opponent) {
     auto selfTargetUseful = [me](const std::shared_ptr<CInteraction> &it) {
-        if (it->getBoolProperty("enemySignature") || it->getManaCost() > me->getMana()) {
+        if (it->getBoolProperty("enemySignature") || !me->canPayManaCost(it->getManaCost())) {
             return false;
         }
         const auto effect = it->getEffect();
@@ -926,7 +926,7 @@ std::shared_ptr<CInteraction> CMonsterFightController::selectInteraction(std::sh
     auto pFunction = [](const std::shared_ptr<CInteraction> &it) {
         return !it->hasTag(CTag::Buff) && !it->getBoolProperty("enemySignature");
     };
-    auto pFunction2 = [me](const std::shared_ptr<CInteraction> &it) { return it->getManaCost() <= me->getMana(); };
+    auto pFunction2 = [me](const std::shared_ptr<CInteraction> &it) { return me->canPayManaCost(it->getManaCost()); };
     // Exclude every self-routing interaction (a Buff-tagged effect or an explicit selfTarget) from
     // offensive selection: those are handled by the self-target pass above, so a self-heal or self-buff
     // never leaks into the offensive ranking (where, crediting only its incidental hit, it could tie a

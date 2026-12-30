@@ -1043,6 +1043,9 @@ class GameplayRouteDialogTest(unittest.TestCase):
         event = SimpleNamespace(getCause=lambda: creature)
 
         def navigateTo(name, **kwargs):
+            if name in ("monolithCoast", "monolithCold"):
+                distance = sum(abs(a - b) for a, b in zip(state["position"], positions[name]))
+                self.assertEqual(1, distance, f"Expected a single step back onto {name}")
             if state["position"] == positions[name]:
                 return
             state["position"] = positions[name]

@@ -24,6 +24,8 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "core/CLoader.h"
 #include "core/CMap.h"
 #include "core/CPlaytestTrace.h"
+#include "core/CProvider.h"
+#include "core/CScopeExit.h"
 #include "core/CScript.h"
 #include "core/CStats.h"
 #include "core/CTypeRegistration.h"
@@ -34,6 +36,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "gui/CLayout.h"
 #include "gui/CRenderContext.h"
 #include "gui/CSdlResources.h"
+#include "gui/CSdlTexture.h"
 #include "gui/CTextureCache.h"
 #include "gui/CTextManager.h"
 #include "gui/CTooltip.h"
@@ -73,6 +76,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include <atomic>
 #include <chrono>
+#include <filesystem>
 #include <future>
 #include <thread>
 #include <limits>
@@ -1372,6 +1376,11 @@ void test_repeated_gui_creation_preserves_live_window_and_renderer() {
         return;
     }
     const auto windowId = SDL_GetWindowID(window);
+    const auto icon = CResourcesProvider::getInstance()->getPathFromBaseSearchPath("images/skull.png");
+    expect_true(!icon.empty() && fn::sdl::loadImage(icon.c_str()), "the desktop icon must be a packaged SDL image");
+    expect_true(!fn::sdl::setWindowIcon(nullptr, icon) && !fn::sdl::setWindowIcon(window, {}) &&
+                    !fn::sdl::setWindowIcon(window, icon),
+                "a dummy driver or missing window or asset must silently skip icon installation");
     // Create many GUI instances while retaining
     // a window whose renderer must remain usable after later GUI construction.
     for (int index = 0; index < 270; ++index) {
@@ -4396,6 +4405,107 @@ void test_list_view_active_drag_panel_removal_leaves_no_session() {
     expect_true(!harness.gui->hasPointerCapture(), "panel removal must clear pointer capture for an active session");
 }
 
+void testModalBlocksUnhandledInputButPreservesWindowEvents() {
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
+    auto gui = std::make_shared<CGui>();
+    auto world = std::make_shared<MouseEventRecorder>();
+    auto modal = std::make_shared<CGameGraphicsObject>();
+    world->setLayout(fixed_layout(0, 0, 180, 180));
+    modal->setLayout(fixed_layout(90, 90, 40, 40));
+    modal->setModal(true);
+    gui->pushChild(world);
+    gui->pushChild(modal);
+    int underlying = 0;
+    int delivered = 0;
+    const auto input = [](auto, auto, SDL_Event *event) {
+        return event->type == SDL_EVENT_KEY_DOWN || event->type == SDL_EVENT_MOUSE_BUTTON_DOWN ||
+               event->type == SDL_EVENT_MOUSE_MOTION || event->type == SDL_EVENT_MOUSE_WHEEL;
+    };
+    world->registerEventCallback(input, [&](auto, auto, auto) {
+        ++underlying;
+        return true;
+    });
+    modal->registerEventCallback(input, [&](auto, auto, auto) {
+        ++delivered;
+        return false;
+    });
+    SDL_Event key{}, button{}, motion{}, wheel{};
+    key.type = SDL_EVENT_KEY_DOWN;
+    key.key.key = SDLK_M;
+    button.type = SDL_EVENT_MOUSE_BUTTON_DOWN;
+    button.button.button = SDL_BUTTON_LEFT;
+    button.button.x = button.button.y = 25;
+    motion.type = SDL_EVENT_MOUSE_MOTION;
+    motion.motion.x = motion.motion.y = 25;
+    wheel.type = SDL_EVENT_MOUSE_WHEEL;
+    wheel.wheel.mouse_x = wheel.wheel.mouse_y = 25;
+    wheel.wheel.y = 1;
+    for (auto *event : {&key, &button, &motion, &wheel}) {
+        expect_true(gui->event(event), "a modal must consume unhandled user input even outside its rectangle");
+    }
+    expect_true(delivered == 4 && underlying == 0, "input must reach the modal once and never reach the world");
+    gui->capturePointer(modal);
+    SDL_Event lost{};
+    lost.type = SDL_EVENT_WINDOW_FOCUS_LOST;
+    gui->event(&lost);
+    expect_true(!gui->hasPointerCapture(), "losing focus must release capture even when a modal is open");
+    SDL_Event quit{};
+    quit.type = SDL_EVENT_QUIT;
+    expect_true(!gui->event(&quit), "an unhandled application quit must pass through the modal");
+    gui->removeChild(modal);
+    expect_true(gui->event(&button) && underlying == 1, "closing the modal must restore ordinary dispatch");
+}
+
+void testWidgetSearchAndCallbackSnapshots() {
+    auto gui = std::make_shared<WindowlessModalTestGui>();
+    auto parent = std::make_shared<CGameGraphicsObject>();
+    auto inner = std::make_shared<CGameGraphicsObject>();
+    auto leaf = std::make_shared<CGameGraphicsObject>();
+    parent->setName("container");
+    inner->setName("container");
+    leaf->setName("leaf");
+    gui->pushChild(parent);
+    parent->addChild(inner);
+    inner->addChild(leaf);
+    const auto container = [](const auto &widget) { return widget->getName() == "container"; };
+    expect_true(leaf->findAncestor(container) == inner && inner->findAncestor(container) == parent &&
+                    !parent->findAncestor(container),
+                "ancestor search must skip self and select the nearest matching name");
+    expect_true(gui->findChildIf(container) == inner && gui->findChild(leaf->getType()) == leaf &&
+                    gui->findChild(parent) == parent && !leaf->findChild(leaf),
+                "predicate, type and instance lookup must preserve descendant-first matching");
+    parent->removeChild(inner);
+    expect_true(!gui->findChild(leaf) && !inner->findAncestor(container) && leaf->findAncestor(container) == inner,
+                "detached trees must stop at their own root");
+
+    std::vector<int> calls;
+    const auto always = [](auto, auto, auto) { return true; };
+    parent->registerEventCallback(always, [&](auto, auto self, auto) {
+        calls.push_back(1);
+        if (calls.size() == 1) {
+            self->registerEventCallback(always, [&](auto, auto, auto) {
+                calls.push_back(3);
+                return true;
+            });
+        }
+        return false;
+    });
+    bool handled = false;
+    parent->registerEventCallback(always, [&](auto, auto, auto) {
+        calls.push_back(2);
+        return handled;
+    });
+    SDL_Event event{};
+    event.type = SDL_EVENT_USER;
+    gui->event(&event);
+    expect_true(calls == std::vector<int>{1, 2}, "a callback added during dispatch waits for the next event");
+    gui->event(&event);
+    handled = true;
+    gui->event(&event);
+    expect_true(calls == std::vector<int>{1, 2, 1, 2, 3, 1, 2}, "the first handled callback stops delivery");
+}
+
 void test_panel_event_callbacks_stop_after_close() {
     SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
@@ -4439,6 +4549,8 @@ void test_loader_gui_sessions_shutdown_stale_callbacks() {
     auto firstGame = create_loader_gui_game();
     CGameLoader::loadGui(firstGame);
     auto firstGui = firstGame->getGui();
+    expect_true(firstGui && firstGame->getContext()->getGui() == firstGui,
+                "GUI attachment must be visible to the owning game context");
     auto firstContext = firstGame->getContext();
     expect_true(firstGui != nullptr, "first loader GUI session should create a GUI");
 
@@ -4449,6 +4561,7 @@ void test_loader_gui_sessions_shutdown_stale_callbacks() {
     firstContext->shutdown();
     expect_true(!firstContext->isActive(), "first context should be inactive after explicit shutdown");
     expect_true(firstGame->getGui() == nullptr, "first shutdown should detach the game GUI");
+    expect_true(!firstGame->getContext()->getGui(), "a closed context must release its GUI");
     expect_true(firstGui->getChildren().empty(), "first shutdown should clear GUI children");
     drain_event_loop();
     expect_true(firstRecorder->button_count == 0, "first shutdown should prevent stale event dispatch");
@@ -4540,6 +4653,44 @@ void test_gui_routes_mouse_motion_to_target_child() {
                 "mouse motion coordinates should be relative to the child layout");
     expect_true(recorder->last_xrel == 4 && recorder->last_yrel == -3,
                 "mouse motion relative deltas should be preserved");
+}
+
+void testModalInterruptsBackgroundDragAndTextSearch() {
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
+    auto gui = std::make_shared<CGui>();
+    auto source = attach_mouse_recorder(gui);
+    auto search = std::make_shared<CListView>();
+    search->setLayout(fixed_layout(0, 0, 100, 100));
+    search->setSearchable(true);
+    gui->pushChild(search);
+    gui->focusWidget(search);
+    expect_true(search->keyboardEvent(gui, SDL_EVENT_KEY_DOWN, SDLK_SLASH) && search->isSearching(),
+                "the underlying search must be listening before the modal opens");
+    gui->startDragSession(source, std::make_shared<CGameObject>(), 3, 20, 30);
+    gui->capturePointer(source);
+    auto modal = attach_mouse_recorder(gui);
+    modal->setModal(true);
+
+    SDL_Event text{};
+    text.type = SDL_EVENT_TEXT_INPUT;
+    text.text.text = "m";
+    expect_true(gui->event(&text) && search->getViewState().query.empty(),
+                "text must not enter the background search while a modal is visible");
+    SDL_Event motion{};
+    motion.type = SDL_EVENT_MOUSE_MOTION;
+    motion.motion.x = 40;
+    motion.motion.y = 50;
+    expect_true(gui->event(&motion) && source->motion_count == 0 && modal->motion_count == 1 &&
+                    !gui->hasPointerCapture() && !gui->hasDragSession(),
+                "a modal must interrupt the previous drag and receive its own motion once");
+    gui->capturePointer(modal);
+    motion.motion.x = 300;
+    expect_true(gui->event(&motion) && modal->motion_count == 2 && gui->isPointerCapturedBy(modal),
+                "a modal may still capture its own pointer outside the panel");
+    gui->removeChild(modal);
+    expect_true(gui->event(&text) && search->getViewState().query == "m",
+                "a still-focused search can accept text again after the modal closes");
 }
 
 void test_gui_routes_mouse_button_up_without_drag_to_target_child() {
@@ -4744,6 +4895,95 @@ std::vector<Uint32> renderTilePixels(const std::shared_ptr<CGui> &gui, SDL_Textu
     return readTilePixels(gui);
 }
 
+void testEmptyAndUnresolvedAnimationRendering() {
+    NearestTileTextureFixture fixture;
+    auto handler = fixture.game->getObjectHandler();
+    handler->registerType("CAnimation", [] { return std::make_shared<CAnimation>(); });
+    handler->registerType("CStaticAnimation", [] { return std::make_shared<CStaticAnimation>(); });
+    auto object = std::make_shared<CGameObject>();
+    object->setGame(fixture.game);
+    auto target = CUtil::rect(12, 14, 56, 56);
+    clearTilePixels(fixture.gui);
+    const auto background = readTilePixels(fixture.gui);
+    auto render = [&](const std::string &name) {
+        clearTilePixels(fixture.gui);
+        object->setAnimation(name);
+        auto animation = CAnimationProvider::getAnimation(fixture.game, object);
+        expect_true(animation != nullptr, "a registered animation type must be constructible");
+        if (animation) {
+            animation->renderObject(fixture.gui, target, 0);
+        }
+        return readTilePixels(fixture.gui);
+    };
+    expect_true(render("") == background, "intentionally invisible objects must draw nothing");
+    const auto missing = render("images/no-such-animation-in-fixture");
+    expect_true(missing != background, "a nonempty missing asset needs a visible fallback");
+    const auto sprite = render("images/tiles/grass");
+    expect_true(sprite != missing && sprite != background, "valid images must be drawn as sprites");
+    expect_true(fixture.gui->getTextureCache()->getTextureLoadCountForTesting() == 1,
+                "blank and missing sprites must not cause image decodes");
+}
+
+void testMapTextureScopeFollowsTheActiveMap() {
+    NearestTileTextureFixture fixture;
+    const auto cache = fixture.gui->getTextureCache();
+    const auto provider = fixture.game->getResourcesProvider();
+    const auto nonce = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+    const auto root = std::filesystem::temp_directory_path() / ("game-textures-" + nonce);
+    expect_true(std::filesystem::create_directory(root), "texture test needs an independent temporary directory");
+    const CScopeExit cleanup([&] {
+        std::error_code error;
+        std::filesystem::remove_all(root, error);
+    });
+    const std::string name = "map-tile-" + nonce;
+    for (const auto &[scope, tile] : {std::pair{"a", "grass"}, std::pair{"b", "swamp"}}) {
+        const auto dir = root / scope;
+        std::filesystem::create_directory(dir);
+        std::filesystem::copy_file(provider->getPath(std::string("images/tiles/") + tile + ".png"),
+                                   dir / (name + ".png"));
+        provider->addScopedRoot(scope, dir.string());
+    }
+
+    const SDL_Rect target{11, 17, 50, 50};
+    auto global = cache->getTexture("images/tiles/grass");
+    const auto grass = renderTilePixels(fixture.gui, global, target);
+    const auto swamp = renderTilePixels(fixture.gui, cache->getTexture("images/tiles/swamp"), target);
+    expect_true(grass != swamp, "map-local texture fixtures must have visibly different pixels");
+    const auto show = [&](const std::string &scope, const auto &expected) {
+        auto map = std::make_shared<CMap>();
+        map->setGame(fixture.game);
+        map->setMapName(scope);
+        fixture.game->setMap(map);
+        auto tile = cache->getTileTexture(name, target);
+        expect_true(tile && renderTilePixels(fixture.gui, tile, target) == expected,
+                    "a tile must use the active map's pixels even after caching the same name elsewhere");
+        auto original = cache->getTexture(name);
+        expect_true(original && renderTilePixels(fixture.gui, original, target) == expected,
+                    "unscaled textures must also follow active map changes");
+        const auto loads = cache->getTextureLoadCountForTesting();
+        const auto builds = cache->getTileTextureBuildCountForTesting();
+        for (int repeat = 0; repeat < 16; ++repeat) {
+            provider->setActiveScope(scope);
+            expect_true(cache->getTexture(name + ".png") == original && cache->getTileTexture(name, target) == tile,
+                        "selecting the same map must keep both texture variants warm");
+        }
+        expect_true(cache->getTexture("images/tiles/grass") == global &&
+                        cache->getTextureLoadCountForTesting() == loads &&
+                        cache->getTileTextureBuildCountForTesting() == builds,
+                    "scope changes must preserve global assets and warm frames must do no extra decoding or scaling");
+    };
+    show("a", grass);
+    show("b", swamp);
+    show("a", grass);
+    fixture.game->setMap(nullptr);
+    expect_true(!cache->getTexture(name) && !cache->getTileTexture(name, target),
+                "leaving a map must hide its local textures");
+    show("b", swamp);
+    provider->releaseScopedRoot("b");
+    provider->addScopedRoot("b", (root / "a").string());
+    show("b", grass);
+}
+
 void testTileTextureCacheReusesOneVariantAndRejectsUnsafeCopies() {
     NearestTileTextureFixture fixture;
     auto cache = fixture.gui->getTextureCache();
@@ -4912,8 +5152,18 @@ void testStaticAnimationPrescalesOnlyUnmodifiedTerrain() {
     target->w = target->h = 32;
     animation->renderObject(fixture.gui, target, 0);
     animation->setRotation(0);
+    auto shared = cache->getTexture("images/tiles/grass");
+    SDL_SetTextureColorMod(shared, 90, 160, 120);
+    SDL_SetTextureAlphaMod(shared, 157);
+    const auto previous = renderTilePixels(fixture.gui, shared, *target);
     animation->setColorMod(128, 192, 64, 127);
+    clearTilePixels(fixture.gui);
     animation->renderObject(fixture.gui, target, 0);
+    expect_true(readTilePixels(fixture.gui) != previous, "a tinted draw must temporarily use the requested modulation");
+    expect_true(renderTilePixels(fixture.gui, shared, *target) == previous,
+                "a tinted draw must restore the shared texture's previous RGB and alpha");
+    SDL_SetTextureColorMod(shared, 255, 255, 255);
+    SDL_SetTextureAlphaMod(shared, 255);
     expect_true(cache->getTileTextureBuildCountForTesting() == 1,
                 "rotated and color-modified terrain must bypass prescaling");
     animation->clearColorMod();
@@ -6049,17 +6299,22 @@ int main() {
     test_list_view_below_threshold_candidate_panel_removal_leaves_no_session();
     test_list_view_active_drag_panel_removal_leaves_no_session();
     test_panel_event_callbacks_stop_after_close();
+    testWidgetSearchAndCallbackSnapshots();
+    testModalBlocksUnhandledInputButPreservesWindowEvents();
     test_gui_routes_mouse_motion_to_target_child();
     test_loader_gui_sessions_shutdown_stale_callbacks();
     test_gui_routes_mouse_button_up_without_drag_to_target_child();
     test_gui_routes_mouse_wheel_to_target_child();
     test_gui_routes_window_leave_as_mouse_cancel();
+    testModalInterruptsBackgroundDragAndTextSearch();
     test_gui_pointer_capture_routes_drag_release_and_clears_session();
     test_gui_pointer_capture_does_not_duplicate_same_source_release();
     test_gui_pointer_capture_clears_when_captured_widget_is_removed();
     test_render_traversal_stops_after_detach();
     test_texture_cache_without_gui_fails_closed();
     testTileTextureCacheReusesOneVariantAndRejectsUnsafeCopies();
+    testMapTextureScopeFollowsTheActiveMap();
+    testEmptyAndUnresolvedAnimationRendering();
     testTileTexturePixelsMatchOriginalAcrossZoomClippingAndCameraOffsets();
     testTileTextureScalingPreservesBinaryAlphaAndRejectsPartialAlpha();
     testStaticAnimationPrescalesOnlyUnmodifiedTerrain();

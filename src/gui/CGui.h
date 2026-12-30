@@ -115,6 +115,7 @@ class CGui : public CGameGraphicsObject {
     SDL_Renderer *getRenderer() const;
 
     SDL_Window *getWindow() const { return window.get(); }
+    void loadWindowIcon();
 
     CRenderContext &getRenderContext();
 
@@ -253,6 +254,7 @@ class CGui : public CGameGraphicsObject {
     bool hoverSeen = false;
     void renderHoverPreview();
     void renderActionFeedback();
+    std::shared_ptr<CGameGraphicsObject> inputRoot();
     bool handleFocusKey(SDL_Event *event);
     void loadUiPreferences();
     SDL_Keycode remapKey(SDL_Keycode key) const;

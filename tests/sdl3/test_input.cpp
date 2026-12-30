@@ -90,6 +90,16 @@ void testCoordinates() {
     require(fn::sdl::windowMouseLeave(event), "mouse leave");
     event.window.windowID = otherId;
     require(!fn::sdl::prepareWindowEvent(first.window.get(), first.renderer.get(), event), "foreign mouse leave");
+    event.type = SDL_EVENT_WINDOW_FOCUS_LOST;
+    require(!fn::sdl::prepareWindowEvent(first.window.get(), first.renderer.get(), event), "foreign focus loss");
+    event.window.windowID = id;
+    require(fn::sdl::prepareWindowEvent(first.window.get(), first.renderer.get(), event), "own focus loss");
+    event = {};
+    event.type = SDL_EVENT_TEXT_EDITING;
+    event.edit.windowID = otherId;
+    require(!fn::sdl::prepareWindowEvent(first.window.get(), first.renderer.get(), event), "foreign composition");
+    event.edit.windowID = id;
+    require(fn::sdl::prepareWindowEvent(first.window.get(), first.renderer.get(), event), "own composition");
     event = {};
     event.type = SDL_EVENT_MOUSE_BUTTON_UP;
     event.button.x = 44.0f;
@@ -130,7 +140,7 @@ void testTextLeases() {
     first.window.reset();
     a.reset();
 }
-}
+} // namespace
 
 int main(int, char **) {
     if (!SDL_Init(SDL_INIT_VIDEO))

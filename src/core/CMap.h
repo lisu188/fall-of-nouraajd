@@ -74,6 +74,8 @@ struct CMapViewArea {
     }
 };
 
+class CMapResourceScope;
+
 class CMap : public CGameObject {
     using StringMap = std::map<int, std::string>;
     using IntMap = std::map<int, int>;
@@ -317,6 +319,10 @@ class CMap : public CGameObject {
 
     void registerNavigationEdge(CNavigationEdge edge);
 
+    // Replace one owner's links with a staircase through every declared floor, including both endpoints.
+    bool setVerticalRoute(const std::string &owner, Coords first, int lastLevel, bool bidirectional = true,
+                          int movementCost = 1);
+
     void addNavigationEdge(CNavigationEdge edge);
 
     bool removeNavigationEdge(Coords source, Coords target, std::optional<std::string> sourceObjectName = std::nullopt);
@@ -325,7 +331,7 @@ class CMap : public CGameObject {
 
     std::size_t getObjectCacheEntryCountForTesting() const;
 
-    // TODO: accept predicate, can be used in siege map
+    // Use forObjects(visitor, predicate) for filtered traversal without retaining the full set.
     std::set<std::shared_ptr<CMapObject>> getObjects();
 
     std::set<std::shared_ptr<CMapObject>> getObjectsAtCoords(Coords coords);
@@ -345,6 +351,8 @@ class CMap : public CGameObject {
     void setTriggers(std::set<std::shared_ptr<CTrigger>> triggers);
 
     void setMapName(std::string mapName);
+
+    void retainResourceScope(std::shared_ptr<CMapResourceScope> scope) { resourceScope = std::move(scope); }
 
     std::string getMapName();
 
@@ -376,7 +384,7 @@ class CMap : public CGameObject {
     void eraseObjectCoordinate(const std::string &registeredName, Coords coords);
     void invalidateSimulationSelection();
 
-    // TODO: cleanup and after load initialization
+    // Derived from mapObjects. Checked replacement rebuilds this index using normalized coordinates.
     std::unordered_multimap<Coords, std::string> mapObjectsCache;
 
     std::unordered_map<Coords, std::shared_ptr<CTile>> tiles;
@@ -418,6 +426,7 @@ class CMap : public CGameObject {
     bool permanentPlayerDeath = false;
     std::shared_ptr<CPlayer> defeatedPlayer;
     std::string mapName;
+    std::shared_ptr<CMapResourceScope> resourceScope;
     bool terrainRotationVariation = false;
     std::string activeSimulationRegion;
     std::vector<CMapViewArea> viewAreas;
@@ -478,6 +487,8 @@ class CMap : public CGameObject {
     int normalizeAxis(int value, int z, bool wrapAxis, const IntMap &bounds) const;
 
     void bumpNavigationRevision();
+
+    void adoptRegisteredPlayer(const std::shared_ptr<CPlayer> &restoredPlayer);
 
     void registerPlayerTriggers();
 

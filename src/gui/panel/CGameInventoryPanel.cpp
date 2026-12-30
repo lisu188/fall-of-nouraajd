@@ -354,23 +354,7 @@ std::string CGameInventoryPanel::getSelectionDetails(std::shared_ptr<CGui> gui) 
             comparison += "\n\nItem bonus changes versus " + (equipped ? equipped->getLabel() : "empty slot") + ":";
             auto bonus = item->getBonus();
             auto previous = equipped ? equipped->getBonus() : nullptr;
-            bool changed = false;
-            if (bonus) {
-                bonus->meta()->for_all_properties(bonus, [&](auto property) {
-                    if (property->value_type() != std::type_index(typeid(int))) {
-                        return;
-                    }
-                    const auto key = property->name();
-                    const int difference =
-                        bonus->getNumericProperty(key) - (previous ? previous->getNumericProperty(key) : 0);
-                    if (difference != 0) {
-                        comparison += "\n" + CTooltipHandler::getStatLabel(key) + ": " + (difference > 0 ? "+" : "") +
-                                      std::to_string(difference);
-                        changed = true;
-                    }
-                });
-            }
-            if (!changed) {
+            if (!CTooltipHandler::appendStatChanges(comparison, bonus, previous)) {
                 comparison += "\nNo numeric item bonus changes.";
             }
         }
@@ -446,7 +430,7 @@ void CGameInventoryPanel::useSelected(std::shared_ptr<CGui> gui) {
 void CGameInventoryPanel::equipSelected(std::shared_ptr<CGui> gui) {
     auto player = inventory_player(gui);
     auto item = selectedInventory.lock();
-    if (!player || !item || !player->hasInInventory(item) || item->hasTag(CTag::Quest)) {
+    if (!player || !item || !player->hasInInventory(item) || !player->canReleaseItem(item)) {
         actionMessage = "Select equipment from your bag.";
         return;
     }
@@ -470,7 +454,7 @@ void CGameInventoryPanel::equipSelected(std::shared_ptr<CGui> gui) {
 void CGameInventoryPanel::unequipSelected(std::shared_ptr<CGui> gui) {
     auto player = inventory_player(gui);
     auto item = selectedEquipped.lock();
-    if (!player || !item || item->hasTag(CTag::Quest) || item->hasTag(CTag::Cursed)) {
+    if (!player || !item || !player->canReleaseItem(item) || item->hasTag(CTag::Cursed)) {
         actionMessage = "Select removable equipment. Quest and cursed items cannot be removed.";
         return;
     }

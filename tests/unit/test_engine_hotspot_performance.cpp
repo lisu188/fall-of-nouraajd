@@ -27,6 +27,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "core/CMap.h"
 #include "core/CNavigation.h"
 #include "core/CNavigationFlow.h"
+#include "core/CProvider.h"
 #include "core/CStats.h"
 #include "core/CSlotConfig.h"
 #include "core/CTypes.h"
@@ -38,9 +39,10 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "handler/CObjectHandler.h"
 #include "gui/CGui.h"
 #include "gui/CTextManager.h"
+#include "gui/CTextureCache.h"
 #include "gui/CMovementBatch.h"
 #include "gui/object/CMinimapGraphicsObject.h"
-#include "gui/object/CStatsGraphicsObject.h"
+#include "gui/CStatsGraphicsUtil.h"
 #include "object/CCreature.h"
 #include "object/CCreatureClass.h"
 #include "object/CEffect.h"
@@ -433,6 +435,32 @@ void test_relevant_tile_change_invalidates_target_navigation() {
     expect_true(fixture.map->canStep(rerouted_step), "rerouted tile-invalidation step should be passable");
     expect_true(performance_guard::targetFlowCacheSize() == 1,
                 "tile navigation changes should repair the existing target field");
+}
+
+void testVerticalRouteRevisionAndEdgeCounts() {
+    auto fixture = make_open_map(1, 1);
+    auto map = fixture.map;
+    map->setXBounds({{0, 0}, {1, 0}, {2, 0}, {3, 0}});
+    map->setYBounds({{0, 0}, {1, 0}, {2, 0}, {3, 0}});
+    for (int floor = 1; floor <= 3; ++floor) {
+        map->addTile(make_tile(fixture.game, true, "floor"), 0, 0, floor);
+    }
+    const auto revision = map->getNavigationRevision();
+    const auto epoch = map->getRoutingEpoch();
+    int changes = 0;
+    for (int repeat = 0; repeat < 128; ++repeat) {
+        changes += map->setVerticalRoute("stairs", Coords(0, 0, 0), 3);
+    }
+    const auto edges = map->getNavigationEdges().size();
+    expect_true(changes == 1 && edges == 3 && map->getNavigationRevision() == revision + 1 &&
+                    map->getRoutingEpoch() == epoch + 1,
+                "128 identical four-floor routes must publish three edges and invalidate once");
+    changes += map->setVerticalRoute("stairs", Coords(0, 0, 0), 2);
+    expect_true(changes == 2 && map->getNavigationEdges().size() == 2 && map->getNavigationRevision() == revision + 2 &&
+                    map->getRoutingEpoch() == epoch + 2,
+                "shortening a route must replace exactly its edges in one more revision");
+    std::cout << "vertical route publications=129 changes=" << changes << " initial-edges=" << edges
+              << " revision-delta=" << map->getNavigationRevision() - revision << " budget=2\n";
 }
 
 void test_navigation_edge_removal_invalidates_target_navigation() {
@@ -2339,6 +2367,40 @@ void testAssignedPlayerQueriesAreMutationAndCallbackBounded() {
     fixture.game->getContext()->shutdown();
 }
 
+void testScopedTextureDecodesFollowOnlyEffectiveMapChanges() {
+    constexpr int FRAMES = 128;
+    SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "dummy", SDL_HINT_OVERRIDE);
+    SDL_SetHintWithPriority(SDL_HINT_RENDER_DRIVER, "software", SDL_HINT_OVERRIDE);
+    const auto game = std::make_shared<CGame>();
+    const auto gui = std::make_shared<CGui>();
+    gui->setGame(game);
+    if (!isSoftwareRenderer(gui->getRenderer())) {
+        expect_true(false, "texture reuse requires the isolated software renderer");
+        return;
+    }
+    const auto provider = game->getResourcesProvider();
+    const auto root = provider->getPath("images/tiles");
+    const auto cache = gui->getTextureCache();
+    const auto global = cache->getTexture("images/tiles/grass");
+    expect_true(global && !root.empty(), "the texture guard requires the shipped grass PNG");
+    int stableFrames = 0;
+    for (const auto &scope : {"first", "second"}) {
+        provider->addScopedRoot(scope, root);
+        provider->setActiveScope(scope);
+        const auto local = cache->getTexture("grass");
+        for (int frame = 0; frame < FRAMES; ++frame) {
+            provider->setActiveScope(scope);
+            if (local && cache->getTexture("grass.png") == local && cache->getTexture("images/tiles/grass") == global) {
+                ++stableFrames;
+            }
+        }
+    }
+    const auto loads = cache->getTextureLoadCountForTesting();
+    std::cout << "map texture reuse frames=" << stableFrames << " decodes=" << loads << " budget=3\n";
+    expect_true(stableFrames == 2 * FRAMES && loads == 3,
+                "one global texture and two independent map visits must decode exactly three PNGs");
+}
+
 void testEmptyTextMetricsKeepZeroTextureWork() {
     constexpr int EMPTY_REQUESTS = 1024;
     SDL_SetHintWithPriority(SDL_HINT_VIDEO_DRIVER, "dummy", SDL_HINT_OVERRIDE);
@@ -2799,6 +2861,7 @@ void run_engine_hotspot_performance_tests() {
     test_relevant_object_move_invalidates_target_navigation();
     test_relevant_tile_change_invalidates_target_navigation();
     test_navigation_edge_removal_invalidates_target_navigation();
+    testVerticalRouteRevisionAndEdgeCounts();
     test_irrelevant_metadata_activity_does_not_invalidate_navigation();
     testRemovalVisitsOnlyTheRegisteredCoordinate();
     testRemovalHandlesStalePositionAndDuplicateNotice();
@@ -2827,5 +2890,6 @@ void run_engine_hotspot_performance_tests() {
     testSevenSunsWarningThreeEdgesAnd128ReplaysAreBounded();
     testSevenSunsMerchantFourLineagesAnd128CoordinatorReplaysStayBounded();
     testEmptyTextMetricsKeepZeroTextureWork();
+    testScopedTextureDecodesFollowOnlyEffectiveMapChanges();
     testEqualPowerHealingTieSelectionKeepsFixedWork();
 }

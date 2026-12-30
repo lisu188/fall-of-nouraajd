@@ -31,7 +31,7 @@ void CInteraction::onAction(std::shared_ptr<CCreature> first, std::shared_ptr<CC
         return;
     }
     const int paid_cost = getManaCost();
-    if (paid_cost < 0 || first->getMana() < paid_cost) {
+    if (!first->canPayManaCost(paid_cost)) {
         return;
     }
 
