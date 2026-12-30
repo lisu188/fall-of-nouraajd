@@ -8,6 +8,7 @@
     "Every declared area has an explicit visual palette. Generic unidentified interiors use neutral wood; this does not identify their original floor material.",
     "Known location/floor identities are corroborated by classic guides. Their chosen native materials remain artistic adaptations.",
     "Source search-map raw values guide outdoor grass, earth, paving, wood and water accents. The IESDP legend describes BG2; raw EE facts do not establish original BG1 material parity.",
+    "Named interior and underground accents use the dominant walkable sample in that area. The existing base material covers every other floor cell.",
     "Any cell already walkable remains walkable, including shallow-water-looking cells. Any blocked cell remains blocked. Native tile type, class, labels and movement cost are preserved.",
     "Only existing material PNGs are reused. Source binaries, extracted artwork and original dialogue are excluded."
   ],
@@ -367,6 +368,9 @@
       "sourceIdentity": "Undercellar",
       "identityReference": "https://www.forgottenwars.com/bg1/ar0112.htm",
       "floorMaterial": "dungeonFlagstone",
+      "floorAccents": {
+        "7": "flagstonePaving"
+      },
       "wallMaterial": "stoneWall",
       "materialEvidence": "visual adaptation; no original TIS/WED material assertion"
     },
@@ -466,6 +470,9 @@
       "sourceIdentity": "Undercity",
       "identityReference": "https://www.forgottenwars.com/bg1/ar0123.htm",
       "floorMaterial": "packedEarth",
+      "floorAccents": {
+        "7": "dungeonFlagstone"
+      },
       "wallMaterial": "rockWall",
       "materialEvidence": "visual adaptation; no original TIS/WED material assertion"
     },
@@ -477,6 +484,9 @@
       "sourceIdentity": "Temple of Bhaal",
       "identityReference": "https://www.forgottenwars.com/bg1/ar0125.htm",
       "floorMaterial": "dungeonFlagstone",
+      "floorAccents": {
+        "5": "marbleFloor"
+      },
       "wallMaterial": "stoneWall",
       "materialEvidence": "visual adaptation; no original TIS/WED material assertion"
     },
@@ -774,6 +784,9 @@
       "sourceIdentity": "Thieves' Guild",
       "identityReference": "https://www.forgottenwars.com/bg1/ar0800.htm",
       "floorMaterial": "woodenFloor",
+      "floorAccents": {
+        "5": "flagstonePaving"
+      },
       "wallMaterial": "stoneWall",
       "materialEvidence": "visual adaptation; no original TIS/WED material assertion"
     },
@@ -994,6 +1007,9 @@
       "sourceIdentity": "West sewers",
       "identityReference": "https://www.forgottenwars.com/bg1/ar0224.htm",
       "floorMaterial": "sewerWalkway",
+      "floorAccents": {
+        "9": "woodenFloor"
+      },
       "wallMaterial": "rockWall",
       "materialEvidence": "visual adaptation; no original TIS/WED material assertion"
     },
@@ -1005,6 +1021,9 @@
       "sourceIdentity": "Central sewers",
       "identityReference": "https://www.forgottenwars.com/bg1/ar0700.htm",
       "floorMaterial": "sewerWalkway",
+      "floorAccents": {
+        "9": "woodenFloor"
+      },
       "wallMaterial": "rockWall",
       "materialEvidence": "visual adaptation; no original TIS/WED material assertion"
     },
@@ -1016,6 +1035,9 @@
       "sourceIdentity": "East sewers",
       "identityReference": "https://www.forgottenwars.com/bg1/ar0800.htm",
       "floorMaterial": "sewerWalkway",
+      "floorAccents": {
+        "9": "woodenFloor"
+      },
       "wallMaterial": "rockWall",
       "materialEvidence": "visual adaptation; no original TIS/WED material assertion"
     },

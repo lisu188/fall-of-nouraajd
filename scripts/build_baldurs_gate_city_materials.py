@@ -73,7 +73,7 @@ def materialFor(base, policy, samples):
         }.get(dominant, policy["floorMaterial"])
     if policy["role"] == "sewers" and dominant in (6, 11):
         return "sewerWater"
-    return policy["floorMaterial"]
+    return policy.get("floorAccents", {}).get(str(dominant), policy["floorMaterial"])
 
 
 def applyCityFloorMaterials(source, document, config, geometry):
