@@ -1936,20 +1936,44 @@ void CMapLoader::handleTileLayer(const std::shared_ptr<CMap> &map, const std::ve
         return;
     }
 
+    constexpr std::size_t batchSize = 1024;
+    std::vector<CMap::LayerTile> pending;
+    pending.reserve(std::min<std::size_t>(batchSize, width * height));
+    int nativeId = 0;
+    const auto flush = [&] {
+        nativeId = 0;
+        if (!pending.empty()) {
+            map->appendLayerTiles(pending);
+            pending.clear();
+        }
+    };
     for (int y = 0; y < height; ++y) {
         for (int x = 0; x < width; ++x) {
-            int id = layerData[x + y * width].get<int>();
-            if (id == 0) {
+            const auto &cell = layerData[x + y * width];
+            if (!cell.is_number_integer())
+                flush();
+            const int id = cell.get<int>();
+            if (id == 0)
+                continue;
+            if (id < 0 || id > static_cast<int>(tileTypes.size()) || tileTypes[id - 1].empty()) {
+                flush();
+                vstd::logger::warning("Skipping invalid tile id", id, "at", x, y, "level", level);
                 continue;
             }
-            id--;
-            if (id < 0 || id >= static_cast<int>(tileTypes.size()) || tileTypes[id].empty()) {
-                vstd::logger::warning("Skipping invalid tile id", id + 1, "at", x, y, "level", level);
+            const auto &type = tileTypes[id - 1];
+            // A custom constructor may inspect the map or change registrations. Publish its entire prefix first.
+            if (id != nativeId && (!map->canBatchLayerTiles() || !game->getObjectHandler()->canBatchTile(type))) {
+                flush();
+                map->addTile(game->createObject<CTile>(type), x, y, level);
                 continue;
             }
-            map->addTile(game->createObject<CTile>(tileTypes[id]), x, y, level);
+            nativeId = id;
+            pending.emplace_back(Coords(x, y, level), game->createObject<CTile>(type));
+            if (pending.size() == batchSize)
+                flush();
         }
     }
+    flush();
 }
 
 void CMapLoader::handleObjectLayer(const std::shared_ptr<CMap> &map, const json &layer) {

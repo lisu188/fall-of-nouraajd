@@ -90,10 +90,15 @@ class CTypes {
         };
     }
 
+    // Let loading code distinguish a plain constructor from a registered callable with side effects.
+    template <typename T> struct DefaultBuilder {
+        std::shared_ptr<T> operator()() const { return std::make_shared<T>(); }
+    };
+
     template <fn::OwnMetaRegisteredGameObject T>
         requires std::default_initializable<T> && std::same_as<T, fn::clean_t<T>>
     static void register_builder() {
-        (*builders())[T::static_meta()->name()] = []() { return std::make_shared<T>(); };
+        (*builders())[T::static_meta()->name()] = DefaultBuilder<T>{};
     }
 
     template <fn::GameObjectDerived T> static void register_predicate() {}

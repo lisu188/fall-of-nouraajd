@@ -18,6 +18,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #pragma once
 
 #include <exception>
+#include <functional>
 
 #include "core/CConcepts.h"
 #include "core/CGlobal.h"
@@ -28,6 +29,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include <atomic>
 
 class CMap;
+class CTile;
 class CConfigurationProvider;
 
 class CObjectHandler : public CGameObject {
@@ -121,6 +123,7 @@ class CObjectHandler : public CGameObject {
         std::size_t compilations = 0;
         std::size_t applications = 0;
         std::size_t invalidations = 0;
+        std::size_t typedWrites = 0;
     };
     TileRecipeDiagnostics getTileRecipeDiagnostics() const;
 
@@ -133,6 +136,7 @@ class CObjectHandler : public CGameObject {
     friend class CSevenSunsMerchantDialogue;
     friend class CSevenSunsMerchantStock;
     friend class CSerializationConstructionGuard;
+    friend class CMapLoader;
     friend void game_detail::requireCurrentDefeatConstruction();
     friend void game_detail::preserveDefeatCallbackFailure(std::exception_ptr primary);
 
@@ -165,13 +169,14 @@ class CObjectHandler : public CGameObject {
     struct TileRecipe {
         struct Property {
             std::string key;
-            std::variant<std::string, bool, int> value;
+            std::function<void(CTile &)> apply;
         };
         std::shared_ptr<const json> config;
         std::vector<Property> properties;
         bool eligible = false;
     };
     void prepareTileRecipe(const std::shared_ptr<const json> &config);
+    bool canBatchTile(const std::string &type);
     void refreshTileRecipes();
 
     void registerConfigDocument(const std::string &path, const std::shared_ptr<const json> &config);

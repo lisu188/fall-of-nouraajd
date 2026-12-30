@@ -37,7 +37,7 @@ namespace {
 template <fn::MetaRegisteredGameObjectHierarchy T>
 void registerGameplayType(const std::shared_ptr<CObjectHandler> &handler) {
     CTypes::register_type<T>();
-    handler->registerNativeType(T::static_meta()->name(), [] { return std::make_shared<T>(); });
+    handler->registerNativeType(T::static_meta()->name(), CTypes::DefaultBuilder<T>{});
 }
 
 } // namespace

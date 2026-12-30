@@ -1119,6 +1119,43 @@ bool CMap::addTile(std::shared_ptr<CTile> tile, int x, int y, int z) {
     return true;
 }
 
+bool CMap::canBatchLayerTiles() const {
+    std::lock_guard lock(navigationMutex);
+    std::lock_guard listeners(connections.mutex);
+    return !navigationService && connections.entries.empty() && propertyNotificationBatchDepth == 0;
+}
+
+void CMap::insertLayerTile(const std::shared_ptr<CMap> &map, Coords requested, const std::shared_ptr<CTile> &tile) {
+    const auto coords = normalizeCoords(requested);
+    if (!tiles.try_emplace(coords, tile).second)
+        return;
+    tile->setOwningMap(map);
+    tile->setXYZ(coords.x, coords.y, coords.z);
+    tile->addTerrainObserver(map);
+    includeNavigationTile(coords);
+}
+
+void CMap::appendLayerTiles(std::span<const LayerTile> batch) {
+    std::lock_guard lock(navigationMutex);
+    if (!canBatchLayerTiles()) {
+        for (const auto &[coords, tile] : batch)
+            addTile(tile, coords.x, coords.y, coords.z);
+        return;
+    }
+    const auto map = ptr<CMap>();
+    const auto previousSize = tiles.size();
+    for (const auto &[coords, tile] : batch) {
+        if (tile)
+            insertLayerTile(map, coords, tile);
+    }
+    if (tiles.size() != previousSize) {
+        terrainChanged(batch.front().first.z);
+        bumpNavigationRevision();
+        routingChanged();
+        recordDirectPropertyChanged("tiles");
+    }
+}
+
 std::size_t CMap::installTiles(std::span<const std::shared_ptr<CTile>> newTiles) {
     std::lock_guard lock(navigationMutex);
     if (!tiles.empty()) {
@@ -1127,17 +1164,8 @@ std::size_t CMap::installTiles(std::span<const std::shared_ptr<CTile>> newTiles)
     tiles.reserve(newTiles.size());
     auto map = this->ptr<CMap>();
     for (const auto &tile : newTiles) {
-        if (!tile) {
-            continue;
-        }
-        const auto coords = normalizeCoords(tile->getCoords());
-        if (!tiles.emplace(coords, tile).second) {
-            continue;
-        }
-        tile->setOwningMap(map);
-        tile->setXYZ(coords.x, coords.y, coords.z);
-        tile->addTerrainObserver(map);
-        includeNavigationTile(coords);
+        if (tile)
+            insertLayerTile(map, tile->getCoords(), tile);
     }
     if (!tiles.empty()) {
         terrainChanged();
