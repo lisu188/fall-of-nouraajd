@@ -17,38 +17,7 @@ void require(bool condition, const char *message) {
         throw std::runtime_error(std::string(message) + ": " + SDL_GetError());
 }
 
-void testFormats() {
-    for (auto format : {SDL_PIXELFORMAT_RGB565, SDL_PIXELFORMAT_RGB24, SDL_PIXELFORMAT_RGBA32}) {
-        fn::sdl::SurfacePtr surface(SDL_CreateSurface(5, 3, format));
-        require(surface != nullptr, "create packed surface");
-        CTextureUtil::setPixelColor(surface.get(), 4, 2, {255, 0, 255, 255});
-        require(CTextureUtil::getPixelRgba(surface.get(), 4, 2) == Pixel{255, 0, 255, 255}, "pixel round trip");
-        require(CTextureUtil::getPixelRgba(surface.get(), -1, 0) == Pixel{}, "bounds check");
-    }
-    fn::sdl::SurfacePtr indexed(SDL_CreateSurface(3, 3, SDL_PIXELFORMAT_INDEX8));
-    require(indexed != nullptr, "indexed surface");
-    auto *palette = SDL_CreateSurfacePalette(indexed.get());
-    require(palette != nullptr, "indexed palette");
-    const SDL_Color colors[]{{0, 0, 0, 255}, {12, 34, 56, 255}};
-    require(SDL_SetPaletteColors(palette, colors, 0, 2), "set palette");
-    CTextureUtil::setPixelColor(indexed.get(), 1, 1, {12, 34, 56, 255});
-    require(CTextureUtil::getPixelColor(indexed.get(), 1, 1) == 1, "indexed packed value");
-    require(CTextureUtil::getPixelRgba(indexed.get(), 1, 1) == Pixel{12, 34, 56, 255}, "indexed RGBA");
-}
-
-fn::sdl::SurfacePtr pattern(bool partialAlpha) {
-    auto surface = fn::sdl::createRgbaSurface(5, 5);
-    require(surface != nullptr, "pattern surface");
-    for (int y = 0; y < 5; ++y) {
-        for (int x = 0; x < 5; ++x) {
-            const bool ring = x >= 1 && x <= 3 && y >= 1 && y <= 3 && (x != 2 || y != 2);
-            CTextureUtil::setPixelColor(surface.get(), x, y, ring ? foreground : background);
-        }
-    }
-    if (partialAlpha)
-        CTextureUtil::setPixelColor(surface.get(), 2, 2, {100, 120, 140, 128});
-    return surface;
-}
+fn::sdl::SurfacePtr pattern(bool partialAlpha);
 
 void testQuarterTurnAtlas(SDL_Renderer *renderer) {
     auto asymmetric = [] {
@@ -80,8 +49,50 @@ void testQuarterTurnAtlas(SDL_Renderer *renderer) {
         }
     }
     bool scaled = true;
+    require(!CTextureUtil::calculateAlpha(renderer, asymmetric(), 9, 10, &scaled, true) && !scaled,
+            "a packed tile must be square");
+    const int overLimit = fn::sdl::maxTileTextureExtent / 2 + 1;
+    require(!CTextureUtil::calculateAlpha(renderer, asymmetric(), overLimit, overLimit, &scaled, true) && !scaled,
+            "the whole atlas must fit within the tile extent limit");
+    auto packed = CTextureUtil::calculateAlpha(renderer, asymmetric(), 10, 10, nullptr, true);
+    float width = 0, height = 0;
+    require(packed && SDL_GetTextureSize(packed.get(), &width, &height) && width == 20 && height == 20,
+            "packing also works without requesting a scale flag");
     auto translucent = CTextureUtil::calculateAlpha(renderer, pattern(true), 10, 10, &scaled, true);
     require(translucent && !scaled, "partial alpha must retain the original renderer path");
+}
+
+void testFormats() {
+    for (auto format : {SDL_PIXELFORMAT_RGB565, SDL_PIXELFORMAT_RGB24, SDL_PIXELFORMAT_RGBA32}) {
+        fn::sdl::SurfacePtr surface(SDL_CreateSurface(5, 3, format));
+        require(surface != nullptr, "create packed surface");
+        CTextureUtil::setPixelColor(surface.get(), 4, 2, {255, 0, 255, 255});
+        require(CTextureUtil::getPixelRgba(surface.get(), 4, 2) == Pixel{255, 0, 255, 255}, "pixel round trip");
+        require(CTextureUtil::getPixelRgba(surface.get(), -1, 0) == Pixel{}, "bounds check");
+    }
+    fn::sdl::SurfacePtr indexed(SDL_CreateSurface(3, 3, SDL_PIXELFORMAT_INDEX8));
+    require(indexed != nullptr, "indexed surface");
+    auto *palette = SDL_CreateSurfacePalette(indexed.get());
+    require(palette != nullptr, "indexed palette");
+    const SDL_Color colors[]{{0, 0, 0, 255}, {12, 34, 56, 255}};
+    require(SDL_SetPaletteColors(palette, colors, 0, 2), "set palette");
+    CTextureUtil::setPixelColor(indexed.get(), 1, 1, {12, 34, 56, 255});
+    require(CTextureUtil::getPixelColor(indexed.get(), 1, 1) == 1, "indexed packed value");
+    require(CTextureUtil::getPixelRgba(indexed.get(), 1, 1) == Pixel{12, 34, 56, 255}, "indexed RGBA");
+}
+
+fn::sdl::SurfacePtr pattern(bool partialAlpha) {
+    auto surface = fn::sdl::createRgbaSurface(5, 5);
+    require(surface != nullptr, "pattern surface");
+    for (int y = 0; y < 5; ++y) {
+        for (int x = 0; x < 5; ++x) {
+            const bool ring = x >= 1 && x <= 3 && y >= 1 && y <= 3 && (x != 2 || y != 2);
+            CTextureUtil::setPixelColor(surface.get(), x, y, ring ? foreground : background);
+        }
+    }
+    if (partialAlpha)
+        CTextureUtil::setPixelColor(surface.get(), 2, 2, {100, 120, 140, 128});
+    return surface;
 }
 
 void testTexture() {
