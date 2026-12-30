@@ -131,9 +131,7 @@ class SurfacePixels {
     }
 
   private:
-    bool inBounds(int x, int y) const {
-        return ready && x >= 0 && y >= 0 && x < surface->w && y < surface->h;
-    }
+    bool inBounds(int x, int y) const { return ready && x >= 0 && y >= 0 && x < surface->w && y < surface->h; }
 
     Uint8 *address(int x, int y) const {
         return static_cast<Uint8 *>(surface->pixels) + static_cast<std::size_t>(y) * surface->pitch +
@@ -179,15 +177,36 @@ CTextureUtil::Mask calculateTextureMask(const SurfacePixels &pixels) {
     return result;
 }
 
+fn::sdl::SurfacePtr quarterTurnAtlas(SDL_Surface *tile) {
+    const int size = tile->w;
+    if (size != tile->h || size > fn::sdl::maxTileTextureExtent / 2)
+        return nullptr;
+    auto atlas = fn::sdl::createRgbaSurface(2 * size, 2 * size);
+    if (!atlas)
+        return nullptr;
+    SurfacePixels source(tile), destination(atlas.get());
+    if (!source || !destination)
+        return nullptr;
+    for (int y = 0; y < size; ++y) {
+        for (int x = 0; x < size; ++x) {
+            const auto pixel = source.rgba(x, y);
+            destination.write(x, y, pixel);
+            destination.write(2 * size - 1 - y, x, pixel);
+            destination.write(size - 1 - x, 2 * size - 1 - y, pixel);
+            destination.write(y + size, 2 * size - 1 - x, pixel);
+        }
+    }
+    return atlas;
+}
+
 bool copyWithAlphaMask(SDL_Surface *source, SDL_Surface *target, bool &binaryAlpha) {
     SurfacePixels pixels(source), destination(target);
     if (!pixels || !destination)
         return false;
     const int w = pixels.width(), h = pixels.height();
     const auto first = pixels.packed(0, 0);
-    const bool shouldAddMask =
-        first == pixels.packed(0, h - 1) && first == pixels.packed(w - 1, 0) &&
-        first == pixels.packed(w - 1, h - 1) && std::get<3>(pixels.rgba(0, 0)) == 255;
+    const bool shouldAddMask = first == pixels.packed(0, h - 1) && first == pixels.packed(w - 1, 0) &&
+                               first == pixels.packed(w - 1, h - 1) && std::get<3>(pixels.rgba(0, 0)) == 255;
     const auto mask = shouldAddMask ? calculateTextureMask(pixels) : CTextureUtil::Mask{};
     binaryAlpha = true;
     for (int y = 0; y < h; ++y) {
@@ -203,9 +222,7 @@ bool copyWithAlphaMask(SDL_Surface *source, SDL_Surface *target, bool &binaryAlp
 }
 } // namespace
 
-Uint32 CTextureUtil::getPixelColor(SDL_Surface *surface, int x, int y) {
-    return SurfacePixels(surface).packed(x, y);
-}
+Uint32 CTextureUtil::getPixelColor(SDL_Surface *surface, int x, int y) { return SurfacePixels(surface).packed(x, y); }
 
 CTextureUtil::Pixel CTextureUtil::getPixelRgba(SDL_Surface *surface, int x, int y) {
     return SurfacePixels(surface).rgba(x, y);
@@ -220,9 +237,11 @@ CTextureUtil::Mask CTextureUtil::calculateMask(SDL_Surface *surface) {
 }
 
 fn::sdl::TexturePtr CTextureUtil::calculateAlpha(SDL_Renderer *renderer, fn::sdl::SurfacePtr surface, int targetWidth,
-                                                 int targetHeight, bool *scaleSafe) {
-    if (scaleSafe)
-        *scaleSafe = false;
+                                                 int targetHeight, bool *scaleSafe, bool packRotations) {
+    bool localScale = false;
+    if (!scaleSafe)
+        scaleSafe = &localScale;
+    *scaleSafe = false;
     if (!renderer || !validSurfaceSize(surface.get())) {
         textureError("CTextureUtil::calculateAlpha: invalid renderer or surface");
         return nullptr;
@@ -242,24 +261,22 @@ fn::sdl::TexturePtr CTextureUtil::calculateAlpha(SDL_Renderer *renderer, fn::sdl
         }
     }
 
-    if (binaryAlpha && targetWidth > 0 && targetHeight > 0 && targetWidth <= fn::sdl::maxTileTextureExtent &&
-        targetHeight <= fn::sdl::maxTileTextureExtent) {
-        auto scaled = fn::sdl::createRgbaSurface(targetWidth, targetHeight);
-        if (scaled && fn::sdl::succeeded(SDL_SetSurfaceBlendMode(secondSurface.get(), SDL_BLENDMODE_NONE)) &&
-            fn::sdl::blitNearest(secondSurface.get(), scaled.get()) &&
-            fn::sdl::succeeded(SDL_SetSurfaceBlendMode(scaled.get(), SDL_BLENDMODE_BLEND))) {
-            secondSurface = std::move(scaled);
-            if (scaleSafe)
-                *scaleSafe = true;
-        } else {
-            SDL_SetSurfaceBlendMode(secondSurface.get(), SDL_BLENDMODE_BLEND);
-        }
+    if (binaryAlpha) {
+        const auto scaled = fn::sdl::prescaleBinaryAlpha(secondSurface, targetWidth, targetHeight);
+        if (scaleSafe)
+            *scaleSafe = scaled;
     }
 
+    if (packRotations && *scaleSafe) {
+        secondSurface = quarterTurnAtlas(secondSurface.get());
+        if (!secondSurface) {
+            *scaleSafe = false;
+            return nullptr;
+        }
+    }
     auto texture = fn::sdl::createSpriteTexture(renderer, secondSurface.get());
     if (!texture) {
-        if (scaleSafe)
-            *scaleSafe = false;
+        *scaleSafe = false;
         textureError("CTextureUtil::calculateAlpha: cannot create texture");
     }
     return texture;

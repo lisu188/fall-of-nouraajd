@@ -30,6 +30,26 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "gui/CUiTheme.h"
 #include "object/CTile.h"
 
+#include <cstdint>
+
+namespace {
+bool outsideTerrainClip(SDL_Renderer *renderer, const SDL_Rect &tile) {
+    SDL_Rect clip{};
+    if (!renderer || tile.w <= 0 || tile.h <= 0 || !fn::sdl::clipEnabled(renderer) ||
+        !fn::sdl::getClipRect(renderer, &clip))
+        return false;
+    const auto endsBefore = [](int start, int size, int edge) {
+        return static_cast<std::int64_t>(start) + size <= edge;
+    };
+    if (!endsBefore(tile.x, tile.w, clip.x) && !endsBefore(clip.x, clip.w, tile.x) &&
+        !endsBefore(tile.y, tile.h, clip.y) && !endsBefore(clip.y, clip.h, tile.y))
+        return false;
+    // At fractional scales the renderer rounds the clip and the destination separately.
+    float x = 0, y = 0;
+    return SDL_GetRenderScale(renderer, &x, &y) && x == 1.0f && y == 1.0f;
+}
+} // namespace
+
 void CAnimation::setObject(std::shared_ptr<CGameObject> _object) { object = _object; }
 
 void CAnimation::setOwnedObject(std::shared_ptr<CGameObject> _object) {
@@ -44,13 +64,20 @@ void CStaticAnimation::renderObject(std::shared_ptr<CGui> gui, std::shared_ptr<S
     if (!currentObject || currentObject->getAnimation().empty() || !gui) {
         return;
     }
-    auto cache = gui->getTextureCache();
     const bool isTile = dynamic_cast<CTile *>(currentObject.get()) != nullptr;
     const int renderRotation = isTile && rotation == 0 ? terrainRotation : rotation;
     const bool prescaleTile = isTile && rect && rotation == 0 && !useColorMod &&
                               (terrainRotation == 0 || (rect->w == rect->h && terrainRotation % 90 == 0));
-    auto texture = prescaleTile ? cache->getTileTexture(currentObject->getAnimation(), *rect)
+    if (prescaleTile && outsideTerrainClip(gui->getRenderer(), *rect))
+        return;
+    auto cache = gui->getTextureCache();
+    CTextureCache::TerrainFrame frame{renderRotation};
+    auto texture = prescaleTile ? cache->getTileTexture(currentObject->getAnimation(), *rect, &frame)
                                 : cache->getTexture(currentObject->getAnimation());
+    if (texture && frame.source.w) {
+        gui->getRenderContext().copy(texture, &frame.source, rect.get());
+        return;
+    }
     if (!texture) {
         if (rect && gui->getRenderer()) {
             gui->getTextManager()->drawTextStyled("?", rect, "body", UiTheme::Ivory, true);

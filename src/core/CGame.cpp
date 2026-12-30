@@ -31,15 +31,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 CGame::CGame() { CSerialization::markGameSessionStarted(); }
 
-std::shared_ptr<CNavigationService> CGame::getNavigationService() {
-    std::lock_guard resource_lock(*resourceMutex);
-    std::lock_guard lock(navigationServiceMutex);
-    if (context && !context->isActive())
-        throw std::runtime_error("Cannot access CNavigationService after CGameContext shutdown.");
-    if (!navigationService)
-        navigationService = std::make_shared<CNavigationService>();
-    return navigationService;
-}
+std::shared_ptr<CNavigationService> CGame::getNavigationService() { return getContext()->getNavigationService(); }
 
 CGame::~CGame() {
     std::shared_ptr<CGameContext> closing_context;
@@ -90,7 +82,7 @@ void CGame::setMap(std::shared_ptr<CMap> map) {
             throw std::runtime_error("Cannot set an active map after the game session has closed");
         }
         if (this->map != map) {
-            gui = _gui;
+            gui = current_context ? current_context->gui : nullptr;
         }
     }
     if (gui) {
@@ -150,27 +142,15 @@ std::shared_ptr<CScriptHandler> CGame::getScriptHandler() { return getContext()-
 
 std::shared_ptr<CObjectHandler> CGame::getObjectHandler() { return getContext()->getObjectHandler(); }
 
-std::shared_ptr<CSceneManager> CGame::getSceneManager() {
-    std::lock_guard lock(*resourceMutex);
-    if (!sceneManager) {
-        sceneManager = std::make_shared<CSceneManager>();
-    }
-    return sceneManager;
-}
+std::shared_ptr<CSceneManager> CGame::getSceneManager() { return getContext()->getSceneManager(); }
 
 std::shared_ptr<CGui> CGame::getGui() const {
     std::lock_guard lock(*resourceMutex);
-    return _gui;
+    // Both owners use the same recursive resource mutex. A lookup must not create a session.
+    return context ? context->gui : nullptr;
 }
 
-void CGame::setGui(std::shared_ptr<CGui> _gui) {
-    auto current_context = getContext();
-    std::lock_guard lock(*resourceMutex);
-    if (_gui && !current_context->isActive()) {
-        throw std::runtime_error("Cannot set an active GUI after the game session has closed");
-    }
-    CGame::_gui = std::move(_gui);
-}
+void CGame::setGui(std::shared_ptr<CGui> gui) { getContext()->setGui(std::move(gui)); }
 
 std::shared_ptr<CSlotConfig> CGame::getSlotConfiguration() { return getContext()->getSlotConfiguration(); }
 

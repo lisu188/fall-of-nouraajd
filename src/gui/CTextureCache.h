@@ -41,7 +41,12 @@ class CTextureCache : public CGameObject {
 
     SDL_Texture *getTexture(std::string path);
 
-    SDL_Texture *getTileTexture(std::string path, const SDL_Rect &target);
+    struct TerrainFrame {
+        int rotation;
+        SDL_Rect source{};
+    };
+
+    SDL_Texture *getTileTexture(std::string path, const SDL_Rect &target, TerrainFrame *frame = nullptr);
 
     std::size_t getTextureLoadCountForTesting() const { return textureLoadCount; }
 
@@ -54,11 +59,12 @@ class CTextureCache : public CGameObject {
         int width = 0;
         int height = 0;
         bool scaleSafe = false;
+        bool rotations = false;
         fn::sdl::GuiTexturePtr texture;
     };
 
     fn::sdl::GuiTexturePtr loadTexture(const std::string &path, int targetWidth = 0, int targetHeight = 0,
-                                       bool *scaleSafe = nullptr);
+                                       bool *scaleSafe = nullptr, bool packRotations = false);
 
     std::weak_ptr<CGui> _gui;
     void invalidateChangedScope(const std::shared_ptr<CGui> &gui);

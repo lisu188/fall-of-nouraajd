@@ -27,10 +27,14 @@ def load(self, context):
         def publishNavigationEdge(self, target):
             game_map = self.getMap()
             if game_map:
-                if game_map.hasNavigationEdge(self.getCoords(), target, self.getName()):
+                origin = self.getCoords()
+                if game_map.hasNavigationEdge(origin, target, self.getName()):
+                    return
+                if (origin.x, origin.y) == (target.x, target.y) and abs(origin.z - target.z) == 1:
+                    game_map.setVerticalRoute(self.getName(), origin, target.z, bidirectional=False)
                     return
                 game_map.unregisterNavigationEdgesForObject(self.getName())
-                game_map.registerNavigationEdge(self.getCoords(), target, True, False, 1, self.getName())
+                game_map.registerNavigationEdge(origin, target, True, False, 1, self.getName())
 
         def publishWaypoint(self):
             game_map = self.getMap()

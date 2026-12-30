@@ -471,6 +471,16 @@ void test_scene_manager_null_and_legacy_missing_target_behavior() {
                 "null-game rejection should leave scene manager idle");
     CGameLoader::changeMap(nullptr, "ritual");
 
+    auto closed = std::make_shared<CGame>();
+    closed->getContext()->shutdown();
+    CMapTransitionRequest late;
+    late.targetMap = "test";
+    std::vector<bool> results;
+    late.onFinished = [&](bool success) { results.push_back(success); };
+    expect_true(!closed->requestMapTransition(late) && results == std::vector<bool>{false} &&
+                    !closed->getSceneManager()->isTransitionPending() && !closed->getMap(),
+                "a first scene request after shutdown must reject once without creating a map");
+
     auto game = nativeTestProfile().run("CGameLoader::loadGame", [] { return CGameLoader::loadGame(); });
     CGameLoader::startGameWithPlayer(game, "test", "Warrior");
     auto old_player = game->getMap()->getPlayer();
@@ -2274,6 +2284,23 @@ void test_map_object_relocate_without_move_hooks_updates_spatial_state_once() {
                 "relocateWithoutMoveHooks should not create pending movement origin state");
     expect_true((probe->objectChangedCoords == std::vector<Coords>{Coords(0, 0, 0), Coords(4, 0, 0)}),
                 "relocateWithoutMoveHooks should emit one old-coordinate and one new-coordinate signal");
+
+    for (const Coords destination : {Coords(4, 0, 0), Coords(-1, 4, 0)}) {
+        probe->objectChangedCoords.clear();
+        creature->relocateWithoutMoveHooks(destination);
+        pump_event_loop_iterations();
+        expect_true(probe->objectChangedCoords == std::vector<Coords>{Coords(4, 0, 0)},
+                    "same-cell and wrapped-alias moves should invalidate their shared cell exactly once");
+    }
+    probe->objectChangedCoords.clear();
+    creature->relocateWithoutMoveHooks(Coords(4, 0, 1));
+    pump_event_loop_iterations();
+    expect_true(probe->objectChangedCoords == std::vector<Coords>{Coords(4, 0, 0), Coords(4, 0, 1)},
+                "vertical movement must invalidate both levels even when X and Y are unchanged");
+    expect_true(map->getObjectsAtCoords(Coords(4, 0, 0)).empty() &&
+                    map->getObjectsAtCoords(Coords(4, 0, 1)).contains(creature) &&
+                    map->getObjectCacheEntryCountForTesting() == cache_entries_before_relocation,
+                "moving levels must preserve one cache entry at the new location");
 }
 
 void test_map_owned_objects_and_tiles_remember_owner_when_active_map_changes() {
@@ -2386,6 +2413,14 @@ void testMapAssignedPlayerQueryDoesNotAdoptOrRepairRegisteredPlayer() {
                     player->getController() != movement && player->getFightController() != fight &&
                     count_player_event_triggers(map) == 2,
                 "the existing explicit lazy getter remains responsible for adoption, repair and hook registration");
+    const auto restored_movement = player->getController();
+    const auto restored_fight = player->getFightController();
+    for (int read = 0; read < 128; ++read) {
+        expect_true(map->getPlayer() == player, "repeated player access must preserve identity");
+    }
+    expect_true(player->getController() == restored_movement && player->getFightController() == restored_fight &&
+                    count_player_event_triggers(map) == 2 && map->getTurn() == turn,
+                "repeated reads must not replace controllers, duplicate hooks or advance a turn");
     game->getContext()->shutdown();
 }
 
@@ -3459,10 +3494,14 @@ void test_scene_manager_reload_vs_persistent_transition_requests() {
 
     // Persistent return: reuse the retained session with explicit coordinates and its own turn.
     ritual_map->setTurn(21);
+    const Coords ritual_position = first_adjacent_walkable(ritual_map, player->getCoords());
+    player->relocateWithoutMoveHooks(ritual_position);
     CMapTransitionRequest reuse_request;
     reuse_request.targetMap = "test";
     reuse_request.reuseLoadedMap = true;
     reuse_request.returnAnchor = "camp";
+    reuse_request.retainSourceMap = true;
+    reuse_request.sourceInstanceId = "inner";
     reuse_request.targetCoords = return_target;
     reuse_request.carryTurn = false;
     expect_true(game->requestMapTransition(reuse_request), "persistent return request should be accepted");
@@ -3482,6 +3521,31 @@ void test_scene_manager_reload_vs_persistent_transition_requests() {
                 "the registered player must keep its canonical name");
     expect_true(count_players_on_map(game->getMap()) == 1,
                 "reattaching the player to a retained session should not duplicate it");
+    expect_true(store->get("ritual", "inner") == ritual_map && !store->contains("ritual", "camp") &&
+                    store->getReturnCoords("ritual", "inner") == ritual_position,
+                "the retained source key must be independent of the destination anchor");
+
+    CMapTransitionRequest visit;
+    visit.targetMap = "ritual";
+    visit.returnAnchor = "camp";
+    visit.targetInstanceId = "inner";
+    visit.retainSourceMap = true;
+    visit.reuseLoadedMap = true;
+    visit.carryTurn = false;
+    expect_true(game->requestMapTransition(visit), "a second visit can select an independent destination key");
+    pump_event_loop_iterations();
+    expect_true(game->getMap() == ritual_map && ritual_map->getTurn() == 21 && ritual_map->getPlayer() == player &&
+                    player->getCoords() == ritual_position && count_player_event_triggers(ritual_map) == 2 &&
+                    count_players_on_map(ritual_map) == 1,
+                "the named ritual instance must restore its own turn, player, hooks and departure location");
+    reuse_request.targetCoords.reset();
+    reuse_request.targetInstanceId = "camp";
+    expect_true(game->requestMapTransition(reuse_request), "an exact return without a placement must be accepted");
+    pump_event_loop_iterations();
+    expect_true(game->getMap() == source_map && source_map->getPlayer() == player &&
+                    player->getCoords() == return_target && count_player_event_triggers(source_map) == 2 &&
+                    count_players_on_map(source_map) == 1 && game->getResourcesProvider()->getActiveScope() == "test",
+                "returning to camp must preserve one player, one pair of hooks and current map resources");
 
     // Reload semantics stay the default: a plain request reloads even when a session is retained.
     CMapTransitionRequest reload_request;
@@ -3500,6 +3564,15 @@ void test_scene_manager_reload_vs_persistent_transition_requests() {
     expect_true(!game->getMap()->getBoolProperty("session_marker"),
                 "a reload transition should not resurrect retained-session runtime state");
     expect_true(store->get("test", "camp") == source_map, "reload transitions should leave retained sessions intact");
+    store->put(ritual_map);
+    expect_true(store->evict("ritual", "inner"), "a named instance can be evicted independently");
+    visit.retainSourceMap = false;
+    expect_true(game->requestMapTransition(visit), "missing exact keys may fall back to a fresh load");
+    pump_event_loop_iterations();
+    expect_true(game->getMap() != ritual_map && game->getMap()->getMapName() == "ritual" &&
+                    store->get("ritual") == ritual_map && !store->getReturnCoords("ritual", "inner") &&
+                    player->getCoords() == game->getMap()->getEntry(),
+                "an evicted exact destination must never resurrect the default session or a stale location");
 }
 
 class TurnCountingController : public CController {
@@ -4444,6 +4517,14 @@ void test_scene_manager_preparation_precedes_entry_and_restores_failed_attachmen
             player->setBoolProperty("chapterPrepared", false);
         }
     };
+    const auto sessions = game->getContext()->getMapSessionStore();
+    const auto previous = std::make_shared<CMap>();
+    previous->setMapName("test");
+    sessions->put(previous, "departure");
+    const Coords previousCoords(7, 8, 0);
+    sessions->setReturnCoords("test", "departure", previousCoords);
+    request.retainSourceMap = true;
+    request.returnAnchor = "departure";
     probe->failEntry = true;
     expect_true(game->requestMapTransition(request), "prepared transition should be queued");
     pump_event_loop_iterations();
@@ -4458,6 +4539,9 @@ void test_scene_manager_preparation_precedes_entry_and_restores_failed_attachmen
     expect_true(game->getResourcesProvider()->getActiveScope() == sourceScope,
                 "failed entry must restore the previous resource scope");
     expect_true(!game->getSceneManager()->isTransitionPending(), "failed attachment must release the transition slot");
+    expect_true(sessions->get("test", "departure") == previous &&
+                    sessions->getReturnCoords("test", "departure") == previousCoords,
+                "failed entry must not replace the previous cached session or its return location");
 
     probe->failEntry = false;
     expect_true(game->requestMapTransition(request), "failed prepared transition must be retryable");
@@ -4465,6 +4549,9 @@ void test_scene_manager_preparation_precedes_entry_and_restores_failed_attachmen
     expect_true(completions == std::vector<bool>({false, true}), "retry must complete once with true");
     expect_true(game->getMap() == destination && destination->getPlayer() == player,
                 "successful retry must transfer the same prepared player");
+    expect_true(sessions->get("test", "departure") == source &&
+                    sessions->getReturnCoords("test", "departure") == sourceCoords,
+                "a successful retry must retain the actual source and its pre-transfer location");
     expect_true(game->getResourcesProvider()->getActiveScope() == "ritual",
                 "reusing a retained map must activate its scoped resources");
 }

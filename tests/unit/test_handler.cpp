@@ -82,6 +82,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include <functional>
 #include <future>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -3352,6 +3353,39 @@ void testInternalDefeatLeaseSurvivesParentControllerCleanup() {
     }
 }
 
+void testHeadlessLootOwnershipForPlayerAndOtherCreatures() {
+    auto game = load_empty_game();
+    auto player = add_test_player(game);
+    auto npc = add_test_creature(game, "unitLootRecipient", 1, 0);
+    npc->setNpc(true);
+    expect_true(!game->getGui() && player->isPlayer() && !npc->isPlayer(),
+                "headless reward coverage requires both presentation policies");
+    CRngHandler rng;
+    for (const auto &recipient : std::vector<std::shared_ptr<CCreature>>{player, npc}) {
+        const auto other = recipient == player ? npc : std::static_pointer_cast<CCreature>(player);
+        const auto before = recipient->getItems().size();
+        const auto makeItem = [&](const std::string &type) {
+            auto item = std::make_shared<CItem>();
+            item->setGame(game);
+            item->setTypeId(type);
+            return item;
+        };
+        auto first = makeItem("unitImmediateReward");
+        auto second = makeItem("unitDeferredReward");
+        rng.addRandomLoot(recipient, std::set<std::shared_ptr<CItem>>{first});
+        auto pending = game->getContext()->spawnTask(rng.addRandomLootAsync(recipient, {second}));
+        if (!pumpHandlerUntil([&] { return pending.finished(); })) {
+            expect_true(false, "headless reward settlement must finish without waiting on a panel");
+            return;
+        }
+        pending.get();
+        expect_true(recipient->getItems().size() == before + 2 && recipient->hasInInventory(first) &&
+                        recipient->hasInInventory(second) && !other->hasInInventory(first) &&
+                        !other->hasInInventory(second),
+                    "each reward must settle once on the intended recipient with or without presentation");
+    }
+}
+
 void testAsyncCombatAwaitsLootWithoutPumpingOrGrantingRewardsEarly() {
     auto loop = vstd::event_loop<>::instance();
     auto game = makeWindowlessFightGame();
@@ -5933,11 +5967,36 @@ void test_rng_handler_excludes_noncombatants_from_encounters() {
                     "neutral, uncontrolled, zero-power and NPC templates must not become hostile encounters");
     }
     handler->unregisterConfig("unitNoncombatant");
-    handler->registerConfig("unitCombatant", make_unit_creature_config(1));
+    auto combatant = make_unit_creature_config(1);
+    (*combatant)["properties"]["controller"]["class"] = "CController";
+    handler->registerConfig("unitCombatant", combatant);
     CRngHandler rng(game);
     const auto encounter = rng.getRandomEncounter(1);
     expect_true(encounter.size() == 1 && (*encounter.begin())->getTypeId() == "unitCombatant",
                 "a controlled positive-power monster must remain eligible for encounters");
+    if (encounter.empty()) {
+        return;
+    }
+    const auto &first = *encounter.begin();
+    expect_true(std::dynamic_pointer_cast<CRandomController>(first->getController()) &&
+                    std::dynamic_pointer_cast<CMonsterFightController>(first->getFightController()),
+                "default movement remains random while keeping the authored combat controller");
+    ScopedRng restoreRng;
+    vstd::rng().seed(7);
+    const auto party = rng.getRandomEncounter(40, CRngHandler::EncounterMovement::FromTemplate);
+    expect_true(party.size() > 1, "the party fixture must include multiple members");
+    if (party.empty()) {
+        return;
+    }
+    const auto affiliation = (*party.begin())->getAffiliation();
+    expect_true(!affiliation.empty() && affiliation != first->getAffiliation(),
+                "successive live encounters must have separate affiliations");
+    for (const auto &member : party) {
+        expect_true(member->getAffiliation() == affiliation && member->getController() &&
+                        member->getController()->getType() == "CController" &&
+                        std::dynamic_pointer_cast<CMonsterFightController>(member->getFightController()),
+                    "template movement must preserve party identity and the independent combat controller");
+    }
 }
 
 void test_rng_handler_builds_encounters_from_concrete_creature_sw() {
@@ -6679,6 +6738,35 @@ void test_creature_subtype_inventory_is_enumerable_on_loaded_game() {
 
     expect_true(inventory.size() == subTypes.size(),
                 "inventory should record exactly one row per enumerated CCreature subtype id");
+}
+
+void testItemBonusesAndInventoryComparisonsUseTheSameStatLabels() {
+    auto item = std::make_shared<CItem>();
+    auto bonus = item->getBonus();
+    bonus->setMainStat("strength");
+    bonus->setNormalResist(4);
+    bonus->setFireResist(-2);
+    const auto tooltip = CTooltipHandler::buildTooltip(item);
+    std::string changes;
+    expect_true(CTooltipHandler::appendStatChanges(changes, bonus) && tooltip.find(changes) != std::string::npos &&
+                    changes.find("Physical resistance: +4") != std::string::npos &&
+                    changes.find("Fire resistance: -2") != std::string::npos &&
+                    changes.find("strength") == std::string::npos &&
+                    changes.find("Frost resistance") == std::string::npos,
+                "tooltips and comparisons should show signed nonzero bonuses and ignore nonnumeric metadata");
+    changes.clear();
+    expect_true(!CTooltipHandler::appendStatChanges(changes, bonus, bonus) && changes.empty(),
+                "identical bonuses must leave the empty comparison message available");
+    auto previous = std::make_shared<CStats>();
+    previous->setFireResist(-2);
+    previous->setNormalResist(6);
+    previous->setFrostResist(std::numeric_limits<int>::min());
+    bonus->setFrostResist(std::numeric_limits<int>::max());
+    expect_true(CTooltipHandler::appendStatChanges(changes, bonus, previous) &&
+                    changes.find("Physical resistance: -2") != std::string::npos &&
+                    changes.find("Frost resistance: +4294967295") != std::string::npos &&
+                    changes.find("Fire resistance") == std::string::npos,
+                "comparison must subtract the old bonus without narrowing or showing unchanged properties");
 }
 
 void test_tooltip_handler_exposes_present_archetypes_without_duplicate_descriptions() {
@@ -9358,8 +9446,12 @@ int main() {
                             test_handler_constructors_are_covered_by_native_tests);
     nativeTestProfile().run("test_creature_scale_preserves_level_plus_sw_invariant",
                             test_creature_scale_preserves_level_plus_sw_invariant);
+    nativeTestProfile().run("testItemBonusesAndInventoryComparisonsUseTheSameStatLabels",
+                            testItemBonusesAndInventoryComparisonsUseTheSameStatLabels);
     nativeTestProfile().run("test_tooltip_handler_exposes_present_archetypes_without_duplicate_descriptions",
                             test_tooltip_handler_exposes_present_archetypes_without_duplicate_descriptions);
+    nativeTestProfile().run("testHeadlessLootOwnershipForPlayerAndOtherCreatures",
+                            testHeadlessLootOwnershipForPlayerAndOtherCreatures);
     nativeTestProfile().run("test_rng_handler_builds_encounters_from_concrete_creature_sw",
                             test_rng_handler_builds_encounters_from_concrete_creature_sw);
     nativeTestProfile().run("test_rng_handler_scales_fresh_creatures_before_map_insertion",

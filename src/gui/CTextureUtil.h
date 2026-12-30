@@ -43,8 +43,9 @@ class CTextureUtil {
 #endif
     using Mask = std::unordered_set<std::pair<int, int>, PixelHash>;
 
-    static fn::sdl::TexturePtr calculateAlpha(SDL_Renderer *renderer, fn::sdl::SurfacePtr surface,
-                                              int targetWidth = 0, int targetHeight = 0, bool *scaleSafe = nullptr);
+    static fn::sdl::TexturePtr calculateAlpha(SDL_Renderer *renderer, fn::sdl::SurfacePtr surface, int targetWidth = 0,
+                                              int targetHeight = 0, bool *scaleSafe = nullptr,
+                                              bool packRotations = false);
     static Pixel getPixelRgba(SDL_Surface *surface, int x, int y);
     static Uint32 getPixelColor(SDL_Surface *surface, int x, int y);
     static void setPixelColor(SDL_Surface *surface, int x, int y, Pixel color);

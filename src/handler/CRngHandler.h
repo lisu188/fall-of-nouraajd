@@ -38,6 +38,8 @@ class CRngHandler : public CGameObject {
     // the creature lacks a race and/or class (every legacy creature).
     enum class ClassAssociation { NoArchetype, Associated, NonAssociated };
 
+    enum class EncounterMovement { Random, FromTemplate };
+
     CRngHandler() = default;
 
     explicit CRngHandler(const std::shared_ptr<CGame> &map);
@@ -55,7 +57,8 @@ class CRngHandler : public CGameObject {
 
     std::set<std::shared_ptr<CItem>> getRandomLoot(int value) const;
 
-    std::set<std::shared_ptr<CCreature>> getRandomEncounter(int value) const;
+    std::set<std::shared_ptr<CCreature>>
+    getRandomEncounter(int value, EncounterMovement movement = EncounterMovement::Random) const;
 
     void addRandomLoot(const std::shared_ptr<CCreature> &creature, const std::set<std::shared_ptr<CItem>> &items);
 
@@ -65,6 +68,9 @@ class CRngHandler : public CGameObject {
 
     void addRandomEncounter(const std::shared_ptr<CMap> &map, int x, int y, int z, int value);
 
+    void addEncounterWithMovement(const std::shared_ptr<CMap> &map, int x, int y, int z, int value,
+                                  EncounterMovement movement);
+
   private:
     friend class CFightHandler;
     friend class CGameContext;
@@ -73,8 +79,7 @@ class CRngHandler : public CGameObject {
     std::set<std::shared_ptr<CItem>> calculateDefeatLoot(int value, std::function<void()> requireCurrent) const;
 
     vstd::task<void> addDefeatLootAsync(std::shared_ptr<CCreature> creature, std::set<std::shared_ptr<CItem>> items,
-                                        std::function<void()> requireCurrent,
-                                        std::function<void()> settleCurrent = {},
+                                        std::function<void()> requireCurrent, std::function<void()> settleCurrent = {},
                                         std::function<void()> compensate = {});
 
     std::set<std::shared_ptr<CItem>> calculateRandomLoot(int value) const;

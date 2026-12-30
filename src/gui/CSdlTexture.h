@@ -25,6 +25,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include <algorithm>
 #include <cstdint>
 #include <string>
+#include <utility>
 
 namespace fn::sdl {
 inline constexpr int maxTileTextureExtent = 512;
@@ -131,8 +132,24 @@ inline bool setWindowIcon(SDL_Window *window, const std::string &path) {
     return icon && SDL_SetWindowIcon(window, icon.get());
 }
 
-inline bool blitNearest(SDL_Surface *source, SDL_Surface *target) {
-    return SDL_BlitSurfaceScaled(source, nullptr, target, nullptr, SDL_SCALEMODE_NEAREST);
+inline bool prescaleBinaryAlpha(SurfacePtr &source, int width, int height) {
+    if (!source || width <= 0 || height <= 0 || width > maxTileTextureExtent || height > maxTileTextureExtent)
+        return false;
+
+    auto scaled = createRgbaSurface(width, height);
+    if (!scaled || !SDL_SetSurfaceBlendMode(source.get(), SDL_BLENDMODE_NONE))
+        return false;
+    if (!SDL_BlitSurfaceScaled(source.get(), nullptr, scaled.get(), nullptr, SDL_SCALEMODE_NEAREST) ||
+        !SDL_SetSurfaceBlendMode(scaled.get(), SDL_BLENDMODE_BLEND)) {
+        SDL_SetSurfaceBlendMode(source.get(), SDL_BLENDMODE_BLEND);
+        return false;
+    }
+    source = std::move(scaled);
+    return true;
+}
+
+inline bool disableTextureBlending(SDL_Texture *texture) {
+    return texture && SDL_SetTextureBlendMode(texture, SDL_BLENDMODE_NONE);
 }
 
 inline TexturePtr createSpriteTexture(SDL_Renderer *renderer, SDL_Surface *surface) {

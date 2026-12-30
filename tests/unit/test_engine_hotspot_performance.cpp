@@ -441,6 +441,32 @@ void test_relevant_tile_change_invalidates_target_navigation() {
                 "tile navigation changes should repair the existing target field");
 }
 
+void testVerticalRouteRevisionAndEdgeCounts() {
+    auto fixture = make_open_map(1, 1);
+    auto map = fixture.map;
+    map->setXBounds({{0, 0}, {1, 0}, {2, 0}, {3, 0}});
+    map->setYBounds({{0, 0}, {1, 0}, {2, 0}, {3, 0}});
+    for (int floor = 1; floor <= 3; ++floor) {
+        map->addTile(make_tile(fixture.game, true, "floor"), 0, 0, floor);
+    }
+    const auto revision = map->getNavigationRevision();
+    const auto epoch = map->getRoutingEpoch();
+    int changes = 0;
+    for (int repeat = 0; repeat < 128; ++repeat) {
+        changes += map->setVerticalRoute("stairs", Coords(0, 0, 0), 3);
+    }
+    const auto edges = map->getNavigationEdges().size();
+    expect_true(changes == 1 && edges == 3 && map->getNavigationRevision() == revision + 1 &&
+                    map->getRoutingEpoch() == epoch + 1,
+                "128 identical four-floor routes must publish three edges and invalidate once");
+    changes += map->setVerticalRoute("stairs", Coords(0, 0, 0), 2);
+    expect_true(changes == 2 && map->getNavigationEdges().size() == 2 && map->getNavigationRevision() == revision + 2 &&
+                    map->getRoutingEpoch() == epoch + 2,
+                "shortening a route must replace exactly its edges in one more revision");
+    std::cout << "vertical route publications=129 changes=" << changes << " initial-edges=" << edges
+              << " revision-delta=" << map->getNavigationRevision() - revision << " budget=2\n";
+}
+
 void test_navigation_edge_removal_invalidates_target_navigation() {
     auto fixture = make_open_map(5, 3);
     const Coords start_coords(0, 1, 0);
@@ -2945,6 +2971,7 @@ void run_engine_hotspot_performance_tests() {
     test_relevant_object_move_invalidates_target_navigation();
     test_relevant_tile_change_invalidates_target_navigation();
     test_navigation_edge_removal_invalidates_target_navigation();
+    testVerticalRouteRevisionAndEdgeCounts();
     test_irrelevant_metadata_activity_does_not_invalidate_navigation();
     testRemovalVisitsOnlyTheRegisteredCoordinate();
     testRemovalHandlesStalePositionAndDuplicateNotice();

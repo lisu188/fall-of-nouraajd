@@ -28,6 +28,8 @@ ADDITIONAL_CASES = {
     "handler": (
         "testScriptFlowBootstrapDoesNotRequireGameplayModule",
         "testSyncGuiWaitReleasesLastGameOwner",
+        "testItemBonusesAndInventoryComparisonsUseTheSameStatLabels",
+        "testHeadlessLootOwnershipForPlayerAndOtherCreatures",
         "testObjectEntryTracePreservesActualCauseAndContactBeforeNpcDeparture",
         "testObjectEntryTraceRequiresOptInAndCanonicalColocatedCause",
         "testAsyncObjectEntryTraceWaitsForHooksAndPreservesContactOnResume",

@@ -119,8 +119,9 @@ bool CRenderContext::copyEx(SDL_Texture *texture, const SDL_Rect *sourceRect, co
     const auto target = fn::sdl::toFloatRect(normalizedTarget);
     const auto source = sourceRect ? fn::sdl::toFloatRect(*sourceRect) : SDL_FRect{};
     const auto pivot = center ? SDL_FPoint{static_cast<float>(center->x), static_cast<float>(center->y)} : SDL_FPoint{};
+    ++stats.rotatedCopies;
     return finishCopy(SDL_RenderTextureRotated(renderer, texture, sourceRect ? &source : nullptr, &target, angle,
-                                                center ? &pivot : nullptr, flip),
+                                               center ? &pivot : nullptr, flip),
                       "CRenderContext::copyEx");
 }
 
