@@ -1466,12 +1466,12 @@ def compileCity(source, quests=None):
             utilities = []
             if actor["creature"].startswith(("ALORA", "TIAX", "SKIE", "ELDOTH", "QUAYLE")):
                 utilities.extend(
-                    definition("CDialogOption", text=text, action=action, nextStateId="ENTRY")
-                    for text, action in (
-                        ("Ask about recruitment.", "recruit"),
-                        ("Discuss this companion.", "inspectCompanion"),
-                        ("Dismiss this companion.", "dismiss"),
-                        ("Transfer a companion possession.", "takeCompanionItem"),
+                    definition("CDialogOption", text=text, action=action, condition=condition, nextStateId="ENTRY")
+                    for text, action, condition in (
+                        ("Ask about recruitment.", "recruit", "canAskAboutRecruitment"),
+                        ("Discuss this companion.", "inspectCompanion", "canManageCompanion"),
+                        ("Dismiss this companion.", "dismiss", "canManageCompanion"),
+                        ("Transfer a companion possession.", "takeCompanionItem", "canTakeCompanionItem"),
                     )
                 )
             if actor["creature"].startswith("ALORA"):

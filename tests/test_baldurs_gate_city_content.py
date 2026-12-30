@@ -1927,6 +1927,59 @@ class BaldursGateCityContentTest(unittest.TestCase):
         self.assertEqual(follower.getName(), model.game_map.getStringProperty("plugin_cityCompanionNames"))
         self.assertEqual(0, model.player.getGold())
 
+    def companionMenu(self, config, number):
+        states = config[f"cityCampaignNpc{number}Dialog"]["properties"]["states"]
+        options = states[0]["properties"]["options"]
+        actions = {"recruit", "inspectCompanion", "dismiss", "takeCompanionItem"}
+        rows = [option["properties"] for option in options if option["properties"].get("action") in actions]
+        self.assertCountEqual(actions, [row["action"] for row in rows])
+        return {row["action"]: row.get("condition") for row in rows}
+
+    def testAllCompanionMenusExposeTheSameRosterConditions(self):
+        config = json.loads(SCRIPT.with_name("config.json").read_text(encoding="utf-8"))
+        for number in (1, 13, 15, 16, 19):
+            with self.subTest(number=number):
+                self.assertEqual(
+                    {
+                        "recruit": "canAskAboutRecruitment",
+                        "inspectCompanion": "canManageCompanion",
+                        "dismiss": "canManageCompanion",
+                        "takeCompanionItem": "canTakeCompanionItem",
+                    },
+                    self.companionMenu(config, number),
+                )
+
+    def testCompanionMenuFollowsTheSameRosterOwnerAndAvailableItems(self):
+        menu = self.companionMenu(json.loads(SCRIPT.with_name("config.json").read_text(encoding="utf-8")), 13)
+        model = CityModel(intelligence=12)
+        actor = model.actor("Quayle", sourceCreature="QUAYLE")
+        model.item("POTN08", actor, plugin_cityUndroppable=True)
+        dialog = model.dialog(actor)
+
+        def visible():
+            return {action for action, condition in menu.items() if not condition or getattr(dialog, condition)()}
+
+        self.assertEqual({"recruit"}, visible())
+        self.assertTrue(dialog.recruit())
+        management = {"inspectCompanion", "dismiss"}
+        self.assertEqual(management, visible())
+        item = model.item("DART02", actor)
+        self.assertEqual(management | {"takeCompanionItem"}, visible())
+        item.setBoolProperty("plugin_cityUndroppable", True)
+        self.assertEqual(management, visible())
+        key = "plugin_cityCompanion_" + actor.getName()
+        model.clock.setObjectProperty(key, model.actor("Another candidate", sourceCreature="TIAX"))
+        self.assertEqual(set(), visible())
+        self.assertFalse(dialog.dismiss())
+        self.assertFalse(dialog.recruit())
+        model.clock.setObjectProperty(key, actor)
+        self.assertTrue(dialog.dismiss())
+        self.assertEqual({"recruit"}, visible())
+        self.assertTrue(dialog.recruit())
+        self.assertEqual(management, visible())
+        model.player.moveTo(20, 20, 0)
+        self.assertEqual(set(), visible())
+
     def testAloraNeedsNightStagedTalkAndLookoutAgreement(self):
         model = CityModel(intelligence=12)
         alora = model.actor("Alora", "AR0130", sourceCreature="ALORA")

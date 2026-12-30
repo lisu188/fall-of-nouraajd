@@ -5212,6 +5212,25 @@ def load(self, context):
             clock(self).spawnActors()
             return True
 
+        def canAskAboutRecruitment(self):
+            return self.canInteract() and self.getStringProperty("actorId") not in read(
+                clock(self), "plugin_cityRoster", []
+            )
+
+        def canManageCompanion(self):
+            if not self.canInteract():
+                return False
+            owner, name = clock(self), self.getStringProperty("actorId")
+            return (
+                name in read(owner, "plugin_cityRoster", [])
+                and owner.getObjectProperty("plugin_cityCompanion_" + name) == self.actor()
+            )
+
+        def canTakeCompanionItem(self):
+            return self.canManageCompanion() and any(
+                not item.getBoolProperty("plugin_cityUndroppable") for item in self.actor().getItems()
+            )
+
         def recruit(self):
             actor = self.actor()
             if not self.canInteract() or not isinstance(actor, CCreature):
@@ -5223,7 +5242,7 @@ def load(self, context):
                 return False
             roster = read(clock(self), "plugin_cityRoster", [])
             if actor.getName() in roster:
-                return True
+                return self.canManageCompanion()
             if len(roster) >= 5 or actor.getBoolProperty("plugin_cityLeftForever"):
                 return False
             if social(self) < 7:
@@ -5255,12 +5274,10 @@ def load(self, context):
             return joinCompanion(self, actor)
 
         def dismiss(self):
-            if not self.canInteract():
+            if not self.canManageCompanion():
                 return False
             actor = self.actor()
             roster = read(clock(self), "plugin_cityRoster", [])
-            if actor.getName() not in roster:
-                return False
             roster.remove(actor.getName())
             write(clock(self), "plugin_cityRoster", roster)
             actor.setBoolProperty("npc", True)
@@ -5278,11 +5295,13 @@ def load(self, context):
 
         @resumableHook
         def inspectCompanion(self):
+            if not self.canManageCompanion():
+                return False
             return (yield from self.showInventoryFlow())
 
         @resumableHook
         def takeCompanionItem(self):
-            if not self.canInteract() or self.actor() not in companions(self):
+            if not self.canTakeCompanionItem():
                 return False
             current = inventoryBinding(self)
             owner, player = self.actor(), hero(self)
@@ -5295,7 +5314,7 @@ def load(self, context):
             item = firstMatch((item for item in available if item.getName() == selected), None)
 
             def allowed():
-                return current() and owner in companions(self) and not item.getBoolProperty("plugin_cityUndroppable")
+                return current() and self.canManageCompanion() and not item.getBoolProperty("plugin_cityUndroppable")
 
             return bool(item and allowed() and transferPossession(owner, player, item, current=allowed))
 
