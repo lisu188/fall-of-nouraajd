@@ -8037,6 +8037,33 @@ class GameTest(unittest.TestCase):
         )
 
     @game_test
+    def test_player_quest_item_rejects_direct_sale_drop_and_equip(self):
+        g, _game_map, player = load_game_map_with_player("test", "Warrior")
+        market = g.createObject("CMarket")
+        item = g.createObject("LeatherArmor")
+        self.assertGreater(market.getBuyCost(item), 0)
+        item.addTag("quest")
+        player.addItem(item)
+        before_gold = player.getGold()
+        before_slot = player.getItemAtSlot("3")
+        before_items = set(player.getItems())
+        self.assertIn(item, before_items)
+        market.buyItem(player, item)
+        self.assertEqual(before_gold, player.getGold())
+        self.assertEqual([], list(market.getItems()))
+        player.removeItem(lambda candidate: candidate == item, False)
+        player.equipItem("3", item)
+        self.assertEqual(before_slot, player.getItemAtSlot("3"))
+        self.assertEqual(before_items, set(player.getItems()))
+        player.removeQuestItem(lambda candidate: candidate == item)
+        self.assertEqual(before_items - {item}, set(player.getItems()))
+        other = g.createObject("CCreature")
+        other.addItem(item)
+        other.removeItem(lambda candidate: candidate == item, False)
+        self.assertNotIn(item, other.getItems())
+        return True, json.dumps({"gold": before_gold, "questConsumed": True})
+
+    @game_test
     def test_unequipping_armor_clamps_hp_and_mana_to_new_caps(self):
         _g_hp, _game_map_hp, warrior = load_game_map_with_player("test", "Warrior")
         warrior_hp_with_armor = warrior.getHpMax()
@@ -11620,6 +11647,55 @@ class GameTest(unittest.TestCase):
         rolls = [creature.getDmg() for i in range(25)]
         valid_rolls = all(3 <= roll <= 8 for roll in rolls)
         return valid_rolls, json.dumps({"rolls": rolls})
+
+    @game_test
+    def test_damage_resistance_scales_without_overflow(self):
+        game = load_game_module()
+        g = game.CGameLoader.loadGame()
+        creature = g.createObject("CCreature")
+        stats = g.createObject("CStats")
+        stats.mainStat = "strength"
+        stats.block = 0
+        stats.armor = 0
+        creature.baseStats = stats
+        limit = 2**31 - 1
+        cases = [(0, limit, 0), (50, limit, 1073741824), (100, limit, limit), (-100, limit, 0)]
+        for resist, damage, expected in cases:
+            stats.normalResist = resist
+            creature.setHp(limit)
+            creature.hurt(damage)
+            self.assertEqual(expected, creature.getNumericProperty("hp"), (resist, damage))
+        stats.normalResist = 0
+        creature.setHp(1)
+        creature.hurt(limit)
+        creature.hurt(limit)
+        self.assertEqual(-limit - 1, creature.getNumericProperty("hp"))
+        return True, json.dumps({"checked": len(cases)})
+
+    @game_test
+    def test_large_floating_damage_uses_the_same_conversion_for_effects_and_attacks(self):
+        game = load_game_module()
+        g = game.CGameLoader.loadGame()
+        victim = g.createObject("CCreature")
+        attacker = g.createObject("CCreature")
+        stats = g.createObject("CStats")
+        stats.mainStat = "strength"
+        victim.baseStats = stats
+        effect = g.createObject("CEffect")
+        effect.setCaster(attacker)
+        effect.setVictim(victim)
+        limit = 2**31 - 1
+        for amount, expected in ((float(2**32), 0), (1.5, limit - 2), (float("nan"), limit)):
+            for name, apply in (
+                ("direct", victim.hurt),
+                ("attack", lambda value: victim.hurtFrom(attacker, value)),
+                ("effect", effect.hurtVictim),
+            ):
+                with self.subTest(path=name, amount=amount):
+                    victim.setHp(limit)
+                    apply(amount)
+                    self.assertEqual(expected, victim.getHp())
+        return True, json.dumps({"routes": 3})
 
     @game_test
     def test_block_chance_uses_percentage_scale(self):

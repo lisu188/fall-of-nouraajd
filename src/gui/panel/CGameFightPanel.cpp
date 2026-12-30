@@ -179,7 +179,8 @@ void CGameFightPanel::updateActionAvailability(const std::shared_ptr<CGui> &gui)
     auto action = selected.lock();
     auto target = enemy.lock();
     bool available = false;
-    if (!cancelled && player && action && target && target->isAlive() && action->getManaCost() <= player->getMana()) {
+    if (!cancelled && player && action && target && target->isAlive() &&
+        player->canPayManaCost(action->getManaCost())) {
         const auto actions = player->getEffectiveInteractions();
         available = std::any_of(actions.begin(), actions.end(), [action](const auto &candidate) {
             return CGameObject::sameInstance(candidate, action);
@@ -437,8 +438,8 @@ void CGameFightPanel::executeSelectedAction(std::shared_ptr<CGui> gui) {
         actionMessage = "This action is no longer available.";
         return;
     }
-    if (action->getManaCost() > player->getMana()) {
-        actionMessage = "Not enough mana.";
+    if (!player->canPayManaCost(action->getManaCost())) {
+        actionMessage = action->getManaCost() < 0 ? "Invalid mana cost." : "Not enough mana.";
         return;
     }
     finalSelected = action;

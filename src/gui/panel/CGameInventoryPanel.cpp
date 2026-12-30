@@ -446,7 +446,7 @@ void CGameInventoryPanel::useSelected(std::shared_ptr<CGui> gui) {
 void CGameInventoryPanel::equipSelected(std::shared_ptr<CGui> gui) {
     auto player = inventory_player(gui);
     auto item = selectedInventory.lock();
-    if (!player || !item || !player->hasInInventory(item) || item->hasTag(CTag::Quest)) {
+    if (!player || !item || !player->hasInInventory(item) || !player->canReleaseItem(item)) {
         actionMessage = "Select equipment from your bag.";
         return;
     }
@@ -470,7 +470,7 @@ void CGameInventoryPanel::equipSelected(std::shared_ptr<CGui> gui) {
 void CGameInventoryPanel::unequipSelected(std::shared_ptr<CGui> gui) {
     auto player = inventory_player(gui);
     auto item = selectedEquipped.lock();
-    if (!player || !item || item->hasTag(CTag::Quest) || item->hasTag(CTag::Cursed)) {
+    if (!player || !item || !player->canReleaseItem(item) || item->hasTag(CTag::Cursed)) {
         actionMessage = "Select removable equipment. Quest and cursed items cannot be removed.";
         return;
     }

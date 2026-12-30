@@ -35,6 +35,8 @@ class CPlayer : public CCreature {
 
     ~CPlayer() override = default;
 
+    bool canReleaseItem(const std::shared_ptr<CItem> &item) const override;
+
     void addQuest(std::string questName);
 
     std::set<std::shared_ptr<CQuest>> getQuests();
