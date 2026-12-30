@@ -21,6 +21,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "gui/CLayout.h"
 #include <algorithm>
 #include <string>
+#include <type_traits>
 #include <unordered_set>
 
 #include "core/CGame.h"
@@ -275,14 +276,14 @@ std::shared_ptr<CInteraction> CGameFightPanel::selectInteraction() {
 }
 
 vstd::task<std::shared_ptr<CInteraction>> CGameFightPanel::selectInteractionAsync() {
-    return [](std::shared_ptr<CGameFightPanel> self) -> vstd::task<std::shared_ptr<CInteraction>> {
-        auto choice = co_await self->selectActionAsync();
-        co_return choice.action;
-    }(this->ptr<CGameFightPanel>());
+    return awaitChoiceAsync<std::shared_ptr<CInteraction>>();
 }
 
-vstd::task<CGameFightPanel::Choice> CGameFightPanel::selectActionAsync() {
-    return [](std::shared_ptr<CGameFightPanel> self) -> vstd::task<Choice> {
+vstd::task<CGameFightPanel::Choice> CGameFightPanel::selectActionAsync() { return awaitChoiceAsync<Choice>(); }
+
+// Project the result inside the wait. Awaiting a second task would post a continuation even on immediate cancellation.
+template <typename Result> vstd::task<Result> CGameFightPanel::awaitChoiceAsync() {
+    return [](std::shared_ptr<CGameFightPanel> self) -> vstd::task<Result> {
         auto loop = vstd::event_loop<>::instance();
         if (!loop->isMainThread()) {
             co_await vstd::post(loop);
@@ -334,7 +335,11 @@ vstd::task<CGameFightPanel::Choice> CGameFightPanel::selectActionAsync() {
         auto ret = std::exchange(self->confirmed, Choice{});
         self->selected.reset();
         self->refreshEncounterViews();
-        co_return ret;
+        if constexpr (std::is_same_v<Result, Choice>) {
+            co_return ret;
+        } else {
+            co_return ret.action;
+        }
     }(this->ptr<CGameFightPanel>());
 }
 

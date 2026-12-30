@@ -477,10 +477,24 @@ void testAsyncModalWaitsOwnLazyInputsAndNeverPumpTheLoop() {
     }
     expect_true(answer.finished() && answer.get(), "the asynchronous confirmation must retain an explicit answer");
 
+    const auto pendingBeforeFight = loop->getPendingTaskCount();
+    const auto conditionsBeforeFight = loop->getConditionalTaskCount();
     auto detachedFight = std::make_shared<CGameFightPanel>();
     auto interaction = tasks.spawn(detachedFight->selectInteractionAsync(), vstd::loopScheduler(loop));
     expect_true(interaction.finished() && !interaction.get() && detachedFight->isCancelled(),
                 "a detached fight panel must cancel inline without entering a frame or condition wait");
+
+    auto detachedChoice = std::make_shared<CGameFightPanel>();
+    auto selection = tasks.spawn(detachedChoice->selectActionAsync(), vstd::loopScheduler(loop));
+    expect_true(selection.finished() && detachedChoice->isCancelled(),
+                "requesting the full choice must also cancel inline on a detached fight panel");
+    if (selection.finished()) {
+        auto choice = selection.get();
+        expect_true(!choice.action && !choice.target, "a cancelled choice must clear both the action and its target");
+    }
+    expect_true(loop->getPendingTaskCount() == pendingBeforeFight &&
+                    loop->getConditionalTaskCount() == conditionsBeforeFight,
+                "neither selection API may leave a continuation or wait behind after inline cancellation");
 }
 
 void testPendingGuiInitializationDoesNotRetainDetachedWidgets() {
