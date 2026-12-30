@@ -455,7 +455,8 @@ void CMap::updateCoordinateNormalization(IntMap &setting, IntMap values) {
             normalizedObjects.reserve(mapObjects.size());
         for (const auto &[name, object] : mapObjects)
             if (object)
-                normalizedObjects.emplace(normalizeCoords(object->getCoords()), name);
+                normalizedObjects.emplace(normalizeCoords(name == "player" ? indexedPlayerCoords : object->getCoords()),
+                                          name);
         mapObjectsCache.swap(normalizedObjects);
     } catch (...) {
         setting.swap(values);
@@ -696,10 +697,6 @@ bool CMap::restorePlayerAfterLoad(std::string &error) {
     for (const auto &object : getObjects()) {
         if (auto loadedPlayer = std::dynamic_pointer_cast<CPlayer>(object)) {
             restoredPlayerCount++;
-            if (object->getName() != "player") {
-                error = "saved player object is not named player";
-                return false;
-            }
             if (restoredPlayer) {
                 error = "saved map contains multiple player objects";
                 return false;
@@ -708,6 +705,10 @@ bool CMap::restorePlayerAfterLoad(std::string &error) {
         }
     }
 
+    if (restoredPlayer && restoredPlayer->getName() != "player") {
+        error = "saved player object is not named player";
+        return false;
+    }
     if (defeatedPlayer) {
         if (!permanentPlayerDeath) {
             error = "saved defeated player requires permanent player death";
@@ -1366,8 +1367,7 @@ bool CMap::addObjectWithoutEvents(const std::shared_ptr<CMapObject> &mapObject) 
         return false;
     }
     invalidateObjectSnapshot();
-    mapObjects.insert(std::make_pair(mapObject->getName(), mapObject));
-    mapObjectsCache.insert(std::make_pair(normalizeCoords(mapObject->getCoords()), mapObject->getName()));
+    registerObjectLocked(mapObject);
     bumpNavigationRevision();
     if (!mapObject->getCanStep())
         routingChanged(mapObject->getCoords());
@@ -2100,6 +2100,53 @@ void CMap::setObjects(std::set<std::shared_ptr<CMapObject>> objects) {
     replaceObjectsLocked(objects);
 }
 
+void CMap::renameObject(CGameObject &object, std::string name) {
+    std::lock_guard lock(navigationMutex);
+    auto registered = mapObjects.find(object.name);
+    if (registered == mapObjects.end() || registered->second.get() != &object) {
+        object.name = std::move(name);
+        return;
+    }
+    if (name.empty() || name == "player" || object.name == "player" || mapObjects.contains(name)) {
+        vstd::logger::warning("Ignoring invalid registered object rename:", object.name, name);
+        return;
+    }
+
+    const auto renamed = registered->second;
+    const auto coords = normalizeCoords(renamed->getCoords());
+    invalidateObjectSnapshot();
+    auto entry = mapObjects.extract(registered);
+    entry.key() = name;
+    mapObjects.insert(std::move(entry));
+    const auto [first, last] = mapObjectsCache.equal_range(coords);
+    for (auto it = first; it != last; ++it) {
+        if (it->second == object.name)
+            it->second = name;
+    }
+    bool renamedEdge = false;
+    for (auto &edge : navigationEdges) {
+        if (edge.sourceObjectName == object.name) {
+            edge.sourceObjectName = name;
+            renamedEdge = true;
+        }
+    }
+    object.name = std::move(name);
+    bumpNavigationRevision();
+    if (renamedEdge)
+        routingChanged();
+    recordDirectPropertyChanged("objects");
+    renamed->recordDirectPropertyChanged("name");
+}
+
+void CMap::registerObjectLocked(const std::shared_ptr<CMapObject> &object) {
+    const auto name = object->getName();
+    const auto coords = object->getCoords();
+    mapObjects[name] = object;
+    mapObjectsCache.emplace(normalizeCoords(coords), name);
+    if (name == "player")
+        indexedPlayerCoords = coords;
+}
+
 void CMap::replaceObjectsLocked(const auto &objects) {
     invalidateObjectSnapshot();
     auto map = this->ptr<CMap>();
@@ -2116,8 +2163,7 @@ void CMap::replaceObjectsLocked(const auto &objects) {
             continue;
         }
         ob->setOwningMap(map);
-        mapObjects[ob->getName()] = ob;
-        mapObjectsCache.insert(std::make_pair(normalizeCoords(ob->getCoords()), ob->getName()));
+        registerObjectLocked(ob);
     }
     bumpNavigationRevision();
     routingChanged();
@@ -2179,6 +2225,11 @@ void CMap::objectMoved(const std::shared_ptr<CMapObject> &object, Coords _old, C
     if (!object) {
         return;
     }
+    const auto name = object->getName();
+    if (name == "player") {
+        _old = indexedPlayerCoords;
+        indexedPlayerCoords = _new;
+    }
     _old = normalizeCoords(_old);
     _new = normalizeCoords(_new);
     if (CPlaytestTrace::enabled() && _old != _new) {
@@ -2193,13 +2244,13 @@ void CMap::objectMoved(const std::shared_ptr<CMapObject> &object, Coords _old, C
     }
     auto range = mapObjectsCache.equal_range(_old);
     for (auto it = range.first; it != range.second;) {
-        if (it->second == object->getName())
+        if (it->second == name)
             it = mapObjectsCache.erase(it);
         else
             ++it;
     }
 
-    mapObjectsCache.insert(std::make_pair(_new, object->getName()));
+    mapObjectsCache.emplace(_new, name);
     bumpNavigationRevision();
     if (!object->getCanStep() && _old != _new) {
         routingChanged(_old);

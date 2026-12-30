@@ -362,6 +362,8 @@ class CMap : public CGameObject {
                                            CMovementPresentation presentation = {});
 
     void replaceObjectsLocked(const auto &objects);
+    void registerObjectLocked(const std::shared_ptr<CMapObject> &object);
+    void renameObject(CGameObject &object, std::string name);
     std::unordered_map<std::string, std::shared_ptr<CMapObject>> mapObjects;
     struct ObjectSnapshot;
     struct SimulationSnapshot;
@@ -375,8 +377,9 @@ class CMap : public CGameObject {
     void invalidateObjectSnapshot();
     void invalidateSimulationSelection();
 
-    // TODO: cleanup and after load initialization
     std::unordered_multimap<Coords, std::string> mapObjectsCache;
+    // Retained maps share the player instance, but each map owns its indexed position.
+    Coords indexedPlayerCoords{};
 
     std::unordered_map<Coords, std::shared_ptr<CTile>> tiles;
     std::vector<CNavigationEdge> navigationEdges;

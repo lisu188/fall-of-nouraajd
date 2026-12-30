@@ -1156,8 +1156,22 @@ void test_map_tiles_bounds_wrapping_and_object_cache() {
     missing->setName("missingObject");
     map->removeObject(nullptr);
     map->removeObject(missing);
-    map->removeObjectByName("markerObject");
-    expect_true(map->getObjectByName("markerObject") == nullptr, "removeObjectByName should erase existing objects");
+    map->addNavigationEdge({marker->getCoords(), blocker->getCoords(), true, false, 1, "markerObject"});
+    marker->setName("renamedMarker");
+    for (const auto *invalid : {"blockingObject", "player", ""}) {
+        marker->setName(invalid);
+        expect_true(marker->getName() == "renamedMarker" && map->getObjectByName("renamedMarker") == marker &&
+                        map->getObjectByName("blockingObject") == blocker,
+                    "invalid renames must leave both objects registered under their current names");
+    }
+    expect_true(!map->getObjectByName("markerObject") && map->getObjectsAtCoords(marker->getCoords()).contains(marker),
+                "renaming a registered object must update its name and coordinate indexes together");
+    expect_true(map->hasNavigationEdge(marker->getCoords(), blocker->getCoords(), "renamedMarker") &&
+                    map->unregisterNavigationEdgesForObject("renamedMarker") == 1,
+                "navigation edges must follow their source object's new name");
+    map->removeObjectByName("renamedMarker");
+    expect_true(!map->getObjectByName("renamedMarker") && map->getObjectsAtCoords(marker->getCoords()).empty(),
+                "removeObjectByName must erase a renamed object from both indexes");
     map->removeObjects([](std::shared_ptr<CMapObject> object) { return object->getName() == "blockingObject"; });
     expect_true(map->getObjects().empty(), "removeObjects should erase matching objects from a cloned iteration");
 }
@@ -1992,8 +2006,7 @@ void test_map_defensive_branches_and_strict_validation() {
     second_player->setName("secondPlayer");
     duplicate_player_map->addObject(first_player);
     duplicate_player_map->addObject(second_player);
-    first_player->setName("player");
-    second_player->setName("player");
+    expect_true(duplicate_player_map->getObjects().size() == 2, "both distinct player objects must be registered");
     expect_true(!duplicate_player_map->restorePlayerAfterLoad(error) &&
                     error == "saved map contains multiple player objects",
                 "restorePlayerAfterLoad should reject multiple player instances");
@@ -3423,7 +3436,8 @@ void test_scene_manager_reload_vs_persistent_transition_requests() {
     auto player = source_map->getPlayer();
     source_map->setTurn(9);
     source_map->setBoolProperty("session_marker", true);
-    const Coords return_target = first_adjacent_walkable(source_map, player->getCoords());
+    const auto departure = player->getCoords();
+    const Coords return_target = first_adjacent_walkable(source_map, departure);
 
     // Opt-in persistent transition: retain the source session under an anchor while moving away.
     CMapTransitionRequest retain_request;
@@ -3460,6 +3474,12 @@ void test_scene_manager_reload_vs_persistent_transition_requests() {
     expect_true(game->getMap()->getTurn() == 9, "carryTurn=false should keep the retained session's own turn");
     expect_true(game->getMap()->getPlayer() == player, "persistent transition should transfer the same player object");
     expect_true(player->getCoords() == return_target, "targetCoords should place the player explicitly");
+    expect_true(!source_map->getObjectsAtCoords(departure).contains(player) &&
+                    source_map->getObjectsAtCoords(return_target).contains(player),
+                "the retained map must index the returning player only at the new target");
+    player->setName("renamedPlayer");
+    expect_true(player->getName() == "player" && source_map->getObjectByName("player") == player,
+                "the registered player must keep its canonical name");
     expect_true(count_players_on_map(game->getMap()) == 1,
                 "reattaching the player to a retained session should not duplicate it");
 

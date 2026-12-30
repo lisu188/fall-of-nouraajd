@@ -547,6 +547,17 @@ void test_coordinate_cache_lookup_cardinality_and_move_updates() {
     expect_true(performance_guard::mapCoordinateLookupProbeCount() == SPATIAL_HOTSPOT_MARKERS,
                 "forObjectsAtCoords should probe only the matching coordinate bucket");
 
+    const auto oldName = markers.front()->getName();
+    markers.front()->setName("renamedSpatialMarker");
+    performance_guard::resetMapCoordinateLookupProbe();
+    expect_true(!fixture.map->getObjectByName(oldName) &&
+                    fixture.map->getObjectByName("renamedSpatialMarker") == markers.front() &&
+                    fixture.map->getObjectsAtCoords(hotspot).contains(markers.front()),
+                "renaming a marker must update both registry and coordinate lookup");
+    expect_true(performance_guard::mapCoordinateLookupProbeCount() == SPATIAL_HOTSPOT_MARKERS &&
+                    fixture.map->getObjectCacheEntryCountForTesting() == SPATIAL_MARKERS,
+                "renaming must preserve the bucket size and exactly one entry per marker");
+
     const auto revision_before_move = fixture.map->getNavigationRevision();
     markers.front()->moveTo(destination);
     expect_true(fixture.map->getNavigationRevision() == revision_before_move + 1,
@@ -560,6 +571,42 @@ void test_coordinate_cache_lookup_cardinality_and_move_updates() {
     expect_true(fixture.map->getObjectCacheEntryCountForTesting() == SPATIAL_MARKERS,
                 "moving one cached marker should keep one coordinate entry per object");
     performance_guard::disableMapCoordinateLookupProbe();
+}
+
+void testRetainedPlayerHasOneSpatialEntryPerMap() {
+    auto first = make_open_map(8, 8);
+    auto second = make_open_map(8, 8);
+    auto game = first.game;
+    second.map->setGame(game);
+    game->getObjectHandler()->registerType("CPlayerController", [] { return std::make_shared<CPlayerController>(); });
+    game->getObjectHandler()->registerType("CPlayerFightController",
+                                           [] { return std::make_shared<CPlayerFightController>(); });
+    auto player = std::make_shared<CPlayer>();
+    player->setGame(game);
+    player->setBaseStats(make_actor_stats());
+    player->setLevelStats(std::make_shared<CStats>());
+    player->setHp(20);
+
+    auto enter = [&](const std::shared_ptr<CMap> &map, Coords target) {
+        game->setMap(map);
+        game_async::run(map->attachPlayerAsync(player, target), game_async::WaitMode::PostedWork);
+    };
+    Coords old(4, 4, 0), next(6, 6, 0);
+    enter(first.map, old);
+    for (int visit = 0; visit < 8; ++visit) {
+        enter(second.map, Coords(1, 1, 0));
+        enter(first.map, next);
+        performance_guard::resetMapCoordinateLookupProbe();
+        expect_true(first.map->getObjectsAtCoords(old).empty() && first.map->getObjectsAtCoords(next).contains(player),
+                    "returning to a new cell must release the old player cell");
+        expect_true(performance_guard::mapCoordinateLookupProbeCount() == 1 &&
+                        first.map->getObjectCacheEntryCountForTesting() == 1 &&
+                        second.map->getObjectCacheEntryCountForTesting() == 1,
+                    "repeated player handoffs must retain one index entry and one matching lookup per return");
+        performance_guard::disableMapCoordinateLookupProbe();
+        std::swap(old, next);
+    }
+    game->getContext()->shutdown();
 }
 
 void test_moderate_actor_map_move_turn_state_and_revision_bounds() {
@@ -2741,6 +2788,7 @@ void run_engine_hotspot_performance_tests() {
     test_navigation_edge_removal_invalidates_target_navigation();
     test_irrelevant_metadata_activity_does_not_invalidate_navigation();
     test_coordinate_cache_lookup_cardinality_and_move_updates();
+    testRetainedPlayerHasOneSpatialEntryPerMap();
     test_moderate_actor_map_move_turn_state_and_revision_bounds();
     testCommittedMapMovesReleaseActorReferences();
     testEquipmentTailChecksKeepFixedWork();

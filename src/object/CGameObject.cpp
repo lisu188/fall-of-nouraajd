@@ -299,7 +299,15 @@ void CGameObject::setType(std::string type) { this->type = type; }
 
 std::string CGameObject::getName() { return name; }
 
-void CGameObject::setName(std::string name) { this->name = name; }
+void CGameObject::setName(std::string name) {
+    if (this->name == name)
+        return;
+    if (auto map = owningMap.lock()) {
+        map->renameObject(*this, std::move(name));
+        return;
+    }
+    this->name = std::move(name);
+}
 
 bool CGameObject::hasTag(CTag tag) { return tags.contains(tag); }
 
