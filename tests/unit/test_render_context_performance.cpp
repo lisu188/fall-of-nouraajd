@@ -33,6 +33,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "gui/CLayout.h"
 #include "gui/CMovementAnimation.h"
 #include "gui/CRenderContext.h"
+#include "gui/CSdlDraw.h"
 #include "gui/CSdlResources.h"
 #include "gui/CTextManager.h"
 #include "gui/CTextParagraphs.h"
@@ -408,6 +409,43 @@ void testTerrainTextureScalingIsReusedAndBounded() {
               << " retained extents=" << cache->getTileTextureEntryCountForTesting() << " extent budget=1\n";
 }
 
+void testClippedTerrainAvoidsTextureAndCopyWork() {
+    auto gui = make_headless_gui();
+    auto tile = std::make_shared<CTile>();
+    tile->setAnimation("images/tiles/grass");
+    CStaticAnimation animation;
+    animation.setObject(tile);
+    auto cache = gui->getTextureCache();
+    const auto initialLoads = cache->getTextureLoadCountForTesting();
+    const SDL_Rect clip{64, 64, 64, 64};
+    expect_true(fn::sdl::setClipRect(gui->getRenderer(), &clip), "install a terrain viewport");
+    auto &context = gui->getRenderContext();
+    context.resetStats();
+    for (int angle : {0, 90, 180, 270}) {
+        animation.setTerrainRotation(angle);
+        for (const auto &square : {CUtil::rect(32, 64, 32, 32), CUtil::rect(128, 64, 32, 32),
+                                   CUtil::rect(64, 32, 32, 32), CUtil::rect(64, 128, 32, 32)})
+            animation.renderObject(gui, square, 0);
+    }
+    const auto hidden = context.getStats();
+    const auto loads = cache->getTextureLoadCountForTesting() - initialLoads;
+    std::cout << "[terrain clip] hidden=16 copies=" << hidden.attemptedCopies << "/0 loads=" << loads << "/0\n";
+    expect_true(hidden.attemptedCopies == 0 && loads == 0, "fully clipped tiles must do no texture or copy work");
+    context.resetStats();
+    animation.renderObject(gui, CUtil::rect(33, 64, 32, 32), 0);
+    animation.setRotation(45);
+    animation.renderObject(gui, CUtil::rect(32, 64, 32, 32), 0);
+    animation.setRotation(0);
+    animation.renderObject(gui, CUtil::rect(64, 64, 32, 32), 0);
+    animation.setTerrainRotation(0);
+    animation.renderObject(gui, CUtil::rect(64, 64, 32, 32), 0);
+    expect_true(context.getStats().successfulCopies == 4 && context.getStats().rotatedCopies == 2,
+                "retain partial and arbitrary rotations while both visible cardinal views use plain copies");
+    expect_true(fn::sdl::setClipRect(gui->getRenderer(), nullptr), "reset the viewport");
+    animation.renderObject(gui, CUtil::rect(32, 64, 32, 32), 0);
+    expect_true(context.getStats().successfulCopies == 5, "a removed clip must take effect on the next draw");
+}
+
 void testRotatedTerrainProxiesShareOneScaledTexture() {
     auto gui = make_headless_gui();
     auto game = std::make_shared<CGame>();
@@ -476,9 +514,11 @@ void testRotatedTerrainProxiesShareOneScaledTexture() {
                 "warm rotated draws must perform zero map lookups, decodes, or scales and retain one texture extent");
     expect_true(copies.attemptedCopies == frames * 3 && copies.successfulCopies == frames * 3,
                 "each rotated terrain cell must perform exactly one successful native copy per frame");
+    expect_true(copies.rotatedCopies == 0, "warm quarter turns must reuse pixels without another SDL rotation");
     std::cout << "[rotated terrain proxies] frames=" << frames << " copies=" << copies.successfulCopies
-              << " copy budget=" << frames * 3 << " texture loads=" << loads << " scales=" << builds
-              << " retained extents=" << entries << " budgets=1/1/1 warm coordinate lookups=" << lookups << '\n';
+              << " runtime rotations=" << copies.rotatedCopies << "/0" << " copy budget=" << frames * 3
+              << " texture loads=" << loads << " scales=" << builds << " retained extents=" << entries
+              << " budgets=1/1/1 warm coordinate lookups=" << lookups << '\n';
     game->getContext()->shutdown();
 }
 
@@ -1407,6 +1447,7 @@ void run_render_context_performance_tests() {
     testBackgroundFreeObjectsResolveLayoutOnlyForDrawing();
     testUnchangedLayoutValuesAreParsedOnlyOnce();
     testTerrainTextureScalingIsReusedAndBounded();
+    testClippedTerrainAvoidsTextureAndCopyWork();
     testRotatedTerrainProxiesShareOneScaledTexture();
     test_render_context_bulk_copy_accounting_is_exact();
     test_render_context_stable_scene_frame_copies_do_not_grow();

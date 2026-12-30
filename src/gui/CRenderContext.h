@@ -33,6 +33,7 @@ class CRenderContext {
         std::size_t successfulCopies = 0;
         std::size_t failedCopies = 0;
         std::size_t skippedCopies = 0;
+        std::size_t rotatedCopies = 0;
     };
 
     explicit CRenderContext(SDL_Renderer *renderer = nullptr);

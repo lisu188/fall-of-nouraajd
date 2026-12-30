@@ -179,6 +179,26 @@ CTextureUtil::Mask calculateTextureMask(const SurfacePixels &pixels) {
     return result;
 }
 
+fn::sdl::SurfacePtr quarterTurnAtlas(SDL_Surface *tile) {
+    const int size = tile->w;
+    auto atlas = fn::sdl::createRgbaSurface(2 * size, 2 * size);
+    if (!atlas)
+        return nullptr;
+    SurfacePixels source(tile), destination(atlas.get());
+    if (!source || !destination)
+        return nullptr;
+    for (int y = 0; y < size; ++y) {
+        for (int x = 0; x < size; ++x) {
+            const auto pixel = source.rgba(x, y);
+            destination.write(x, y, pixel);
+            destination.write(2 * size - 1 - y, x, pixel);
+            destination.write(size - 1 - x, 2 * size - 1 - y, pixel);
+            destination.write(y + size, 2 * size - 1 - x, pixel);
+        }
+    }
+    return atlas;
+}
+
 bool copyWithAlphaMask(SDL_Surface *source, SDL_Surface *target, bool &binaryAlpha) {
     SurfacePixels pixels(source), destination(target);
     if (!pixels || !destination)
@@ -220,7 +240,7 @@ CTextureUtil::Mask CTextureUtil::calculateMask(SDL_Surface *surface) {
 }
 
 fn::sdl::TexturePtr CTextureUtil::calculateAlpha(SDL_Renderer *renderer, fn::sdl::SurfacePtr surface, int targetWidth,
-                                                 int targetHeight, bool *scaleSafe) {
+                                                 int targetHeight, bool *scaleSafe, bool packRotations) {
     if (scaleSafe)
         *scaleSafe = false;
     if (!renderer || !validSurfaceSize(surface.get())) {
@@ -248,6 +268,13 @@ fn::sdl::TexturePtr CTextureUtil::calculateAlpha(SDL_Renderer *renderer, fn::sdl
         if (scaled && fn::sdl::succeeded(SDL_SetSurfaceBlendMode(secondSurface.get(), SDL_BLENDMODE_NONE)) &&
             fn::sdl::blitNearest(secondSurface.get(), scaled.get()) &&
             fn::sdl::succeeded(SDL_SetSurfaceBlendMode(scaled.get(), SDL_BLENDMODE_BLEND))) {
+            if (packRotations) {
+                if (targetWidth != targetHeight || targetWidth > fn::sdl::maxTileTextureExtent / 2)
+                    return nullptr;
+                scaled = quarterTurnAtlas(scaled.get());
+                if (!scaled || !SDL_SetSurfaceBlendMode(scaled.get(), SDL_BLENDMODE_BLEND))
+                    return nullptr;
+            }
             secondSurface = std::move(scaled);
             if (scaleSafe)
                 *scaleSafe = true;

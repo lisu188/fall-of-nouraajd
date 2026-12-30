@@ -50,6 +50,40 @@ fn::sdl::SurfacePtr pattern(bool partialAlpha) {
     return surface;
 }
 
+void testQuarterTurnAtlas(SDL_Renderer *renderer) {
+    auto asymmetric = [] {
+        auto surface = pattern(false);
+        CTextureUtil::setPixelColor(surface.get(), 1, 2, {5, 147, 63, 255});
+        return surface;
+    };
+    for (int edge : {9, 10}) {
+        bool scaled = false;
+        auto direct = CTextureUtil::calculateAlpha(renderer, asymmetric(), edge, edge, &scaled);
+        require(direct && scaled, "scale asymmetric reference");
+        auto atlas = CTextureUtil::calculateAlpha(renderer, asymmetric(), edge, edge, &scaled, true);
+        require(atlas && scaled, "pack masked terrain");
+        const auto size = static_cast<float>(edge);
+        const SDL_FRect left{0, 0, size, size}, right{14, 0, size, size};
+        for (int turn = 0; turn < 4; ++turn) {
+            const SDL_FRect region{(turn % 2) * size, (turn / 2) * size, size, size};
+            require(SDL_SetRenderDrawColor(renderer, 23, 45, 99, 255) && SDL_RenderClear(renderer), "clear both views");
+            require(SDL_RenderTextureRotated(renderer, direct.get(), nullptr, &left, turn * 90, nullptr, SDL_FLIP_NONE),
+                    "draw reference rotation");
+            require(SDL_RenderTexture(renderer, atlas.get(), &region, &right), "draw packed rotation");
+            fn::sdl::SurfacePtr pixels(SDL_RenderReadPixels(renderer, nullptr));
+            require(pixels != nullptr, "read rotated tiles");
+            for (int y = 0; y < edge; ++y)
+                for (int x = 0; x < edge; ++x)
+                    require(CTextureUtil::getPixelRgba(pixels.get(), x, y) ==
+                                CTextureUtil::getPixelRgba(pixels.get(), x + 14, y),
+                            "packed rotation must preserve every pixel including the transparent mask");
+        }
+    }
+    bool scaled = true;
+    auto translucent = CTextureUtil::calculateAlpha(renderer, pattern(true), 10, 10, &scaled, true);
+    require(translucent && !scaled, "partial alpha must retain the original renderer path");
+}
+
 void testTexture() {
     const std::filesystem::path path = "sdl3_texture_fixture.png";
     struct Cleanup {
@@ -72,6 +106,7 @@ void testTexture() {
     require(target != nullptr, "render target");
     fn::sdl::RendererPtr renderer(SDL_CreateSoftwareRenderer(target.get()));
     require(renderer != nullptr, "software renderer");
+    testQuarterTurnAtlas(renderer.get());
     bool scaled = false;
     auto direct = CTextureUtil::calculateAlpha(renderer.get(), std::move(loaded));
     auto prescaled = CTextureUtil::calculateAlpha(renderer.get(), pattern(false), 10, 10, &scaled);
