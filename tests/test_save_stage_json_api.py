@@ -101,7 +101,7 @@ class SaveStageJsonApiNativeProbeTest(unittest.TestCase):
         cls.addClassCleanup(cls.temporary.cleanup)
         cls.executable = Path(cls.temporary.name) / "save-json-api"
         command = [
-            *jsonCompiler(),
+            *jsonCompiler(native=True),
             "-O0",
             "-ffunction-sections",
             "-fdata-sections",

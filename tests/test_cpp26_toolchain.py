@@ -202,6 +202,17 @@ class ConfigureShellTest(unittest.TestCase):
         path.write_text("#!/usr/bin/env bash\n" + body, encoding="utf-8")
         path.chmod(0o755)
 
+    def testOnlyNativeJsonProbeNeedsDeletedFunctionReasons(self):
+        from tests.json_probe import jsonCompiler
+
+        self.makeTool("clang++-18", '! grep -q "delete("\n')
+        self.makeTool("g++-15", '[[ "$1" == "-std=c++26" ]] && grep -q "delete("\n')
+        jsonCompiler.cache_clear()
+        self.addCleanup(jsonCompiler.cache_clear)
+        with mock.patch.dict(os.environ, PATH=self.environment["PATH"], CXX="clang++-18"):
+            self.assertEqual(str(self.bin_dir / "clang++-18"), jsonCompiler()[0])
+            self.assertEqual(str(self.bin_dir / "g++-15"), jsonCompiler(native=True)[0])
+
     def testConfigureSelectsGcc15AndASeparateBuildDirectory(self):
         result = subprocess.run(
             ["bash", "configure.sh"], cwd=self.root, env=self.environment, capture_output=True, text=True, timeout=15
