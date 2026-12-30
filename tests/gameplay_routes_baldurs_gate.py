@@ -2730,6 +2730,58 @@ def refusedQuestAndReturn(d):
     d.check("baldursGate.quest.petrineRing.refusalAndReturn", state(d, "petrineRing") == "completed")
 
 
+AUDIENCE_PURCHASES = (
+    ("cityAr0803Actor1", (0, 3, 3)),
+    ("cityAr0810Actor1", (2, 2, 3, 3)),
+)
+
+
+def templeAudienceShortfall(d):
+    start(d)
+    d.enableIsolatedGui()
+    planner = QuestRoute(d)
+    gold, experience, items = resources(d)
+    stores = read(d, d.object("cityClock"), "storeDefinitions", {})
+    sales = {}
+    for owner, purchases in AUDIENCE_PURCHASES:
+        planner.contact(owner)
+        store = d.call(d.object(owner), "getStringProperty", "sourceStore")
+        for index in purchases:
+            row = stores[store]["stock"][index]
+            key = f"plugin_cityStockSold_{store}_{index}"
+            sold = d.number(key)
+            action = "buyStore" + upperFirst(store.lower()) + str(index)
+            d.chooseUi(owner + "Dialog", action, immediate=True, page="stock0")
+            gold -= row["price"]
+            items[row["item"]] += row.get("quantity", 1)
+            sales[key] = sold + 1
+            d.test.assertEqual(gold, d.gold())
+            d.test.assertEqual(sold + 1, d.number(key))
+    d.test.assertEqual(49, gold)
+    priestess = planner.actorName([{"creature": "PUMBERL", "area": "AR0609"}])
+    expected = (gold, experience, items)
+
+    def unpaid():
+        d.test.assertEqual(expected, resources(d))
+        d.test.assertEqual(sales, {key: d.number(key) for key in sales})
+        d.test.assertFalse(d.flag("plugin_cityFlag_jalanthaSummoned"))
+        d.test.assertIsNone(d.object("cityAr0609ScriptActorJalant", required=False))
+
+    replies = []
+    for attempt in range(2):
+        if attempt:
+            d.saveAndReload("city-temple-unpaid")
+            unpaid()
+        gui = d.enableIsolatedGui()
+        planner.contact(priestess)
+        unpaid()
+        replies.append(d.chooseUi(priestess + "Dialog", "requestJalanthaAudience", immediate=True))
+        history = json.loads(d.call(gui, "getUiHistory"))
+        d.test.assertEqual("The priestess asks for 50 gold before granting an audience.", history[-1])
+        unpaid()
+    d.check("baldursGate.temple.audienceShortfall", True, gold=gold, stock=sales, nativeReplies=replies)
+
+
 def templeUtilities(d):
     start(d)
     planner = QuestRoute(d)
@@ -3820,6 +3872,17 @@ CASES += (
         isolated_gui=True,
     ),
     RouteCase(
+        "baldurs-gate-temple-audience-shortfall",
+        MAP,
+        (MAP,),
+        ("baldursGate.temple.audienceShortfall",),
+        templeAudienceShortfall,
+        classes=("Inquisitor",),
+        sources=SOURCES,
+        duration_seconds=900,
+        isolated_gui=True,
+    ),
+    RouteCase(
         "baldurs-gate-temple-utilities",
         MAP,
         (MAP,),
@@ -4387,7 +4450,10 @@ SOURCE_BRANCHES = {
     "res/maps/baldursGate/script.py:BaldursGateDialog.canFinishHistoryChoices": ("baldursGate.history.helped",),
     "res/maps/baldursGate/script.py:BaldursGateDialog.restoreStatue": ("baldursGate.quest.balduranCloak.complete",),
     "res/maps/baldursGate/script.py:BaldursGateDialog.canRestoreStatue": ("baldursGate.quest.balduranCloak.complete",),
-    "res/maps/baldursGate/script.py:BaldursGateDialog.requestJalanthaAudience": ("baldursGate.temple.audience",),
+    "res/maps/baldursGate/script.py:BaldursGateDialog.requestJalanthaAudience": (
+        "baldursGate.temple.audience",
+        "baldursGate.temple.audienceShortfall",
+    ),
     "res/maps/baldursGate/script.py:BaldursGateDialog.donate": ("baldursGate.temple.donation",),
     "res/maps/baldursGate/script.py:BaldursGateStart.onEnter": ("baldursGate.travel.AR0800",),
     "res/maps/baldursGate/script.py:BaldursGateClock.onCreate": ("baldursGate.travel.AR0700",),
