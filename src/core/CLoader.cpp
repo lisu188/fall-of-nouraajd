@@ -2274,6 +2274,7 @@ void CGameLoader::loadGui(const std::shared_ptr<CGame> &game) {
     }
 
     game->setGui(gui);
+    gui->loadWindowIcon();
 
     std::weak_ptr<CGame> weakGame = game;
     std::weak_ptr<CGameContext> weakContext = context;

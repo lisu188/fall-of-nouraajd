@@ -18,6 +18,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "CConsoleGraphicsObject.h"
 #include "gui/CGui.h"
 #include "gui/CTextManager.h"
+#include "gui/CTextParagraphs.h"
 #include "gui/CUiTheme.h"
 
 #include <algorithm>
@@ -59,7 +60,9 @@ CConsoleGraphicsObject::CConsoleGraphicsObject() {
                     gui->getGame()->getScriptHandler()->call_created_function(consoleState, {"game"}, gui->getGame());
                     stopInput();
                 } else if (fn::sdl::keyCode(event->key) == SDLK_BACKSPACE) {
-                    consoleState = consoleState.substr(0, consoleState.length() - 1);
+                    if (!consoleState.empty()) {
+                        consoleState.resize(TextLayout::utf8PrefixSize(consoleState, consoleState.size() - 1));
+                    }
                 } else if (fn::sdl::keyCode(event->key) == SDLK_UP) {
                     decrementHistoryIndex();
                     consoleState = consoleHistory[historyIndex];
@@ -86,9 +89,7 @@ CConsoleGraphicsObject::CConsoleGraphicsObject() {
         [this](std::shared_ptr<CGui> gui, std::shared_ptr<CGameGraphicsObject> self, SDL_Event *event) {
             if (consoleState.size() < MAX_CONSOLE_INPUT) {
                 consoleState += fn::sdl::inputText(event->text);
-                if (consoleState.size() > MAX_CONSOLE_INPUT) {
-                    consoleState.resize(MAX_CONSOLE_INPUT);
-                }
+                consoleState.resize(TextLayout::utf8PrefixSize(consoleState, MAX_CONSOLE_INPUT));
             }
             return true;
         });
@@ -137,10 +138,8 @@ void CConsoleGraphicsObject::clearConsole() {
 std::string CConsoleGraphicsObject::getConsoleState() { return consoleState; }
 
 void CConsoleGraphicsObject::setConsoleState(std::string consoleState) {
-    if (consoleState.size() > MAX_CONSOLE_INPUT) {
-        consoleState.resize(MAX_CONSOLE_INPUT);
-    }
-    CConsoleGraphicsObject::consoleState = consoleState;
+    consoleState.resize(TextLayout::utf8PrefixSize(consoleState, MAX_CONSOLE_INPUT));
+    CConsoleGraphicsObject::consoleState = std::move(consoleState);
 }
 
 std::list<std::string> CConsoleGraphicsObject::getConsoleHistory() {
@@ -148,17 +147,15 @@ std::list<std::string> CConsoleGraphicsObject::getConsoleHistory() {
 }
 
 void CConsoleGraphicsObject::setConsoleHistory(std::list<std::string> consoleHistory) {
-    this->consoleHistory = std::vector<std::string>(consoleHistory.begin(), consoleHistory.end());
+    while (consoleHistory.size() > MAX_CONSOLE_HISTORY) {
+        consoleHistory.pop_front();
+    }
+    this->consoleHistory.assign(consoleHistory.begin(), consoleHistory.end());
     if (this->consoleHistory.empty()) {
         this->consoleHistory.push_back("");
     }
     for (auto &entry : this->consoleHistory) {
-        if (entry.size() > MAX_CONSOLE_INPUT) {
-            entry.resize(MAX_CONSOLE_INPUT);
-        }
-    }
-    while (this->consoleHistory.size() > MAX_CONSOLE_HISTORY) {
-        this->consoleHistory.erase(this->consoleHistory.begin());
+        entry.resize(TextLayout::utf8PrefixSize(entry, MAX_CONSOLE_INPUT));
     }
     historyIndex = std::clamp(historyIndex, 0, static_cast<int>(this->consoleHistory.size()) - 1);
 }

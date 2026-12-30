@@ -25,7 +25,6 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include <utility>
 
-
 void CGameGraphicsObject::renderObject(std::shared_ptr<CGui> reneder, std::shared_ptr<SDL_Rect> rect, int frameTime) {}
 
 void CGameGraphicsObject::render(std::shared_ptr<CGui> renderer, int frameTime) {
@@ -54,6 +53,7 @@ void CGameGraphicsObject::render(std::shared_ptr<CGui> renderer, int frameTime) 
 
 bool CGameGraphicsObject::event(std::shared_ptr<CGui> gui, SDL_Event *event) {
     if (isAttachedToGui(gui) && isVisible()) {
+        const bool blockInput = modal && fn::sdl::isModalInput(event->type);
         auto snapshot = children;
         for (auto it = snapshot.rbegin(); it != snapshot.rend(); ++it) {
             const auto &child = *it;
@@ -61,46 +61,55 @@ bool CGameGraphicsObject::event(std::shared_ptr<CGui> gui, SDL_Event *event) {
                 return true;
             }
             if (!isAttachedToGui(gui)) {
-                return false;
+                return blockInput;
             }
         }
         auto callbacks = eventCallbackList;
-        for (const auto &callback : callbacks) { // TODO:remove, replace with other event
+        for (const auto &callback : callbacks) {
             if (callback.first(gui, this->ptr<CGameGraphicsObject>(), event) &&
                 callback.second(gui, this->ptr<CGameGraphicsObject>(), event)) {
                 return true;
             }
             if (!isAttachedToGui(gui)) {
-                return false;
+                return blockInput;
             }
         }
         if (event->type == SDL_EVENT_KEY_DOWN || event->type == SDL_EVENT_KEY_UP) {
-            return this->keyboardEvent(gui, (SDL_EventType)event->type, fn::sdl::keyCode(event->key));
+            return this->keyboardEvent(gui, (SDL_EventType)event->type, fn::sdl::keyCode(event->key)) || blockInput;
         } else if (event->type == SDL_EVENT_MOUSE_BUTTON_DOWN || event->type == SDL_EVENT_MOUSE_BUTTON_UP) {
             std::shared_ptr<SDL_Rect> transPos = getRect();
-            if (CUtil::isIn(transPos, fn::sdl::pixelCoordinate(event->button.x), fn::sdl::pixelCoordinate(event->button.y)) || modal) {
+            if (CUtil::isIn(transPos, fn::sdl::pixelCoordinate(event->button.x),
+                            fn::sdl::pixelCoordinate(event->button.y)) ||
+                modal) {
                 return this->mouseEvent(gui, (SDL_EventType)event->type, event->button.button,
-                                        fn::sdl::pixelCoordinate(event->button.x) - transPos->x, fn::sdl::pixelCoordinate(event->button.y) - transPos->y);
+                                        fn::sdl::pixelCoordinate(event->button.x) - transPos->x,
+                                        fn::sdl::pixelCoordinate(event->button.y) - transPos->y) ||
+                       blockInput;
             }
         } else if (event->type == SDL_EVENT_MOUSE_MOTION) {
             std::shared_ptr<SDL_Rect> transPos = getRect();
-            if (CUtil::isIn(transPos, fn::sdl::pixelCoordinate(event->motion.x), fn::sdl::pixelCoordinate(event->motion.y)) || modal) {
-                return this->mouseMotionEvent(gui, (SDL_EventType)event->type, fn::sdl::pixelCoordinate(event->motion.x) - transPos->x,
-                                              fn::sdl::pixelCoordinate(event->motion.y) - transPos->y, fn::sdl::motionDelta(event->motion.xrel), fn::sdl::motionDelta(event->motion.yrel));
+            if (CUtil::isIn(transPos, fn::sdl::pixelCoordinate(event->motion.x),
+                            fn::sdl::pixelCoordinate(event->motion.y)) ||
+                modal) {
+                return this->mouseMotionEvent(
+                           gui, (SDL_EventType)event->type, fn::sdl::pixelCoordinate(event->motion.x) - transPos->x,
+                           fn::sdl::pixelCoordinate(event->motion.y) - transPos->y,
+                           fn::sdl::motionDelta(event->motion.xrel), fn::sdl::motionDelta(event->motion.yrel)) ||
+                       blockInput;
             }
         } else if (event->type == SDL_EVENT_MOUSE_WHEEL) {
             auto [x, y] = fn::sdl::wheelPosition(event->wheel, gui->getRenderer());
             const auto steps = fn::sdl::wheelSteps(event->wheel);
             std::shared_ptr<SDL_Rect> transPos = getRect();
             if (CUtil::isIn(transPos, x, y) || modal) {
-                return this->mouseWheelEvent(gui, (SDL_EventType)event->type, x - transPos->x, y - transPos->y,
-                                             steps.x, steps.y);
+                return this->mouseWheelEvent(gui, (SDL_EventType)event->type, x - transPos->x, y - transPos->y, steps.x,
+                                             steps.y) ||
+                       blockInput;
             }
-        } else if (fn::sdl::windowMouseLeave(*event)) {
+        } else if (fn::sdl::windowCancelsPointer(*event)) {
             return this->mouseCancelEvent(gui, (SDL_EventType)event->type);
         }
-        // TODO: check if we are not consuming too many events
-        return modal;
+        return blockInput;
     }
     return false;
 }
@@ -152,6 +161,15 @@ void CGameGraphicsObject::setParent(std::shared_ptr<CGameGraphicsObject> _parent
 
 std::shared_ptr<CGameGraphicsObject> CGameGraphicsObject::getParent() { return parent.lock(); }
 
+std::shared_ptr<CGameGraphicsObject> CGameGraphicsObject::findAncestor(const WidgetPredicate &matches) {
+    for (auto current = getParent(); current; current = current->getParent()) {
+        if (matches(current)) {
+            return current;
+        }
+    }
+    return nullptr;
+}
+
 void CGameGraphicsObject::addChild(const std::shared_ptr<CGameGraphicsObject> &child) {
     if (!child) {
         return;
@@ -185,6 +203,20 @@ std::shared_ptr<CGameGraphicsObject> CGameGraphicsObject::getTopParent() {
         return _parent->getTopParent();
     }
     return this->ptr<CGameGraphicsObject>();
+}
+
+bool CGameGraphicsObject::hasSameChildren(const std::list<std::shared_ptr<CGameGraphicsObject>> &objects) const {
+    if (objects.size() != children.size()) {
+        return false;
+    }
+    for (const auto &object : objects) {
+        auto current = children.find(object);
+        if (current == children.end() || (*current)->getPriority() != object->getPriority() ||
+            (*current)->meta()->name() != object->meta()->name()) {
+            return false;
+        }
+    }
+    return true;
 }
 
 std::set<std::shared_ptr<CGameGraphicsObject>> CGameGraphicsObject::getChildren() {
@@ -235,35 +267,28 @@ bool CGameGraphicsObject::getModal() { return modal; }
 
 void CGameGraphicsObject::setModal(bool _modal) { modal = _modal; }
 
-std::shared_ptr<CGameGraphicsObject> CGameGraphicsObject::findChild(const std::string &type) {
-    for (auto child : getChildren()) {
+std::shared_ptr<CGameGraphicsObject> CGameGraphicsObject::findChildIf(const WidgetPredicate &matches) {
+    for (const auto &child : getChildren()) {
         if (!child) {
             continue;
         }
-        if (auto found = child->findChild(type)) {
+        if (auto found = child->findChildIf(matches)) {
             return found;
         }
-        if (child->getType() == type) {
+        if (matches(child)) {
             return child;
         }
     }
     return nullptr;
 }
 
+std::shared_ptr<CGameGraphicsObject> CGameGraphicsObject::findChild(const std::string &type) {
+    return findChildIf([&](const auto &child) { return child->getType() == type; });
+}
+
 std::shared_ptr<CGameGraphicsObject>
 CGameGraphicsObject::findChild(const std::shared_ptr<CGameGraphicsObject> &toFind) {
-    for (auto child : getChildren()) {
-        if (!child) {
-            continue;
-        }
-        if (auto found = child->findChild(toFind)) {
-            return found;
-        }
-        if (child == toFind) {
-            return child;
-        }
-    }
-    return nullptr;
+    return findChildIf([&](const auto &child) { return child == toFind; });
 }
 
 std::shared_ptr<CScript> CGameGraphicsObject::getVisible() { return visible; }

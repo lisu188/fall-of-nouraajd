@@ -20,7 +20,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "CGamePanel.h"
 #include "gui/CTextParagraphs.h"
 
-// TODO: unify with CTextWidget
+// The panel owns the reading position, footer and modal input around the shared text renderer.
 class CGameTextPanel : public CGamePanel {
     V_META(CGameTextPanel, CGamePanel, V_PROPERTY(CGameTextPanel, std::string, text, getText, setText))
 

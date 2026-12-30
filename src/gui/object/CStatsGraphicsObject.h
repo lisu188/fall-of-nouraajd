@@ -21,35 +21,6 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 class CScript;
 
-class CCreature;
-
-// TODO: move from here
-class CStatsGraphicsUtil {
-    friend class CStatsGraphicsObject;
-
-  public:
-    struct Resources {
-        int hp = 0;
-        int hpMax = 0;
-        int hpRatio = 0;
-        int mana = 0;
-        int manaMax = 0;
-        int manaRatio = 0;
-    };
-
-    static Resources captureResources(const std::shared_ptr<CCreature> &creature);
-
-    static void drawStats(std::shared_ptr<CGui> gui, std::shared_ptr<CCreature> creature, int x, int y, int h, int w,
-                          bool showNumeric, bool showExp);
-
-  private:
-    static void drawBar(std::shared_ptr<CGui> gui, int ratio, int index, int barCount, SDL_Color color, int x, int y,
-                        int h, int w);
-
-    static void drawValues(std::shared_ptr<CGui> gui, const std::string &label, int left, int right, int index,
-                           int barCount, int x, int y, int h, int w);
-};
-
 class CStatsGraphicsObject : public CGameGraphicsObject {
     V_META(CStatsGraphicsObject, CGameGraphicsObject,
            V_PROPERTY(CStatsGraphicsObject, std::shared_ptr<CScript>, creature, getCreature, setCreature))

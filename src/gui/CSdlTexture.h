@@ -24,9 +24,50 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include <algorithm>
 #include <cstdint>
+#include <string>
 
 namespace fn::sdl {
 inline constexpr int maxTileTextureExtent = 512;
+
+// Cached textures are shared between draws. Restore the exact previous modulation,
+// including fractional channel values that cannot be represented by an 8-bit tint.
+class ScopedTextureTint {
+  public:
+    ScopedTextureTint(SDL_Texture *texture, SDL_Color tint) {
+        if (!texture || !SDL_GetTextureColorModFloat(texture, &previous.r, &previous.g, &previous.b) ||
+            !SDL_GetTextureAlphaModFloat(texture, &previous.a)) {
+            return;
+        }
+        target = texture;
+        SDL_SetTextureColorMod(target, tint.r, tint.g, tint.b);
+        SDL_SetTextureAlphaMod(target, tint.a);
+    }
+
+    ScopedTextureTint(SDL_Texture *texture, Uint8 opacity) {
+        if (texture && SDL_GetTextureAlphaModFloat(texture, &previous.a)) {
+            target = texture;
+            alphaOnly = true;
+            SDL_SetTextureAlphaMod(target, opacity);
+        }
+    }
+
+    ScopedTextureTint(const ScopedTextureTint &) = delete;
+    ScopedTextureTint &operator=(const ScopedTextureTint &) = delete;
+
+    ~ScopedTextureTint() {
+        if (target) {
+            if (!alphaOnly) {
+                SDL_SetTextureColorModFloat(target, previous.r, previous.g, previous.b);
+            }
+            SDL_SetTextureAlphaModFloat(target, previous.a);
+        }
+    }
+
+  private:
+    SDL_Texture *target = nullptr;
+    SDL_FColor previous{};
+    bool alphaOnly = false;
+};
 
 inline bool containsTextureRect(const SDL_Rect &bounds, const SDL_Rect &target) {
     return target.x >= bounds.x && target.y >= bounds.y &&
@@ -47,9 +88,8 @@ inline bool canPrescaleTile(SDL_Renderer *renderer, const SDL_Rect &target) {
     SDL_RendererLogicalPresentation presentation{};
     if (!name || SDL_strcmp(name, "software") != 0 ||
         !SDL_GetRenderLogicalPresentation(renderer, &logicalWidth, &logicalHeight, &presentation) ||
-        presentation != SDL_LOGICAL_PRESENTATION_DISABLED ||
-        !SDL_GetRenderScale(renderer, &scaleX, &scaleY) || !SDL_GetRenderViewport(renderer, &viewport) ||
-        !SDL_GetRenderOutputSize(renderer, &outputWidth, &outputHeight))
+        presentation != SDL_LOGICAL_PRESENTATION_DISABLED || !SDL_GetRenderScale(renderer, &scaleX, &scaleY) ||
+        !SDL_GetRenderViewport(renderer, &viewport) || !SDL_GetRenderOutputSize(renderer, &outputWidth, &outputHeight))
         return false;
     if (SDL_GetRenderTarget(renderer) || scaleX != 1.0f || scaleY != 1.0f || viewport.x != 0 || viewport.y != 0)
         return false;
@@ -72,14 +112,23 @@ inline bool texturePrescaleCompatible(SDL_Texture *texture) {
     Uint8 red = 0, green = 0, blue = 0, alpha = 0;
     constexpr auto nearest = SDL_SCALEMODE_NEAREST;
     return succeeded(SDL_GetTextureScaleMode(texture, &mode)) && mode == nearest &&
-           succeeded(SDL_GetTextureColorMod(texture, &red, &green, &blue)) &&
-           red == 255 && green == 255 && blue == 255 &&
-           succeeded(SDL_GetTextureAlphaMod(texture, &alpha)) && alpha == 255 &&
+           succeeded(SDL_GetTextureColorMod(texture, &red, &green, &blue)) && red == 255 && green == 255 &&
+           blue == 255 && succeeded(SDL_GetTextureAlphaMod(texture, &alpha)) && alpha == 255 &&
            succeeded(SDL_GetTextureBlendMode(texture, &blend)) && blend == SDL_BLENDMODE_BLEND;
 }
 
-inline SurfacePtr loadImage(const char *path) {
-    return SurfacePtr(IMG_Load(path));
+inline SurfacePtr loadImage(const char *path) { return SurfacePtr(IMG_Load(path)); }
+
+inline bool setWindowIcon(SDL_Window *window, const std::string &path) {
+    if (!window || path.empty()) {
+        return false;
+    }
+    const auto *driver = SDL_GetCurrentVideoDriver();
+    if (!driver || SDL_strcmp(driver, "dummy") == 0 || SDL_strcmp(driver, "offscreen") == 0) {
+        return false;
+    }
+    auto icon = loadImage(path.c_str());
+    return icon && SDL_SetWindowIcon(window, icon.get());
 }
 
 inline bool blitNearest(SDL_Surface *source, SDL_Surface *target) {

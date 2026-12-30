@@ -16,6 +16,7 @@ You should have received a copy of the GNU General Public License
 along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 #include "CStatsGraphicsObject.h"
+#include "gui/CStatsGraphicsUtil.h"
 #include "core/CMap.h"
 #include "core/CScript.h"
 #include "core/CUtil.h"

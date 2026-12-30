@@ -138,7 +138,7 @@ class CParentLayout : public CLayout {
     CParentLayout();
 };
 
-// TODO: remove
+// Default grid layout for proxy targets and the base for map-specific proxy positioning.
 class CProxyGraphicsLayout : public CLayout {
     V_META(CProxyGraphicsLayout, CLayout, V_PROPERTY(CProxyGraphicsLayout, int, tileSize, getTileSize, setTileSize))
   public:

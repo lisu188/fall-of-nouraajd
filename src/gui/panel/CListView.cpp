@@ -26,6 +26,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "gui/CGui.h"
 #include "gui/CGuiTasks.h"
 #include "gui/CLayout.h"
+#include "gui/CSdlTexture.h"
 #include "gui/CTextureCache.h"
 #include "gui/CTextManager.h"
 #include "gui/CUiTheme.h"
@@ -36,6 +37,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "object/CQuest.h"
 #include <cctype>
 #include <concepts>
+#include <optional>
 #include <vfunctional.h>
 #include <cstdlib>
 #include <exception>
@@ -131,21 +133,17 @@ SDL_Rect CListView::drawItemTray(const std::shared_ptr<CGui> &gui, SDL_Rect boun
 
     // Empty recesses are part of the tray, with no item proxies, focus stops or callbacks.
     auto wood = gui->getTextureCache()->getTileTexture("images/item.png", {0, 0, edge, edge});
-    Uint8 opacity = 255;
-    if (wood)
-        SDL_GetTextureAlphaMod(wood, &opacity);
+    std::optional<fn::sdl::ScopedTextureTint> emptySlotTint;
     for (int i = 0; i < columns * visibleRows; ++i) {
         const SDL_Rect slot{bounds.x + i % columns * cell + gap, bounds.y + i / columns * cell + gap, edge, edge};
         if (wood) {
             if (i == occupied)
-                SDL_SetTextureAlphaMod(wood, contrast ? 85 : 128);
+                emptySlotTint.emplace(wood, static_cast<Uint8>(contrast ? 85 : 128));
             gui->getRenderContext().copy(wood, nullptr, slot);
         }
         if (contrast || !wood)
             UiTheme::stroke(renderer, slot, i < occupied ? UiTheme::Ivory : UiTheme::Border);
     }
-    if (wood && occupied < columns * visibleRows)
-        SDL_SetTextureAlphaMod(wood, opacity);
     UiTheme::stroke(renderer, bounds, UiTheme::Border);
     return bounds;
 }
@@ -501,22 +499,8 @@ std::shared_ptr<const CListView::CollectionIndex> CListView::calculateIndices(co
     return index;
 }
 
-std::shared_ptr<SDL_Rect> CListView::calculateIndexPosition(const std::shared_ptr<CGui> &gui,
-                                                            const std::shared_ptr<SDL_Rect> &loc, int index) {
-    const int cell = getCellSize(gui);
-    const int width = rows ? loc->w : cell;
-    return CUtil::rect(width * (index % getSizeX(gui)) + loc->x, cell * (index / getSizeX(gui)) + loc->y, width, cell);
-}
-
-bool CListView::isOversized(const std::shared_ptr<CGui> &gui) {
-    const int itemTypeCount = getItemTypesCount(gui);
-    clampShift(gui, itemTypeCount);
-    return isOversizedForCount(gui, itemTypeCount);
-}
-
 int CListView::getItemTypesCount(const std::shared_ptr<CGui> &gui) { return calculateIndices(gui)->typeCount; }
 
-// TODO: sizes should be calculated dynamically based on preferences
 int CListView::getSizeX(std::shared_ptr<CGui> gui) {
     if (rows)
         return 1;
@@ -525,7 +509,6 @@ int CListView::getSizeX(std::shared_ptr<CGui> gui) {
                                 : std::max(1, getLayout()->getRect(this->ptr<CListView>())->w / safeTileSize);
 }
 
-// TODO: sizes should be calculated dynamically based on preferences
 int CListView::getSizeY(std::shared_ptr<CGui> gui) {
     const int safeTileSize = getCellSize(gui);
     if (rows)

@@ -85,7 +85,5 @@ Coords::Direction CUtil::getDirection(Coords coords) {
 }
 
 int CUtil::setRenderDrawColor(SDL_Renderer *renderer, SDL_Color color) {
-    return fn::sdl::succeeded(SDL_SAFE(SDL_SetRenderDrawColor(renderer, color.r, color.g, color.b, color.a))) ? 0 : -1;
+    return fn::sdl::succeeded(SDL_SAFE(fn::sdl::setDrawColor(renderer, color))) ? 0 : -1;
 }
-
-// TODO: implement drag_drop
