@@ -16,7 +16,13 @@ import weakref
 from unittest.mock import Mock, patch
 
 from scripts.build_baldurs_gate_city import compileDialogs, decodeCityData
-from scripts.build_baldurs_gate_city_dialogs import prepareStores, questDialogRows, renderCallbacks, storeDialogRows
+from scripts.build_baldurs_gate_city_dialogs import (
+    prepareStores,
+    questDialogRows,
+    renderCallbacks,
+    renderStoreCallbacks,
+    storeDialogRows,
+)
 from scripts.build_baldurs_gate_city_relocations import buildRelocations
 from tests.hook_flow_support import installHookFlows
 from tests.test_candlekeep_content import ModelMap, ModelObject, ModelPlayer
@@ -362,6 +368,13 @@ class CityModel:
 
 
 class BaldursGateCityContentTest(unittest.TestCase):
+    def testGeneratedDialogCallbacksMatchTheCityScript(self):
+        source = json.loads((ROOT / "tests/fixtures/baldurs_gate_city_source.json").read_text(encoding="utf-8"))
+        callbacks = renderCallbacks(DOCUMENT) + "\n" + renderStoreCallbacks(source.get("stores", {}))
+        script = SCRIPT.read_text(encoding="utf-8")
+        block = script.split("        # QUEST_CALLBACKS_BEGIN\n", 1)[1].split("        # QUEST_CALLBACKS_END", 1)[0]
+        self.assertEqual(callbacks + "\n", block)
+
     def testCityFrameUsesTheAuthoredNameAtCreationAndAfterVerifiedLoad(self):
         model = CityModel()
         authored = json.loads((ROOT / "res/maps/baldursGate/map.json").read_text(encoding="utf-8"))
@@ -703,6 +716,7 @@ class BaldursGateCityContentTest(unittest.TestCase):
         self.assertTrue(dialog.questFentenShellsComplete())
         self.assertEqual({first, second}, set(actor.getItems()))
         self.assertEqual(gold + 250, model.player.getGold())
+
     def testCityItemNameUsesTheIdentifiedThenUnidentifiedNameThenSourceCode(self):
         from scripts.build_baldurs_gate_city import nativeItem
 
@@ -1728,7 +1742,9 @@ class BaldursGateCityContentTest(unittest.TestCase):
         model, dialog = self.palaceModel()
         self.assertTrue(dialog.acceptDucalPalace())
         model.game_map.setBoolProperty("plugin_cityFlag_assassinsExposed", True)
-        with patch.object(model.clock, "getObjectProperty", side_effect=AssertionError("absent native object property")):
+        with patch.object(
+            model.clock, "getObjectProperty", side_effect=AssertionError("absent native object property")
+        ):
             self.assertFalse(dialog.canQuestDucalPalaceComplete())
         audit = json.loads((ROOT / "tests/fixtures/baldurs_gate_palace_scene_audit.json").read_text(encoding="utf-8"))
         replacements = []

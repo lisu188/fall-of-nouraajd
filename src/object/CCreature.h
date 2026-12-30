@@ -151,6 +151,8 @@ class CCreature : public CMapObject, public CMoveable, public CVisitable {
 
     void addAction(std::shared_ptr<CInteraction> action);
 
+    bool hasEffectOfType(const std::shared_ptr<CEffect> &effect) const;
+
     void addEffect(std::shared_ptr<CEffect> effect);
 
     void removeEffect(std::shared_ptr<CEffect> effect);
@@ -365,6 +367,8 @@ class CCreature : public CMapObject, public CMoveable, public CVisitable {
     virtual void levelUp();
 
   private:
+    void clampResourcesToMax(const std::shared_ptr<CStats> &removedBonus = nullptr);
+
     void updateEffectOwnerContext(const std::shared_ptr<CGame> &game);
 
     void releaseEffectReferences();

@@ -99,6 +99,13 @@ void CGameTradePanel::renderObject(std::shared_ptr<CGui> gui, std::shared_ptr<SD
     CGamePanel::renderObject(gui, rect, frameTime);
 }
 
+bool CGameTradePanel::canAddPurchase(const std::shared_ptr<CItem> &item) const {
+    return market && inspectedFromMarket && item && market->getItems().contains(item) &&
+           market->getSellCost(item) > 0 &&
+           std::none_of(selectedMarket.begin(), selectedMarket.end(),
+                        [&item](const auto &selected) { return CGameObject::sameInstance(selected.lock(), item); });
+}
+
 void CGameTradePanel::updateActionAvailability(const std::shared_ptr<CGui> &gui) {
     auto player = gui && gui->getGame() && gui->getGame()->getMap() ? gui->getGame()->getMap()->getPlayer() : nullptr;
     auto item = inspectedItem.lock();
@@ -107,15 +114,7 @@ void CGameTradePanel::updateActionAvailability(const std::shared_ptr<CGui> &gui)
                          std::any_of(saleStack.begin(), saleStack.end(), [this](const auto &copy) {
                              return market->getBuyCost(copy) > 0 && !isInventorySelected(copy);
                          });
-    bool addPurchase = false;
-    if (market && player && inspectedFromMarket && item) {
-        for (const auto &copy : market->getItems()) {
-            if (copy->getTypeId() == item->getTypeId() && market->getSellCost(copy) > 0 &&
-                std::none_of(selectedMarket.begin(), selectedMarket.end(),
-                             [copy](const auto &selected) { return CGameObject::sameInstance(selected.lock(), copy); }))
-                addPurchase = true;
-        }
-    }
+    const bool addPurchase = player && canAddPurchase(item);
     ManagementActions::updateButtons(
         this->ptr<CGameGraphicsObject>(),
         {{"addSelectedForSale", addSale},
@@ -430,20 +429,16 @@ void CGameTradePanel::addSelectedForPurchase(std::shared_ptr<CGui> gui) {
         actionMessage = "Select an item from the merchant first.";
         return;
     }
-    for (const auto &candidate : market->getItems()) {
-        if (candidate->getTypeId() == item->getTypeId() &&
-            std::none_of(selectedMarket.begin(), selectedMarket.end(), [candidate](const auto &selection) {
-                return CGameObject::sameInstance(selection.lock(), candidate);
-            })) {
-            selectedMarket.push_back(candidate);
-            actionMessage.clear();
-            details.reset();
-            updateActionAvailability(gui);
-            refreshViews();
-            return;
-        }
+    if (!canAddPurchase(item)) {
+        actionMessage = "This item is unavailable or already in your basket.";
+        updateActionAvailability(gui);
+        return;
     }
-    actionMessage = "No more copies are in stock.";
+    selectedMarket.push_back(item);
+    actionMessage.clear();
+    details.reset();
+    updateActionAvailability(gui);
+    refreshViews();
 }
 
 void CGameTradePanel::clearSelection(std::shared_ptr<CGui> gui) {

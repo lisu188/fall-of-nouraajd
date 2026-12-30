@@ -92,6 +92,8 @@ void CItem::onUse(std::shared_ptr<CGameEvent> event) {
     }
 }
 
+bool CItem::isQuestEquipmentLocked() { return hasTag(CTag::Quest) && !getBoolProperty("plugin_questEquippable"); }
+
 int CItem::getPower() const { return power; }
 
 void CItem::setPower(int value) { power = value; }

@@ -54,6 +54,32 @@ def sourceActors(config):
     }
 
 
+def projectCompanionOptions(config):
+    """The frozen snapshots predate availability checks for the five recruitable actors."""
+    expected = {
+        "recruit": "canAskAboutRecruitment",
+        "dismiss": "canManageCompanion",
+        "inspectCompanion": "canManageCompanion",
+        "takeCompanionItem": "canTakeCompanionItem",
+    }
+    for actor in (1, 13, 15, 16, 19):
+        name = f"cityCampaignNpc{actor}Dialog"
+        config[name] = deepcopy(config[name])
+        states = config[name]["properties"]["states"]
+        (entry,) = [row["properties"] for row in states if row["properties"]["stateId"] == "ENTRY"]
+        seen = set()
+        for option in entry["options"]:
+            props = option["properties"]
+            action = props.get("action")
+            if action not in expected:
+                continue
+            if action in seen or props.pop("condition", None) != expected[action]:
+                raise ValueError(f"Unreviewed companion condition for {name} {action}")
+            seen.add(action)
+        if seen != expected.keys():
+            raise ValueError(f"Missing companion options for {name}")
+
+
 def projectReviewedCityChanges(config):
     """Project the patrol and Eltan reports back to the appearance baseline at b8437d06."""
     custody = config["cityCustody"]["properties"]
@@ -225,12 +251,15 @@ def projectCharmScroll(config):
     scroll["class"] = "CItem"
     props = scroll["properties"]
     del props["plugin_cityCharmProfiles"], props["plugin_cityCharmProtection"]
-    props["description"] = "A city possession converted to native item rules. Its source identity and ownership persist."
+    props["description"] = (
+        "A city possession converted to native item rules. Its source identity and ownership persist."
+    )
 
 
 def withoutAppearance(document, config, geometry, dialogs, *, standalone=None):
     document, config = deepcopy(document), deepcopy(config)
     projectReviewedCityChanges(config)
+    projectCompanionOptions(config)
     projectCharmScroll(config)
     projectPalaceAndMaze(config, standalone)
     projectMaltzShop(config)
@@ -542,6 +571,21 @@ class BaldursGateCityAppearanceTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, key):
                     projectInteriorNames(config, geometry, dialogs)
 
+    def testFrozenCompanionReviewRejectsMissingSwappedAndDuplicatedConditions(self):
+        for mutation in ("missing", "swapped", "duplicate"):
+            with self.subTest(mutation=mutation):
+                config = deepcopy(self.config)
+                options = config["cityCampaignNpc13Dialog"]["properties"]["states"][0]["properties"]["options"]
+                (transfer,) = [row for row in options if row["properties"].get("action") == "takeCompanionItem"]
+                if mutation == "missing":
+                    options.remove(transfer)
+                elif mutation == "swapped":
+                    transfer["properties"]["condition"] = "canAskAboutRecruitment"
+                else:
+                    options.append(deepcopy(transfer))
+                with self.assertRaisesRegex(ValueError, "companion"):
+                    projectCompanionOptions(config)
+
     def testAppearanceProjectionRejectsUnreviewedCustodyAndEltanChanges(self):
         names = ("cityCustody", "cityClock", "cityAr0608ScriptActorDeltanDialog", "cityAr0608ScriptActorDeltan2Dialog")
         for owner, field, before, after in (
@@ -555,6 +599,7 @@ class BaldursGateCityAppearanceTest(unittest.TestCase):
                 props[field] = props[field].replace(before, after)
                 with self.assertRaises(ValueError):
                     projectReviewedCityChanges(config)
+
     def testCharmScrollProjectionRejectsChangedProfiles(self):
         scroll = deepcopy(self.config["cityItemScrl69"])
         scroll["properties"]["plugin_cityCharmProfiles"] = "{}"

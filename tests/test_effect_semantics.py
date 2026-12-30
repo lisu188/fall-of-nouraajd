@@ -799,6 +799,56 @@ class EffectSemanticRuntimeTest(unittest.TestCase):
                 self.assertEqual([], list(target.getEffects()))
                 self.assertEqual(baseline, self.values(target))
 
+    def testUnarmedStrikeDoesNotSpendManaOrTriggerAnAttack(self):
+        player = self.gameMap.getPlayer()
+        victim = self.actor("unarmedTarget")
+        strike = next(action for action in player.getEffectiveInteractions() if action.getTypeId() == "Strike")
+        weapon = player.getWeapon()
+        self.assertIsNotNone(weapon)
+        player.equipItem("0", None)
+        player.setMana(50)
+        before = victim.getHp()
+        player.useAction(strike, victim)
+        strike.onAction(player, victim)
+        self.assertEqual((50, before), (player.getMana(), victim.getHp()))
+        player.equipItem("0", weapon)
+        player.useAction(strike, victim)
+        self.assertEqual(25, player.getMana())
+
+    def testBarrierCanOnlyBePaidForAgainAfterExpiry(self):
+        player = self.gameMap.getPlayer()
+        victim = self.actor("barrierTarget")
+        player.addExp(1000)
+        barrier = next(action for action in player.getEffectiveInteractions() if action.getTypeId() == "Barrier")
+        player.setMana(105)
+        player.useAction(barrier, victim)
+        self.assertEqual(88, player.getMana())
+        effect = next(e for e in player.getEffects() if e.getTypeId() == "BarrierEffect")
+        self.engine.CFightHandler.applyEffects(player)
+        remaining = effect.getTimeLeft()
+        player.useAction(barrier, victim)
+        barrier.onAction(player, victim)
+        self.assertEqual(88, player.getMana())
+        self.assertEqual([effect], list(player.getEffects()))
+        self.assertEqual(remaining, effect.getTimeLeft())
+        for _ in range(remaining + 1):
+            self.engine.CFightHandler.applyEffects(player)
+        self.assertFalse(player.getEffects())
+        player.useAction(barrier, victim)
+        self.assertEqual(71, player.getMana())
+        self.assertEqual(1, len(player.getEffects()))
+
+    def testChloroformUsesExactQuarterHealthOnEveryTick(self):
+        player = self.gameMap.getPlayer()
+        caster = self.actor("chloroformCaster")
+        self.game.createObject("Chloroform").onAction(caster, player)
+        effect = next(e for e in player.getEffects() if e.getTypeId() == "ChloroformEffect")
+        self.assertEqual(70, player.getHpMax())
+        for hp, stunned in ((19, False), (18, False), (17, True), (18, False)):
+            player.setHp(hp)
+            self.engine.CFightHandler.applyEffects(player)
+            self.assertEqual(stunned, effect.hasTag(self.engine.CTag.STUN), hp)
+
     def testUnaffordableCastsCannotSpendManaDamageOrAttachAnEffect(self):
         for action_id, _, cost, _, _ in CONTRACTS:
             with self.subTest(action=action_id):

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import io
 import tempfile
 import unittest
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -157,6 +158,36 @@ class CoverageReportTest(unittest.TestCase):
             self.assertEqual(0, covered)
             self.assertAlmostEqual(100.0, pct)
             self.assertAlmostEqual(100.0, summary[0]["percentage"])
+
+    def testGateRejectsReportsWithNoEligibleLines(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "src").mkdir()
+            argv = [
+                "coverage_report.py",
+                "--root",
+                directory,
+                "--build-dir",
+                directory,
+                "--report-dir",
+                str(root / "output"),
+                "--min-line",
+                "90",
+                "--include-prefix",
+                "src",
+            ]
+            outside = {"file": "tests/unit.cpp", "lines": [{"line_number": 1, "count": 1}]}
+            for source in ([], [{"file": "src/empty.h", "lines": []}]):
+                reports = [{"files": [outside, *source]}]
+                with (
+                    self.subTest(source=source),
+                    mock.patch("sys.argv", argv),
+                    mock.patch.object(coverage_report, "collect_gcov_reports", return_value=reports),
+                    mock.patch("sys.stderr", new_callable=io.StringIO) as error,
+                ):
+                    self.assertEqual(2, coverage_report.main())
+                    self.assertIn("no eligible", error.getvalue())
+                    self.assertFalse((root / "output" / "coverage.txt").exists())
 
     def test_preview_lines_truncates_after_twenty(self) -> None:
         self.assertEqual("-", coverage_report.preview_lines([]))

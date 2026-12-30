@@ -1020,6 +1020,8 @@ def addDucalCaptive(source, facts, config, place, usablePosition):
             state("CHARMED", "I am only a captive. They tell me nothing.", option(0, "Leave.")),
         ],
     )
+
+
 def voletaDialogStates(classic, utilities):
     states = []
     for index, row in enumerate(classic["states"]):
@@ -1058,7 +1060,9 @@ def compileCity(source, quests=None):
     container_types = json.loads(CONTAINER_TYPES.read_text(encoding="utf-8"))["areas"]
     if source["areas"].keys() != container_types.keys():
         raise ValueError("City areas differ from the audited container records")
-    palace_original = json.loads((ROOT / "tests/fixtures/baldurs_gate_palace_original.json").read_text(encoding="utf-8"))
+    palace_original = json.loads(
+        (ROOT / "tests/fixtures/baldurs_gate_palace_original.json").read_text(encoding="utf-8")
+    )
     original_dukes = palace_original["original"]["dukes"]
     custody_source = json.loads(CUSTODY_SOURCE.read_text(encoding="utf-8"))
     prepareCustodyActors(source, custody_source)
@@ -2040,7 +2044,9 @@ def compileDialogs(config, quests):
             )
         if class_id == "BaldursGateStart":
             options.extend(
-                definition("CDialogOption", text=label, action=action, condition="canRecordScarHistory", nextStateId="ENTRY")
+                definition(
+                    "CDialogOption", text=label, action=action, condition="canRecordScarHistory", nextStateId="ENTRY"
+                )
                 for label, action in (
                     ("Earlier history: I denied involvement at Nashkel when Scar asked.", "historyScarDenied"),
                     ("Earlier history: I turned down Scar's offer at the bridge.", "historyScarDeclined"),

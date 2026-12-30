@@ -544,6 +544,7 @@
   "barrowCrown": {
     "class": "CHelmet",
     "properties": {
+      "plugin_questEquippable": true,
       "animation": "images/items/helmets/crownofnightmares",
       "label": "Crown of the Barrow-Warlord",
       "description": "The grave-crown of the dead king under the March, black iron set with plague-pearls. It gifts a warlord's command of mind and killing edge, but it crowns whoever digs it up as the cult intends, and it will not leave the brow until the curse is broken.",

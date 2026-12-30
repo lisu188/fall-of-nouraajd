@@ -60,7 +60,7 @@ inline void updateButtons(const std::shared_ptr<CGameGraphicsObject> &root,
 inline std::string itemUseReason(const std::shared_ptr<CPlayer> &player, const std::shared_ptr<CItem> &item) {
     if (!player || !item || !player->hasInInventory(item))
         return "Select an item from your bag.";
-    if (item->hasTag(CTag::Quest))
+    if (item->hasTag(CTag::Quest) && !item->getBoolProperty("plugin_questUsable"))
         return "Quest item - kept for your journey.";
     const bool restoresHealth = item->hasTag(CTag::Heal);
     const bool restoresMana = item->hasTag(CTag::Mana);
@@ -75,14 +75,14 @@ inline std::string itemUseReason(const std::shared_ptr<CPlayer> &player, const s
 
 inline std::string equipReason(const std::shared_ptr<CPlayer> &player, const std::shared_ptr<CItem> &item,
                                const std::string &slot) {
-    if (!player || !item || !player->hasInInventory(item) || item->hasTag(CTag::Quest))
+    if (!player || !item || !player->hasInInventory(item) || item->isQuestEquipmentLocked())
         return "Select equipment from your bag.";
     if (slot.empty())
         return "This item cannot be equipped.";
     auto current = player->getItemAtSlot(slot);
     if (current && current->hasTag(CTag::Cursed))
         return "The equipped item is cursed. Lift its curse before replacing it.";
-    if (current && current->hasTag(CTag::Quest))
+    if (current && current->isQuestEquipmentLocked())
         return "Quest equipment cannot be replaced.";
     for (const auto &[otherSlot, otherItem] : player->getEquipped()) {
         if (otherItem && otherSlot != slot && otherItem->getCoveredSlots().contains(slot))

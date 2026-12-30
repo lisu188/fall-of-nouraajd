@@ -336,6 +336,8 @@ def beforeMaltzShop(dialog):
     if hashlib.sha256(canonical).hexdigest() != "054a668bb3b527c493025d4115d45aba3392de04998bd07fee8bd56d6f6ac1f1":
         raise ValueError("Maltz's reviewed STO1112 dialogue changed")
     return copy.deepcopy(previousMaltzDialog())
+
+
 def beforeVoletaMazeChoices(dialog):
     """Project the reviewed nine-state maze conversation onto its original one-state menu."""
     canonical = json.dumps(dialog, sort_keys=True, separators=(",", ":")).encode()
@@ -478,8 +480,9 @@ def poisonSourceContentFacts(config, source, document, dialogue, followup):
         and name not in new_dialogues
     }
     # The original AR0111 placement has its own dialogue, separate from the poison quest's frozen set.
-    from tests.test_baldurs_gate_city_appearances import verifiedMaltzDefinitions
+    from tests.test_baldurs_gate_city_appearances import projectCompanionOptions, verifiedMaltzDefinitions
 
+    projectCompanionOptions(legacy)
     verifiedMaltzDefinitions(config)
     legacy["cityAr0803Actor1Dialog"] = beforeMaltzShop(legacy["cityAr0803Actor1Dialog"])
     captive = legacy.pop("cityAr0111Actor4Dialog", None)
@@ -1442,6 +1445,7 @@ class DialogueContentTest(unittest.TestCase):
         changed[1]["properties"]["questIds"] = "cityEltanIronThroneQuest,cityRescueEltanQuest"
         with self.assertRaises(ValueError):
             beforeEltanReports(*changed)
+
     def testVoletaProjectionPreservesTheOriginalMenuAndRejectsChangedMazeChoices(self):
         dialog = readJson("res/maps/baldursGate/config.json")["cityAr0146Actor8Dialog"]
         original = beforeVoletaMazeChoices(dialog)

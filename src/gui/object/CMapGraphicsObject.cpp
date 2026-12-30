@@ -110,6 +110,54 @@ class CMapMotionLayout : public CLayout {
     Coords offset;
 };
 
+// Each proxy paints its own half, so clipping, scrolling and camera interpolation
+// use exactly the same rectangle as the floor. The overlay has no input handlers.
+class CWallOverlay final : public CGameGraphicsObject {
+  public:
+    explicit CWallOverlay(std::uint8_t sides) : sides(sides) {
+        setLayout(std::make_shared<CParentLayout>());
+        setPriority(3);
+    }
+
+    void renderObject(std::shared_ptr<CGui> gui, std::shared_ptr<SDL_Rect> cell, int) override {
+        auto renderer = gui->getRenderer();
+        SDL_Color saved{};
+        if (!renderer || cell->w <= 0 || cell->h <= 0 ||
+            !SDL_GetRenderDrawColor(renderer, &saved.r, &saved.g, &saved.b, &saved.a))
+            return;
+        const auto depth = std::max(1, std::min(cell->w, cell->h) / 10);
+        auto draw = [&](CNavigationWalls::Side side, bool vertical, bool far) {
+            if (!(sides & side))
+                return;
+            const int length = vertical ? cell->h : cell->w;
+            auto band = [&](int start, int span, int thickness, SDL_Color color) {
+                if (thickness <= 0 || span <= 0)
+                    return;
+                const int offset = far ? (vertical ? cell->w : cell->h) - thickness : 0;
+                const SDL_Rect strip = vertical ? SDL_Rect{cell->x + offset, cell->y + start, thickness, span}
+                                                : SDL_Rect{cell->x + start, cell->y + offset, span, thickness};
+                SDL_SetRenderDrawColor(renderer, color.r, color.g, color.b, color.a);
+                fn::sdl::fillRect(renderer, &strip);
+            };
+            band(0, length, depth, {25, 21, 21, 255});
+            for (int i = 0; i < 3; ++i) {
+                const int start = i * length / 3;
+                const int span = (i + 1) * length / 3 - start - 1;
+                band(start, span, depth - 1, far ? SDL_Color{180, 158, 118, 255} : SDL_Color{68, 55, 42, 255});
+                band(start, span, depth - 2, {111, 95, 74, 255});
+            }
+        };
+        draw(CNavigationWalls::North, false, false);
+        draw(CNavigationWalls::South, false, true);
+        draw(CNavigationWalls::West, true, false);
+        draw(CNavigationWalls::East, true, true);
+        SDL_SetRenderDrawColor(renderer, saved.r, saved.g, saved.b, saved.a);
+    }
+
+  private:
+    std::uint8_t sides;
+};
+
 std::shared_ptr<CAnimation> clone_proxy_animation(const std::shared_ptr<CGui> &gui,
                                                   const std::shared_ptr<CAnimation> &cached) {
     auto animation = gui->getGame()->createObject<CAnimation>(cached->meta()->name());
@@ -198,6 +246,14 @@ std::list<std::shared_ptr<CGameGraphicsObject>> CMapGraphicsObject::getProxiedOb
                 return false;
             }));
     }
+
+    const auto walls = map->navigationWallsAt(actualCoords);
+    if (walls != slot.wallSides) {
+        slot.partition = walls ? std::make_shared<CWallOverlay>(walls) : nullptr;
+        slot.wallSides = walls;
+    }
+    if (slot.partition)
+        return_val.push_back(slot.partition);
 
     auto objects = map->getObjectsAtCoords(actualCoords);
     if (slot.objects.size() != objects.size()) {
@@ -416,6 +472,10 @@ vstd::task<void> CMapGraphicsObject::travelAsync(std::shared_ptr<CGui> gui, bool
                 singleTurn = order.singleTurn;
                 wait = order.wait;
                 const auto destination = order.relative ? player->getCoords() + order.destination : order.destination;
+                if (order.relative && map->isNavigationBlocked(player->getCoords(), destination)) {
+                    gui->notify("That destination is not reachable.");
+                    break;
+                }
                 request = controller->getRequestSerial() + (controller->getMovementSuspended() ? 0 : 1);
                 self->pendingSearch.emplace();
                 co_await controller->setTargetAsync(player, destination, self->pendingSearch->get_token());

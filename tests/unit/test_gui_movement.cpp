@@ -809,6 +809,38 @@ void testMapWaitsForEachActorPresentationBeforeArrivalAndNextActor() {
                     "each released actor runs its arrival hooks once and clears its pending origin");
 }
 
+void testWallStopsDirectPlannedAndDeferredSteps() {
+    MovementFixture fixture;
+    const auto actor = fixture.actors.front();
+    const auto origin = actor->getCoords();
+    const auto install = [&] { fixture.map->setNavigationWalls({{1, 0, 0, 2, 0}}); };
+    install();
+    actor->moveTo(origin + EAST);
+    expect_true(actor->getCoords() == origin && actor->arrivals == 0,
+                "a registered creature cannot step straight through a partition");
+    fixture.map->move();
+    expect_true(actor->getCoords() == origin && actor->arrivals == 0, "a fixed controller cannot bypass the partition");
+    fixture.map->setNavigationWalls({});
+    auto probe = std::make_shared<BatchLifecycleProbe>();
+    auto movement =
+        fixture.game->getContext()->spawnTask(fixture.map->movePresentedAsync(lifecyclePresentation(probe)));
+    auto loop = vstd::event_loop<>::instance();
+    loop->runUntilIdle();
+    expect_true(!movement.finished() && probe->beforeCalls == 1, "the submitted step is awaiting presentation");
+    install();
+    probe->allowBefore = probe->allowFinish = true;
+    loop->runUntilIdle();
+    expect_true(movement.finished() && probe->presented == 0 && actor->getCoords() == origin && actor->arrivals == 0 &&
+                    !actor->getPendingMoveOrigin(),
+                "a wall installed during presentation cancels the planned crossing before arrival");
+    if (movement.finished())
+        movement.get();
+    fixture.map->setNavigationWalls({});
+    fixture.map->move();
+    expect_true(actor->getCoords() == origin + EAST && actor->arrivals == 1,
+                "a later ordinary step still commits exactly once");
+}
+
 void testEmptyPresenterPreservesHeadlessTurnsWithoutFrames() {
     for (bool attachedGui : {false, true}) {
         MovementFixture fixture(3);
@@ -1020,6 +1052,7 @@ int main(int argc, char **argv) {
     testNearbyAndWrappedGuiPathsKeepOrderedAnimationIntervals();
     testGuiBatchCancellationAndStaleContextClearEveryOverlay();
     testPlayerArrivalFootprintClearsBeforeLaterActorBatchFinishes();
+    testWallStopsDirectPlannedAndDeferredSteps();
     testEmptyPresenterPreservesHeadlessTurnsWithoutFrames();
     testPendingGuiMovementDoesNotRetainTheGameOwner();
     testStalePresentationNeverDispatchesOldArrival();
