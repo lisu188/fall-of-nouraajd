@@ -125,9 +125,9 @@ class BindingSourceLayoutTest(unittest.TestCase):
         tokens = registrationTokens(registrationBody(source, "bindFoundationAndSession"))
         keys = registrationTokens("""
         .def_readwrite("sourceInstanceId", &CMapTransitionRequest::sourceInstanceId,
-                       "Override the key used to retain the departing map. None uses returnAnchor.")
+            "Override the key used to retain the departing map. None uses returnAnchor.")
         .def_readwrite("targetInstanceId", &CMapTransitionRequest::targetInstanceId,
-                       "Reuse only this instance when set. None preserves the shared anchor and default fallback.")
+            "Reuse only this instance when set. None preserves the shared anchor and default fallback.")
             """)
         self.assertEqual(1, tokens.count(keys))
         revised = '"Optional player placement. None uses the retained return point or the map entry."'
@@ -139,26 +139,48 @@ class BindingSourceLayoutTest(unittest.TestCase):
             hashlib.sha256(restored.encode()).hexdigest(),
         )
 
-    def testPresentedMapTurnBindingsPreserveEveryOriginalWorldRegistrationToken(self):
+    def worldTokensBeforeNavigationWalls(self):
         source = (ROOT / "src/core/bindings/CModuleWorld.cpp").read_text(encoding="utf-8")
         tokens = registrationTokens(registrationBody(source, "bindGraphicsAndWorld"))
+        setter = registrationTokens("""
+            .def("setNavigationWalls", &CMap::setNavigationWalls,
+                "Replace two-way walls [x, y, z, otherX, otherY] between cardinal neighbors in one map copy. "
+                "Reinstall on load.")
+            """)
+        revision = registrationTokens("""
+            .def("getNavigationRevision", &CMap::getNavigationRevision,
+                "Return the revision counter for registered navigation edges and walls.")
+            """)
+        self.assertEqual(1, tokens.count(setter))
+        self.assertEqual(1, tokens.count(revision))
+        previous = revision.replace("edges and walls.", "edges.")
+        return tokens.replace(setter, "", 1).replace(revision, previous, 1)
+
+    def testNavigationWallsPreserveEveryPriorWorldBindingExceptRevisionHelp(self):
+        self.assertEqual(
+            "31b141044a1df7c10a8bacfb099a171189c76f29059ae3bcd0b48fd71dbdfd12",
+            hashlib.sha256(self.worldTokensBeforeNavigationWalls().encode()).hexdigest(),
+        )
+
+    def testPresentedMapTurnBindingsPreserveEveryOriginalWorldRegistrationToken(self):
+        tokens = self.worldTokensBeforeNavigationWalls()
         for declaration in (
             """
         .def("setVerticalRoute", &CMap::setVerticalRoute, py::arg("owner"), py::arg("first"), py::arg("lastLevel"),
-             py::arg("bidirectional") = true, py::arg("movementCost") = 1,
-             "Connect consecutive declared floors at a column. Replace only this owner's edges and report a change.")
+            py::arg("bidirectional") = true, py::arg("movementCost") = 1,
+            "Connect consecutive declared floors at a column. Replace only this owner's edges and report a change.")
             """,
             """
         .def("addRandomEncounter",
-             [](CRngHandler &handler, const std::shared_ptr<CMap> &map, int x, int y, int z, int value,
+            [](CRngHandler &handler, const std::shared_ptr<CMap> &map, int x, int y, int z, int value,
                 bool keepTemplateMovement) {
-                 using Movement = CRngHandler::EncounterMovement;
-                 handler.addEncounterWithMovement(map, x, y, z, value,
+                using Movement = CRngHandler::EncounterMovement;
+                handler.addEncounterWithMovement(map, x, y, z, value,
                                             keepTemplateMovement ? Movement::FromTemplate : Movement::Random);
-             },
-             py::arg("map"), py::arg("x"), py::arg("y"), py::arg("z"), py::arg("value"), py::kw_only(),
-             py::arg("keepTemplateMovement"),
-             "Place a party sharing one affiliation. Keep authored movement on request without changing combat AI.")
+            },
+            py::arg("map"), py::arg("x"), py::arg("y"), py::arg("z"), py::arg("value"), py::kw_only(),
+            py::arg("keepTemplateMovement"),
+            "Place a party sharing one affiliation. Keep authored movement on request without changing combat AI.")
             """,
         ):
             addition = registrationTokens(declaration)
