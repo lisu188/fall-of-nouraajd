@@ -4627,6 +4627,44 @@ void test_gui_routes_mouse_motion_to_target_child() {
                 "mouse motion relative deltas should be preserved");
 }
 
+void testModalInterruptsBackgroundDragAndTextSearch() {
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
+    auto gui = std::make_shared<CGui>();
+    auto source = attach_mouse_recorder(gui);
+    auto search = std::make_shared<CListView>();
+    search->setLayout(fixed_layout(0, 0, 100, 100));
+    search->setSearchable(true);
+    gui->pushChild(search);
+    gui->focusWidget(search);
+    expect_true(search->keyboardEvent(gui, SDL_EVENT_KEY_DOWN, SDLK_SLASH) && search->isSearching(),
+                "the underlying search must be listening before the modal opens");
+    gui->startDragSession(source, std::make_shared<CGameObject>(), 3, 20, 30);
+    gui->capturePointer(source);
+    auto modal = attach_mouse_recorder(gui);
+    modal->setModal(true);
+
+    SDL_Event text{};
+    text.type = SDL_EVENT_TEXT_INPUT;
+    text.text.text = "m";
+    expect_true(gui->event(&text) && search->getViewState().query.empty(),
+                "text must not enter the background search while a modal is visible");
+    SDL_Event motion{};
+    motion.type = SDL_EVENT_MOUSE_MOTION;
+    motion.motion.x = 40;
+    motion.motion.y = 50;
+    expect_true(gui->event(&motion) && source->motion_count == 0 && modal->motion_count == 1 &&
+                    !gui->hasPointerCapture() && !gui->hasDragSession(),
+                "a modal must interrupt the previous drag and receive its own motion once");
+    gui->capturePointer(modal);
+    motion.motion.x = 300;
+    expect_true(gui->event(&motion) && modal->motion_count == 2 && gui->isPointerCapturedBy(modal),
+                "a modal may still capture its own pointer outside the panel");
+    gui->removeChild(modal);
+    expect_true(gui->event(&text) && search->getViewState().query == "m",
+                "a still-focused search can accept text again after the modal closes");
+}
+
 void test_gui_routes_mouse_button_up_without_drag_to_target_child() {
     SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
@@ -4687,44 +4725,6 @@ void test_gui_routes_window_leave_as_mouse_cancel() {
     expect_true(recorder->cancel_count == 1, "window leave should be routed as mouse cancellation");
     expect_true(recorder->last_type == SDL_EVENT_WINDOW_MOUSE_LEAVE,
                 "mouse cancel handler should receive the SDL event type");
-}
-
-void testModalInterruptsBackgroundDragAndTextSearch() {
-    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
-    SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
-    auto gui = std::make_shared<CGui>();
-    auto source = attach_mouse_recorder(gui);
-    auto search = std::make_shared<CListView>();
-    search->setLayout(fixed_layout(0, 0, 100, 100));
-    search->setSearchable(true);
-    gui->pushChild(search);
-    gui->focusWidget(search);
-    expect_true(search->keyboardEvent(gui, SDL_EVENT_KEY_DOWN, SDLK_SLASH) && search->isSearching(),
-                "the underlying search must be listening before the modal opens");
-    gui->startDragSession(source, std::make_shared<CGameObject>(), 3, 20, 30);
-    gui->capturePointer(source);
-    auto modal = attach_mouse_recorder(gui);
-    modal->setModal(true);
-
-    SDL_Event text{};
-    text.type = SDL_EVENT_TEXT_INPUT;
-    text.text.text = "m";
-    expect_true(gui->event(&text) && search->getViewState().query.empty(),
-                "text must not enter the background search while a modal is visible");
-    SDL_Event motion{};
-    motion.type = SDL_EVENT_MOUSE_MOTION;
-    motion.motion.x = 40;
-    motion.motion.y = 50;
-    expect_true(gui->event(&motion) && source->motion_count == 0 && modal->motion_count == 1 &&
-                    !gui->hasPointerCapture() && !gui->hasDragSession(),
-                "a modal must interrupt the previous drag and receive its own motion once");
-    gui->capturePointer(modal);
-    motion.motion.x = 300;
-    expect_true(gui->event(&motion) && modal->motion_count == 2 && gui->isPointerCapturedBy(modal),
-                "a modal may still capture its own pointer outside the panel");
-    gui->removeChild(modal);
-    expect_true(gui->event(&text) && search->getViewState().query == "m",
-                "a still-focused search can accept text again after the modal closes");
 }
 
 void test_gui_pointer_capture_routes_drag_release_and_clears_session() {
