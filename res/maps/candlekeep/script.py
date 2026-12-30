@@ -319,6 +319,9 @@ def load(self, context):
                 )
                 notify(self, "The identify scroll reveals the properties of " + target.getStringProperty("label") + ".")
             elif spell == "armor":
+                if any(effect.getTypeId() == "candlekeepArmorEffect" for effect in player.getEffects()):
+                    notify(self, "Your armor spell is still active. You keep the scroll.")
+                    return False
                 effect = self.getGame().createObject("candlekeepArmorEffect")
                 effect.setCaster(player)
                 effect.setVictim(player)

@@ -442,11 +442,47 @@ class McpEquipmentRuntimeTest(unittest.TestCase):
                 server.handles['questArmor'] = quest_armor
                 result = call('equipItem', '3', {'__handle__': 'questArmor'})
                 assert result['isError'] and 'quest-tagged' in result['structuredContent']['error'], result
+                player.equipItem("3", quest_armor)
                 assert quest_armor in player.getItems()
                 assert armor in player.getItems()
                 assert player.getItemAtSlot('3') is None
             finally:
                 instance.getContext().shutdown()
+            """)
+
+    def testMcpAllowsWearableQuestRewardsAndPreservesCurseAndOwnershipRules(self):
+        self.runChild("""
+            import mcp
+            from pathlib import Path
+            for map_name, reward in [
+                ("ninemarches", "ninefoldCrown"),
+                ("sunderedmarch", "barrowCrown"),
+                ("kadath", "onyxSignetOfNyarlathotep"),
+                ("vhulmarn", "tiaraOfTheDrownedTithe"),
+            ]:
+                instance = game.CGameLoader.loadGame()
+                try:
+                    game.CGameLoader.startGameWithPlayer(instance, map_name, "Warrior")
+                    player = instance.getMap().getPlayer()
+                    item = instance.createObject(reward)
+                    assert item.hasTag("quest"), reward
+                    player.addItem(item)
+                    server = mcp.EngineMcpServer(Path.cwd(), Path.cwd())
+                    server.handles.update(player=player, reward=item)
+                    result = server._engine_handle_call({
+                        "handle": "player", "method": "equipItem", "args": ["2", {"__handle__": "reward"}]
+                    })
+                    assert not result["isError"], result
+                    assert player.getItemAtSlot("2") is item and item not in player.getItems(), reward
+                    if item.hasTag("cursed"):
+                        player.equipItem("2", None)
+                        assert player.getItemAtSlot("2") is item and item not in player.getItems(), reward
+                        item.removeTag("cursed")
+                    player.equipItem("2", None)
+                    assert player.getItemAtSlot("2") is None and item in player.getItems(), reward
+                    assert item.hasTag("quest"), reward
+                finally:
+                    instance.getContext().shutdown()
             """)
 
     def testMcpEquipmentHonorsCompoundCoveredSlots(self):

@@ -131,6 +131,7 @@ def normalizeDoorAnimations(config):
             raise ValueError("Unexpected reviewed City door: " + name)
         props["animation"] = "images/misc/closed_door"
 
+
 def normalizeEnvironmentAnimations(config):
     for name, (current, original) in reviewedEnvironmentAnimations().items():
         if config[name]["properties"].get("animation") != current:
@@ -158,7 +159,11 @@ class BaldursGateCityEnvironmentTest(unittest.TestCase):
         )
         self.assertEqual(
             {"images/interactions/closedDoor.png", "images/interactions/openDoor.png"},
-            {row["path"] for row in self.document["assets"] if row["path"] in {"images/interactions/closedDoor.png", "images/interactions/openDoor.png"}},
+            {
+                row["path"]
+                for row in self.document["assets"]
+                if row["path"] in {"images/interactions/closedDoor.png", "images/interactions/openDoor.png"}
+            },
         )
         model = CityModel(agility=18)
         model.resources.update(self.config)

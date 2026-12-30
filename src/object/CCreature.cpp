@@ -522,13 +522,18 @@ void CCreature::addAction(std::shared_ptr<CInteraction> action) {
     signal("interactionsChanged");
 }
 
+bool CCreature::hasEffectOfType(const std::shared_ptr<CEffect> &effect) const {
+    std::lock_guard lock(effectOwnershipMutex);
+    return vstd::ctn(effects, effect, CGameObject::sameConfiguredType);
+}
+
 void CCreature::addEffect(std::shared_ptr<CEffect> effect) {
     std::lock_guard lock(effectOwnershipMutex);
     if (!effect) {
         vstd::logger::warning("Skipping null effect for", to_string());
         return;
     }
-    if (vstd::ctn(effects, effect, CGameObject::sameConfiguredType)) {
+    if (hasEffectOfType(effect)) {
         vstd::logger::debug(effect->to_string(), "skipping already present effect for", this->to_string());
     } else {
         vstd::logger::debug(effect->to_string(), "starts for", this->to_string());
@@ -648,7 +653,7 @@ int CCreature::getManaRatio() {
 
 int CCreature::getHp() { return hp; }
 
-int CCreature::getManaMax() { return getStats()->getMainValue() * 7; }
+int CCreature::getManaMax() { return getStats()->getManaMax(); }
 
 int CCreature::getLevel() { return level; }
 
@@ -663,12 +668,14 @@ void CCreature::unequipItem(const std::string &slot) {
 }
 
 void CCreature::equipItem(std::string i, std::shared_ptr<CItem> newItem) {
-    if (newItem && !canReleaseItem(newItem)) {
+    // An instance can occupy only one slot. Reject it before displacing anything in the target slot.
+    if (newItem && hasEquipped(newItem)) {
         return;
     }
-    // Re-equipping the same instance is a no-op: falling through to the swap logic
-    // below would unequip the item instead, letting a cursed item escape its slot lock.
-    if (vstd::ctn(equipped, i) && CGameObject::sameInstance(newItem, equipped.at(i))) {
+    const bool protectedItem = newItem && !canReleaseItem(newItem);
+    const bool playerQuestItem =
+        protectedItem && newItem->hasTag(CTag::Quest) && !newItem->isQuestEquipmentLocked() && hasInInventory(newItem);
+    if (protectedItem && !playerQuestItem) {
         return;
     }
 
@@ -716,7 +723,7 @@ void CCreature::equipItem(std::string i, std::shared_ptr<CItem> newItem) {
         getMap()->getEventHandler()->gameEvent(
             newItem, std::make_shared<CGameEventCaused>(CGameEvent::CType::onEquip, this->ptr<CCreature>()));
         game_detail::requireCurrentDefeatConstruction();
-        removeItem(newItem);
+        removeItem(newItem, playerQuestItem);
         equipped[i] = newItem;
         recordDirectPropertyChanged("equipped");
         signal("equippedChanged");
@@ -727,10 +734,17 @@ void CCreature::equipItem(std::string i, std::shared_ptr<CItem> newItem) {
         }
     }
 
+    clampResourcesToMax();
+}
+
+void CCreature::clampResourcesToMax(const std::shared_ptr<CStats> &removedBonus) {
+    const auto stats = getStats();
     const int previousHp = hp;
     const int previousMana = mana;
-    hp = std::min(hp, getHpMax());
-    mana = std::min(mana, getManaMax());
+    if (!removedBonus || removedBonus->getStamina() > 0)
+        hp = std::min(hp, stats->getHpMax(level));
+    if (!removedBonus || removedBonus->getNumericProperty(stats->getMainStat()) > 0)
+        mana = std::min(mana, stats->getManaMax());
     if (hp != previousHp) {
         recordDirectPropertyChanged("hp");
     }
@@ -815,10 +829,7 @@ std::shared_ptr<CStats> CCreature::getBaseStats() { return baseStats; }
 
 void CCreature::setBaseStats(std::shared_ptr<CStats> _value) { baseStats = _value; }
 
-int CCreature::getHpMax() {
-    return getStats()->getStamina() * 7;
-    ;
-}
+int CCreature::getHpMax() { return getStats()->getHpMax(level); }
 
 std::shared_ptr<CItem> CCreature::getItemAtSlot(std::string slot) {
     if (vstd::ctn(equipped, slot)) {
@@ -841,7 +852,7 @@ void CCreature::setHp(int value) {
     recordDirectPropertyChanged("hp");
 }
 
-int CCreature::getManaRegRate() { return getStats()->getMainValue() / 10 + 1; }
+int CCreature::getManaRegRate() { return std::max(0, getStats()->getMainValue() / 10 + 1); }
 
 int CCreature::getGold() { return gold; }
 
@@ -1074,7 +1085,7 @@ void CCreature::useAction(std::shared_ptr<CInteraction> action, std::shared_ptr<
         !std::any_of(effective.begin(), effective.end(),
                      [action](const auto &candidate) { return CGameObject::sameInstance(candidate, action); }),
         "Tried to use action not in effective interaction set!");
-    if (!canPayManaCost(action->getManaCost())) {
+    if (!action->getBlockReason(this->ptr<CCreature>()).empty()) {
         return;
     }
     CNativeCombatScope combatScope(getGame());
@@ -1098,6 +1109,8 @@ void CCreature::removeEffect(std::shared_ptr<CEffect> effect) {
         if (effects.empty()) {
             releaseEffectReferences();
         }
+        if (const auto bonus = effect->getBonus(); bonus && bonus->modifier() != StatsModifier{})
+            clampResourcesToMax(bonus);
         recordDirectPropertyChanged("effects");
     }
     signal("effectsChanged");

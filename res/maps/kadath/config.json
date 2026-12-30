@@ -468,6 +468,7 @@
   "onyxSignetOfNyarlathotep": {
     "class": "CHelmet",
     "properties": {
+      "plugin_questEquippable": true,
       "animation": "images/items/helmets/crownofnightmares",
       "label": "Onyx Signet of the Crawling Chaos",
       "description": "A circlet of black onyx pressed with the seal of the soul and messenger of the Other Gods. It floods the mind with the cold clarities of the outer void, but the will it feeds is no longer wholly the wearer's, and the onyx will not leave the brow until the curse is broken.",

@@ -20,6 +20,8 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "core/CGlobal.h"
 #include "object/CGameObject.h"
 
+#include <string_view>
+
 class CCreature;
 
 class CStats;
@@ -31,6 +33,8 @@ class CInteraction : public CGameObject {
     V_META(CInteraction, CGameObject, V_PROPERTY(CInteraction, std::shared_ptr<CEffect>, effect, getEffect, setEffect),
            V_PROPERTY(CInteraction, int, manaCost, getManaCost, setManaCost),
            V_PROPERTY(CInteraction, bool, selfTarget, getSelfTarget, setSelfTarget),
+           V_PROPERTY(CInteraction, bool, requiresWeapon, getRequiresWeapon, setRequiresWeapon),
+           V_PROPERTY(CInteraction, bool, preventEffectRecast, getPreventEffectRecast, setPreventEffectRecast),
            V_PROPERTY(CInteraction, bool, offensive, getOffensive, setOffensive))
 
   public:
@@ -58,6 +62,14 @@ class CInteraction : public CGameObject {
 
     void setSelfTarget(bool value);
 
+    bool getRequiresWeapon() const { return requiresWeapon; }
+    void setRequiresWeapon(bool value) { requiresWeapon = value; }
+
+    bool getPreventEffectRecast() const { return preventEffectRecast; }
+    void setPreventEffectRecast(bool value) { preventEffectRecast = value; }
+
+    std::string_view getBlockReason(const std::shared_ptr<CCreature> &actor) const;
+
     bool getOffensive() const;
     void setOffensive(bool value);
 
@@ -72,6 +84,8 @@ class CInteraction : public CGameObject {
   private:
     int manaCost = 0;
     bool selfTarget = false;
+    bool requiresWeapon = false;
+    bool preventEffectRecast = false;
     bool offensive = false;
     std::shared_ptr<CEffect> effect;
 };

@@ -22,6 +22,17 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include <limits>
 #include <sstream>
 
+namespace {
+int resourceMaximum(int stat, int minimum) {
+    constexpr int perPoint = 7;
+    if (stat <= 0)
+        return minimum;
+    if (stat > std::numeric_limits<int>::max() / perPoint)
+        return std::numeric_limits<int>::max();
+    return stat * perPoint;
+}
+} // namespace
+
 StatsModifier &StatsModifier::operator+=(const StatsModifier &other) {
     strength += other.strength;
     agility += other.agility;
@@ -107,6 +118,13 @@ std::string CStats::getMainStat() const { return mainStat; }
 void CStats::setMainStat(const std::string &value) { mainStat = value; }
 
 int CStats::getMainValue() { return this->getNumericProperty(mainStat); }
+
+int CStats::getHpMax(int creatureLevel) const {
+    // A level-zero template can have no HP. Equipment penalties must not kill a leveled creature.
+    return resourceMaximum(getStamina(), creatureLevel > 0 ? 1 : 0);
+}
+
+int CStats::getManaMax() { return resourceMaximum(getMainValue(), 0); }
 
 CStats &CStats::apply(const StatsModifier &value) {
     incProperty("strength", value.strength);

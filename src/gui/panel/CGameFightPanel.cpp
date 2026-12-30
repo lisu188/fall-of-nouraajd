@@ -488,7 +488,8 @@ std::string CGameFightPanel::getSelectionDetails(std::shared_ptr<CGui> gui) {
     auto target = enemy.lock();
     const bool selfTarget = action->getSelfTarget() || action->effectRoutesToCaster(action->getEffect());
     text += "\nTarget: " + (selfTarget ? std::string("Yourself") : target ? target->getLabel() : "No target");
-    text += "\nChoose Execute action to commit.";
+    if (action->getBlockReason(player).empty())
+        text += "\nChoose Execute action to commit.";
     return text;
 }
 
@@ -500,8 +501,7 @@ void CGameFightPanel::renderSelectionDetails(std::shared_ptr<CGui> gui, std::sha
 bool CGameFightPanel::canCommit(const std::shared_ptr<CCreature> &actor, const Choice &choice) const {
     const auto &[action, target] = choice;
     if (cancelled || !actor || !actor->isAlive() || !action || !target || !target->isAlive() ||
-        !actor->canPayManaCost(action->getManaCost()) || target != enemy.lock() ||
-        !std::ranges::contains(enemies, target))
+        target != enemy.lock() || !std::ranges::contains(enemies, target) || !action->getBlockReason(actor).empty())
         return false;
     return std::ranges::any_of(actor->getEffectiveInteractions(),
                                [&](const auto &candidate) { return CGameObject::sameInstance(candidate, action); });
@@ -524,8 +524,8 @@ void CGameFightPanel::executeSelectedAction(std::shared_ptr<CGui> gui) {
         actionMessage = "This action is no longer available.";
         return;
     }
-    if (!player->canPayManaCost(action->getManaCost())) {
-        actionMessage = action->getManaCost() < 0 ? "Invalid mana cost." : "Not enough mana.";
+    if (const auto reason = action->getBlockReason(player); !reason.empty()) {
+        actionMessage = reason;
         return;
     }
     confirmed = {action, target};

@@ -3438,32 +3438,48 @@ def companionInventoryUi(d):
     planner.contact(name)
     d.test.assertEqual([], read(d, d.object("cityClock"), "plugin_cityRoster", []))
     candidate = companionState(d, (name,))
+    hero_bag, hero_slots = custodyInventory(d, d.player)
+    companion_bag, companion_slots = custodyInventory(d, d.object(name))
+    d.test.assertTrue(hero_bag.keys().isdisjoint(companion_bag))
+    hero_hp = d.call(d.player, "getHp")
+
+    def checkBelongings(actor):
+        d.test.assertEqual((hero_bag, hero_slots), custodyInventory(d, d.player))
+        d.test.assertEqual((companion_bag, companion_slots), custodyInventory(d, actor))
+        d.test.assertEqual(hero_hp, d.call(d.player, "getHp"))
+        d.test.assertEqual(candidate[name][0], d.call(actor, "getHp"))
+
     d.saveAndReload("city-before-native-recruitment")
     d.test.assertEqual(candidate, companionState(d, (name,)))
+    checkBelongings(d.object(name))
     d.test.assertEqual([], read(d, d.object("cityClock"), "plugin_cityRoster", []))
     recruitment = d.chooseUi(name + "Dialog", "recruit", immediate=True)
     owner = soleInventoryCompanion(d, name)
     d.test.assertEqual(initial, resources(d))
     joined = companionState(d, (name,))
     d.test.assertEqual(candidate[name][:3], joined[name][:3], "Recruiting must preserve HP, backpack and equipment")
-    before, before_items, before_owner = resources(d), itemInstances(d, d.player), itemInstances(d, owner)
-    choices = [item for item in before_owner.values() if not d.call(item, "getBoolProperty", "plugin_cityUndroppable")]
+    checkBelongings(owner)
+    choices = [
+        key
+        for key, item in itemInstances(d, owner).items()
+        if not d.call(item, "getBoolProperty", "plugin_cityUndroppable")
+    ]
     d.test.assertTrue(choices, "Quayle must retain an actual transferable source backpack item")
-    item = min(choices, key=lambda item: d.call(item, "getName"))
-    selected, code = d.call(item, "getName"), d.call(item, "getStringProperty", "plugin_citySourceItem")
-    count = max(1, d.call(item, "getNumericProperty", "plugin_cityQuantity"))
-    before_equipped = {slot: d.call(value, "getName") for slot, value in d.call(owner, "getEquipped").items() if value}
+    selected = min(choices)
+    type_id, code, quantity = companion_bag[selected]
+    d.test.assertTrue(type_id and code)
     d.saveAndReload("city-before-companion-inventory")
     owner = soleInventoryCompanion(d, name)
     d.test.assertEqual(joined, companionState(d, (name,)))
+    checkBelongings(owner)
     reader = d.chooseUi(
         name + "Dialog",
         "inspectCompanion",
         reader_title=d.call(owner, "getStringProperty", "label"),
         reader_lines=inventoryReaderLines(d, owner),
     )
-    d.test.assertEqual(before, resources(d))
-    d.test.assertEqual(set(before_owner), set(itemInstances(d, owner)))
+    d.test.assertEqual(initial, resources(d))
+    checkBelongings(owner)
     d.check(
         "baldursGate.companions.nativeInventory",
         True,
@@ -3473,20 +3489,13 @@ def companionInventoryUi(d):
         companion=name,
     )
     witness = d.chooseUi(name + "Dialog", "takeCompanionItem", selected_id=selected)
-    d.test.assertEqual(set(before_items) | {selected}, set(itemInstances(d, d.player)))
-    d.test.assertEqual(set(before_owner) - {selected}, set(itemInstances(d, owner)))
-    d.test.assertEqual(before[0:2], resources(d)[0:2])
-    d.test.assertEqual(before[2] + Counter({code: count}), resources(d)[2])
-    after = resources(d)
+    hero_bag[selected] = companion_bag.pop(selected)
+    checkBelongings(soleInventoryCompanion(d, name))
+    expected = (*initial[:2], initial[2] + Counter({code: max(1, quantity)}))
+    d.test.assertEqual(expected, resources(d))
     d.saveAndReload("city-after-companion-item-transfer")
-    d.test.assertEqual(after, resources(d))
-    owner = soleInventoryCompanion(d, name)
-    d.test.assertEqual(set(before_items) | {selected}, set(itemInstances(d, d.player)))
-    d.test.assertEqual(set(before_owner) - {selected}, set(itemInstances(d, owner)))
-    d.test.assertEqual(
-        before_equipped,
-        {slot: d.call(value, "getName") for slot, value in d.call(owner, "getEquipped").items() if value},
-    )
+    d.test.assertEqual(expected, resources(d))
+    checkBelongings(soleInventoryCompanion(d, name))
     d.check("baldursGate.companions.nativeItemTransfer", True, nativePanel=witness, companion=name, item=selected)
 
 
@@ -4558,6 +4567,9 @@ SOURCE_BRANCHES.update(
     {
         "res/maps/baldursGate/script.py:BaldursGateDialog." + method: (branch,)
         for method, branch in (
+            ("canAskAboutRecruitment", "baldursGate.companions.nativeInventory"),
+            ("canManageCompanion", "baldursGate.companions.nativeInventory"),
+            ("canTakeCompanionItem", "baldursGate.companions.nativeItemTransfer"),
             ("recruit", "baldursGate.companions.fiveAndReload"),
             ("dismiss", "baldursGate.companions.dismissAndReturn"),
             ("helpAloraLookout", "baldursGate.companions.fiveAndReload"),

@@ -55,6 +55,7 @@
         "ref": "BarrierEffect"
       },
       "label": "Barrier",
+      "preventEffectRecast": true,
       "manaCost": 17,
       "selfTarget": true,
       "description": "Increase your Physical resistance by 10 percentage points for 3 turns. After bracing Nouraajd's gate, Warriors recover 3 mana after each cast; the full 17 mana is still required."
@@ -234,6 +235,7 @@
     "properties": {
       "animation": "images/interactions/strike",
       "label": "Strike",
+      "requiresWeapon": true,
       "manaCost": 25,
       "description": "Make an attack with additional damage from your damage bonus. Requires an equipped weapon.",
       "offensive": true

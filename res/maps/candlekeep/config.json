@@ -2519,6 +2519,7 @@
         "quest"
       ],
       "text": "Tethtoril's scroll, entrusted to you for Firebead.",
+      "plugin_questUsable": true,
       "plugin_candlekeepSpell": "identify"
     }
   },
