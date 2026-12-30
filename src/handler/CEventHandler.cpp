@@ -89,41 +89,41 @@ void dispatchObjectEvent(const std::shared_ptr<CMapObject> &object, const std::s
     if (!object || !event) {
         return;
     }
-    // TODO: maybe add reflection
-    if (event->getType() == CGameEvent::CType::onEnter) {
+    const auto &kind = event->getType();
+    if (kind == CGameEvent::CType::onEnter) {
         if (auto visitable = vstd::cast<CVisitable>(object)) {
             visitable->onEnter(event);
         }
-    } else if (event->getType() == CGameEvent::CType::onLeave) {
+    } else if (kind == CGameEvent::CType::onLeave) {
         if (auto visitable = vstd::cast<CVisitable>(object)) {
             visitable->onLeave(event);
         }
-    } else if (event->getType() == CGameEvent::CType::onTurn) {
+    } else if (kind == CGameEvent::CType::onTurn) {
         if (auto turnable = vstd::cast<CTurnable>(object)) {
             turnable->onTurn(event);
         }
-    } else if (event->getType() == CGameEvent::CType::onDestroy) {
+    } else if (kind == CGameEvent::CType::onDestroy) {
         if (auto creatable = vstd::cast<CCreatable>(object)) {
             creatable->onDestroy(event);
         }
-    } else if (event->getType() == CGameEvent::CType::onCreate) {
+    } else if (kind == CGameEvent::CType::onCreate) {
         if (auto creatable = vstd::cast<CCreatable>(object)) {
             creatable->onCreate(event);
         }
-    } else if (event->getType() == CGameEvent::CType::onUse) {
+    } else if (kind == CGameEvent::CType::onUse) {
         if (auto usable = vstd::cast<CUsable>(object)) {
             usable->onUse(event);
         }
-    } else if (event->getType() == CGameEvent::CType::onEquip) {
+    } else if (kind == CGameEvent::CType::onEquip) {
         if (auto wearable = vstd::cast<CWearable>(object)) {
             wearable->onEquip(event);
         }
-    } else if (event->getType() == CGameEvent::CType::onUnequip) {
+    } else if (kind == CGameEvent::CType::onUnequip) {
         if (auto wearable = vstd::cast<CWearable>(object)) {
             wearable->onUnequip(event);
         }
     } else {
-        vstd::logger::fatal("Unrecognized event type:", event->getType());
+        vstd::logger::fatal("Unrecognized event type:", kind);
     }
 }
 } // namespace
