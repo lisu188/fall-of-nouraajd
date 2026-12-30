@@ -251,9 +251,21 @@ void testRandomDungeonTilesMatchIndividualCreation() {
                                     [&](const auto &stair) { return entry == Coords(stair.row, stair.col, 0); }),
                 "the selected entry must be an actual stair on the generated floor");
         } else {
-            expect_true(terrain.getStairs().empty() && entry.z == 0 && terrain.cellAt(entry.x, entry.y).isOpenspace() &&
-                            vstd::rng() == before_rng,
-                        "a stairless dungeon must have a walkable entry without a random pick");
+            const auto &cells = terrain.getCells();
+            const auto first = std::ranges::find_if(cells, [](const auto &cell) { return cell.isOpenspace(); });
+            const auto entryIndex = static_cast<int>(std::distance(cells.begin(), first));
+            expect_true(terrain.getStairs().empty() && first != cells.end() &&
+                            entry == Coords(entryIndex / terrain.colCount(), entryIndex % terrain.colCount(), 0) &&
+                            terrain.cellAt(entry.x, entry.y).isOpenspace(),
+                        "a stairless dungeon must start at the first walkable cell");
+
+            // Seeded tile names still consume one gameplay draw each, independently of entry selection.
+            const auto afterTerrain = vstd::rng();
+            RestoreDungeonRng restoreAfterTerrain;
+            vstd::rng() = before_rng;
+            for (std::size_t i = 0; i < cells.size(); ++i)
+                static_cast<void>(vstd::rand());
+            expect_true(afterTerrain == vstd::rng(), "stairless entry selection must spend no draws beyond tile names");
         }
         return map;
     };
