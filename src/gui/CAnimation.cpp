@@ -73,6 +73,10 @@ void CStaticAnimation::renderObject(std::shared_ptr<CGui> gui, std::shared_ptr<S
     CTextureCache::TerrainFrame frame{renderRotation};
     auto texture = prescaleTile ? cache->getTileTexture(currentObject->getAnimation(), *rect, &frame)
                                 : cache->getTexture(currentObject->getAnimation());
+    if (texture && frame.source.w) {
+        gui->getRenderContext().copy(texture, &frame.source, rect.get());
+        return;
+    }
     if (!texture) {
         vstd::logger::error("CStaticAnimation: missing texture", currentObject->getAnimation());
         return;
@@ -81,8 +85,8 @@ void CStaticAnimation::renderObject(std::shared_ptr<CGui> gui, std::shared_ptr<S
         SDL_SetTextureColorMod(texture, colorR, colorG, colorB);
         SDL_SetTextureAlphaMod(texture, colorA);
     }
-    if (renderRotation == 0 || frame.source.w) {
-        gui->getRenderContext().copy(texture, frame.source.w ? &frame.source : nullptr, rect.get());
+    if (renderRotation == 0) {
+        gui->getRenderContext().copy(texture, nullptr, rect.get());
     } else {
         gui->getRenderContext().copyEx(texture, nullptr, rect.get(), renderRotation, nullptr, SDL_FLIP_NONE);
     }
