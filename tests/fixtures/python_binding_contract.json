@@ -3,6 +3,7 @@
   "description": "Reviewed Python binding registration baseline. Update deliberately when the public binding declarations or behavior change.",
   "sessionInstanceReview": "Adds optional sourceInstanceId and targetInstanceId to CMapTransitionRequest and documents target coordinate precedence. Both keys default to None and retain the shared returnAnchor policy.",
   "navigationEncounterReview": "Adds setVerticalRoute for authored columns and an addRandomEncounter overload with required keyword keepTemplateMovement. The original positional call remains registered with random movement and unchanged argument order.",
+  "navigationWallReview": "CMap.setNavigationWalls replaces two-way cardinal barriers for one map. Maps reinstall barriers on load. The getNavigationRevision help now includes walls. Removing this setter and restoring the previous help recovers the complete pre-wall registration sequence.",
   "groups": [
     {
       "source": "src/core/bindings/CModuleFoundation.cpp",
@@ -12,7 +13,7 @@
     {
       "source": "src/core/bindings/CModuleWorld.cpp",
       "registration": "bindGraphicsAndWorld",
-      "registrationTokenSha256": "31b141044a1df7c10a8bacfb099a171189c76f29059ae3bcd0b48fd71dbdfd12"
+      "registrationTokenSha256": "84a1c7eb4b96f9e0e387178b5d57730a517327aadc5d86dd9cab5f6826321f70"
     },
     {
       "source": "src/core/bindings/CModuleGameplay.cpp",
