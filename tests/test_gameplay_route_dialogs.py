@@ -1023,14 +1023,19 @@ class GameplayRouteDialogTest(unittest.TestCase):
             exit_name = definitions[name]["properties"]["exit"]
             on_enter(SimpleNamespace(getExit=lambda: SimpleNamespace(**dict(zip("xyz", positions[exit_name])))), event)
 
-        driver.object = lambda name: name
-        driver.coords = lambda handle=None: positions[handle] if handle else state["position"]
-        driver.navigateCoords = lambda coords: state.update(position=coords)
+        def call(_handle, method, arg=None):
+            if method == "getObjectByName":
+                return positions.get(arg)
+            return {"canStep": True, "getName": "hero"}[method]
+
+        driver.coords = lambda handle=None: handle if handle is not None else state["position"]
+        driver.navigateCoords = Mock(side_effect=lambda coords: state.update(position=coords))
         driver.navigateTo = navigateTo
         driver._coordinateHandle = lambda coords: coords
-        driver.call = lambda handle, method, *args: True if method == "canStep" else None
+        driver.call = call
         driver.revisit = lambda name: GameplayBranchDriver.revisit(driver, name)
         driver.check = lambda branch_id, condition, **evidence: self.assertTrue(condition, branch_id)
         with patch.object(marches, "start"):
             marches.portals(driver)
         self.assertEqual(list(names), entered)
+        self.assertEqual(2, driver.navigateCoords.call_count)
