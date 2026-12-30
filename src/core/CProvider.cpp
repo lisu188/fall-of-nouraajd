@@ -431,14 +431,16 @@ std::string CResourcesProvider::getPathFromBaseSearchPath(std::string path) {
     return {};
 }
 
-std::string CResourcesProvider::getPath(std::string path) {
+std::string CResourcesProvider::getPath(std::string path) { return resolvePath(std::move(path)).path; }
+
+CResourcesProvider::ResolvedPath CResourcesProvider::resolvePath(std::string path) {
     // Resolution precedence: the process-wide base search path is always consulted first, so global
     // assets keep their meaning; only if nothing matches there does the active map scope (if any)
     // get a chance to resolve a map-local asset of the same relative name. The safe-relative-path
     // guard below rejects absolute and traversal paths before any root — base or scoped — is tried.
     auto basePath = getPathFromBaseSearchPath(path);
     if (!basePath.empty()) {
-        return basePath;
+        return {std::move(basePath), true};
     }
     if (!isSafeRelativeResourcePath(path)) {
         return {};
@@ -454,7 +456,7 @@ std::string CResourcesProvider::getPath(std::string path) {
             const auto candidatePath = resourceRoot / requestedPath;
             auto candidate = std::filesystem::weakly_canonical(candidatePath, errorCode);
             if (!errorCode && isWithinResourceRoot(candidate, resourceRoot) && std::filesystem::exists(candidate)) {
-                return candidate.string();
+                return {candidate.string(), false};
             }
         }
     }
@@ -477,6 +479,9 @@ void CResourcesProvider::addScopedRoot(const std::string &scope, const std::stri
     }
 
     scopedRoots.emplace(scope, ScopedRoot{canonicalRoot.string(), 1});
+    if (activeScope == scope) {
+        ++scopeRevision;
+    }
 }
 
 void CResourcesProvider::releaseScopedRoot(const std::string &scope) {
@@ -487,12 +492,17 @@ void CResourcesProvider::releaseScopedRoot(const std::string &scope) {
     if (--existing->second.refCount <= 0) {
         scopedRoots.erase(existing);
         if (activeScope == scope) {
-            activeScope.clear();
+            setActiveScope({});
         }
     }
 }
 
-void CResourcesProvider::setActiveScope(const std::string &scope) { activeScope = scope; }
+void CResourcesProvider::setActiveScope(const std::string &scope) {
+    if (scope != activeScope) {
+        activeScope = scope;
+        ++scopeRevision;
+    }
+}
 
 std::string CResourcesProvider::getActiveScope() const { return activeScope; }
 
@@ -599,17 +609,18 @@ std::shared_ptr<CAnimation> CAnimationProvider::getAnimation(const std::shared_p
     if (!game || !object) {
         return nullptr;
     }
-    auto animation = game->createObject<CAnimation>("CAnimation");
-    auto animationPath = object->getAnimation();
-    const auto resolvedAnimationPath = game->getResourcesProvider()->getPath(animationPath);
-    if (!resolvedAnimationPath.empty() && std::filesystem::is_directory(resolvedAnimationPath)) {
-        animation = game->createObject<CDynamicAnimation>("CDynamicAnimation");
-    } else if (std::filesystem::is_regular_file(game->getResourcesProvider()->getPath(animationPath + ".png"))) {
-        animation = game->createObject<CStaticAnimation>("CStaticAnimation");
+    std::shared_ptr<CAnimation> animation;
+    const auto animationPath = object->getAnimation();
+    if (animationPath.empty()) {
+        animation = game->createObject<CAnimation>("CAnimation");
     } else {
-        // TODO: if the path wasnt empty load text instead, requires changes in text
-        // manager
-        vstd::logger::warning("Loading empty animation");
+        const auto resolved = game->getResourcesProvider()->getPath(animationPath);
+        if (!resolved.empty() && std::filesystem::is_directory(resolved)) {
+            animation = game->createObject<CDynamicAnimation>("CDynamicAnimation");
+        } else {
+            // Resolve the sprite in the active scope at draw time, including previously missing paths.
+            animation = game->createObject<CStaticAnimation>("CStaticAnimation");
+        }
     }
     if (!animation) {
         vstd::logger::warning("Skipping animation with unregistered animation type:", object->getAnimation());

@@ -1,6 +1,6 @@
 /*
 fall-of-nouraajd c++ dark fantasy game
-Copyright (C) 2025  Andrzej Lis
+Copyright (C) 2025-2026  Andrzej Lis
 
 This program is free software: you can redistribute it and/or modify
         it under the terms of the GNU General Public License as published by
@@ -41,7 +41,6 @@ class CConsoleGraphicsObject : public CGameGraphicsObject {
     std::shared_ptr<fn::sdl::TextInputLease> textInputLease;
     bool inProgress = false;
     std::string consoleState = "";
-    // TODO: persist order when saving
     std::vector<std::string> consoleHistory = {""};
     int historyIndex = 0;
 

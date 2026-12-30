@@ -103,6 +103,46 @@ class BaldursGateCityRoutesTest(unittest.TestCase):
         self.assertIn((202, 97, 3), streets)
         self.assertNotIn((203, 97, 3), streets)  # Fenten is reached from the adjacent empty floor.
 
+    def testPresentedTradeApproachWalksPastTheGuildContainerWithoutEnteringTheExit(self):
+        data = routes.documents()
+        geometry = data["geometry"]
+        start, merchant = (207, 85, 0), (38, 93, 2)
+        driver = mock.Mock(test=self)
+        driver.case.isolated_gui = True
+        driver.coords.return_value = start
+        streets, portals = routes.cityTransitCells(driver, merchant)
+        path = routes.cityTravelPath(
+            start,
+            "AR0800",
+            "AR0153",
+            geometry["connections"],
+            lambda link: not data["config"][link["object"]]["properties"].get("requiredFlag"),
+            geometry["atlas"],
+            streets,
+            portals,
+            target=merchant,
+        )
+        approach = routes.cityApproachPath(
+            path[-1]["target"], merchant, geometry["atlas"]["AR0153"]["bounds"], streets, portals
+        )
+        self.assertEqual(((38, 92, 2), merchant), approach[-2:])
+        self.assertIn((37, 93, 2), portals)
+        self.assertFalse(set(approach) & portals)
+
+    def testGuildContainerTransitRequiresTheAuditedPassableUntrappedContainer(self):
+        container = routes.documents()["config"]["cityAr0153Container9"]
+        self.assertFalse(routes.blocksCityTransit(container))
+        for key, value in (
+            ("sourceContainer", "AR0153#container8"),
+            ("canStep", False),
+            ("locked", True),
+            ("trapped", True),
+            ("sourceScript", "guard"),
+        ):
+            with self.subTest(key=key):
+                changed = {**container, "properties": {**container["properties"], key: value}}
+                self.assertTrue(routes.blocksCityTransit(changed))
+
     def testPresentedTempleApproachCrossesDoorBatsButStillRequiresPalaceClearance(self):
         data = routes.documents()
         geometry = data["geometry"]
@@ -2170,7 +2210,7 @@ class BaldursGateCityRoutesTest(unittest.TestCase):
         from types import SimpleNamespace
         from unittest.mock import Mock, patch
 
-        for mutation in (None, "wrongGold", "duplicate"):
+        for mutation in (None, "incidentalLoot", "wrongPurchase", "wrongGold", "duplicate"):
             with self.subTest(mutation=mutation):
                 state = {
                     "gold": 1000,
@@ -2179,6 +2219,7 @@ class BaldursGateCityRoutesTest(unittest.TestCase):
                     "checks": [],
                     "saves": [],
                     "selections": [],
+                    "presented": False,
                 }
                 item = {
                     "name": "source-dart-instance",
@@ -2211,14 +2252,25 @@ class BaldursGateCityRoutesTest(unittest.TestCase):
                         return owner.get(args[0], "")
                     raise AssertionError((owner, method, args))
 
-                def buy(_dialog, action):
-                    self.assertEqual("buyStoreStoblack1", action)
-                    state["gold"] -= 80
-                    state["hero"][item["name"]] = item
+                def approach(name):
+                    self.assertEqual("cityAr0153Actor5", name)
+                    self.assertTrue(state["presented"], "Open the native interface before walking through the guild")
+                    if mutation == "incidentalLoot":
+                        state["gold"] += 1
 
-                def choose(_dialog, action, *, selected_id):
-                    self.assertEqual(item["name"], selected_id)
+                def choose(dialog, action, *, selected_id=None, immediate=False, page="ENTRY"):
+                    self.assertEqual("cityAr0153Actor5Dialog", dialog)
                     state["selections"].append(action)
+                    if action == "buyStoreStoblack1":
+                        self.assertTrue(immediate)
+                        self.assertEqual("stock0", page)
+                        self.assertIsNone(selected_id)
+                        state["gold"] -= 79 if mutation == "wrongPurchase" else 80
+                        state["hero"][item["name"]] = item
+                        return {"kind": "sourceModelOnly"}
+                    self.assertFalse(immediate)
+                    self.assertEqual("ENTRY", page)
+                    self.assertEqual(item["name"], selected_id)
                     if action == "sell":
                         state["shop"][selected_id] = state["hero"].pop(selected_id)
                         item["plugin_citySoldToStore"] = True
@@ -2232,21 +2284,130 @@ class BaldursGateCityRoutesTest(unittest.TestCase):
                         state["gold"] -= 80
                     return {"kind": "sourceModelOnly"}
 
-                driver.call, driver.choose, driver.chooseUi = call, buy, choose
+                driver.call, driver.chooseUi = call, choose
+                driver.enableIsolatedGui = lambda: state.update(presented=True)
+                driver.choose = Mock(side_effect=AssertionError("Trade must use the visible shop options"))
                 with (
                     patch.object(routes, "start"),
-                    patch.object(routes, "QuestRoute", return_value=SimpleNamespace(contact=Mock())),
+                    patch.object(routes, "QuestRoute", return_value=SimpleNamespace(contact=approach)),
                 ):
                     if mutation:
                         with self.assertRaises(AssertionError):
                             routes.tradeUi(driver)
                     else:
                         routes.tradeUi(driver)
-                        self.assertEqual(["sell", "buyBack"], state["selections"])
+                        self.assertEqual(["buyStoreStoblack1", "sell", "buyBack"], state["selections"])
+                        self.assertEqual(860, state["gold"])
+                        driver.choose.assert_not_called()
                         self.assertEqual(3, len(state["saves"]))
                         self.assertEqual(
                             ["baldursGate.trade.nativeSell", "baldursGate.trade.nativeBuyBack"], state["checks"]
                         )
+
+    def testCompanionTransferRequiresPresentedRecruitmentAndTheSameRosterOwnerAcrossReloads(self):
+        from types import SimpleNamespace
+
+        name = "cityCampaignNpc13"
+        for fault in (None, "earlyJoin", "changedKit", "orphan", "duplicate", "restoredItem", "lostAlly"):
+            with self.subTest(fault=fault):
+                item = {"name": "backpackItem", "plugin_citySourceItem": "DART02", "plugin_cityQuantity": 3}
+                hero = {"items": [], "affiliation": "ally"}
+                actor = {"items": [item], "affiliation": "guest", "npc": True, "label": "Quayle"}
+                clock = {"plugin_cityRoster": "[]"}
+                panels, saves, receipts = [], [], {}
+                objects = {"cityClock": clock, name: actor}
+
+                def call(owner, method, *args):
+                    if method == "getItems":
+                        return owner["items"]
+                    if method == "getName":
+                        return owner["name"]
+                    if method == "isNpc":
+                        return owner["npc"]
+                    if method == "isPlayer":
+                        return owner is hero
+                    if method == "getHp":
+                        return 17
+                    if method == "getEquipped":
+                        return {}
+                    self.assertIn(
+                        method, {"getStringProperty", "getBoolProperty", "getNumericProperty", "getObjectProperty"}
+                    )
+                    return owner.get(args[0], 0)
+
+                def select(dialog, action, **kwargs):
+                    panels.append(action)
+                    if action == "encounterQuayle":
+                        self.assertEqual("cityStartDialog", dialog)
+                        self.assertEqual("At Wyrm's Crossing", kwargs["reader_title"])
+                        self.assertIn("Quayle", kwargs["reader_lines"][0])
+                    else:
+                        self.assertEqual(name + "Dialog", dialog)
+                    if action == "recruit":
+                        self.assertEqual({"immediate": True}, kwargs)
+                        actor.update(affiliation="ally", npc=False, alwaysSimulate=True)
+                        clock["plugin_cityRoster"] = json.dumps([name])
+                        clock["plugin_cityCompanion_" + name] = actor
+                    if action == "inspectCompanion":
+                        self.assertEqual(["DART02 x3"], kwargs["reader_lines"])
+                    if action == "takeCompanionItem":
+                        self.assertEqual(item["name"], kwargs["selected_id"])
+                        hero["items"].append(actor["items"].pop())
+                    return {"action": action}
+
+                def reload(label):
+                    saves.append(label)
+                    if label == "city-before-native-recruitment":
+                        if fault == "earlyJoin":
+                            clock["plugin_cityRoster"] = json.dumps([name])
+                        if fault == "changedKit":
+                            actor["items"].append({"name": "unexpected"})
+                    if label == "city-before-companion-inventory" and fault == "orphan":
+                        clock["plugin_cityCompanion_" + name] = None
+                    if label == "city-after-companion-item-transfer":
+                        if fault == "duplicate":
+                            clock["plugin_cityRoster"] = json.dumps([name, name])
+                        if fault == "lostAlly":
+                            actor["affiliation"] = "guest"
+                        if fault == "restoredItem":
+                            actor["items"].append(item)
+
+                driver = SimpleNamespace(
+                    test=self,
+                    player=hero,
+                    object=objects.__getitem__,
+                    gold=lambda: 1000,
+                    call=call,
+                    enableIsolatedGui=mock.Mock(),
+                    saveAndReload=reload,
+                    chooseUi=select,
+                    choose=mock.Mock(side_effect=AssertionError("Recruitment must use the visible replies")),
+                    check=lambda branch, ok, **proof: receipts.update({branch: proof}),
+                )
+                planner = mock.Mock()
+                planner.contact.side_effect = lambda _: driver.enableIsolatedGui.assert_called_once()
+                with mock.patch.object(routes, "start"), mock.patch.object(routes, "QuestRoute", return_value=planner):
+                    if fault:
+                        with self.assertRaises(AssertionError):
+                            routes.companionInventoryUi(driver)
+                        self.assertNotIn("baldursGate.companions.nativeItemTransfer", receipts)
+                    else:
+                        routes.companionInventoryUi(driver)
+                        self.assertEqual(
+                            ["encounterQuayle", "recruit", "inspectCompanion", "takeCompanionItem"], panels
+                        )
+                        self.assertEqual(
+                            [
+                                "city-before-native-recruitment",
+                                "city-before-companion-inventory",
+                                "city-after-companion-item-transfer",
+                            ],
+                            saves,
+                        )
+                        proof = receipts["baldursGate.companions.nativeInventory"]
+                        self.assertEqual(panels[:2], [proof["meetingPanel"]["action"], proof["recruitPanel"]["action"]])
+                        self.assertEqual(item["name"], receipts["baldursGate.companions.nativeItemTransfer"]["item"])
+                    driver.choose.assert_not_called()
 
     def testInventorySelectionCallbacksHaveExplicitIsolatedNativePlans(self):
         cases = {case.id: case for case in routes.CASES if case.isolated_gui}

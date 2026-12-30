@@ -542,6 +542,8 @@ configure_file(res/images/items/armors/leatherarmor.png images/items/armors/leat
 configure_file(res/images/items/armors/robe.png images/items/armors/robe.png COPYONLY)
 configure_file(res/images/items/armors/platearmor.png images/items/armors/platearmor.png COPYONLY)
 configure_file(res/images/items/armors/chestplateofnorth.png images/items/armors/chestplateofnorth.png COPYONLY)
+configure_file(res/images/items/armors/armorOfTheDamned.png images/items/armors/armorOfTheDamned.png COPYONLY)
+configure_file(res/images/items/armors/dragonFatherWrath.png images/items/armors/dragonFatherWrath.png COPYONLY)
 
 configure_file(res/images/items/gloves/glovesoftheassasin.png images/items/gloves/glovesoftheassasin.png COPYONLY)
 

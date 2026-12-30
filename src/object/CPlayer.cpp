@@ -25,8 +25,11 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "core/CPlaytestTrace.h"
 #include "handler/CGuiHandler.h"
 #include "handler/CScriptHandler.h"
+#include "object/CItem.h"
 #include <exception>
 #include <utility>
+
+bool CPlayer::canReleaseItem(const std::shared_ptr<CItem> &item) const { return item && !item->hasTag(CTag::Quest); }
 
 namespace {
 constexpr const char *DEFAULT_PLAYER_RACE_ID = "human";

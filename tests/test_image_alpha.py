@@ -523,6 +523,22 @@ class ImageAlphaTest(unittest.TestCase):
                     self.tool.processImages(root, review, apply=True)
                 self.assertEqual(original, path.read_bytes())
 
+    def testCompoundArmorHasDistinctPackagedArtwork(self):
+        config = ROOT / "res" / "config"
+        items = json.loads((config / "items.json").read_text(encoding="utf-8"))
+        armors = json.loads((config / "armors.json").read_text(encoding="utf-8"))
+        cmake = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
+        used = {armor["properties"]["animation"] for armor in armors.values()}
+        for item_id in ("ArmorOfTheDamned", "DragonFatherWrath"):
+            with self.subTest(item=item_id):
+                animation = items[item_id]["properties"]["animation"]
+                self.assertNotIn(animation, used)
+                used.add(animation)
+                self.assertIn(f"configure_file(res/{animation}.png {animation}.png COPYONLY)", cmake)
+                with self.Image.open(ROOT / "res" / f"{animation}.png") as sprite:
+                    self.assertEqual(sprite.width, sprite.height)
+                    self.assertEqual((0, 255), sprite.getchannel("A").getextrema())
+
     def testEveryRealAssetFitsTheNativeTexturePixelBudget(self):
         native_source = (ROOT / "src/gui/CTextureUtil.cpp").read_text(encoding="utf-8")
         match = re.search(r"constexpr int MAX_ALPHA_MASK_PIXELS = ([\d']+);", native_source)
@@ -540,7 +556,7 @@ class ImageAlphaTest(unittest.TestCase):
         resized = [entry for entry in review["images"] if "resize" in entry]
         unchanged = [entry for entry in review["images"] if "resize" not in entry]
         self.assertEqual(50, len(resized))
-        self.assertEqual(143, len(unchanged))
+        self.assertEqual(145, len(unchanged))
         for entry in resized:
             with self.subTest(path=entry["path"]):
                 self.assertEqual([2048, 2048], entry["size"], "retain the original alpha-mask dimensions")
@@ -564,8 +580,8 @@ class ImageAlphaTest(unittest.TestCase):
     def testEveryRealAssetMatchesItsReviewedDimensionsRgbAndResultHash(self):
         review = json.loads((ROOT / "docs/image-alpha-review.json").read_text(encoding="utf-8"))
         assets = {path.relative_to(ROOT / "res/images").as_posix() for path in (ROOT / "res/images").rglob("*.png")}
-        self.assertEqual(193, len(assets))
-        self.assertEqual(193, len(review["images"]))
+        self.assertEqual(195, len(assets))
+        self.assertEqual(195, len(review["images"]))
         self.assertEqual(assets, {entry["path"] for entry in review["images"]})
         self.assertEqual(0, self.tool.processImages(ROOT, review))
         for entry in review["images"]:

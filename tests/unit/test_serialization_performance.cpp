@@ -45,6 +45,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include <array>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
 #include <cstdlib>
 #include <iostream>
 #include <map>
@@ -210,19 +211,21 @@ void testJsonMapClassificationHasZeroEntryCopies() {
               << " copies=" << copies << " copyBudget=0\n";
 }
 
-class ScalarMetadataTile : public CTile {
+template <typename Base> class MetadataCountingObject : public Base {
   public:
     mutable std::size_t metadataCalls = 0;
 
     std::shared_ptr<vstd::meta> meta() override {
         ++metadataCalls;
-        return CTile::meta();
+        return Base::meta();
     }
     std::shared_ptr<const vstd::meta> meta() const override {
         ++metadataCalls;
-        return CTile::meta();
+        return Base::meta();
     }
 };
+
+using ScalarMetadataTile = MetadataCountingObject<CTile>;
 
 class SaveAdmissionBudgetMap : public CMap {
   public:
@@ -395,6 +398,48 @@ void testScalarPropertyMetadataWorkIsBounded() {
     expect_true(decodedCalls <= budget, "scalar decoding must not repeat the reflected property type lookup");
 }
 
+void testSerializationUsesEnumeratedProperties() {
+    CTypes::register_type<CGameObject>();
+    CTypes::register_type<CTile>();
+    auto tile = std::make_shared<ScalarMetadataTile>();
+    tile->setTileType("ground");
+    tile->setMovementCost(2);
+    tile->metadataCalls = 0;
+    const auto baseline = object_serialize(tile);
+    const auto baselineCalls = tile->metadataCalls;
+
+    constexpr std::size_t extraProperties = 64;
+    auto expected = *baseline;
+    for (std::size_t index = 0; index < extraProperties; ++index) {
+        const auto key = "field" + std::to_string(index);
+        tile->setNumericProperty(key, static_cast<int>(index));
+        expected["properties"][key] = static_cast<int>(index);
+    }
+    tile->metadataCalls = 0;
+    const auto encoded = object_serialize(tile);
+    const auto populatedCalls = tile->metadataCalls;
+    std::cout << "[performance] serialization metadata calls=" << populatedCalls << " baseline=" << baselineCalls
+              << " addedProperties=" << extraProperties << '\n';
+    expect_true(encoded->dump() == expected.dump(),
+                "writing through enumerated descriptors must preserve every reflected value");
+    expect_true(populatedCalls <= baselineCalls,
+                "serializing extra dynamic properties must not repeat metadata lookups for each property");
+}
+
+void testPrimitiveCollectionReusesValuesDescriptor() {
+    using List = MetadataCountingObject<CListInt>;
+    CTypes::registerPrimitiveType<List, std::set<int>>();
+    auto list = std::make_shared<List>();
+    list->setValues({8, 2, 5});
+    auto document = std::make_shared<json>();
+    list->metadataCalls = 0;
+    CSerialization::setProperty(document, "numbers", std::static_pointer_cast<CGameObject>(list));
+    std::cout << "[performance] primitive collection metadata calls=" << list->metadataCalls << " budget=1\n";
+    expect_true(document->dump() == R"({"numbers":[2,5,8]})",
+                "a reflected primitive collection must serialize as the original flat array");
+    expect_true(list->metadataCalls <= 1, "writing a primitive collection must reuse its values descriptor");
+}
+
 void testSerializationProgressRecordBudget() {
     ScopedEnvironmentVariable environment("GAME_SAVE_STAGE_DIAGNOSTICS", "1");
     constexpr std::size_t visits = 65536;
@@ -480,8 +525,18 @@ void testOwnedPropertyAndCollectionValuesHaveZeroCopies() {
     constexpr int entries = 32;
     auto copies = std::make_shared<std::size_t>(0);
     auto decodes = std::make_shared<std::size_t>(0);
+    struct Payload {
+        std::uintptr_t address = 0;
+        std::size_t encodes = 0;
+    };
+    auto payload = std::make_shared<Payload>();
     CTypes::registerJsonType<CopyTrackedValue>(
-        [](const CopyTrackedValue &value) { return json{{"number", value.number}}; },
+        [payload](const CopyTrackedValue &value) {
+            json document{{"number", value.number}};
+            payload->address = reinterpret_cast<std::uintptr_t>(&document.at("number"));
+            ++payload->encodes;
+            return document;
+        },
         [copies, decodes](const std::shared_ptr<CGame> &, const json &document) {
             ++*decodes;
             return CopyTrackedValue{document.at("number").get<int>(), copies};
@@ -497,6 +552,20 @@ void testOwnedPropertyAndCollectionValuesHaveZeroCopies() {
                 "decoded custom properties must be stored with one codec call and zero payload copies");
     expect_true(object->getProperty<CopyTrackedValue>("tracked").number == entries - 1,
                 "the owned custom setter chain must preserve the final decoded value");
+
+    std::size_t transfers = 0;
+    auto checkPayload = [&](const json &entry) {
+        const auto &number = entry.at("properties").at("tracked").at("number");
+        expect_true(number.get<int>() == entries - 1, "each writer must preserve the tracked value");
+        transfers += reinterpret_cast<std::uintptr_t>(&number) == payload->address;
+    };
+    checkPayload(*object_serialize(object));
+    checkPayload(array_serialize({object})->at(0));
+    checkPayload(map_serialize({{"probe", object}})->at("probe"));
+    std::cout << "[performance] reflected JSON encodes=" << payload->encodes << " transfers=" << transfers
+              << " expected=3 copyBudget=0\n";
+    expect_true(payload->encodes == 3 && transfers == 3,
+                "object, array and map writers must retain the nodes produced by the property codec");
 
     CTypes::register_type_metadata<OwnedCollectionProbe, CGameObject>();
     auto list = std::make_shared<OwnedCollectionProbe>();
@@ -654,6 +723,7 @@ void testPublishedWaypointsRestoreInOneBatch() {
     waypoint("disabled", 1)->setEnabled(false);
     waypoint("missingExit", 2)->setStringProperty("exit", "missing");
     waypoint("movedExit", 3)->setStringProperty("exit", "gate3");
+    waypoint("wrongExitType", 4)->setNumericProperty("exit", 4);
     auto incomplete = std::make_shared<CBuilding>();
     incomplete->setName("incomplete");
     incomplete->setBoolProperty("waypoint", true);
@@ -1193,6 +1263,8 @@ void run_serialization_performance_tests() {
     testPublishedWaypointsRestoreInOneBatch();
     testMutualEffectGraphSerializationHasBoundedActorDefinitions();
     testScalarPropertyMetadataWorkIsBounded();
+    testSerializationUsesEnumeratedProperties();
+    testPrimitiveCollectionReusesValuesDescriptor();
     testRejectedSaveAdmissionHasZeroSnapshotWork();
     testSnapshotAdmissionRejectsEncountersBeforeMutation();
     testRetainedTerminalPlayerWorkIsBounded();

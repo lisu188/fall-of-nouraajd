@@ -378,6 +378,96 @@ void expectExact(Fixture &fixture, Coords start, std::int64_t turn = 0) {
                 "flow first step must belong to a minimum-cost route");
 }
 
+void testDistantPursuerKeepsUpWithMovingGoal() {
+    // The opening Nine Marches guard and three nearby chasers on a fixed, open version of the road.
+    Fixture fixture(1024, 1024, Coords(500, 662, 0));
+    const std::array starts{Coords(512, 474, 0), Coords(499, 662, 0), Coords(510, 667, 0), Coords(504, 657, 0)};
+    std::array<CNavigationFlowResult, starts.size()> results;
+    std::size_t exact = 0;
+    for (int turn = 0; turn < 16; ++turn) {
+        const Coords goal(500 + turn, 662, 0);
+        fixture.target->moveTo(goal);
+        fixture.flow->nextSteps(fixture.service->snapshot(fixture.map), fixture.map, fixture.target, starts, goal, turn,
+                                results);
+        for (std::size_t i = 0; i < starts.size(); ++i) {
+            const auto start = starts[i];
+            const auto dx = goal.x - start.x;
+            const auto dy = goal.y - start.y;
+            const auto expected =
+                dx ? Coords(start.x + (dx > 0 ? 1 : -1), start.y, 0) : Coords(start.x, start.y + (dy > 0 ? 1 : -1), 0);
+            if (results[i].status == CNavigationFlowStatus::Complete && results[i].step == expected &&
+                results[i].cost == std::abs(dx) + std::abs(dy))
+                ++exact;
+        }
+    }
+    const auto stats = fixture.flow->statistics();
+    std::cout << "Moving goal steps=" << exact << "/64 expansions=" << stats.expandedNodes
+              << "/8192 deferred=" << stats.deferredRequests << "/0\n";
+    expect_true(exact == 64 && stats.deferredRequests == 0 && stats.expandedNodes <= 8192,
+                "distant and nearby actors must all receive exact, ordered steps within the bounded group workload");
+}
+
+void testPointSearchOrdersTiesAndInvalidatesRepeatedAnswers() {
+    Fixture fixture(130, 3, Coords(128, 1, 0));
+    const Coords start(0, 1, 0);
+    auto answer = fixture.step(start);
+    expect_true(answer.step == Coords(1, 1, 0) && answer.cost == 128, "the direct road should be cheapest");
+    const auto first = fixture.flow->statistics();
+    expect_true(first.pointRequests == 1 && first.pointExpansions == 128,
+                "an open long road should use one expansion per hop");
+    expect_true(fixture.step(start).step == answer.step &&
+                    fixture.flow->statistics().expandedNodes == first.expandedNodes,
+                "same-turn duplicates must reuse a completed point search");
+    expect_true(fixture.step(start, 1).step == answer.step &&
+                    fixture.flow->statistics().expandedNodes == first.expandedNodes,
+                "a fixed origin and goal must reuse the exact step on a later turn");
+    auto tile = fixture.tile(Coords(1, 1, 0), 3);
+    answer = fixture.step(start, 1);
+    expect_true(answer.cost == 130 && answer.step == Coords(1, 1, 0),
+                "on equal cost, prefer fewer hops even when the first step is expensive");
+    tile->setCanStep(false);
+    answer = fixture.step(start, 1);
+    expect_true(answer.cost == 130 && answer.step == Coords(start.x + SOUTH.x, start.y + SOUTH.y, 0),
+                "a same-turn blocker must invalidate the answer and preserve the south-before-north tie");
+    CNavigationEdge shortcut;
+    shortcut.source = start;
+    shortcut.target = fixture.target->getCoords();
+    shortcut.movementCost = 130;
+    fixture.map->registerNavigationEdge(shortcut);
+    answer = fixture.step(start, 1);
+    expect_true(answer.cost == 130 && answer.step == shortcut.target,
+                "the single-hop connector wins the cost tie with the detour");
+    fixture.target->moveTo(Coords(127, 1, 0));
+    answer = fixture.step(start, 1);
+    expect_true(answer.cost == 129 && answer.step == Coords(start.x + SOUTH.x, start.y + SOUTH.y, 0),
+                "a different goal in the same turn must not receive the prior cached answer");
+    fixture.map->removeNavigationEdge(shortcut.source, shortcut.target);
+    fixture.map->setXBounds({{0, 249}});
+    fixture.map->setWrapX({{0, 1}});
+    answer = fixture.step(start, 1);
+    expect_true(answer.cost == 123 && answer.step == Coords(249, 1, 0),
+                "the first hop across a wrapped seam must use normalized coordinates");
+}
+
+void testPointFallbackSharesExpansionBudget() {
+    Fixture fixture(512, 512, Coords(256, 256, 0));
+    for (int y = 0; y < 512; ++y)
+        fixture.tile(Coords(100, y, 0), 1, false);
+    const Coords start(50, 256, 0);
+    const auto step = fixture.step(start);
+    const auto stats = fixture.flow->statistics();
+    expect_true(step.status == CNavigationFlowStatus::Deferred && step.step == start && stats.pointFallbacks == 1 &&
+                    stats.pointExpansions == 4096 && stats.expandedNodes == 25'000,
+                "exhausting a probe must leave only the unspent allowance for the shared field");
+    expect_true(fixture.step(start).status == CNavigationFlowStatus::Deferred &&
+                    fixture.flow->statistics().expandedNodes == stats.expandedNodes,
+                "same-turn fallback must not receive new work");
+    fixture.step(start, 1);
+    const auto resumed = fixture.flow->statistics();
+    expect_true(resumed.pointRequests == 1 && resumed.fieldRebuilds == 1 && resumed.expandedNodes == 50'000,
+                "a stationary fallback must resume its retained frontier without retrying the probe");
+}
+
 void testBatchMatchesScalarWorkAndRepairsWithStableHeapHandles() {
     Fixture fixture(48, 32, Coords(47, 31, 0));
     CNavigationFlow scalar(fixture.service->budget());
@@ -418,6 +508,8 @@ void testBatchMatchesScalarWorkAndRepairsWithStableHeapHandles() {
                 "heap comparisons and swaps must not perform coordinate-map lookups during record growth");
     expect_true(cold.cellLookups <= cold.expandedNodes * 20 + 1,
                 "each examined successor must provide walkability and terrain cost through one cell lookup");
+    expect_true(cold.pointRequests == 0 && cold.chunkHits * 10 >= cold.cellLookups * 9,
+                "clustered pursuit must share one field and reuse at least 90 percent of its cell reads");
     compare(1);
     const auto warm = fixture.flow->statistics();
     expect_true(warm.expandedNodes == cold.expandedNodes && warm.fieldRebuilds == cold.fieldRebuilds &&
@@ -1244,6 +1336,9 @@ int main() {
     pybind11::scoped_interpreter interpreter;
     testGameplayHooksAllowReentrantWorkerNavigation();
     testNativeMovementWaitsForPythonBeforeLockingTheMap();
+    testDistantPursuerKeepsUpWithMovingGoal();
+    testPointSearchOrdersTiesAndInvalidatesRepeatedAnswers();
+    testPointFallbackSharesExpansionBudget();
     testBatchMatchesScalarWorkAndRepairsWithStableHeapHandles();
     testBatchDuplicateStartsKeepPerStartWorkAndScalarOrdering();
     testBatchCancellationPreservesStartsAndDoesNotGrantWork();

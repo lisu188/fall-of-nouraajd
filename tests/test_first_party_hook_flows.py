@@ -408,15 +408,17 @@ class FirstPartyHookFlowTest(unittest.TestCase):
 
     def testSpawnGroupRecoverySkipsPlacedOrRemovedActorsWithoutNewGrants(self):
         tree = ast.parse((ROOT / "res/game.py").read_text(encoding="utf-8"))
-        spawn = next(
-            node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "spawnObjectsFlow"
-        )
+        spawn = [
+            node
+            for node in tree.body
+            if isinstance(node, ast.FunctionDef) and node.name in {"spawnObjectsFlow", "moveActor"}
+        ]
         namespace = {
             "json": json,
             "uiRequest": ui.uiRequest,
             "Coords": lambda x, y, z: SimpleNamespace(x=x, y=y, z=z),
         }
-        exec(compile(ast.Module(body=[spawn], type_ignores=[]), "authored_spawn", "exec"), namespace)
+        exec(compile(ast.Module(body=spawn, type_ignores=[]), "authored_spawn", "exec"), namespace)
         progress, registered, created = {}, {}, []
         owner, game_map, session = Mock(), Mock(), Mock()
         owner.getStringProperty.side_effect = lambda name: progress.get(name, "")
@@ -838,6 +840,39 @@ class FirstPartyHookFlowTest(unittest.TestCase):
         session.createObject.assert_called_once_with("ritualLeaderTemplate")
         game_map.addObject.assert_called_once_with(leader)
 
+    def testRitualLossEndsTheTurnBeforeAnotherWaveOrLeader(self):
+        from tests.test_ui_dialogue import FakeDialog, loadClasses
+
+        tree = ast.parse((ROOT / "res/maps/ritual/script.py").read_text(encoding="utf-8"))
+        outcome = next(
+            node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == "setBadOutcomeFlow"
+        )
+        for destroyed in (False, True):
+            with self.subTest(anchors_destroyed=destroyed):
+                values = {"ritual_countdown": 1, "ritual_last_tick_turn": 0, "ritual_last_wave_turn": 1}
+                flags = {"ritual_active": True, "anchors_destroyed": destroyed}
+                game_map = Mock()
+                game_map.getTurn.return_value = 5
+                game_map.getBoolProperty.side_effect = lambda key: flags.get(key, False)
+                game_map.setBoolProperty.side_effect = flags.__setitem__
+                game_map.getStringProperty.return_value = ""
+                game_map.getNumericProperty.side_effect = values.__getitem__
+                game_map.setNumericProperty.side_effect = values.__setitem__
+                wave, leader = Mock(return_value=iter(())), Mock(return_value=iter(()))
+                namespace = {"CTrigger": FakeDialog, "spawnWaveFlow": wave, "trySpawnLeaderFlow": leader}
+                exec(compile(ast.Module(body=[outcome], type_ignores=[]), "ritual_outcome", "exec"), namespace)
+                loadClasses("res/maps/ritual/script.py", ["RitualTurnTrigger"], namespace)
+                flow = namespace["RitualTurnTrigger"]().triggerFlow(SimpleNamespace(getMap=lambda: game_map), None)
+                self.addCleanup(flow.close)
+                self.assertEqual("showReader", next(flow)["operation"])
+                self.assertTrue(flags["captive_lost"] and flags["ritual_finished"] and flags["bad_ending"])
+                self.assertFalse(flags["ritual_active"])
+                with self.assertRaises(StopIteration):
+                    flow.send(None)
+                wave.assert_not_called()
+                leader.assert_not_called()
+                self.assertEqual(1, values["ritual_last_wave_turn"])
+
     def testRecoveredRitualWaveFinalizesDestroyedAnchorsBeforeTheNextTick(self):
         from tests.test_ui_dialogue import FakeDialog, loadClasses
 
@@ -996,6 +1031,80 @@ class FirstPartyHookFlowTest(unittest.TestCase):
         with self.assertRaises(StopIteration):
             flow.send(None)
 
+    def testAuthoredSequenceHelpersPreserveOrderAndOnlyTheAdapterCallsSyncApis(self):
+        from tests.hook_flow_support import installHookFlows
+
+        api = ModuleType("game")
+        installHookFlows(api)
+        player, game = Mock(), Mock()
+        handler = game.getGuiHandler.return_value
+
+        def journey():
+            if not (yield from api.askPlayer("Travel?")):
+                return False
+            yield from api.showMessage("Leaving")
+            yield from api.moveActor(player, 4, 5, 1)
+            yield from api.checkObjectives(player)
+            return True
+
+        flow = journey()
+        self.assertEqual(ui.uiRequest("gui.showQuestion", "Travel?"), next(flow))
+        self.assertEqual(ui.uiRequest("gui.showMessage", "Leaving"), flow.send(True))
+        self.assertEqual(ui.uiRequest("gui.moveTo", player, 4, 5, 1), flow.send(None))
+        self.assertEqual(ui.uiRequest("gui.checkQuests", player), flow.send(None))
+        with self.assertRaises(StopIteration) as done:
+            flow.send(None)
+        self.assertTrue(done.exception.value)
+        self.assertEqual([], player.mock_calls)
+        self.assertEqual([], handler.mock_calls)
+        handler.showQuestion.return_value = False
+        self.assertFalse(ui.runUiFlow(game, journey()))
+        handler.showMessage.assert_not_called()
+        handler.showQuestion.return_value = True
+        self.assertTrue(ui.runUiFlow(game, journey()))
+        handler.showMessage.assert_called_once_with("Leaving")
+        player.moveTo.assert_called_once_with(4, 5, 1)
+        player.checkQuests.assert_called_once_with()
+
+    def testSequenceRetainsItsCountdownAndRejectsLateOrDuplicateCompletions(self):
+        from tests.hook_flow_support import installHookFlows
+        from tests.test_candlekeep_content import CandlekeepModel
+
+        api = ModuleType("game")
+        installHookFlows(api)
+        model = CandlekeepModel()
+        owner = model.getMap()
+        owner.getObjectProperty = owner.properties.get
+        owner.setObjectProperty = owner.properties.__setitem__
+        state = Mock()
+        model.createObject = Mock(return_value=state)
+        first = api.ScriptSequence(owner, "intro")
+        self.assertTrue(first.advance("", "paused"))
+        wait = first.wait("paused", "grant", 300)
+        self.assertEqual(ui.uiRequest("gui.waitMilliseconds", state), next(wait))
+        wait.close()
+        self.assertTrue(first.at("paused"))
+        resumed = api.ScriptSequence(owner, "intro")
+        retry = resumed.wait("paused", "grant", 300)
+        self.assertEqual(ui.uiRequest("gui.waitMilliseconds", state), next(retry))
+        state.setRemainingMilliseconds.assert_called_once_with(300)
+        model.binding += 1
+        with self.assertRaises(StopIteration) as stale:
+            retry.send(True)
+        self.assertFalse(stale.exception.value)
+        current = api.ScriptSequence(owner, "intro")
+        wait = current.wait("paused", "grant", 300)
+        next(wait)
+        with self.assertRaises(StopIteration) as done:
+            wait.send(True)
+        self.assertTrue(done.exception.value)
+        self.assertTrue(current.advance("grant", "completed"))
+        self.assertFalse(current.advance("grant", "completed"))
+        self.assertFalse(current.advance("paused", "grant"))
+        self.assertTrue(current.at("completed"))
+        model.createObject.assert_called_once_with("CWaitState")
+        state.setRemainingMilliseconds.assert_called_once_with(300)
+
     def testAuthoredFlowMethodsContainNoDirectModalOrQuestPollingCalls(self):
         modal_names = {
             "showReader",
@@ -1011,27 +1120,37 @@ class FirstPartyHookFlowTest(unittest.TestCase):
             "checkQuests",
             "complete_scenario",
             "retryPending",
+            "showMessage",
+            "showCampaignScreen",
+            "showTextInput",
+            "moveTo",
+            "addObjectByName",
+            "removeObject",
+            "runUiFlow",
+            "runUntilIdle",
+            "sleep",
         }
         paths = [
             *sorted((ROOT / "res/maps").glob("*/script.py")),
-            ROOT / "res/plugins/object.py",
-            ROOT / "res/plugins/castle_campaign.py",
-            ROOT / "res/plugins/crafting.py",
-            ROOT / "res/plugins/artifact_sets.py",
-            ROOT / "res/plugins/octobogz_hunt.py",
+            *sorted((ROOT / "res/plugins").glob("*.py")),
+            *sorted((ROOT / "res").glob("*.py")),
         ]
         checked = 0
         for path in paths:
             for method in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
                 if not isinstance(method, ast.FunctionDef):
                     continue
-                if not any(isinstance(item, ast.Name) and item.id == "resumableHook" for item in method.decorator_list):
+                decorated = any(
+                    isinstance(item, ast.Name) and item.id == "resumableHook" for item in method.decorator_list
+                )
+                generator = any(isinstance(node, (ast.Yield, ast.YieldFrom)) for node in ast.walk(method))
+                if not decorated and not (method.name.endswith("Flow") and generator):
                     continue
                 checked += 1
                 for node in ast.walk(method):
                     if isinstance(node, ast.Call):
                         name = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
-                        self.assertNotIn(name, modal_names, (path.name, method.name, node.lineno))
+                        self.assertNotIn(name, modal_names, (path.relative_to(ROOT), method.name, node.lineno))
         self.assertGreaterEqual(checked, 80)
 
     def testCancelledIntroductionsCommitTheirMainQuestBeforeTheReader(self):

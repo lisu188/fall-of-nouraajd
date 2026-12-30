@@ -105,8 +105,19 @@ def pathBetween(start_area, destination, connections, allowed):
 
 def blocksCityTransit(definition):
     kind = definition.get("class")
+    if kind == "BaldursGateContainer":
+        properties = definition.get("properties", {})
+        # The exit cuts off Black Lily's counter. Walk over the adjacent container
+        # and dismiss its panel with Escape in the presented turn, without taking anything.
+        return not (
+            properties.get("sourceContainer") == "AR0153#container9"
+            and properties.get("canStep") is True
+            and properties.get("locked") is False
+            and properties.get("trapped") is False
+            and properties.get("sourceScript") == ""
+        )
     if kind != "CCreature":
-        return kind in {"BaldursGateContainer", "BaldursGateDoor", "BaldursGateRegion"}
+        return kind in {"BaldursGateDoor", "BaldursGateRegion"}
     properties = definition["properties"]
     # Every cardinal approach to the temple crosses a passable bat. The presented turn
     # dismisses its incidental panel with Escape while still walking through the cell.
@@ -673,7 +684,8 @@ def ownership(d):
     }
     for name, appearance in containers.items():
         d.test.assertEqual(
-            "maps/baldursGate/images/interactions/" + appearance, d.call(d.object(name), "getStringProperty", "animation")
+            "maps/baldursGate/images/interactions/" + appearance,
+            d.call(d.object(name), "getStringProperty", "animation"),
         )
         openContainer(d, name)
     before = resources(d)
@@ -3284,12 +3296,15 @@ def inventoryUi(d, *, failed=False):
 
 def tradeUi(d):
     start(d)
+    d.enableIsolatedGui()
     name, store_id = "cityAr0153Actor5", "STOBLACK"
+    arrival = resources(d)
     QuestRoute(d).contact(name)
+    d.test.assertEqual(arrival, resources(d), "Walking past the guild container must not change the player's resources")
     owner = d.object(name)
     store = read(d, d.object("cityClock"), "storeDefinitions", {})[store_id]
     before_names = set(itemInstances(d, d.player))
-    d.choose(name + "Dialog", "buyStoreStoblack1")
+    purchase = d.chooseUi(name + "Dialog", "buyStoreStoblack1", immediate=True, page="stock0")
     purchased = itemInstances(d, d.player)
     added = set(purchased) - before_names
     d.test.assertEqual(1, len(added))
@@ -3301,6 +3316,7 @@ def tradeUi(d):
     sale_price, buy_price = base * store["buy_markup"] // 100, max(1, base * store["sell_markup"] // 100)
     d.test.assertEqual((20, 80), (sale_price, buy_price), "The source five-dart bundle must keep its exact price")
     before, before_owner = resources(d), set(itemInstances(d, owner))
+    d.test.assertEqual((arrival[0] - buy_price, arrival[1], arrival[2] + Counter({"DART02": 5})), before)
     d.saveAndReload("city-before-native-sale")
     witness = d.chooseUi(name + "Dialog", "sell", selected_id=selected)
     owner = d.object(name)
@@ -3315,7 +3331,14 @@ def tradeUi(d):
     d.saveAndReload("city-after-native-sale")
     d.test.assertEqual(after_sale, resources(d))
     d.test.assertIn(selected, itemInstances(d, d.object(name)))
-    d.check("baldursGate.trade.nativeSell", True, nativePanel=witness, item=selected, goldDelta=sale_price)
+    d.check(
+        "baldursGate.trade.nativeSell",
+        True,
+        purchasePanel=purchase,
+        nativePanel=witness,
+        item=selected,
+        goldDelta=sale_price,
+    )
     witness = d.chooseUi(name + "Dialog", "buyBack", selected_id=selected)
     bought = itemInstances(d, d.player)
     d.test.assertEqual(set(purchased), set(bought))
@@ -3331,16 +3354,46 @@ def tradeUi(d):
     d.check("baldursGate.trade.nativeBuyBack", True, nativePanel=witness, item=selected, goldDelta=-buy_price)
 
 
+def soleInventoryCompanion(d, name):
+    clock, actor = d.object("cityClock"), d.object(name)
+    d.test.assertEqual([name], read(d, clock, "plugin_cityRoster", []))
+    d.test.assertEqual(actor, d.call(clock, "getObjectProperty", "plugin_cityCompanion_" + name))
+    d.test.assertEqual(
+        d.call(d.player, "getStringProperty", "affiliation"), d.call(actor, "getStringProperty", "affiliation")
+    )
+    d.test.assertFalse(d.call(actor, "isPlayer"))
+    d.test.assertFalse(d.call(actor, "isNpc"))
+    d.test.assertTrue(d.call(actor, "getBoolProperty", "alwaysSimulate"))
+    return actor
+
+
 def companionInventoryUi(d):
     start(d)
+    d.enableIsolatedGui()
     planner = QuestRoute(d)
     planner.contact("cityStart")
-    d.choose("cityStartDialog", "encounterQuayle")
+    initial = resources(d)
+    meeting = d.chooseUi(
+        "cityStartDialog",
+        "encounterQuayle",
+        reader_title="At Wyrm's Crossing",
+        reader_lines=[
+            "You take a short walk to Wyrm's Crossing, where Quayle offers his company. "
+            "You return to the city gate together; speak with him to decide whether he joins."
+        ],
+    )
     name = "cityCampaignNpc13"
     planner.contact(name)
-    d.choose(name + "Dialog", "recruit")
-    owner = d.object(name)
-    d.test.assertIn(name, read(d, d.object("cityClock"), "plugin_cityRoster", []))
+    d.test.assertEqual([], read(d, d.object("cityClock"), "plugin_cityRoster", []))
+    candidate = companionState(d, (name,))
+    d.saveAndReload("city-before-native-recruitment")
+    d.test.assertEqual(candidate, companionState(d, (name,)))
+    d.test.assertEqual([], read(d, d.object("cityClock"), "plugin_cityRoster", []))
+    recruitment = d.chooseUi(name + "Dialog", "recruit", immediate=True)
+    owner = soleInventoryCompanion(d, name)
+    d.test.assertEqual(initial, resources(d))
+    joined = companionState(d, (name,))
+    d.test.assertEqual(candidate[name][:3], joined[name][:3], "Recruiting must preserve HP, backpack and equipment")
     before, before_items, before_owner = resources(d), itemInstances(d, d.player), itemInstances(d, owner)
     choices = [item for item in before_owner.values() if not d.call(item, "getBoolProperty", "plugin_cityUndroppable")]
     d.test.assertTrue(choices, "Quayle must retain an actual transferable source backpack item")
@@ -3349,7 +3402,8 @@ def companionInventoryUi(d):
     count = max(1, d.call(item, "getNumericProperty", "plugin_cityQuantity"))
     before_equipped = {slot: d.call(value, "getName") for slot, value in d.call(owner, "getEquipped").items() if value}
     d.saveAndReload("city-before-companion-inventory")
-    owner = d.object(name)
+    owner = soleInventoryCompanion(d, name)
+    d.test.assertEqual(joined, companionState(d, (name,)))
     reader = d.chooseUi(
         name + "Dialog",
         "inspectCompanion",
@@ -3358,7 +3412,14 @@ def companionInventoryUi(d):
     )
     d.test.assertEqual(before, resources(d))
     d.test.assertEqual(set(before_owner), set(itemInstances(d, owner)))
-    d.check("baldursGate.companions.nativeInventory", True, nativePanel=reader, companion=name)
+    d.check(
+        "baldursGate.companions.nativeInventory",
+        True,
+        nativePanel=reader,
+        meetingPanel=meeting,
+        recruitPanel=recruitment,
+        companion=name,
+    )
     witness = d.chooseUi(name + "Dialog", "takeCompanionItem", selected_id=selected)
     d.test.assertEqual(set(before_items) | {selected}, set(itemInstances(d, d.player)))
     d.test.assertEqual(set(before_owner) - {selected}, set(itemInstances(d, owner)))
@@ -3367,13 +3428,13 @@ def companionInventoryUi(d):
     after = resources(d)
     d.saveAndReload("city-after-companion-item-transfer")
     d.test.assertEqual(after, resources(d))
-    d.test.assertIn(selected, itemInstances(d, d.player))
-    d.test.assertNotIn(selected, itemInstances(d, d.object(name)))
+    owner = soleInventoryCompanion(d, name)
+    d.test.assertEqual(set(before_items) | {selected}, set(itemInstances(d, d.player)))
+    d.test.assertEqual(set(before_owner) - {selected}, set(itemInstances(d, owner)))
     d.test.assertEqual(
         before_equipped,
-        {slot: d.call(value, "getName") for slot, value in d.call(d.object(name), "getEquipped").items() if value},
+        {slot: d.call(value, "getName") for slot, value in d.call(owner, "getEquipped").items() if value},
     )
-    d.test.assertIn(name, read(d, d.object("cityClock"), "plugin_cityRoster", []))
     d.check("baldursGate.companions.nativeItemTransfer", True, nativePanel=witness, companion=name, item=selected)
 
 
@@ -3410,7 +3471,9 @@ def custodyUi(d):
     before, inventory = resources(d), custodyInventory(d, d.player)
     surrender = d.chooseUi(patrol + "Dialog", "talk", dialogue_choices=["0", "5"])
     readers = [panel["title"] for panel in surrender["panels"] if panel["kind"] == "nativeReader"]
-    d.test.assertEqual(["Flaming Fist patrol", "Flaming Fist patrol", "Flaming Fist escort", "Angelo Dosan", "Angelo Dosan"], readers)
+    d.test.assertEqual(
+        ["Flaming Fist patrol", "Flaming Fist patrol", "Flaming Fist escort", "Angelo Dosan", "Angelo Dosan"], readers
+    )
     d.test.assertEqual("jailed", d.string("plugin_cityCustodyState"))
     d.test.assertEqual("AR0607", currentArea(d))
     custody_data = read(d, d.object("cityCustody"), "custodyDefinitions", {})
@@ -6006,6 +6069,8 @@ def voletaConversations(d, *, quest_only=False):
     d.check(VOLETA_PREFIX + "noRewards", before == resources(d), gold=before[0], experience=before[1])
     d.saveAndReload("voleta-all-branches")
     d.check(VOLETA_PREFIX + "reload", entry == archive() and before == resources(d), originalJournal=11735)
+
+
 CHARM_PERSON_PREFIX = "baldursGate.charmPerson."
 CHARM_PERSON_BRANCHES = tuple(
     CHARM_PERSON_PREFIX + key for key in ("paid", "cancel", "resists", "charmed", "attack", "reload", "expires")
@@ -6156,7 +6221,9 @@ CASES += (
     ),
 )
 SOURCE_BRANCHES["res/maps/baldursGate/script.py:BaldursGateCharmPersonScroll.onUse"] = CHARM_PERSON_BRANCHES
-SOURCE_BRANCHES["res/maps/baldursGate/script.py:BaldursGateCharmBreakTrigger.trigger"] = (CHARM_PERSON_PREFIX + "attack",)
+SOURCE_BRANCHES["res/maps/baldursGate/script.py:BaldursGateCharmBreakTrigger.trigger"] = (
+    CHARM_PERSON_PREFIX + "attack",
+)
 
 SCAR_AUDIENCE_PREFIX = "baldursGate.scarAudience."
 

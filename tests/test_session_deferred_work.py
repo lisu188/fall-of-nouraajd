@@ -288,6 +288,31 @@ class SessionDeferredWorkTest(unittest.TestCase):
         self.assertEqual(1, session.handler.showChoice.call_count, "the public Python adapter stays synchronous")
         self.assertEqual([], legacy)
 
+    def testLegacySelectionAndNoticeUseTheSameResumableAssembly(self):
+        artifacts, _legacy = self.artifactModule()
+        session = Session()
+        player = Player(session)
+        definition = {"id": "demoSet", "label": "Demo set"}
+        runtime = SimpleNamespace(
+            completed_sets=lambda _player: [definition],
+            _has_cursed_piece=lambda *_args: False,
+            assemble=Mock(return_value=True),
+        )
+        artifacts.get_runtime = lambda: runtime
+        session.handler = SimpleNamespace(showSelection=Mock(return_value="Assemble the Demo set"), showInfo=Mock())
+        artifacts.game.list_string = lambda current, options: options
+        flow = artifacts.maybeOfferAssemblyFlow(player)
+        self.addCleanup(flow.close)
+        request = next(flow)
+        self.assertEqual("gui.showSelection", request["operation"])
+        self.assertEqual((["Assemble the Demo set", "Not now"],), request["args"])
+        session.handler.showSelection.assert_not_called()
+        runtime.assemble.assert_not_called()
+        flow.close()
+        artifacts.maybe_offer_assembly(player)
+        runtime.assemble.assert_called_once_with(session, player, definition)
+        session.handler.showInfo.assert_called_once_with("The pieces fuse into the Demo set.", True)
+
     def testSuspendedArtifactChoiceDoesNotOwnItsNativeGame(self):
         artifacts, _legacy = self.artifactModule()
         artifacts.get_runtime = lambda: SimpleNamespace(

@@ -190,11 +190,25 @@ class Decoder {
 namespace {
 void appendEscapedString(std::ostringstream &stream, const std::string &value) {
     stream << '"';
-    for (unsigned char ch : value) {
+    std::size_t begin = 0;
+    const auto writeLiteral = [&](std::size_t end) {
+        if (end > begin) {
+            stream.write(value.data() + begin, static_cast<std::streamsize>(end - begin));
+            GAME_JSON_RECORD(literalWrites);
+        }
+    };
+    for (std::size_t i = 0; i < value.size(); ++i) {
+        const auto ch = static_cast<unsigned char>(value[i]);
+        if (ch >= 0x20 && ch != '"' && ch != '\\')
+            continue;
+        writeLiteral(i);
+        begin = i + 1;
         switch (ch) {
         case '"':
+            stream << "\\\"";
+            break;
         case '\\':
-            stream << '\\' << static_cast<char>(ch);
+            stream << "\\\\";
             break;
         case '\b':
             stream << "\\b";
@@ -212,15 +226,12 @@ void appendEscapedString(std::ostringstream &stream, const std::string &value) {
             stream << "\\t";
             break;
         default:
-            if (ch < 0x20) {
-                stream << "\\u" << std::hex << std::setw(4) << std::setfill('0') << static_cast<int>(ch) << std::dec
-                       << std::setfill(' ');
-            } else {
-                stream << static_cast<char>(ch);
-            }
+            stream << "\\u" << std::hex << std::setw(4) << std::setfill('0') << static_cast<int>(ch) << std::dec
+                   << std::setfill(' ');
             break;
         }
     }
+    writeLiteral(value.size());
     stream << '"';
 }
 

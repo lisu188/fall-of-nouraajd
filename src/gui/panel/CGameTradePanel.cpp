@@ -21,6 +21,8 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "gui/CLayout.h"
 #include "core/CGame.h"
 #include "core/CMap.h"
+#include "core/CScopeExit.h"
+#include <utility>
 #include "gui/CTextManager.h"
 #include "gui/CDetailViewport.h"
 #include "gui/CTextureCache.h"
@@ -119,8 +121,8 @@ void CGameTradePanel::updateActionAvailability(const std::shared_ptr<CGui> &gui)
         {{"addSelectedForSale", addSale},
          {"addSelectedForPurchase", addPurchase},
          {"clearSelection", !selectedInventory.empty() || !selectedMarket.empty()},
-         {"finalizeSell", player && market && !selectedInventory.empty() && getTotalSellCost() > 0},
-         {"finalizeBuy", player && market && !selectedMarket.empty() && getTotalBuyCost() > 0 &&
+         {"finalizeSell", !confirmingTrade && player && market && !selectedInventory.empty() && getTotalSellCost() > 0},
+         {"finalizeBuy", !confirmingTrade && player && market && !selectedMarket.empty() && getTotalBuyCost() > 0 &&
                              getTotalBuyCost() <= player->getGold()}});
 }
 
@@ -138,7 +140,7 @@ bool CGameTradePanel::validatePendingTrade(std::shared_ptr<CGui> gui, bool sale,
     const auto stock = market->getItems();
     for (const auto &entry : selection) {
         const auto item = entry.lock();
-        if (!item || (sale ? !player->hasInInventory(item) || item->hasTag(CTag::Quest) : !stock.count(item))) {
+        if (!item || (sale ? !player->hasInInventory(item) || !player->canReleaseItem(item) : !stock.count(item))) {
             actionMessage = "The selected items changed. Clear the basket and select available items.";
             return false;
         }
@@ -164,40 +166,7 @@ void CGameTradePanel::finalizeSell(std::shared_ptr<CGui> gui) {
 }
 
 vstd::task<void> CGameTradePanel::finalizeSellAsync(std::shared_ptr<CGui> gui) {
-    return [](std::shared_ptr<CGameTradePanel> self, std::shared_ptr<CGui> gui) -> vstd::task<void> {
-        auto player =
-            gui && gui->getGame() && gui->getGame()->getMap() ? gui->getGame()->getMap()->getPlayer() : nullptr;
-        if (!self->market || !player) {
-            co_return;
-        }
-        const auto quotedMarket = self->market;
-        const int total = self->getTotalSellCost();
-        if (!self->validatePendingTrade(gui, true, total)) {
-            co_return;
-        }
-        if (!self->selectedInventory.empty() &&
-            co_await gui->getGame()->getGuiHandler()->showConfirmAsync(
-                "Review sale",
-                vstd::join(self->getItemNames(self->selectedInventory), "\n") +
-                    "\n\nGold after sale: " + std::to_string(player->getGold() + total),
-                "Sell for " + std::to_string(total) + " gold", "Cancel")) {
-            const auto currentMap = gui->getGame()->getMap();
-            if (!currentMap || currentMap->getPlayer() != player || self->market != quotedMarket) {
-                self->actionMessage = "This trade is no longer available.";
-                co_return;
-            }
-            if (!self->validatePendingTrade(gui, true, total)) {
-                co_return;
-            }
-            for (auto item : self->selectedInventory) {
-                self->market->buyItem(player, item.lock());
-            }
-            self->selectedInventory.clear();
-            self->inspectedItem.reset();
-            self->actionMessage = "Sale completed.";
-            self->refreshViews();
-        }
-    }(this->ptr<CGameTradePanel>(), std::move(gui));
+    return finalizeTradeAsync(this->ptr<CGameTradePanel>(), std::move(gui), true);
 }
 
 void CGameTradePanel::finalizeBuy(std::shared_ptr<CGui> gui) {
@@ -205,39 +174,68 @@ void CGameTradePanel::finalizeBuy(std::shared_ptr<CGui> gui) {
 }
 
 vstd::task<void> CGameTradePanel::finalizeBuyAsync(std::shared_ptr<CGui> gui) {
-    return [](std::shared_ptr<CGameTradePanel> self, std::shared_ptr<CGui> gui) -> vstd::task<void> {
-        auto player =
-            gui && gui->getGame() && gui->getGame()->getMap() ? gui->getGame()->getMap()->getPlayer() : nullptr;
-        if (!self->market || !player) {
+    return finalizeTradeAsync(this->ptr<CGameTradePanel>(), std::move(gui), false);
+}
+
+vstd::task<void> CGameTradePanel::finalizeTradeAsync(std::shared_ptr<CGameTradePanel> self, std::shared_ptr<CGui> gui,
+                                                     bool sale) {
+    auto loop = vstd::event_loop<>::instance();
+    if (!loop->isMainThread())
+        co_await vstd::post(loop);
+    if (std::exchange(self->confirmingTrade, true))
+        co_return;
+    const CScopeExit release([self] { self->confirmingTrade = false; });
+    const ManagementActions::ActionOwner owner(gui);
+    const auto market = self->market;
+    if (!market || !owner.isCurrent(gui))
+        co_return;
+
+    const int total = sale ? self->getTotalSellCost() : self->getTotalBuyCost();
+    if (!self->validatePendingTrade(gui, sale, total) || !self->isAttachedToGui(gui))
+        co_return;
+
+    auto &selection = sale ? self->selectedInventory : self->selectedMarket;
+    const auto price = [market, sale](const auto &item) {
+        return sale ? market->getBuyCost(item) : market->getSellCost(item);
+    };
+    std::vector<std::pair<std::shared_ptr<CItem>, int>> quote;
+    quote.reserve(selection.size());
+    for (const auto &entry : selection) {
+        auto item = entry.lock();
+        quote.emplace_back(item, price(item));
+    }
+
+    const int gold = owner.player->getGold();
+    const auto balance = static_cast<long long>(gold) + (sale ? total : -total);
+    const auto detail = vstd::join(self->getItemNames(selection), "\n") +
+                        (sale ? "\n\nGold after sale: " : "\n\nGold after purchase: ") + std::to_string(balance);
+    const auto label = (sale ? "Sell for " : "Buy for ") + std::to_string(total) + " gold";
+    auto handler = gui->getGame()->getGuiHandler();
+    if (!(co_await handler->showConfirmAsync(sale ? "Review sale" : "Review purchase", detail, label, "Cancel")))
+        co_return;
+
+    if (!owner.isCurrent(gui) || !self->isAttachedToGui(gui) || self->market != market)
+        co_return;
+    if (!self->validatePendingTrade(gui, sale, total))
+        co_return;
+    if (owner.player->getGold() != gold ||
+        !std::ranges::equal(quote, selection, [&](const auto &line, const auto &entry) {
+            return line.first == entry.lock() && price(line.first) == line.second;
+        })) {
+        self->actionMessage = "The trade changed. Review the basket again.";
+        co_return;
+    }
+
+    for (const auto &line : quote) {
+        if (sale)
+            market->buyItem(owner.player, line.first);
+        else if (!market->sellItem(owner.player, line.first))
             co_return;
-        }
-        const auto quotedMarket = self->market;
-        const int total = self->getTotalBuyCost();
-        if (self->validatePendingTrade(gui, false, total)) {
-            if (!self->selectedMarket.empty() &&
-                co_await gui->getGame()->getGuiHandler()->showConfirmAsync(
-                    "Review purchase",
-                    vstd::join(self->getItemNames(self->selectedMarket), "\n") +
-                        "\n\nGold after purchase: " + std::to_string(player->getGold() - total),
-                    "Buy for " + std::to_string(total) + " gold", "Cancel")) {
-                const auto currentMap = gui->getGame()->getMap();
-                if (!currentMap || currentMap->getPlayer() != player || self->market != quotedMarket) {
-                    self->actionMessage = "This trade is no longer available.";
-                    co_return;
-                }
-                if (!self->validatePendingTrade(gui, false, total)) {
-                    co_return;
-                }
-                for (auto item : self->selectedMarket) {
-                    self->market->sellItem(player, item.lock());
-                }
-                self->selectedMarket.clear();
-                self->inspectedItem.reset();
-                self->actionMessage = "Purchase completed.";
-                self->refreshViews();
-            }
-        }
-    }(this->ptr<CGameTradePanel>(), std::move(gui));
+    }
+    selection.clear();
+    self->inspectedItem.reset();
+    self->actionMessage = sale ? "Sale completed." : "Purchase completed.";
+    self->refreshViews();
 }
 
 std::vector<std::string> CGameTradePanel::getItemNames(std::list<std::weak_ptr<CItem>> items) {
@@ -323,7 +321,7 @@ std::vector<std::shared_ptr<CItem>> CGameTradePanel::getSellableInventoryStack(s
     }
     const auto typeId = selection->getTypeId();
     for (const auto &item : player->getItems()) {
-        if (item && item->getTypeId() == typeId && !item->hasTag(CTag::Quest)) {
+        if (item && item->getTypeId() == typeId && player->canReleaseItem(item)) {
             stack.push_back(item);
         }
     }

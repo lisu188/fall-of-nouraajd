@@ -25,7 +25,6 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 class CGameTradePanel : public CGamePanel {
     V_META(CGameTradePanel, CGamePanel,
-           // TODO: unify this with CGameInventoryPanel
            V_PROPERTY(CGameTradePanel, std::shared_ptr<CMarket>, market, getMarket, setMarket),
            V_METHOD(CGameTradePanel, inventoryCollection, CListView::collection_pointer, std::shared_ptr<CGui>),
            V_METHOD(CGameTradePanel, inventoryCallback, void, std::shared_ptr<CGui>, int, std::shared_ptr<CGameObject>),
@@ -92,11 +91,14 @@ class CGameTradePanel : public CGamePanel {
     bool mouseWheelEvent(std::shared_ptr<CGui> gui, SDL_EventType type, int x, int y, int wheelX, int wheelY) override;
 
   private:
+    static vstd::task<void> finalizeTradeAsync(std::shared_ptr<CGameTradePanel> self, std::shared_ptr<CGui> gui,
+                                               bool sale);
     void updateActionAvailability(const std::shared_ptr<CGui> &gui);
     DetailViewport::ScrollView details;
     std::shared_ptr<CMarket> market;
     std::list<std::weak_ptr<CItem>> selectedInventory;
     std::list<std::weak_ptr<CItem>> selectedMarket;
+    bool confirmingTrade = false;
     std::weak_ptr<CItem> inspectedItem;
     bool inspectedFromMarket = false;
     std::string actionMessage;

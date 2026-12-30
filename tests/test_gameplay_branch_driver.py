@@ -27,6 +27,97 @@ import subprocess
 
 
 class GameplayBranchDriverTest(unittest.TestCase):
+    def testRestrictedNpcPursuitWaitsForAnExcludedDestinationAndRequiresActualPlayerEntry(self):
+        with tempfile.TemporaryDirectory() as directory:
+            driver, state, _actor, _identities = self.nativeNpcEntryDriver(directory)
+            forbidden = (1, 0, 0)
+            allowed = {(x, y, 0) for x in range(4) for y in range(4)} - {forbidden}
+            visited = []
+            original_advance = driver.tick.side_effect
+
+            def advance():
+                original_advance()
+                visited.append(driver.coords())
+
+            driver.tick.side_effect = advance
+            driver.navigateTo("ritualWitness", allowed_cells=allowed)
+            self.assertEqual((0, 0, 0), state["targets"][0][2], "Wait through a native turn while the NPC is excluded")
+            self.assertNotIn(forbidden, visited)
+            self.assertIn((1, 1, 0), visited, "The approach must actually detour around the anchor cell")
+            self.assertEqual(1, len(driver._player_entries))
+            self.assertEqual({"x": 2, "y": 0, "z": 0}, driver._player_entries[0]["causeCoords"])
+            self.assertTrue(driver._player_entries[0]["cause"]["isPlayer"])
+            self.assertTrue(all(target in allowed for _, _, target in state["targets"]))
+            driver.step.assert_not_called()
+
+    def testRestrictedStaticApproachUsesAdjacentNativeTargetsAroundExcludedCells(self):
+        driver, state, actor = self.perimeterPursuitDriver(False)
+        target = (3, 0, 0)
+        driver.coords = lambda handle=None: target if handle == actor else state["position"]
+        driver._coordinateHandle = lambda coords: {"__handle__": "point", "coords": tuple(coords)}
+        allowed = {(x, y, 0) for x in range(4) for y in range(4)} - {(1, 0, 0), (2, 0, 0)}
+        driver.navigateTo("chapelRecords", allowed_cells=allowed)
+        self.assertEqual(target, driver.coords())
+        self.assertEqual(5, state["turns"])
+        self.assertTrue(all(destination in allowed for _, _, destination in state["targets"]))
+        self.assertTrue(
+            all(
+                sum(abs(a - b) for a, b in zip(origin, destination)) == 1 for _, origin, destination in state["targets"]
+            )
+        )
+        driver.step.assert_not_called()
+
+    def testRestrictedNpcReentryDepartureCannotUseAnExcludedNeighbor(self):
+        with tempfile.TemporaryDirectory() as directory:
+            driver, state, _actor, _identities = self.npcOverlapDriver(directory)
+            allowed = {(x, y, 0) for x in range(4) for y in range(4)} - {(2, 0, 0)}
+            driver.navigateTo("ritualWitness", allowed_cells=allowed)
+            self.assertEqual([(1, 0, 0), (0, 0, 0), (1, 0, 0)], [target for _, _, target in state["targets"]])
+            self.assertEqual(1, len(driver._player_entries))
+            self.assertEqual(3, state["turns"])
+
+    def testRestrictedApproachCannotLeaveTheAllowedRegionOrWaitWithoutABound(self):
+        with tempfile.TemporaryDirectory() as directory:
+            driver, state, _actor, _identities = self.nativeNpcEntryDriver(directory)
+            with self.assertRaisesRegex(AssertionError, "Could not approach authored object"):
+                driver.navigateTo("ritualWitness", allowed_cells={(0, 0, 0)})
+            self.assertEqual(24, state["turns"])
+            self.assertEqual(0, driver.steps)
+            self.assertEqual(0, len(driver._player_entries))
+            self.assertTrue(all(target == (0, 0, 0) for _, _, target in state["targets"]))
+            driver.tick.reset_mock()
+            with self.assertRaisesRegex(AssertionError, "starts outside its allowed cells"):
+                driver.navigateTo("ritualWitness", allowed_cells={(1, 0, 0)})
+            driver.tick.assert_not_called()
+
+    def testRevisitAcceptsOnlyAConfirmedNativeVictoryOnTheDepartureStep(self):
+        for victory, alive, target_present in (
+            (True, False, False),
+            (False, False, False),
+            (True, True, False),
+            (True, False, True),
+            (False, True, True),
+        ):
+            with self.subTest(victory=victory, alive=alive, target_present=target_present):
+                driver = Mock(spec=GameplayBranchDriver)
+                target = object()
+                driver.test, driver.map_name, driver.game_map = self, "baldursGate", object()
+                driver.trace_path, driver._combat_trace_seq = Path("native.trace.jsonl"), 12
+                driver.assertNativeCombatOutcomes.side_effect = lambda: setattr(driver, "_combat_trace_seq", 18)
+                driver.object.side_effect = [target, target if target_present else None]
+                driver.coords.return_value = (1, 2, 0)
+                driver.call.side_effect = lambda _, method, *args: True if method == "canStep" else alive
+                driver.playerVictoryAgainst.return_value = {"seq": 25} if victory else None
+                GameplayBranchDriver.revisit(driver, "opponent")
+                driver.navigateCoords.assert_called_once_with((2, 2, 0))
+                if target_present:
+                    driver.playerVictoryAgainst.assert_not_called()
+                if not target_present and victory and not alive:
+                    driver.playerVictoryAgainst.assert_called_once_with("baldursGate", "opponent", after_seq=18)
+                    driver.navigateTo.assert_not_called()
+                else:
+                    driver.navigateTo.assert_called_once_with("opponent")
+
     def testPresentedCityMovementClosesTheOuterContactDialogWithEscape(self):
         driver = self.driver()
         driver.requireIsolatedGui = Mock()
@@ -108,7 +199,7 @@ class GameplayBranchDriverTest(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "manipulate randomness"):
             driver.engine("randint", 0, 1)
 
-    def guiDriver(self, *, reader=False, missing=False, wrong_receipt=False, wrong_body=False):
+    def guiDriver(self, *, reader=False, missing=False, wrong_receipt=False, wrong_body=False, stock_page=False):
         driver = self.driver()
         driver.case = replace(driver.case, isolated_gui=True)
         driver.trace_path = Path("source-model-only.trace.jsonl")
@@ -118,10 +209,22 @@ class GameplayBranchDriverTest(unittest.TestCase):
         driver.object = lambda name: {"__handle__": name}
         handles = {key: {"__handle__": key} for key in ("gui", "dialog", "panel", "nested", "handler")}
         action = "showInventory" if reader else "sell"
+        if stock_page:
+            action = "buyStoreStoblack1"
         options = [
             {"properties": {"number": number, "text": str(number), "action": "other"}} for number in range(11)
         ] + [{"properties": {"number": 11, "action": action}}]
         driver._dialogStates = Mock(return_value={"ENTRY": {"options": options}})
+        if stock_page:
+            driver._dialogStates.return_value = {
+                "ENTRY": {
+                    "options": [
+                        {"properties": {"number": 0, "action": "talk"}},
+                        {"properties": {"number": 1, "nextStateId": "stock0"}},
+                    ]
+                },
+                "stock0": {"options": options},
+            }
         self.enterContext(
             patch(
                 "tests.gameplay_branch_driver.mapDefinitions",
@@ -189,6 +292,10 @@ class GameplayBranchDriverTest(unittest.TestCase):
                     if key == 1073741905:
                         state["focus"] += 1
                     elif key == 13:
+                        if stock_page and not state.get("browsed"):
+                            self.assertEqual(1, state["focus"])
+                            state.update(focus=-1, browsed=True)
+                            return True
                         self.assertEqual(11, state["focus"])
                         if not missing:
                             state["children"].append(handles["nested"])
@@ -269,6 +376,48 @@ class GameplayBranchDriverTest(unittest.TestCase):
         driver, _, action = self.guiDriver(reader=True, wrong_body=True)
         with self.assertRaisesRegex(AssertionError, "Native inventory reader contents"):
             driver.chooseUi("nativeDialog", action, reader_title="Niklos", reader_lines=["Potion x1"])
+
+    def testStockPurchaseNeedsAnActionFreePageAndTwoOrderedNativeSelections(self):
+        browse = {
+            "seq": 7,
+            "event": "dialog_option_selected",
+            "dialog": {"typeId": "nativeDialog"},
+            "stateId": "ENTRY",
+            "optionNumber": 1,
+            "action": "",
+            "nextStateId": "stock0",
+        }
+        purchase = {**browse, "seq": 8, "stateId": "stock0", "optionNumber": 11, "action": "buyStoreStoblack1"}
+        for fault in (None, "noBrowse", "wrongPage", "extraReply", "reordered", "sideEffect", "ambiguous"):
+            with self.subTest(fault=fault):
+                driver, state, action = self.guiDriver(missing=True, stock_page=True)
+                options = driver._dialogStates.return_value["ENTRY"]["options"]
+                events = [browse, purchase]
+                if fault == "sideEffect":
+                    options[1]["properties"]["action"] = "talk"
+                elif fault == "ambiguous":
+                    options.append({"properties": {"number": 2, "nextStateId": "stock0"}})
+                elif fault == "noBrowse":
+                    events.pop(0)
+                elif fault == "wrongPage":
+                    events[0] = {**browse, "nextStateId": "services0"}
+                elif fault == "extraReply":
+                    events.append({**browse, "seq": 9})
+                elif fault == "reordered":
+                    events[0] = {**browse, "seq": 9}
+                with patch("tests.gameplay_branch_driver.readNewNativeTrace", side_effect=[events[:1], events[1:]]):
+                    if fault:
+                        with self.assertRaises(AssertionError):
+                            driver.chooseUi("nativeDialog", action, immediate=True, page="stock0")
+                        if fault in ("sideEffect", "ambiguous"):
+                            self.assertNotIn("browsed", state)
+                    else:
+                        witness = driver.chooseUi("nativeDialog", action, immediate=True, page="stock0")
+                        self.assertTrue(state["browsed"])
+                        self.assertEqual(
+                            ("stock0", 7, 8), (witness["state"], witness["pageOptionSeq"], witness["nativeOptionSeq"])
+                        )
+                        self.assertEqual([], state["children"])
 
     def testImmediateReplyRequiresRecordedSelectionAndNoNestedInteraction(self):
         driver, state, action = self.guiDriver(missing=True)

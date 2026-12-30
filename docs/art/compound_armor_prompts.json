@@ -1,0 +1,14 @@
+{
+  "generator": "OpenAI built-in image generation",
+  "transparentBackground": true,
+  "images": [
+    {
+      "path": "res/images/items/armors/armorOfTheDamned.png",
+      "prompt": "Original stylized-concept game inventory icon for a dark fantasy RPG. Dark gunmetal cuirass of a fallen barrow knight. A single prominent ivory troll-skull relief with two short broken tusks sits over the heart of a rib cage breastplate. Three sweeping pale bone bands on each side curve into dark fluted iron. Oxidized silver edging, two small amethyst glints in eye sockets, aged dark plum straps. The skull is a carved armor ornament. One empty wearable sleeveless torso armor alone, chest to waist, viewed nearly frontally in slight three-quarter perspective with the left arm opening visible. Dark hollow neck opening. Painterly realistic forged materials, bold large shapes, clean edges, strong warm upper-left highlights, rich deep shadows, designed to read at 48px. Square 1024 by 1024 transparent PNG, the complete armor centered with about 7 percent clear margin on every side. True transparent background. No wearer, no head or limbs, no scene, no border, no ground, no backdrop or shadow outside the silhouette, no text, no marks."
+    },
+    {
+      "path": "res/images/items/armors/dragonFatherWrath.png",
+      "prompt": "Original stylized-concept game inventory icon for a dark fantasy RPG. Forged dragon-scale cuirass. Broad overlapping dark crimson dragon scales, bright antique-gold edging shaped like folded dragon wings, a single brilliant fiery amber jewel in a gold crown-shaped breast crest. A high angular pointed collar and two layered sharp shoulder ridges form a distinctive silhouette. The dragon is suggested entirely by the metalwork. One empty wearable sleeveless torso armor alone, chest to waist, viewed nearly frontally in slight three-quarter perspective with the left arm opening visible. Dark hollow neck opening. Painterly realistic forged materials, bold large shapes, clean edges, strong warm upper-left highlights, rich deep shadows, designed to read at 48px. Square 1024 by 1024 transparent PNG, the complete armor centered with about 7 percent clear margin on every side. True transparent background. No wearer, no head or limbs, no scene, no border, no ground, no backdrop or shadow outside the silhouette, no text, no marks."
+    }
+  ]
+}

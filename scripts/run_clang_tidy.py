@@ -13,6 +13,12 @@ from typing import Sequence
 SOURCE_ROOTS = frozenset({"src", "native_plugins"})
 SOURCE_EXTENSIONS = frozenset({".cc", ".cpp", ".cxx"})
 HEADER_EXTENSIONS = frozenset({".h", ".hh", ".hpp", ".hxx", ".inl", ".ipp", ".tpp"})
+ANALYSIS_FAILURE_PREFIXES = (
+    "Error while trying to load a compilation database:",
+    "Running without flags.",
+    "Skipping ",
+    "Error while processing ",
+)
 
 
 def projectSources(database: Path, repository: Path, changed: set[str] | None = None) -> list[Path]:
@@ -67,10 +73,17 @@ def analyze(source: Path, repository: Path, build_dir: Path, report_dir: Path, e
     destination = (report_dir / relative).with_suffix(".txt")
     destination.parent.mkdir(parents=True, exist_ok=True)
     destination.write_text(output or "No findings.\n", encoding="utf-8")
-    print(f"{relative}: {'FAILED' if result.returncode else 'scanned'}", flush=True)
-    if result.returncode:
+    # clang-tidy can return zero after falling back to an invocation without the project's compiler flags.
+    incomplete = any(
+        line.startswith(ANALYSIS_FAILURE_PREFIXES) or line.endswith("[clang-diagnostic-error]")
+        for stream in (result.stdout, result.stderr)
+        for line in stream.splitlines()
+    )
+    status = result.returncode or int(incomplete)
+    print(f"{relative}: {'FAILED' if status else 'scanned'}", flush=True)
+    if status:
         print(output[-5000:], flush=True)
-    return result.returncode
+    return status
 
 
 def main(argv: Sequence[str] | None = None) -> int:

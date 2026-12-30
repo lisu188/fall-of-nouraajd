@@ -312,6 +312,7 @@ class CandlekeepModel:
         self.types = {}
         self.trigger_types = {}
         self.gui = Mock()
+        self.generation, self.binding, self.transition_pending = 0, 0, False
         self.choice_answers, self.choice_requests = [], []
         self.reader_requests = []
         self.game_map = ModelMap(self)
@@ -384,6 +385,24 @@ class CandlekeepModel:
 
     def getMap(self):
         return self.game_map
+
+    def getContext(self):
+        return self
+
+    def captureTransitionGeneration(self):
+        return self.generation
+
+    def isTransitionGenerationCurrent(self, generation):
+        return self.generation == generation
+
+    def getMapBindingEpoch(self):
+        return self.binding
+
+    def getSceneManager(self):
+        return self
+
+    def isTransitionPending(self):
+        return self.transition_pending
 
     def getGuiHandler(self):
         return self.gui
@@ -808,6 +827,54 @@ class CandlekeepModelTest(unittest.TestCase):
         self.assertEqual([item], model.player.getItems())
         model.player.removeQuestItem(lambda candidate: candidate == item)
         self.assertEqual([], model.player.getItems())
+
+    def testJournalWaitCommitsEachRewardExactlyOnceAcrossInterruption(self):
+        for actor in QUEST_KEYS:
+            for outcome in ("resume", "close", "generation", "rebind", "player", "pending"):
+                with self.subTest(quest=actor, outcome=outcome):
+                    model = CandlekeepModel(intelligence=7)
+                    dialog, player = model.dialog(actor), model.player
+                    if actor == "dreppin":
+                        model.enter(actor)
+                        model.enter(actor)
+                    else:
+                        self.assertTrue(dialog.acceptQuest())
+                    if actor == "reevor":
+                        model.game_map.setNumericProperty("candlekeepRatsSlain", 5)
+                    else:
+                        player.addItem(model.namespace["QUEST_ITEMS"][actor])
+                    model.gui.notify.reset_mock()
+
+                    flow = dialog.returnQuestFlow()
+                    request = next(flow)
+                    self.assertEqual("gui.checkQuests", request["operation"])
+                    self.assertEqual((player,), request["args"])
+                    self.assertEqual(50, player.getExp())
+                    self.assertEqual([], player.getCompletedQuests())
+                    paid = model.rewardSnapshot()
+                    self.assertFalse(dialog.returnQuest())
+                    self.assertEqual(paid, model.rewardSnapshot())
+
+                    if outcome == "close":
+                        flow.close()
+                    player.checkQuests()
+                    self.assertEqual([actor + "Quest"], [q.getName() for q in player.getCompletedQuests()])
+                    if outcome == "generation":
+                        model.generation += 1
+                    elif outcome == "rebind":
+                        model.binding += 1
+                    elif outcome == "player":
+                        model.player = ModelPlayer(model)
+                    elif outcome == "pending":
+                        model.transition_pending = True
+                    if outcome != "close":
+                        with self.assertRaises(StopIteration) as done:
+                            flow.send(None)
+                        self.assertTrue(done.exception.value)
+                    self.assertEqual(int(outcome == "resume"), model.gui.notify.call_count)
+                    model.player = player
+                    self.assertFalse(dialog.returnQuest())
+                    self.assertEqual(paid, model.rewardSnapshot())
 
     def testEachQuestConsumesItsObjectiveAndPaysExactlyOnce(self):
         expected_items = {

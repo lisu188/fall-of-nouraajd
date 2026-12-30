@@ -1752,6 +1752,10 @@ void test_monster_fight_controller_ranks_interactions_by_weakening() {
     monster->addAction(weakPricey);
     monster->addAction(strongCheap);
     monster->addAction(strongestUnaffordable);
+    // An invalid cost must not waste a turn even when the action would otherwise win the ranking.
+    auto invalidCost = caster_interaction(game, -1, opponent_debuff(game, 6));
+    invalidCost->setName("invalidCost");
+    monster->addAction(invalidCost);
 
     auto controller = std::make_shared<CMonsterFightController>();
     expect_true(controller->control(monster, opponent), "monster fight controller should cast a weakening interaction");

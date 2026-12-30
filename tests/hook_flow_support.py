@@ -88,10 +88,28 @@ def installHookFlows(api):
 
     namespace["removeRuntimeActorsFlow"] = removeRuntime
     source = ast.parse((Path(__file__).resolve().parents[1] / "res/game.py").read_text(encoding="utf-8"))
-    spawn = next(node for node in source.body if isinstance(node, ast.FunctionDef) and node.name == "spawnObjectsFlow")
-    spawn_namespace = {"json": json, "uiRequest": request, "Coords": lambda x, y, z: SimpleNamespace(x=x, y=y, z=z)}
-    exec(compile(ast.Module(body=[spawn], type_ignores=[]), "authored_spawn_flow", "exec"), spawn_namespace)
-    namespace["spawnObjectsFlow"] = spawn_namespace["spawnObjectsFlow"]
+    helpers = {
+        "askPlayer",
+        "showMessage",
+        "moveActor",
+        "checkObjectives",
+        "waitMilliseconds",
+        "FlowOwner",
+        "ScriptSequence",
+        "spawnObjectsFlow",
+    }
+    definitions = [
+        node for node in source.body if isinstance(node, (ast.FunctionDef, ast.ClassDef)) and node.name in helpers
+    ]
+    support = {
+        "json": json,
+        "uiRequest": request,
+        "uiGame": namespace["uiGame"],
+        "flowGame": namespace["flowGame"],
+        "Coords": lambda x, y, z: SimpleNamespace(x=x, y=y, z=z),
+    }
+    exec(compile(ast.Module(body=definitions, type_ignores=[]), "authored_flows", "exec"), support)
+    namespace.update({name: support[name] for name in helpers})
     namespace.setdefault("showRewardReceipt", lambda *_args, **_kwargs: None)
     if "showRewardReceiptFlow" not in namespace or isinstance(namespace["showRewardReceiptFlow"], type):
         namespace["showRewardReceiptFlow"] = receipt

@@ -98,7 +98,7 @@ class CGameObject : public vstd::stringable, public std::enable_shared_from_this
 
     std::shared_ptr<CMap> getMap();
 
-    // TODO: get rid of game as a property!
+    // The session is a weak owner and is deliberately absent from serialized properties.
     std::shared_ptr<CGame> getGame();
 
     virtual void setGame(std::shared_ptr<CGame> game);

@@ -234,6 +234,7 @@ FAST_TEST_PREFIXES = (
     "WindowsPythonConfigurationTest.",
     "EnemyRoleContractTest.",
     "OctobogzHuntContractTest.",
+    "OctobogzFixtureDiagnosticsTest.",
     "MonsterBalanceRunnerTest.",
     "NativeCallgrindToolTest.",
     "ScriptFlowExportTest.",
@@ -4868,19 +4869,33 @@ def walkthrough_ritual_map():
 
 def completeOctobogzFixture(game_map):
     """Resolve three actor deaths for quest boundary fixtures; this is not a combat walkthrough."""
+    observations = []
+    # The deferred-work test executes this function in isolation with only JSON and the event pump.
+    diagnostics_available = globals().get("SOURCE_UI_TESTS_AVAILABLE", False)
+    if diagnostics_available:
+        from tests.octobogz_fixture_diagnostics import huntFixtureBoundary, huntFixtureFailure
+
+    def observe(phase):
+        if diagnostics_available:
+            observations.append(huntFixtureBoundary(game_map, phase))
+
     # Complete queued load synchronization before a death temporarily removes its registered actor.
     pump_event_loop(3)
     game_map.getGame().createObject("OctobogzHuntDirector").start(game_map)
+    observe("after-start")
     for slot in ("scout", "brood", "alpha"):
         state = json.loads(game_map.getStringProperty("octobogzHuntRegistry").removeprefix("octobogzHunt.v1:"))
         record = state["slots"][slot]
         if record["status"] == "dead":
             continue
         actor = game_map.getObjectByName(record["name"])
-        assert actor is not None, record
+        assert actor is not None, huntFixtureFailure(game_map, slot, observations) if diagnostics_available else record
         actor.setHp(0)
+        observe("before-" + slot + "-removal")
         game_map.removeObject(actor)
+        observe("after-" + slot + "-removal")
         pump_event_loop(3)
+        observe("after-" + slot + "-pumps")
     assert game_map.getBoolProperty("octobogzHuntCleared")
 
 
@@ -5933,16 +5948,20 @@ class GameTest(unittest.TestCase):
             cycle.append(cycle)
             return weakref.ref(pending)
 
-        abandoned = abandonSession()
-        # Finalizing an older game can pump shared work. Collect it before observing this session's queue.
+        # Finalizing an unrelated game can pump the shared event loop. Drain those
+        # sessions before posting even the first callback whose cancellation we check.
         gc.collect()
+        abandoned = abandonSession()
+        gc.collect()
+        self.assertIsNone(abandoned(), "the previous session must release its cancelled callback")
+        self.assertEqual([], calls, "the abandoned session must cancel its queued work before execution")
+
         callback = Callback()
         lifetime = weakref.ref(callback)
         owner.post(callback)
         del callback
         gc.collect()
         self.assertIsNotNone(lifetime(), "queued work must own its Python callback")
-        self.assertIsNone(abandoned(), "the previous session must release its cancelled callback")
         owner.getContext().shutdown()
         for _ in range(8):
             loop.run()
@@ -7243,6 +7262,67 @@ class GameTest(unittest.TestCase):
             self.assertEqual(1, player.countItems(piece_id))
         self.assertIsNone(player.getItemAtSlot("3"))
 
+    def testCompoundAssemblyConsumesTheEquippedCopy(self):
+        import artifact_sets
+
+        g, _, player = load_game_map_with_player("test")
+        runtime = artifact_sets.get_runtime()
+        definition = runtime.set_for_combined("ArmorOfTheDamned")
+        weapon_id, *other_pieces = definition["pieces"]
+        for _ in range(2):
+            player.addItem(g.createObject(weapon_id))
+
+        # Pick the last match in native inventory order so the first same-type item is always the spare.
+        weapons = []
+
+        def rememberWeapon(item):
+            if item.getTypeId() == weapon_id:
+                weapons.append(item)
+            return False
+
+        player.hasItem(rememberWeapon)
+        spare, selected = weapons
+        player.equipItem("0", selected)
+        for piece_id in other_pieces:
+            piece = g.createObject(piece_id)
+            player.addItem(piece)
+            player.equipItem(next(iter(g.getSlotConfiguration().getFittingSlots(piece))), piece)
+
+        self.assertTrue(runtime.assemble(g, player, definition))
+        self.assertIn(spare, player.getItems())
+        self.assertNotIn(selected, player.getItems())
+        self.assertEqual("ArmorOfTheDamned", player.getItemAtSlot("3").getTypeId())
+
+    def testCompoundDisassemblyConsumesTheSelectedInstanceExactlyOnce(self):
+        import artifact_sets
+
+        g, _, player = load_game_map_with_player("test")
+        runtime = artifact_sets.get_runtime()
+        combined = g.createObject("ArmorOfTheDamned")
+        player.addItem(combined)
+        self.assertTrue(runtime.disassemble(g, player, combined))
+        self.assertFalse(runtime.disassemble(g, player, combined))
+        for piece_id in runtime.set_for_combined(combined.getTypeId())["pieces"]:
+            self.assertEqual(1, player.countItems(piece_id))
+
+    def testCompoundDisassemblyRechecksOwnershipAfterChoice(self):
+        import artifact_sets
+
+        g, _, player = load_game_map_with_player("test")
+        combined = g.createObject("ArmorOfTheDamned")
+        player.addItem(combined)
+        flow = artifact_sets.offerDisassemblyFlow(combined, player)
+        self.addCleanup(flow.close)
+        self.assertEqual("gui.showChoice", next(flow)["operation"])
+        player.removeItem(lambda item: item is combined, True)
+        replacement = g.createObject("ArmorOfTheDamned")
+        replacement.setStringProperty("name", combined.getName())
+        player.addItem(replacement)
+        before = set(player.getItems())
+        with self.assertRaises(StopIteration):
+            flow.send("armorOfTheDamned")
+        self.assertEqual(before, set(player.getItems()))
+
     def test_compound_artifact_auto_offer_on_equip(self):
         import artifact_sets
 
@@ -7955,6 +8035,33 @@ class GameTest(unittest.TestCase):
             },
             sort_keys=True,
         )
+
+    @game_test
+    def test_player_quest_item_rejects_direct_sale_drop_and_equip(self):
+        g, _game_map, player = load_game_map_with_player("test", "Warrior")
+        market = g.createObject("CMarket")
+        item = g.createObject("LeatherArmor")
+        self.assertGreater(market.getBuyCost(item), 0)
+        item.addTag("quest")
+        player.addItem(item)
+        before_gold = player.getGold()
+        before_slot = player.getItemAtSlot("3")
+        before_items = set(player.getItems())
+        self.assertIn(item, before_items)
+        market.buyItem(player, item)
+        self.assertEqual(before_gold, player.getGold())
+        self.assertEqual([], list(market.getItems()))
+        player.removeItem(lambda candidate: candidate == item, False)
+        player.equipItem("3", item)
+        self.assertEqual(before_slot, player.getItemAtSlot("3"))
+        self.assertEqual(before_items, set(player.getItems()))
+        player.removeQuestItem(lambda candidate: candidate == item)
+        self.assertEqual(before_items - {item}, set(player.getItems()))
+        other = g.createObject("CCreature")
+        other.addItem(item)
+        other.removeItem(lambda candidate: candidate == item, False)
+        self.assertNotIn(item, other.getItems())
+        return True, json.dumps({"gold": before_gold, "questConsumed": True})
 
     @game_test
     def test_unequipping_armor_clamps_hp_and_mana_to_new_caps(self):
@@ -10617,7 +10724,8 @@ class GameTest(unittest.TestCase):
         # low-stamina Wayfarer ticking Wayfarer's Stride (2% hp regen per round) was
         # fully healed every combat round instead of gaining 1 hp.
         g, _game_map, player = load_game_map_with_player("test", "Wayfarer")
-        player.equipItem("0", None)
+        player.unequipItem("0")
+        self.assertIsNone(player.getItemAtSlot("0"))
         player.unequipArmor()
         player.baseStats.stamina = 5
 
@@ -11540,6 +11648,55 @@ class GameTest(unittest.TestCase):
         rolls = [creature.getDmg() for i in range(25)]
         valid_rolls = all(3 <= roll <= 8 for roll in rolls)
         return valid_rolls, json.dumps({"rolls": rolls})
+
+    @game_test
+    def test_damage_resistance_scales_without_overflow(self):
+        game = load_game_module()
+        g = game.CGameLoader.loadGame()
+        creature = g.createObject("CCreature")
+        stats = g.createObject("CStats")
+        stats.mainStat = "strength"
+        stats.block = 0
+        stats.armor = 0
+        creature.baseStats = stats
+        limit = 2**31 - 1
+        cases = [(0, limit, 0), (50, limit, 1073741824), (100, limit, limit), (-100, limit, 0)]
+        for resist, damage, expected in cases:
+            stats.normalResist = resist
+            creature.setHp(limit)
+            creature.hurt(damage)
+            self.assertEqual(expected, creature.getNumericProperty("hp"), (resist, damage))
+        stats.normalResist = 0
+        creature.setHp(1)
+        creature.hurt(limit)
+        creature.hurt(limit)
+        self.assertEqual(-limit - 1, creature.getNumericProperty("hp"))
+        return True, json.dumps({"checked": len(cases)})
+
+    @game_test
+    def test_large_floating_damage_uses_the_same_conversion_for_effects_and_attacks(self):
+        game = load_game_module()
+        g = game.CGameLoader.loadGame()
+        victim = g.createObject("CCreature")
+        attacker = g.createObject("CCreature")
+        stats = g.createObject("CStats")
+        stats.mainStat = "strength"
+        victim.baseStats = stats
+        effect = g.createObject("CEffect")
+        effect.setCaster(attacker)
+        effect.setVictim(victim)
+        limit = 2**31 - 1
+        for amount, expected in ((float(2**32), 0), (1.5, limit - 2), (float("nan"), limit)):
+            for name, apply in (
+                ("direct", victim.hurt),
+                ("attack", lambda value: victim.hurtFrom(attacker, value)),
+                ("effect", effect.hurtVictim),
+            ):
+                with self.subTest(path=name, amount=amount):
+                    victim.setHp(limit)
+                    apply(amount)
+                    self.assertEqual(expected, victim.getHp())
+        return True, json.dumps({"routes": 3})
 
     @game_test
     def test_block_chance_uses_percentage_scale(self):
@@ -21967,6 +22124,11 @@ class ConsoleEventProcessTest(unittest.TestCase):
         push_sdl_key_event(SDLK_BACKSPACE, 0)
         pump_event_loop(2)
         self.assertEqual("firs", console.consoleState)
+        console.consoleState = "Ał🌙"
+        for expected in ("Ał", "A", "", ""):
+            push_sdl_key_event(SDLK_BACKSPACE, 0)
+            pump_event_loop(2)
+            self.assertEqual(expected, console.consoleState)
         push_sdl_key_event(SDLK_F12, 0)
         pump_event_loop(2)
         self.assertEqual("", console.consoleState)
@@ -27186,6 +27348,7 @@ runpy.run_path("test.py", run_name="__main__")
         for test_class in (
             EnemyRoleContractTest,
             OctobogzHuntContractTest,
+            OctobogzFixtureDiagnosticsTest,
             OctobogzDiagnosticTest,
             MonsterBalanceRunnerTest,
             WindowsPythonConfigurationTest,
@@ -28382,6 +28545,9 @@ if SOURCE_UI_TESTS_AVAILABLE:
     from tests.test_ui_minimap_interactions import UiMinimapInteractionTest as _UiMinimapInteractionTest
     from tests.test_enemy_roles import EnemyRolesTest as _EnemyRoleContractTest
     from tests.test_octobogz_hunt import OctobogzHuntTest as _OctobogzHuntContractTest
+    from tests.test_octobogz_fixture_diagnostics import (
+        OctobogzFixtureDiagnosticsTest as _OctobogzFixtureDiagnosticsTest,
+    )
     from tests.test_session_deferred_work import SessionDeferredWorkTest as _SessionDeferredWorkTest
     from tests.test_ui_coroutine_flow import UiCoroutineFlowTest as _UiCoroutineFlowTest
     from tests.test_first_party_hook_flows import FirstPartyHookFlowTest as _FirstPartyHookFlowTest
@@ -28787,6 +28953,9 @@ if SOURCE_UI_TESTS_AVAILABLE:
     class OctobogzHuntContractTest(_OctobogzHuntContractTest):
         pass
 
+    class OctobogzFixtureDiagnosticsTest(_OctobogzFixtureDiagnosticsTest):
+        pass
+
     class SessionDeferredWorkTest(_SessionDeferredWorkTest):
         pass
 
@@ -28877,6 +29046,7 @@ if SOURCE_UI_TESTS_AVAILABLE:
     del _UiPixelAnalysisTest
     del _EnemyRoleRuntimeTest
     del _EnemyRoleContractTest, _OctobogzHuntContractTest
+    del _OctobogzFixtureDiagnosticsTest
     del _SessionDeferredWorkTest, _UiCoroutineFlowTest, _CampaignCoroutineFlowTest
     del _FirstPartyHookFlowTest
     del _NativeCoroutineCallbackTest

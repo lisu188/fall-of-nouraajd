@@ -1152,6 +1152,35 @@ void test_nested_primitive_wrappers_serialize_direct_values_and_round_trip() {
                 "integer-key maps should skip empty and unparsable JSON object keys");
 }
 
+void testInlineObjectConfigurationNeverShadowsRegisteredTemplates() {
+    auto game = std::make_shared<CGame>();
+    auto handler = game->getObjectHandler();
+    handler->registerType("CGameObject", [] { return std::make_shared<CGameObject>(); });
+    handler->registerConfig("namedObject",
+                            CJsonUtil::from_string(R"({"class":"CGameObject","properties":{"label":"registered"}})"));
+    const auto before = handler->getAllTypes();
+    const auto original = handler->getConfig("namedObject");
+    const auto direct = handler->createObjectFromString(
+        game, R"({"class":"CGameObject","properties":{"name":"namedObject","label":"local"}})");
+    expect_true(direct && direct->getGame() == game && direct->getLabel() == "local",
+                "an inline class is constructed in the supplied session and receives its properties");
+    const auto derived =
+        handler->createObjectFromString(game, R"({"ref":"namedObject","properties":{"label":"override"}})");
+    expect_true(derived && derived->getTypeId() == "namedObject" && derived->getLabel() == "override",
+                "a one-off ref keeps template identity while overriding its own properties");
+    for (const auto invalid : {"{", "[]", "false", R"({"class":"CGameObject","properties":5})",
+                               R"({"ref":"doesNotExist"})", R"({"class":"CGameObject","ref":"namedObject"})"}) {
+        expect_runtime_error([&] { handler->createObjectFromString(game, invalid); },
+                             "malformed and unresolved inline configurations must be rejected");
+    }
+    expect_runtime_error(
+        [&] { handler->createObjectFromString(std::make_shared<CGame>(), R"({"ref":"namedObject"})"); },
+        "the handler cannot read a different session's templates");
+    expect_true(handler->getAllTypes() == before && handler->getConfig("namedObject") == original &&
+                    handler->createObject(game, "namedObject")->getLabel() == "registered",
+                "success and failure must leave the registered template and its type list intact");
+}
+
 void test_legacy_and_flattened_primitive_wrappers_deserialize_and_reject_scalars() {
     CTypes::register_type_metadata<PrimitiveSerializationHolder, CGameObject>();
 
@@ -3799,6 +3828,54 @@ void testTypedJsonCodecsOwnResultsAndPreserveErrors() {
         });
 }
 
+void testScriptPropertyShorthandKeepsObjectCompatibility() {
+    auto game = std::make_shared<CGame>();
+    game->getObjectHandler()->registerType("CScript", [] { return std::make_shared<CScript>(); });
+    auto holder = std::make_shared<CConsoleGraphicsObject>();
+    holder->setGame(game);
+    auto read = [&](const json &value) {
+        CSerializationReadContext context(true, "script-property");
+        CSerialization::setProperty(holder, "visible", value, context);
+    };
+    const std::string accessor = "self.getParent().getGame()";
+    try {
+        read(accessor);
+        const auto script = holder->getVisible();
+        expect_true(script && script->getScript() == accessor && script->getGame() == game,
+                    "a typed script property must accept a plain accessor without losing ownership");
+        if (!script)
+            return;
+        const auto encoded = CSerialization::serializeExpected(holder, "script-holder");
+        expect_true(encoded && (*encoded)["properties"]["visible"]["class"].get<std::string>() == "CScript" &&
+                        (*encoded)["properties"]["visible"]["properties"]["script"].get<std::string>() == accessor,
+                    "canonical saves must keep the reflected script object");
+        read("");
+        expect_true(holder->getVisible() && holder->getVisible()->getScript().empty(),
+                    "an explicit empty script must replace the previous accessor");
+        const json legacy = {{"class", "CScript"}, {"properties", {{"script", "self"}}}};
+        for (const json &value : {legacy, json(legacy.dump())}) {
+            read(value);
+            expect_true(holder->getVisible() && holder->getVisible()->getScript() == "self",
+                        "object-shaped and encoded legacy scripts must still load");
+        }
+    } catch (const std::exception &) {
+        expect_true(false, "valid plain, empty and legacy script properties should decode successfully");
+        return;
+    }
+    const auto previous = holder->getVisible();
+    for (const auto &invalid : {json("self.getGame(7)"), json("42"), json(true), json(1)}) {
+        bool rejected = false;
+        try {
+            read(invalid);
+        } catch (const CSerializationException &exception) {
+            const auto &error = exception.getError();
+            rejected = error.code == CSerializationErrorCode::InvalidInput && error.propertyPath == "visible";
+        }
+        expect_true(rejected && holder->getVisible() == previous,
+                    "a malformed script scalar must identify its property and leave the old value intact");
+    }
+}
+
 void testConsoleHistoryCodecPreservesOrderedGuiSnapshots() {
     const std::list<std::string> history{"second", "first", "second", ""};
     const auto expected = json::array({"second", "first", "second", ""});
@@ -3866,6 +3943,31 @@ void testConsoleHistoryCodecPreservesOrderedGuiSnapshots() {
     expect_true(gui_document && (*gui_document)["properties"]["children"][0]["properties"]["consoleHistory"].dump() ==
                                     expected.dump(),
                 "a real headless GUI snapshot containing its console serializes without a missing-codec error");
+
+    const std::string prefix(1023, 'a');
+    const std::string unicode = "\xc5\x82";
+    console->setConsoleState(prefix + unicode);
+    expect_true(console->getConsoleState() == prefix, "truncating input must not split a UTF-8 code point");
+    const auto exact = prefix.substr(1) + unicode;
+    std::list<std::string> long_history{"discarded", "also discarded"};
+    for (int i = 0; i < 62; ++i) {
+        long_history.push_back(std::to_string(i % 7));
+    }
+    long_history.push_back(exact);
+    long_history.push_back(prefix + unicode);
+    console->setConsoleHistory(long_history);
+    long_history.pop_front();
+    long_history.pop_front();
+    long_history.back() = prefix;
+    const auto bounded = console->getConsoleHistory();
+    expect_true(bounded == long_history, "the newest 64 commands must stay ordered with intact UTF-8 boundaries");
+    if (bounded == long_history) {
+        auto saved = CSerialization::serializeExpected(console, "bounded-console");
+        const auto expected_history = CSerialization::serializeExpected(long_history, "bounded-history");
+        expect_true(saved && expected_history &&
+                        (*saved)["properties"]["consoleHistory"].dump() == expected_history->dump(),
+                    "the clipped history must be valid JSON and preserve duplicate commands");
+    }
 }
 
 void test_serialization_collection_and_error_helpers() {
@@ -5371,6 +5473,8 @@ int main() {
     runDiagnosedCase("testPrimitiveCollectionJsonShapes", testPrimitiveCollectionJsonShapes);
     runDiagnosedCase("test_nested_primitive_wrappers_serialize_direct_values_and_round_trip",
                      test_nested_primitive_wrappers_serialize_direct_values_and_round_trip);
+    runDiagnosedCase("testInlineObjectConfigurationNeverShadowsRegisteredTemplates",
+                     testInlineObjectConfigurationNeverShadowsRegisteredTemplates);
     runDiagnosedCase("test_legacy_and_flattened_primitive_wrappers_deserialize_and_reject_scalars",
                      test_legacy_and_flattened_primitive_wrappers_deserialize_and_reject_scalars);
     runDiagnosedCase("test_nested_property_notification_batches_emit_one_deterministic_signal",
@@ -5450,6 +5554,8 @@ int main() {
     runDiagnosedCase("testTypedJsonCodecCallableContracts", testTypedJsonCodecCallableContracts);
     runDiagnosedCase("testSerializationConstReads", testSerializationConstReads);
     runDiagnosedCase("testSerializationReadableInputs", testSerializationReadableInputs);
+    runDiagnosedCase("testScriptPropertyShorthandKeepsObjectCompatibility",
+                     testScriptPropertyShorthandKeepsObjectCompatibility);
     runDiagnosedCase("testConsoleHistoryCodecPreservesOrderedGuiSnapshots",
                      testConsoleHistoryCodecPreservesOrderedGuiSnapshots);
     runDiagnosedCase("test_serialization_collection_and_error_helpers",

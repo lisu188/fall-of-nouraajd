@@ -17,6 +17,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 */
 #include "core/CNavigationFlow.h"
 #include "core/CNavigation.h"
+#include "core/CNavigationSearch.h"
 
 #include <algorithm>
 #include <array>
@@ -34,6 +35,8 @@ namespace {
 constexpr std::size_t MAX_FIELDS = 32;
 constexpr std::size_t MAX_CELLS = 1'000'000;
 constexpr std::size_t MAX_WORK_PER_START = 25'000;
+constexpr std::size_t POINT_EXPANSIONS = 4096;
+constexpr std::size_t POINT_RECORDS = 4 * POINT_EXPANSIONS + 2;
 constexpr std::size_t MAX_REVALIDATIONS_PER_START = MAX_CELLS;
 constexpr std::uint32_t MAX_ROUTE_LENGTH = 100'000;
 constexpr std::size_t NOT_QUEUED = std::numeric_limits<std::size_t>::max();
@@ -85,7 +88,57 @@ struct Counters {
     std::atomic<std::uint64_t> cellLookups = 0;
     std::atomic<std::uint64_t> heapComparisons = 0;
     std::atomic<std::uint64_t> batchRequests = 0;
+    std::atomic<std::uint64_t> chunkHits = 0;
+    std::atomic<std::uint64_t> pointRequests = 0;
+    std::atomic<std::uint64_t> pointExpansions = 0;
+    std::atomic<std::uint64_t> pointFallbacks = 0;
 };
+
+bool preferPointSearch(const CNavigationSnapshot &snapshot, std::span<const Coords> starts, Coords goal) {
+    if (!snapshot.isFinite())
+        return false;
+    // At radius 112 an open diamond exceeds one start's entire reverse-search allowance.
+    // Choose once for the group: splitting out the far actor can starve the remaining field.
+    double longest = 0;
+    double total = 0;
+    for (auto start : starts) {
+        if (!snapshot.isFiniteFor(start, goal))
+            return false;
+        const auto distance = snapshot.heuristic(start, goal);
+        longest = std::max(longest, distance);
+        total += distance;
+        if (total > MAX_WORK_PER_START)
+            return false;
+    }
+    return 2 * longest * (longest + 1) + 1 > MAX_WORK_PER_START && longest <= POINT_EXPANSIONS;
+}
+
+std::optional<CNavigationFlowResult> tryPointSearch(const std::shared_ptr<CNavigationSnapshot> &snapshot,
+                                                    CNavigationSearchWorkspace &workspace, Coords start, Coords goal,
+                                                    FlowWork &work, Counters &counters) {
+    CNavigationSearchLimits limits;
+    limits.maxExpansions = std::min(work.allowance, POINT_EXPANSIONS);
+    limits.maxRecords = POINT_RECORDS;
+    limits.maxPathLength = MAX_ROUTE_LENGTH;
+    limits.stopToken = work.stop;
+    limits.matchFlowOrder = true;
+    const auto result = CNavigationSearch::findNextStep(snapshot, start, goal, &workspace, limits);
+    work.consumed += result.statistics.expansions;
+    ++counters.pointRequests;
+    counters.pointExpansions += result.statistics.expansions;
+    counters.expandedNodes += result.statistics.expansions;
+    switch (result.status) {
+    case CNavigationSearchStatus::Found:
+        return CNavigationFlowResult{CNavigationFlowStatus::Complete, result.firstStep, result.cost};
+    case CNavigationSearchStatus::Unreachable:
+        return CNavigationFlowResult{CNavigationFlowStatus::Unreachable, start, 0};
+    case CNavigationSearchStatus::Cancelled:
+        throw FlowStopped{};
+    default:
+        ++counters.pointFallbacks;
+        return std::nullopt;
+    }
+}
 
 template <typename Callback>
 void forEachNeighbor(const CNavigationSnapshot &snapshot, Coords coords, bool reverse, Callback &&callback) {
@@ -108,6 +161,7 @@ struct FlowField {
     std::uint64_t lastUse = 0;
     std::mutex mutex;
     std::shared_ptr<CNavigationSnapshot> snapshot;
+    std::optional<CNavigationSnapshot::Reader> reader;
     Coords goal;
     bool initialized = false;
     using Nodes = std::pmr::unordered_map<Coords, FlowNode, CNavigationCoordsHash>;
@@ -115,15 +169,54 @@ struct FlowField {
     Nodes nodes;
     std::pmr::vector<NodeHandle> heap;
     std::pmr::unordered_map<Coords, CNavigationCell, CNavigationCoordsHash> dynamicCells;
+    struct PointAnswer {
+        Coords start;
+        CNavigationFlowResult result;
+    };
+    std::pmr::vector<PointAnswer> pointAnswers;
+    Coords pointGoal{0, 0, 0};
+    std::uint64_t pointEpoch = 0;
+    std::size_t nextAnswer = 0;
     Counters &counters;
     std::uint64_t nodeLookups = 0;
     std::uint64_t cellLookups = 0;
     std::uint64_t heapComparisons = 0;
 
     FlowField(std::pmr::memory_resource *resource, Counters &counters)
-        : nodes(resource), heap(resource), dynamicCells(resource), counters(counters) {}
+        : nodes(resource), heap(resource), dynamicCells(resource), pointAnswers(resource), counters(counters) {}
+
+    void beginPoints(std::uint64_t epoch, Coords destination) {
+        if (pointEpoch != epoch || pointGoal != destination) {
+            pointAnswers.clear();
+            nextAnswer = 0;
+            pointEpoch = epoch;
+            pointGoal = destination;
+        }
+    }
+
+    void rememberPoint(Coords start, const CNavigationFlowResult &result) {
+        constexpr std::size_t capacity = 64;
+        if (pointAnswers.size() < capacity) {
+            try {
+                pointAnswers.push_back({start, result});
+            } catch (const std::bad_alloc &) {
+                // A completed route remains usable even if no space is left to remember it.
+            }
+        } else {
+            pointAnswers[nextAnswer] = {start, result};
+            nextAnswer = (nextAnswer + 1) % capacity;
+        }
+    }
+
+    void releaseReader() {
+        if (reader) {
+            counters.chunkHits.fetch_add(reader->cacheHits(), std::memory_order_relaxed);
+            reader.reset();
+        }
+    }
 
     void publishCounters() {
+        releaseReader();
         if (nodeLookups)
             counters.nodeLookups.fetch_add(std::exchange(nodeLookups, 0), std::memory_order_relaxed);
         if (cellLookups)
@@ -141,14 +234,20 @@ struct FlowField {
         heap.clear();
         nodes.clear();
         dynamicCells.clear();
+        pointAnswers.clear();
+        nextAnswer = 0;
+        releaseReader();
         snapshot.reset();
         initialized = false;
     }
 
     CNavigationCell cell(Coords coords) {
         ++cellLookups;
-        if (snapshot->persistentCacheable())
-            return snapshot->cell(coords);
+        if (snapshot->persistentCacheable()) {
+            if (!reader)
+                reader.emplace(*snapshot);
+            return reader->cell(coords);
+        }
         auto found = dynamicCells.find(coords);
         if (found != dynamicCells.end())
             return found->second;
@@ -652,6 +751,7 @@ void CNavigationFlow::nextSteps(const std::shared_ptr<CNavigationSnapshot> &snap
     } publish{field, fieldLock};
     bool attemptedField = false;
     bool prepared = false;
+    std::optional<CNavigationSearchWorkspace> pointWorkspace;
     auto unavailable = CNavigationFlowStatus::Deferred;
     std::optional<bool> goalPassable;
     for (std::size_t i = 0; i < starts.size(); ++i) {
@@ -685,6 +785,10 @@ void CNavigationFlow::nextSteps(const std::shared_ptr<CNavigationSnapshot> &snap
                 if (field) {
                     fieldLock = std::unique_lock(field->mutex);
                     ++impl->counters.batchRequests;
+                    if ((!field->initialized || field->goal != goal) && preferPointSearch(*snapshot, starts, goal)) {
+                        field->beginPoints(snapshot->epoch(), goal);
+                        pointWorkspace.emplace();
+                    }
                 }
             }
             if (!field) {
@@ -696,8 +800,24 @@ void CNavigationFlow::nextSteps(const std::shared_ptr<CNavigationSnapshot> &snap
                 continue;
             }
             solving = true;
+            if (pointWorkspace) {
+                const auto prior = std::ranges::find(field->pointAnswers, start, &FlowField::PointAnswer::start);
+                if (prior != field->pointAnswers.end()) {
+                    results[i] = prior->result;
+                    continue;
+                }
+            }
             auto work = impl->grantWork(map, target, start, turn);
             work.work.stop = stop;
+            if (pointWorkspace && work.work.allowance) {
+                if (auto step = tryPointSearch(snapshot, *pointWorkspace, start, goal, work.work, impl->counters)) {
+                    field->rememberPoint(start, *step);
+                    results[i] = *step;
+                    continue;
+                }
+                // Release scratch before resuming the persistent field with the remaining allowance.
+                pointWorkspace.reset();
+            }
             results[i] = field->solve(snapshot, start, goal, work.work, impl->counters, prepared);
         } catch (const std::bad_alloc &) {
             if (solving && fieldLock.owns_lock()) {
@@ -763,9 +883,10 @@ std::size_t CNavigationFlow::cacheSize() const {
 CNavigationFlowStatistics CNavigationFlow::statistics() const {
     const auto &counters = impl->counters;
     return {
-        counters.fieldsCreated.load(),  counters.fieldRebuilds.load(),      counters.incrementalRepairs.load(),
-        counters.expandedNodes.load(),  counters.cacheHits.load(),          counters.deferredRequests.load(),
-        counters.resourceLimits.load(), counters.dynamicCellSamples.load(), counters.dynamicCellRevalidations.load(),
-        counters.nodeLookups.load(),    counters.cellLookups.load(),        counters.heapComparisons.load(),
-        counters.batchRequests.load()};
+        counters.fieldsCreated.load(),   counters.fieldRebuilds.load(),      counters.incrementalRepairs.load(),
+        counters.expandedNodes.load(),   counters.cacheHits.load(),          counters.deferredRequests.load(),
+        counters.resourceLimits.load(),  counters.dynamicCellSamples.load(), counters.dynamicCellRevalidations.load(),
+        counters.nodeLookups.load(),     counters.cellLookups.load(),        counters.heapComparisons.load(),
+        counters.batchRequests.load(),   counters.chunkHits.load(),          counters.pointRequests.load(),
+        counters.pointExpansions.load(), counters.pointFallbacks.load()};
 }

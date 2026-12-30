@@ -25,7 +25,7 @@
     {
       "source": "src/core/bindings/CModuleCreatures.cpp",
       "registration": "bindCreatures",
-      "registrationTokenSha256": "ec2dfb904e4637c13ef974f053a732082fa78c16c8d1c685748a285e73132ad7"
+      "registrationTokenSha256": "f5eb8ad1c86560f36da56531ea925485b67c803e5c15ef8af9545a60f047e523"
     },
     {
       "source": "src/core/bindings/CModulePanels.cpp",
@@ -33,6 +33,7 @@
       "registrationTokenSha256": "9d1b7ad41639523915a0c9a2fa7b29fc6906c1b061929373a48d89ae60699295"
     }
   ],
+  "unequipReview": "Adds CCreature.unequipItem(slot) for the existing slot operation. Empty slots are a no-op and cursed equipment stays locked. Removing this declaration restores every previous creature registration, including the equipItem(slot, None) contract.",
   "runtimeAdapterReview": "Only the private seed hook delegates to per-consumer adapters; public registrations, arguments, defaults and docs remain unchanged.",
   "alliedEncounterReview": "Adds fightManyWithAllies(hero, opponents, allies) and fightManyWithAlliesOutcome(hero, opponents, allies); existing signatures, defaults and registration order are retained. Native allied-combat tests cover bounded AI participants, rewards and stale contexts.",
   "pendingMoveOriginReview": "Adds a readonly copied optional move origin during existing movement hooks; no setter or movement behavior changes. Native doorway and copy-lifetime regression is authored for CI.",

@@ -2551,11 +2551,16 @@ class CityNativeLoadingSourceTest(unittest.TestCase):
         source = (Path(__file__).resolve().parents[1] / "src/core/CSerialization.cpp").read_text(encoding="utf-8")
         body = cppBlock(source, "std::shared_ptr<json> object_serialize(const std::shared_ptr<CGameObject> &object,\n")
         text = " ".join(body.split())
-        self.assertIn('if (map && property->name() == "sceneRetiredObjects")', text)
-        self.assertIn("std::any_cast<const Retired &>(value).empty()) return;", text)
         self.assertIn("const bool omitEmptyStaticTerrain = map && map->getStaticTerrainData().empty();", text)
         self.assertIn(
-            'property->name() != "type" && !(omitEmptyStaticTerrain && property->name() == "staticTerrainData")',
+            "const auto name = property->name(); "
+            'if (name == "type" || (omitEmptyStaticTerrain && name == "staticTerrainData")) return; '
+            'const auto value = property->get(object); if (map && name == "sceneRetiredObjects")',
+            text,
+        )
+        self.assertIn(
+            "if (value.type() == typeid(Retired) && std::any_cast<const Retired &>(value).empty()) return; } "
+            "CSerialization::setProperty(properties, name, value, context);",
             text,
         )
 
