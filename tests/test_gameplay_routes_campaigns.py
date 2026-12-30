@@ -469,6 +469,7 @@ class GameplayCampaignRouteTest(unittest.TestCase):
             name: {"enabled": False, "destroyed": False, "pendingSeal": False, "canStep": True}
             for name in campaigns.GATES
         }
+        state["gates"] = flags
         positions = {name: (index, 0, 0) for index, name in enumerate(campaigns.GATES, 1)}
         positions["siegeStart"] = (12, 12, 0)
         player = {"__handle__": "player"}
@@ -482,8 +483,14 @@ class GameplayCampaignRouteTest(unittest.TestCase):
         native_game = SimpleNamespace()
         native_map = SimpleNamespace(getPlayer=lambda: native_player, getGame=lambda: native_game)
         native_game.getMap = lambda: native_map
+        script = "res/maps/siege/script.py"
+        set_gate_open = authoredFunction(script, "setGateOpen")
         seal = authoredFunction(
-            "res/maps/siege/script.py", "sealBreach", class_id="SpawnPoint", CTag=SimpleNamespace(WAND="wand")
+            script,
+            "sealBreach",
+            class_id="SpawnPoint",
+            CTag=SimpleNamespace(WAND="wand"),
+            setGateOpen=set_gate_open,
         )
         actors = {}
         for name in campaigns.GATES:
@@ -491,8 +498,8 @@ class GameplayCampaignRouteTest(unittest.TestCase):
                 getMap=lambda: native_map,
                 getCoords=lambda name=name: SimpleNamespace(x=positions[name][0], y=0, z=0),
                 getBoolProperty=lambda key, name=name: flags[name][key],
-                setBoolProperty=lambda key, value, name=name: flags[name].update({key: value}),
-                setStringProperty=Mock(),
+                setBoolProperty=flags[name].__setitem__,
+                setStringProperty=flags[name].__setitem__,
                 completePendingSeal=Mock(),
             )
 
@@ -522,9 +529,9 @@ class GameplayCampaignRouteTest(unittest.TestCase):
                 state["wand"] += 1
 
         def tick():
-            for gate in flags.values():
+            for name, gate in flags.items():
                 if not gate["destroyed"]:
-                    gate["enabled"] = True
+                    set_gate_open(actors[name], True)
 
         def check(branch, condition, **evidence):
             self.assertTrue(condition, evidence)
@@ -557,6 +564,9 @@ class GameplayCampaignRouteTest(unittest.TestCase):
         driver, state = self.siegeRefusalFixture()
         campaigns.siegeMissingWand(driver)
         self.assertEqual(["spawnPoint4"], state["sealed"])
+        self.assertFalse(state["gates"]["spawnPoint4"]["enabled"])
+        self.assertEqual("images/misc/closed_door", state["gates"]["spawnPoint4"]["animation"])
+        self.assertEqual("images/misc/open_door", state["gates"]["spawnPoint3"]["animation"])
         self.assertEqual(0, state["wand"])
         self.assertEqual(1, len(state["checks"]))
         branch, evidence = state["checks"][0]
