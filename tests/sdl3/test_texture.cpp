@@ -1,3 +1,4 @@
+#include "gui/CRenderContext.h"
 #include "gui/CSdlTexture.h"
 #include "gui/CTextureUtil.h"
 
@@ -20,6 +21,7 @@ void require(bool condition, const char *message) {
 fn::sdl::SurfacePtr pattern(bool partialAlpha);
 
 void testQuarterTurnAtlas(SDL_Renderer *renderer) {
+    CRenderContext context(renderer);
     auto asymmetric = [] {
         auto surface = pattern(false);
         CTextureUtil::setPixelColor(surface.get(), 1, 2, {5, 147, 63, 255});
@@ -31,14 +33,13 @@ void testQuarterTurnAtlas(SDL_Renderer *renderer) {
         require(direct && scaled, "scale asymmetric reference");
         auto atlas = CTextureUtil::calculateAlpha(renderer, asymmetric(), edge, edge, &scaled, true);
         require(atlas && scaled, "pack masked terrain");
-        const auto size = static_cast<float>(edge);
-        const SDL_FRect left{0, 0, size, size}, right{14, 0, size, size};
+        const SDL_Rect left{0, 0, edge, edge}, right{14, 0, edge, edge};
         for (int turn = 0; turn < 4; ++turn) {
-            const SDL_FRect region{(turn % 2) * size, (turn / 2) * size, size, size};
+            const SDL_Rect region{(turn % 2) * edge, (turn / 2) * edge, edge, edge};
             require(SDL_SetRenderDrawColor(renderer, 23, 45, 99, 255) && SDL_RenderClear(renderer), "clear both views");
-            require(SDL_RenderTextureRotated(renderer, direct.get(), nullptr, &left, turn * 90, nullptr, SDL_FLIP_NONE),
+            require(context.copyEx(direct.get(), nullptr, left, turn * 90, nullptr, SDL_FLIP_NONE),
                     "draw reference rotation");
-            require(SDL_RenderTexture(renderer, atlas.get(), &region, &right), "draw packed rotation");
+            require(context.copy(atlas.get(), &region, right), "draw packed rotation");
             fn::sdl::SurfacePtr pixels(SDL_RenderReadPixels(renderer, nullptr));
             require(pixels != nullptr, "read rotated tiles");
             for (int y = 0; y < edge; ++y)
@@ -48,6 +49,8 @@ void testQuarterTurnAtlas(SDL_Renderer *renderer) {
                             "packed rotation must preserve every pixel including the transparent mask");
         }
     }
+    require(context.getStats().successfulCopies == 16 && context.getStats().rotatedCopies == 8,
+            "only the reference draws may use SDL rotation");
     bool scaled = true;
     require(!CTextureUtil::calculateAlpha(renderer, asymmetric(), 9, 10, &scaled, true) && !scaled,
             "a packed tile must be square");

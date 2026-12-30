@@ -25,7 +25,7 @@ add_test(NAME sdl3.runtime COMMAND sdl3_runtime_tests)
 set_tests_properties(sdl3.runtime PROPERTIES ENVIRONMENT "SDL_VIDEO_DRIVER=dummy;SDL_RENDER_DRIVER=software" TIMEOUT 30)
 
 find_package(SDL3_image 3.2 CONFIG REQUIRED)
-add_executable(sdl3_texture_tests test_texture.cpp ../../src/gui/CTextureUtil.cpp)
+add_executable(sdl3_texture_tests test_texture.cpp ../../src/gui/CTextureUtil.cpp ../../src/gui/CRenderContext.cpp)
 target_compile_features(sdl3_texture_tests PRIVATE cxx_std_20)
 target_compile_definitions(sdl3_texture_tests PRIVATE GAME_NATIVE_SDL3_RENDER_CONTEXT)
 target_include_directories(sdl3_texture_tests PRIVATE ../../src)
