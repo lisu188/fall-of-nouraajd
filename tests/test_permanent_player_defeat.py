@@ -4,13 +4,11 @@
 
 import ast
 from pathlib import Path
-import os
 import re
-import shutil
-import subprocess
 import unittest
 
 from tests.cpp_bindings import CPP_TOKENS, registrationBody
+from tests.json_probe import checkJsonSyntax
 
 ROOT = Path(__file__).resolve().parents[1]
 MAP_CASES = (
@@ -283,19 +281,7 @@ class PermanentPlayerDefeatSourceTest(unittest.TestCase):
 
 class PermanentDefeatJsonSyntaxTest(unittest.TestCase):
     def testActualDefeatFixtureJsonOperationsMatchTheProjectHeader(self):
-        if os.name != "posix":
-            self.skipTest("Header-only syntax regression requires a POSIX C++ compiler")
-        compiler = shutil.which("c++") or shutil.which("g++") or shutil.which("clang++")
-        if not compiler:
-            self.skipTest("No C++ compiler is available for the header-only syntax regression")
-        result = subprocess.run(
-            [compiler, "-std=c++23", "-fsyntax-only", "-x", "c++", "-", "-I" + str(ROOT / "src")],
-            input=jsonFixtureProbeSource(),
-            text=True,
-            capture_output=True,
-            timeout=30,
-        )
-        self.assertEqual(0, result.returncode, result.stderr)
+        checkJsonSyntax(self, jsonFixtureProbeSource())
 
 
 if __name__ == "__main__":

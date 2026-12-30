@@ -12,11 +12,12 @@ into the focused test adapter, not the production parser.
 
 ## Reproduce
 
-The focused build needs a C++17 compiler and CMake, without SDL, Python headers,
-or a complete game build. Run from the repository root:
+The standalone JSON tests and benchmark use the [desktop C++26 toolchain](../cpp-guidelines.md)
+and CMake 4.0.2 or newer. They build independently of SDL, Python headers and the game.
+Run these commands from the repository root with GCC 15 on Linux.
 
 ```sh
-cmake -S tests/json -B /tmp/nouraajd-json-build -G Ninja -DCMAKE_BUILD_TYPE=Release
+CXX=g++-15 cmake -S tests/json -B /tmp/nouraajd-json-build -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build /tmp/nouraajd-json-build --target json_parse_regression json_parse_benchmark -j 4
 ctest --test-dir /tmp/nouraajd-json-build --output-on-failure --verbose
 python3 scripts/profile_json.py --repo-root . \
@@ -31,12 +32,18 @@ The report records input hashes, binary hashes, commands, individual samples,
 acceptance, fingerprints, allocation requests, and process peak RSS. A successful
 driver invocation is not a performance pass: inspect `meets_parse_gate`.
 
+On Windows, run the same CMake targets with Ninja and LLVM 20.1.8 or newer
+in an x64 Visual Studio developer shell. Set `-DCMAKE_CXX_COMPILER=clang-cl`
+and choose a local build directory. Configuration checks the compiler and
+standard library before building the adapter.
+
 Normal game builds register the regression under `for_unit_tests` and the
 deterministic work budgets under the `performance` CTest label. The benchmark
 remains opt-in. The budgets require zero parser/scratch growth after warm-up,
 one decode per value, one insertion per object key, and one reservation for a
 4096-element array. They also check that oversized inputs do not expand retained
-storage. Timing is not a CI gate.
+storage. The writer compares one long string with 128 shorter strings of the same
+total encoded size. Splitting the output must not add allocations. Timing is not a CI gate.
 
 Input hashes, individual samples, source hashes, and the benchmark binary hash are
 retained in [simdjson-results.json](simdjson-results.json).
