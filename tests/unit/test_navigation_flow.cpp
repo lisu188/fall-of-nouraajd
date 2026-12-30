@@ -41,6 +41,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include <limits>
 #include <map>
 #include <queue>
+#include <stdexcept>
 #include <thread>
 #include <vector>
 
@@ -378,6 +379,96 @@ void expectExact(Fixture &fixture, Coords start, std::int64_t turn = 0) {
                 "flow first step must belong to a minimum-cost route");
 }
 
+void testDistantPursuerKeepsUpWithMovingGoal() {
+    // The opening Nine Marches guard and three nearby chasers on a fixed, open version of the road.
+    Fixture fixture(1024, 1024, Coords(500, 662, 0));
+    const std::array starts{Coords(512, 474, 0), Coords(499, 662, 0), Coords(510, 667, 0), Coords(504, 657, 0)};
+    std::array<CNavigationFlowResult, starts.size()> results;
+    std::size_t exact = 0;
+    for (int turn = 0; turn < 16; ++turn) {
+        const Coords goal(500 + turn, 662, 0);
+        fixture.target->moveTo(goal);
+        fixture.flow->nextSteps(fixture.service->snapshot(fixture.map), fixture.map, fixture.target, starts, goal, turn,
+                                results);
+        for (std::size_t i = 0; i < starts.size(); ++i) {
+            const auto start = starts[i];
+            const auto dx = goal.x - start.x;
+            const auto dy = goal.y - start.y;
+            const auto expected =
+                dx ? Coords(start.x + (dx > 0 ? 1 : -1), start.y, 0) : Coords(start.x, start.y + (dy > 0 ? 1 : -1), 0);
+            if (results[i].status == CNavigationFlowStatus::Complete && results[i].step == expected &&
+                results[i].cost == std::abs(dx) + std::abs(dy))
+                ++exact;
+        }
+    }
+    const auto stats = fixture.flow->statistics();
+    std::cout << "Moving goal steps=" << exact << "/64 expansions=" << stats.expandedNodes
+              << "/8192 deferred=" << stats.deferredRequests << "/0\n";
+    expect_true(exact == 64 && stats.deferredRequests == 0 && stats.expandedNodes <= 8192,
+                "distant and nearby actors must all receive exact, ordered steps within the bounded group workload");
+}
+
+void testPointSearchOrdersTiesAndInvalidatesRepeatedAnswers() {
+    Fixture fixture(130, 3, Coords(128, 1, 0));
+    const Coords start(0, 1, 0);
+    auto answer = fixture.step(start);
+    expect_true(answer.step == Coords(1, 1, 0) && answer.cost == 128, "the direct road should be cheapest");
+    const auto first = fixture.flow->statistics();
+    expect_true(first.pointRequests == 1 && first.pointExpansions == 128,
+                "an open long road should use one expansion per hop");
+    expect_true(fixture.step(start).step == answer.step &&
+                    fixture.flow->statistics().expandedNodes == first.expandedNodes,
+                "same-turn duplicates must reuse a completed point search");
+    expect_true(fixture.step(start, 1).step == answer.step &&
+                    fixture.flow->statistics().expandedNodes == first.expandedNodes,
+                "a fixed origin and goal must reuse the exact step on a later turn");
+    auto tile = fixture.tile(Coords(1, 1, 0), 3);
+    answer = fixture.step(start, 1);
+    expect_true(answer.cost == 130 && answer.step == Coords(1, 1, 0),
+                "on equal cost, prefer fewer hops even when the first step is expensive");
+    tile->setCanStep(false);
+    answer = fixture.step(start, 1);
+    expect_true(answer.cost == 130 && answer.step == Coords(start.x + SOUTH.x, start.y + SOUTH.y, 0),
+                "a same-turn blocker must invalidate the answer and preserve the south-before-north tie");
+    CNavigationEdge shortcut;
+    shortcut.source = start;
+    shortcut.target = fixture.target->getCoords();
+    shortcut.movementCost = 130;
+    fixture.map->registerNavigationEdge(shortcut);
+    answer = fixture.step(start, 1);
+    expect_true(answer.cost == 130 && answer.step == shortcut.target,
+                "the single-hop connector wins the cost tie with the detour");
+    fixture.target->moveTo(Coords(127, 1, 0));
+    answer = fixture.step(start, 1);
+    expect_true(answer.cost == 129 && answer.step == Coords(start.x + SOUTH.x, start.y + SOUTH.y, 0),
+                "a different goal in the same turn must not receive the prior cached answer");
+    fixture.map->removeNavigationEdge(shortcut.source, shortcut.target);
+    fixture.map->setXBounds({{0, 249}});
+    fixture.map->setWrapX({{0, 1}});
+    answer = fixture.step(start, 1);
+    expect_true(answer.cost == 123 && answer.step == Coords(249, 1, 0),
+                "the first hop across a wrapped seam must use normalized coordinates");
+}
+
+void testPointFallbackSharesExpansionBudget() {
+    Fixture fixture(512, 512, Coords(256, 256, 0));
+    for (int y = 0; y < 512; ++y)
+        fixture.tile(Coords(100, y, 0), 1, false);
+    const Coords start(50, 256, 0);
+    const auto step = fixture.step(start);
+    const auto stats = fixture.flow->statistics();
+    expect_true(step.status == CNavigationFlowStatus::Deferred && step.step == start && stats.pointFallbacks == 1 &&
+                    stats.pointExpansions == 4096 && stats.expandedNodes == 25'000,
+                "exhausting a probe must leave only the unspent allowance for the shared field");
+    expect_true(fixture.step(start).status == CNavigationFlowStatus::Deferred &&
+                    fixture.flow->statistics().expandedNodes == stats.expandedNodes,
+                "same-turn fallback must not receive new work");
+    fixture.step(start, 1);
+    const auto resumed = fixture.flow->statistics();
+    expect_true(resumed.pointRequests == 1 && resumed.fieldRebuilds == 1 && resumed.expandedNodes == 50'000,
+                "a stationary fallback must resume its retained frontier without retrying the probe");
+}
+
 void testBatchMatchesScalarWorkAndRepairsWithStableHeapHandles() {
     Fixture fixture(48, 32, Coords(47, 31, 0));
     CNavigationFlow scalar(fixture.service->budget());
@@ -418,6 +509,8 @@ void testBatchMatchesScalarWorkAndRepairsWithStableHeapHandles() {
                 "heap comparisons and swaps must not perform coordinate-map lookups during record growth");
     expect_true(cold.cellLookups <= cold.expandedNodes * 20 + 1,
                 "each examined successor must provide walkability and terrain cost through one cell lookup");
+    expect_true(cold.pointRequests == 0 && cold.chunkHits * 10 >= cold.cellLookups * 9,
+                "clustered pursuit must share one field and reuse at least 90 percent of its cell reads");
     compare(1);
     const auto warm = fixture.flow->statistics();
     expect_true(warm.expandedNodes == cold.expandedNodes && warm.fieldRebuilds == cold.fieldRebuilds &&
@@ -641,6 +734,57 @@ void testBlockingObjectsAndBlockedGoalsInvalidateTheirCells() {
     expectExact(fixture, start, 3);
     fixture.target->setCanStep(true);
     expectExact(fixture, start, 4);
+}
+
+void testVerticalRouteIsAtomicAndAgreesWithDijkstra() {
+    const Coords start(1, 1, 0), middle(1, 1, 1), goal(1, 1, 2);
+    Fixture fixture(5, 3, goal);
+    const auto map = fixture.map;
+    map->setXBounds({{0, 4}, {1, 4}, {2, 4}, {4, 4}});
+    map->setYBounds({{0, 2}, {1, 2}, {2, 2}, {4, 2}});
+    map->setWrapX({{0, 1}, {1, 1}, {2, 1}});
+    const auto landing = fixture.tile(middle, 3);
+    map->registerNavigationEdge({Coords(0, 0, 0), Coords(0, 0, 0), false, false, 1, "other"});
+    const auto revision = map->getNavigationRevision();
+    const auto epoch = map->getRoutingEpoch();
+    expect_true(map->setVerticalRoute("shaft", Coords(6, 1, 0), 2, true, 4) &&
+                    map->hasNavigationEdge(start, middle, "shaft") && map->hasNavigationEdge(middle, goal, "shaft") &&
+                    !map->hasNavigationEdge(start, goal, "shaft"),
+                "each connected level must be entered rather than skipped");
+    const auto snapshot = map->navigationEdgesSnapshot();
+    for (int repeat = 0; repeat < 128; ++repeat) {
+        expect_true(!map->setVerticalRoute("shaft", start, 2, true, 4), "repeated publication must be a no-op");
+    }
+    expect_true(map->navigationEdgesSnapshot() == snapshot && snapshot.size() == 3 &&
+                    map->getNavigationRevision() == revision + 1 && map->getRoutingEpoch() == epoch + 1,
+                "a whole route needs one revision, one epoch and one stored edge per gap");
+    expectExact(fixture, start);
+    expect_true(fixture.step(start).cost == 10 && oracle(map, goal, start) == 10,
+                "both directions must charge intermediate terrain and two connector fees");
+    const auto path = fixture.service->findPath(map, start, goal);
+    expect_true(path.size() == 2 && path.front() == middle && path.back() == goal,
+                "forward search must agree with reverse pursuit about intermediate landings");
+    for (const int invalid : {0, 3, std::numeric_limits<int>::min(), std::numeric_limits<int>::max()}) {
+        bool rejected = false;
+        try {
+            map->setVerticalRoute("shaft", start, invalid);
+        } catch (const std::invalid_argument &) {
+            rejected = true;
+        }
+        expect_true(rejected && map->navigationEdgesSnapshot() == snapshot && map->getRoutingEpoch() == epoch + 1,
+                    "invalid or absent floors must leave a previously published route intact");
+    }
+    landing->setCanStep(false);
+    expectExact(fixture, start, 1);
+    expect_true(oracle(map, start, goal) == NO_ROUTE, "a blocked middle landing must interrupt the route");
+    landing->setCanStep(true);
+    expect_true(map->setVerticalRoute("shaft", goal, 0, false, 2), "direction and price can be changed together");
+    expectExact(fixture, start, 2);
+    expect_true(oracle(map, start, goal) == NO_ROUTE && oracle(map, goal, start) == 6,
+                "one-way descent must not leave the old ascent behind");
+    expect_true(map->unregisterNavigationEdgesForObject("shaft") == 2 && map->getNavigationEdges().size() == 1 &&
+                    map->getNavigationEdges().front().sourceObjectName == "other",
+                "removing the column must leave other owners' links untouched");
 }
 
 void testDirectedConnectorCostsAndTopologyRebuilds() {
@@ -1244,6 +1388,9 @@ int main() {
     pybind11::scoped_interpreter interpreter;
     testGameplayHooksAllowReentrantWorkerNavigation();
     testNativeMovementWaitsForPythonBeforeLockingTheMap();
+    testDistantPursuerKeepsUpWithMovingGoal();
+    testPointSearchOrdersTiesAndInvalidatesRepeatedAnswers();
+    testPointFallbackSharesExpansionBudget();
     testBatchMatchesScalarWorkAndRepairsWithStableHeapHandles();
     testBatchDuplicateStartsKeepPerStartWorkAndScalarOrdering();
     testBatchCancellationPreservesStartsAndDoesNotGrantWork();
@@ -1254,6 +1401,7 @@ int main() {
     testMovingGoalAndDirectTerrainChangesRepairTheField();
     testBlockingObjectsAndBlockedGoalsInvalidateTheirCells();
     testDirectedConnectorCostsAndTopologyRebuilds();
+    testVerticalRouteIsAtomicAndAgreesWithDijkstra();
     testSeededRepairsMatchDijkstraOnWrappedWeightedTerrain();
     testWorkLimitDefersAndResumesWithoutProvisionalSteps();
     testEvictionCannotRenewSameTurnWork();

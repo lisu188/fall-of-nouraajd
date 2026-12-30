@@ -90,6 +90,17 @@ class BindingSourceLayoutTest(unittest.TestCase):
     def testNativeCombatBindingAdditionsPreserveEveryOriginalRegistrationToken(self):
         source = (ROOT / "src/core/bindings/CModuleCreatures.cpp").read_text(encoding="utf-8")
         tokens = registrationTokens(registrationBody(source, "bindCreatures"))
+        unequip = registrationTokens(
+            '.def("unequipItem", &CCreature::unequipItem, py::arg("slot"), '
+            '"Return the equipped item to inventory unless the slot is empty or the item is cursed.")'
+        )
+        self.assertEqual(1, tokens.count(unequip))
+        tokens = tokens.replace(unequip, "", 1)
+        self.assertEqual(
+            "ec2dfb904e4637c13ef974f053a732082fa78c16c8d1c685748a285e73132ad7",
+            hashlib.sha256(tokens.encode()).hexdigest(),
+            "The named unequip operation must preserve all existing creature registrations",
+        )
         additions = (
             '.def("hurtVictim", py::overload_cast<int>(&CEffect::hurtVictim))',
             '.def("hurtVictim", py::overload_cast<float>(&CEffect::hurtVictim))',
@@ -109,9 +120,55 @@ class BindingSourceLayoutTest(unittest.TestCase):
             "The seven reviewed additive APIs must preserve every original binding token and its order",
         )
 
+    def testIndependentSessionKeysPreserveTheOriginalTransitionRequest(self):
+        source = (ROOT / "src/core/bindings/CModuleFoundation.cpp").read_text(encoding="utf-8")
+        tokens = registrationTokens(registrationBody(source, "bindFoundationAndSession"))
+        keys = registrationTokens("""
+        .def_readwrite("sourceInstanceId", &CMapTransitionRequest::sourceInstanceId,
+                       "Override the key used to retain the departing map. None uses returnAnchor.")
+        .def_readwrite("targetInstanceId", &CMapTransitionRequest::targetInstanceId,
+                       "Reuse only this instance when set. None preserves the shared anchor and default fallback.")
+            """)
+        self.assertEqual(1, tokens.count(keys))
+        revised = '"Optional player placement. None uses the retained return point or the map entry."'
+        previous = '"Optional player placement; None places the player at the destination entry."'
+        self.assertEqual(1, tokens.count(revised))
+        restored = tokens.replace(keys, "", 1).replace(revised, previous, 1)
+        self.assertEqual(
+            "aa9053facbce9f66fd6ef24c0f5ef72e06f0b12a677eab93ffcafbd985f81ec7",
+            hashlib.sha256(restored.encode()).hexdigest(),
+        )
+
     def testPresentedMapTurnBindingsPreserveEveryOriginalWorldRegistrationToken(self):
         source = (ROOT / "src/core/bindings/CModuleWorld.cpp").read_text(encoding="utf-8")
         tokens = registrationTokens(registrationBody(source, "bindGraphicsAndWorld"))
+        for declaration in (
+            """
+        .def("setVerticalRoute", &CMap::setVerticalRoute, py::arg("owner"), py::arg("first"), py::arg("lastLevel"),
+             py::arg("bidirectional") = true, py::arg("movementCost") = 1,
+             "Connect consecutive declared floors at a column. Replace only this owner's edges and report a change.")
+            """,
+            """
+        .def("addRandomEncounter",
+             [](CRngHandler &handler, const std::shared_ptr<CMap> &map, int x, int y, int z, int value,
+                bool keepTemplateMovement) {
+                 using Movement = CRngHandler::EncounterMovement;
+                 handler.addEncounterWithMovement(map, x, y, z, value,
+                                            keepTemplateMovement ? Movement::FromTemplate : Movement::Random);
+             },
+             py::arg("map"), py::arg("x"), py::arg("y"), py::arg("z"), py::arg("value"), py::kw_only(),
+             py::arg("keepTemplateMovement"),
+             "Place a party sharing one affiliation. Keep authored movement on request without changing combat AI.")
+            """,
+        ):
+            addition = registrationTokens(declaration)
+            self.assertEqual(1, tokens.count(addition), declaration)
+            tokens = tokens.replace(addition, "", 1)
+        self.assertEqual(
+            "ecae52d866af8191e51ed72d62c9896703fc5e297ce41483fddcffac689d6443",
+            hashlib.sha256(tokens.encode()).hexdigest(),
+            "Removing the stair and movement APIs must restore the previous world registrations",
+        )
         additions = (
             """
             py::class_<vstd::task_handle<void>>(m, "CGuiMapTurn", "A turn started through the active game GUI.")

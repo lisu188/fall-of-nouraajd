@@ -24,8 +24,9 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "object/CGameObject.h"
 
 #include <cstddef>
+#include <unordered_set>
 
-// TODO: generify all cache classes
+class CResourcesProvider;
 
 class CTextureCache : public CGameObject {
     V_META(CTextureCache, CGameObject, vstd::meta::empty())
@@ -66,8 +67,12 @@ class CTextureCache : public CGameObject {
                                        bool *scaleSafe = nullptr, bool packRotations = false);
 
     std::weak_ptr<CGui> _gui;
+    void invalidateChangedScope(const std::shared_ptr<CGui> &gui);
+    std::weak_ptr<CGame> scopeGame;
+    std::weak_ptr<CResourcesProvider> scopeProvider;
+    std::size_t scopeRevision = 0;
+    std::unordered_set<std::string> scopedPaths;
     std::unordered_map<std::string, TileTexture> tileTextures;
     std::size_t textureLoadCount = 0;
     std::size_t tileTextureBuildCount = 0;
 };
-

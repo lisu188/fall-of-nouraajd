@@ -19,6 +19,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <sstream>
 
 StatsModifier &StatsModifier::operator+=(const StatsModifier &other) {
@@ -149,6 +150,14 @@ std::string CStats::getText(int level) {
     stream << "Armor: " << std::min(95, values.armor) << "%" << "\n";
     stream << "Block: " << values.block << "%" << "\n";
     return stream.str();
+}
+
+int CDamage::roundedAmount(float amount) {
+    if (!(amount > 0)) {
+        return 0;
+    }
+    const double rounded = std::round(static_cast<double>(amount));
+    return static_cast<int>(std::min(rounded, static_cast<double>(std::numeric_limits<int>::max())));
 }
 
 CDamage &CDamage::apply(const DamageValue &value) {

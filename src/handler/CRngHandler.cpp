@@ -27,6 +27,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include <algorithm>
 #include <cstdlib>
+#include <numeric>
 
 namespace {
 constexpr int MAX_RANDOM_VALUE = 1000;
@@ -77,17 +78,16 @@ int CRngHandler::scaleEncounterPower(int power, ClassAssociation association) {
 
 std::set<std::shared_ptr<CItem>> CRngHandler::getRandomLoot(int value) const { return calculateRandomLoot(value); }
 
-std::set<std::shared_ptr<CCreature>> CRngHandler::getRandomEncounter(int value) const {
+std::set<std::shared_ptr<CCreature>> CRngHandler::getRandomEncounter(int value, EncounterMovement movement) const {
     auto randomEncounter = calculateRandomEncounter(value);
-    // TODO: make generic hashing of collections
-    std::size_t hash = vstd::rand(256);
+    // Keep the existing draw and iteration order. Affiliation is a party id, not a reproducible seed.
+    const auto hash =
+        std::accumulate(randomEncounter.begin(), randomEncounter.end(), static_cast<std::size_t>(vstd::rand(256)),
+                        [](std::size_t seed, const auto &member) { return vstd::hash_combine(seed, member); });
+    const auto affiliation = vstd::str(hash);
     for (const auto &creature : randomEncounter) {
-        hash = vstd::hash_combine(hash, creature);
-    }
-    for (const auto &creature : randomEncounter) {
-        creature->setAffiliation(vstd::str(hash));
-        // TODO: make this customizable
-        if (auto currentGame = game.lock()) {
+        creature->setAffiliation(affiliation);
+        if (auto currentGame = game.lock(); currentGame && movement == EncounterMovement::Random) {
             creature->setController(currentGame->createObject<CController>("CRandomController"));
         }
     }
@@ -210,7 +210,6 @@ void CRngHandler::addRandomLoot(const std::shared_ptr<CCreature> &creature,
     if (!creature) {
         return;
     }
-    // TODO: polymorphic
     if (creature->isPlayer()) {
         creature->getGame()->getGuiHandler()->showLoot(creature, items);
     }
@@ -295,7 +294,6 @@ std::set<std::shared_ptr<CCreature>> CRngHandler::calculateRandomEncounter(int v
     for (int pow : vstd::random_components(value, std::views::iota(1, value + 1))) {
         auto possiblePowersRange =
             creaturePowerTable | std::views::keys | std::views::filter([pow](int it) { return it <= pow; });
-        // TODO: util for range copy
         std::set<int> possiblePowers(possiblePowersRange.begin(), possiblePowersRange.end());
         if (possiblePowers.empty()) {
             continue;
@@ -322,10 +320,15 @@ std::set<std::shared_ptr<CCreature>> CRngHandler::calculateRandomEncounter(int v
 }
 
 void CRngHandler::addRandomEncounter(const std::shared_ptr<CMap> &map, int x, int y, int z, int value) {
+    addEncounterWithMovement(map, x, y, z, value, EncounterMovement::Random);
+}
+
+void CRngHandler::addEncounterWithMovement(const std::shared_ptr<CMap> &map, int x, int y, int z, int value,
+                                           EncounterMovement movement) {
     if (!map) {
         return;
     }
-    for (const auto &creature : getRandomEncounter(value)) {
+    for (const auto &creature : getRandomEncounter(value, movement)) {
         map->addObject(creature, Coords(x, y, z));
     }
 }

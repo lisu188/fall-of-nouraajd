@@ -51,6 +51,10 @@ struct CNavigationFlowStatistics {
     std::uint64_t cellLookups = 0;
     std::uint64_t heapComparisons = 0;
     std::uint64_t batchRequests = 0;
+    std::uint64_t chunkHits = 0;
+    std::uint64_t pointRequests = 0;
+    std::uint64_t pointExpansions = 0;
+    std::uint64_t pointFallbacks = 0;
 };
 
 class CNavigationFlow {

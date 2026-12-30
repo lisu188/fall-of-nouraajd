@@ -39,6 +39,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "gui/CTextParagraphs.h"
 #include "gui/CTextScroll.h"
 #include "gui/CTextureCache.h"
+#include "gui/panel/CCombatFeedback.h"
 #include "gui/panel/CGameCampaignBrowserPanel.h"
 #include "gui/panel/CGameCharacterPanel.h"
 #include "gui/panel/CGameLootPanel.h"
@@ -670,6 +671,31 @@ void test_choice_layout_does_not_rasterize_hidden_rows_on_redraw() {
     expect_true(gui->getTextManager()->getTextureLoadCount() > loads,
                 "reconfigured choices and viewport changes must rebuild their text metrics");
     std::cout << "[choice layout] rows=700 redraws=4 redraw texture loads=" << redrawLoads << " budget=0\n";
+}
+
+void testCombatFeedbackReusesWarmTextAndArtwork() {
+    auto gui = make_headless_gui();
+    using Cue = CCombatFeedback::Cue;
+    const SDL_Rect hero{20, 40, 190, 160};
+    const SDL_Rect enemy{390, 40, 190, 160};
+    const CCombatFeedback cues[] = {{Cue::Windup, true, 0, 100, {}},        {Cue::Flight, false, 0, 100, {}},
+                                    {Cue::Impact, false, 0, 100, "-19 HP"}, {Cue::Impact, true, 0, 100, "+3 HP"},
+                                    {Cue::Defeat, false, 0, 100, "Fallen"}, {Cue::Victory, true, 0, 100, "Victory"}};
+    const auto text = gui->getTextManager();
+    const auto art = gui->getTextureCache();
+    const auto cold = text->getTextureLoadCount();
+    for (const auto &cue : cues)
+        cue.draw(gui, hero, enemy, 0);
+    const auto warm = text->getTextureLoadCount();
+    const auto textures = art->getTextureLoadCountForTesting();
+    expect_true(warm > cold, "combat feedback must actually draw the impact and conclusion labels");
+    for (int frame = 1; frame <= 25; ++frame)
+        for (const auto &cue : cues)
+            cue.draw(gui, hero, enemy, frame * 4);
+    const auto newText = text->getTextureLoadCount() - warm;
+    const auto newArt = art->getTextureLoadCountForTesting() - textures;
+    expect_true(newText == 0 && newArt == 0, "animating combat feedback must reuse warm text and art");
+    std::cout << "[combat feedback] frames=150 text loads=" << newText << " art loads=" << newArt << " budget=0\n";
 }
 
 void testCharacterPreviewReusesPortraitAndText() {
@@ -1453,6 +1479,7 @@ void run_render_context_performance_tests() {
     test_render_context_stable_scene_frame_copies_do_not_grow();
     test_styled_text_reuses_bounded_cache();
     test_choice_layout_does_not_rasterize_hidden_rows_on_redraw();
+    testCombatFeedbackReusesWarmTextAndArtwork();
     testCharacterPreviewReusesPortraitAndText();
     testJournalReusesVisibleLinesAndScrollHint();
     testParagraphMeasurementWork();

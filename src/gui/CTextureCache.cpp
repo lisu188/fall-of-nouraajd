@@ -20,14 +20,32 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "core/CUtil.h"
 #include "gui/CSdlTexture.h"
 
+void CTextureCache::invalidateChangedScope(const std::shared_ptr<CGui> &gui) {
+    if (scopedPaths.empty()) {
+        return;
+    }
+    const auto provider = scopeProvider.lock();
+    const auto game = gui->getGame();
+    if (provider && scopeRevision == provider->getScopeRevision() && !scopeGame.owner_before(game) &&
+        !game.owner_before(scopeGame)) {
+        return;
+    }
+    for (const auto &path : scopedPaths) {
+        _textures.erase(path);
+        tileTextures.erase(path);
+    }
+    scopedPaths.clear();
+}
 
 SDL_Texture *CTextureCache::getTexture(std::string path) {
     auto gui = _gui.lock();
     if (!gui || !gui->getRenderer()) {
         _textures.clear();
         tileTextures.clear();
+        scopedPaths.clear();
         return nullptr;
     }
+    invalidateChangedScope(gui);
     if (!vstd::ends_with(path, ".png")) {
         path += ".png";
     }
@@ -45,8 +63,10 @@ SDL_Texture *CTextureCache::getTileTexture(std::string path, const SDL_Rect &tar
     if (!gui || !gui->getRenderer()) {
         _textures.clear();
         tileTextures.clear();
+        scopedPaths.clear();
         return nullptr;
     }
+    invalidateChangedScope(gui);
     if (!vstd::ends_with(path, ".png")) {
         path += ".png";
     }
@@ -54,8 +74,8 @@ SDL_Texture *CTextureCache::getTileTexture(std::string path, const SDL_Rect &tar
         return getTexture(std::move(path));
     }
     auto original = _textures.find(path);
-    if (original != _textures.end() && original->second) {
-        if (!fn::sdl::texturePrescaleCompatible(original->second.get())) {
+    if (original != _textures.end()) {
+        if (!original->second || !fn::sdl::texturePrescaleCompatible(original->second.get())) {
             return original->second.get();
         }
     }
@@ -109,14 +129,23 @@ fn::sdl::GuiTexturePtr CTextureCache::loadTexture(const std::string &path, int t
     // singleton only when the cache is detached from a live GUI/game (compatibility path).
     auto game = gui ? gui->getGame() : nullptr;
     auto resourcesProvider = game ? game->getResourcesProvider() : CResourcesProvider::getInstance();
-    const auto resolvedPath = resourcesProvider->getPath(path);
+    const auto [resolvedPath, fromBase] = resourcesProvider->resolvePath(path);
+    // Both map-local files and cached misses depend on the active scope. Global files do not.
+    if (!fromBase) {
+        scopedPaths.insert(path);
+        scopeProvider = resourcesProvider;
+        scopeGame = game;
+        scopeRevision = resourcesProvider->getScopeRevision();
+    }
     if (resolvedPath.empty()) {
+        _textures.try_emplace(path);
         vstd::logger::error("CTextureCache::loadTexture: cannot resolve", path, "resolved:", resolvedPath);
         return nullptr;
     }
     ++textureLoadCount;
     auto surface = fn::sdl::loadImage(resolvedPath.c_str());
     if (!surface) {
+        _textures.try_emplace(path);
         vstd::logger::error("CTextureCache::loadTexture: cannot load", path, "resolved:", resolvedPath);
         return nullptr;
     }

@@ -95,6 +95,30 @@ fn::sdl::SurfacePtr pattern(bool partialAlpha) {
     return surface;
 }
 
+void testBinaryPrescale() {
+    fn::sdl::SurfacePtr empty;
+    require(!fn::sdl::prescaleBinaryAlpha(empty, 4, 2), "reject missing surface");
+    auto source = fn::sdl::createRgbaSurface(2, 1);
+    require(source != nullptr, "create binary mask");
+    const Pixel transparent{40, 50, 60, 0};
+    CTextureUtil::setPixelColor(source.get(), 0, 0, transparent);
+    CTextureUtil::setPixelColor(source.get(), 1, 0, foreground);
+    const auto *original = source.get();
+    constexpr auto oversized = fn::sdl::maxTileTextureExtent + 1;
+    require(!fn::sdl::prescaleBinaryAlpha(source, 0, 1) && !fn::sdl::prescaleBinaryAlpha(source, 2, -1) &&
+                !fn::sdl::prescaleBinaryAlpha(source, oversized, 1) &&
+                !fn::sdl::prescaleBinaryAlpha(source, 2, oversized) && source.get() == original,
+            "invalid tile dimensions keep the original mask");
+    require(fn::sdl::prescaleBinaryAlpha(source, 4, 2) && source->w == 4 && source->h == 2, "prescale binary mask");
+    SDL_BlendMode mode{};
+    require(SDL_GetSurfaceBlendMode(source.get(), &mode) && mode == SDL_BLENDMODE_BLEND,
+            "scaled mask blends when drawn");
+    for (int y = 0; y < 2; ++y)
+        for (int x = 0; x < 4; ++x)
+            require(CTextureUtil::getPixelRgba(source.get(), x, y) == (x < 2 ? transparent : foreground),
+                    "copy binary pixels without blending or filtering");
+}
+
 void testTexture() {
     const std::filesystem::path path = "sdl3_texture_fixture.png";
     struct Cleanup {
@@ -139,9 +163,30 @@ void testTexture() {
     for (int y = 0; y < 10; ++y)
         for (int x = 0; x < 10; ++x)
             require(CTextureUtil::getPixelRgba(rendered.get(), x, y) ==
-                        CTextureUtil::getPixelRgba(rendered.get(), x + 12, y), "prescale pixel parity");
+                        CTextureUtil::getPixelRgba(rendered.get(), x + 12, y),
+                    "prescale pixel parity");
     require(CTextureUtil::getPixelRgba(rendered.get(), 0, 0) == Pixel{0, 0, 0, 255}, "transparent corner");
     require(CTextureUtil::getPixelRgba(rendered.get(), 4, 4) == background, "enclosed background retained");
+    require(SDL_SetTextureAlphaModFloat(direct.get(), 0.375f) &&
+                SDL_SetTextureColorModFloat(direct.get(), 0.25f, 0.5f, 0.75f),
+            "set fractional modulation");
+    SDL_FColor state{};
+    {
+        const fn::sdl::ScopedTextureTint tint(direct.get(), SDL_Color{120, 60, 200, 125});
+        {
+            const fn::sdl::ScopedTextureTint opacity(direct.get(), Uint8{85});
+            Uint8 alpha{};
+            require(SDL_GetTextureAlphaMod(direct.get(), &alpha) && alpha == 85, "temporary tray opacity");
+        }
+        Uint8 alpha{};
+        require(SDL_GetTextureAlphaMod(direct.get(), &alpha) && alpha == 125, "nested opacity restores outer tint");
+    }
+    require(SDL_GetTextureAlphaModFloat(direct.get(), &state.a) &&
+                SDL_GetTextureColorModFloat(direct.get(), &state.r, &state.g, &state.b) && state.a == 0.375f &&
+                state.r == 0.25f && state.g == 0.5f && state.b == 0.75f,
+            "the last user must restore the exact fractional texture state");
+    require(SDL_SetTextureAlphaMod(direct.get(), 255) && SDL_SetTextureColorMod(direct.get(), 255, 255, 255),
+            "restore sprite defaults");
     require(SDL_SetTextureScaleMode(direct.get(), SDL_SCALEMODE_LINEAR), "set linear");
     require(!fn::sdl::texturePrescaleCompatible(direct.get()), "linear texture rejected");
     auto partial = CTextureUtil::calculateAlpha(renderer.get(), pattern(true), 10, 10, &scaled);
@@ -150,8 +195,18 @@ void testTexture() {
     require(SDL_GetTextureSize(partial.get(), &width, &height) && width == 5 && height == 5,
             "partial alpha keeps original dimensions");
     require(!CTextureUtil::calculateAlpha(renderer.get(), nullptr), "null surface rejected");
+
+    auto withoutFlag = CTextureUtil::calculateAlpha(renderer.get(), pattern(false), 3, 7);
+    require(withoutFlag && SDL_GetTextureSize(withoutFlag.get(), &width, &height) && width == 3 && height == 7,
+            "prescale without a status pointer");
+    SDL_BlendMode mode{};
+    require(!fn::sdl::disableTextureBlending(nullptr), "reject missing texture");
+    require(fn::sdl::disableTextureBlending(prescaled.get()) && SDL_GetTextureBlendMode(prescaled.get(), &mode) &&
+                mode == SDL_BLENDMODE_NONE,
+            "opaque terrain disables blending");
+    require(!fn::sdl::texturePrescaleCompatible(prescaled.get()), "opaque texture cannot serve as a sprite");
 }
-}
+} // namespace
 
 int main(int, char **) {
     if (!SDL_Init(SDL_INIT_VIDEO))
@@ -159,6 +214,7 @@ int main(int, char **) {
     int result = EXIT_SUCCESS;
     try {
         testFormats();
+        testBinaryPrescale();
         testTexture();
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';

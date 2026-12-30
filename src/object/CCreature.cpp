@@ -210,28 +210,27 @@ void CCreature::addItem(std::shared_ptr<CItem> item) {
     addItems(list);
 }
 
+bool CCreature::canReleaseItem(const std::shared_ptr<CItem> &item) const { return item != nullptr; }
+
 void CCreature::removeItem(std::shared_ptr<CItem> item, bool quest) {
-    // TODO: this check should be more polymorphic
-    if (!quest && vstd::castable<CPlayer>(this->ptr<CCreature>()) && item->hasTag(CTag::Quest)) {
-        vstd::logger::fatal("Tried to drop quest item");
-    } else {
-        auto itemIt = std::find_if(items.begin(), items.end(), [item](const auto &candidate) {
-            return CGameObject::sameInstance(candidate, item);
-        });
-        if (itemIt != items.end()) {
-            items.erase(itemIt);
-            if (CPlaytestTrace::enabled()) {
-                json fields = {
-                    {"item", CPlaytestTrace::objectRef(item)},
-                    {"owner", CPlaytestTrace::objectRef(this->ptr<CCreature>())},
-                    {"questRemoval", quest},
-                };
-                CPlaytestTrace::addMapContext(fields, getMap());
-                CPlaytestTrace::record("inventory_removed", fields);
-            }
-            recordDirectPropertyChanged("items");
-            signal("inventoryChanged");
+    if (!item || (!quest && !canReleaseItem(item))) {
+        return;
+    }
+    auto itemIt = std::find_if(items.begin(), items.end(),
+                               [item](const auto &candidate) { return CGameObject::sameInstance(candidate, item); });
+    if (itemIt != items.end()) {
+        items.erase(itemIt);
+        if (CPlaytestTrace::enabled()) {
+            json fields = {
+                {"item", CPlaytestTrace::objectRef(item)},
+                {"owner", CPlaytestTrace::objectRef(this->ptr<CCreature>())},
+                {"questRemoval", quest},
+            };
+            CPlaytestTrace::addMapContext(fields, getMap());
+            CPlaytestTrace::record("inventory_removed", fields);
         }
+        recordDirectPropertyChanged("items");
+        signal("inventoryChanged");
     }
 }
 
@@ -290,8 +289,12 @@ std::set<std::shared_ptr<CInteraction>> CCreature::getEffectiveInteractions() {
 CItemMap CCreature::getEquipped() { return equipped; }
 
 void CCreature::setEquipped(CItemMap value) {
-    equipped = value; // TODO: rethink equipped changed here
+    const bool changed = equipped != value;
+    equipped = std::move(value);
     recordDirectPropertyChanged("equipped");
+    if (changed) {
+        signal("equippedChanged");
+    }
 }
 
 void CCreature::addItems(std::set<std::shared_ptr<CItem>> items) {
@@ -354,7 +357,7 @@ void CCreature::hurt(int i) {
     hurt(damage);
 }
 
-void CCreature::hurt(float i) { hurt(int(round(i))); }
+void CCreature::hurt(float i) { hurt(CDamage::roundedAmount(i)); }
 
 int CCreature::getExpRatio() {
     if (level <= 0) {
@@ -371,7 +374,6 @@ int CCreature::getExpRatio() {
     return static_cast<int>(100LL * (exp - start) / (finish - start));
 }
 
-// TODO: resistance and blocking to be more generic
 void CCreature::takeDamage(int rawDamage) {
     auto stats = getStats();
     if (rawDamage < 0) {
@@ -380,13 +382,14 @@ void CCreature::takeDamage(int rawDamage) {
     // Armor remains a percentage, capped at 95% mitigation. Positive damage that reaches
     // armor retains at least one point after integer rounding; blocking can still negate it.
     const int effectiveArmor = std::min(95, stats->getArmor());
-    int damageAfterArmor = rawDamage * ((100 - effectiveArmor) / 100.0);
-    damageAfterArmor = rawDamage > 0 ? std::max(1, damageAfterArmor) : 0;
+    const double scaled = rawDamage * ((100.0 - effectiveArmor) / 100.0);
+    const int damageAfterArmor =
+        rawDamage > 0 ? static_cast<int>(std::clamp(scaled, 1.0, double(std::numeric_limits<int>::max()))) : 0;
     int blockDice = rand() % 100;
     if (blockDice >= stats->getBlock()) {
         vstd::logger::debug(to_string(), "armor saved from", rawDamage - damageAfterArmor, "damage");
         const int before = hp;
-        hp -= damageAfterArmor;
+        hp = boundedCreatureValue(std::int64_t{hp} - damageAfterArmor);
         if (hp != before) {
             recordDirectPropertyChanged("hp");
         }
@@ -401,20 +404,30 @@ void CCreature::setLevelling(CInteractionMap value) { levelling = value; }
 
 void CCreature::setItems(std::set<std::shared_ptr<CItem>> value) {
     CGameObject::PropertyNotificationBatch notificationBatch(*this);
-    items.clear(); // TODO: rethink inventory changed here
+    const bool hadItems = !items.empty();
+    items.clear();
     recordDirectPropertyChanged("items");
-    addItems(value);
+    addItems(std::move(value));
+    // Nonempty replacements already send one typed notification per accepted item.
+    if (hadItems && items.empty()) {
+        signal("inventoryChanged");
+    }
 }
 
 std::set<std::shared_ptr<CItem>> CCreature::getItems() { return items; }
 
 void CCreature::hurt(std::shared_ptr<CDamage> damage) {
     auto stats = getStats();
-    takeDamage(damage->getNormal() * (100 - stats->getNormalResist()) / 100.0);
-    takeDamage(damage->getThunder() * (100 - stats->getThunderResist()) / 100.0);
-    takeDamage(damage->getFrost() * (100 - stats->getFrostResist()) / 100.0);
-    takeDamage(damage->getFire() * (100 - stats->getFireResist()) / 100.0);
-    takeDamage(damage->getShadow() * (100 - stats->getShadowResist()) / 100.0);
+    // Keep channel order and the block roll for every channel, even zero or fully resisted damage.
+    const auto applyChannel = [this](int amount, int resistance) {
+        const auto scaled = std::int64_t{std::max(0, amount)} * (100LL - resistance) / 100;
+        takeDamage(boundedCreatureValue(scaled));
+    };
+    applyChannel(damage->getNormal(), stats->getNormalResist());
+    applyChannel(damage->getThunder(), stats->getThunderResist());
+    applyChannel(damage->getFrost(), stats->getFrostResist());
+    applyChannel(damage->getFire(), stats->getFireResist());
+    applyChannel(damage->getShadow(), stats->getShadowResist());
 
     vstd::logger::debug(getType(), "took damage:", JSONIFY(damage));
 }
@@ -435,7 +448,7 @@ void CCreature::hurtFrom(std::shared_ptr<CCreature> cause, int damage) {
 }
 
 void CCreature::hurtFrom(std::shared_ptr<CCreature> cause, float damage) {
-    hurtFrom(std::move(cause), int(round(damage)));
+    hurtFrom(std::move(cause), CDamage::roundedAmount(damage));
 }
 
 void CCreature::hurtFrom(std::shared_ptr<CCreature> cause, std::shared_ptr<CDamage> damage) {
@@ -643,8 +656,16 @@ void CCreature::setWeapon(std::shared_ptr<CWeapon> weapon) { this->equipItem(std
 
 void CCreature::setArmor(std::shared_ptr<CArmor> armor) { this->equipItem(std::to_string(3), armor); }
 
-// TODO: make method unequip instead of equip null
+void CCreature::unequipItem(const std::string &slot) {
+    if (getItemAtSlot(slot)) {
+        equipItem(slot, nullptr);
+    }
+}
+
 void CCreature::equipItem(std::string i, std::shared_ptr<CItem> newItem) {
+    if (newItem && !canReleaseItem(newItem)) {
+        return;
+    }
     // Re-equipping the same instance is a no-op: falling through to the swap logic
     // below would unequip the item instead, letting a cursed item escape its slot lock.
     if (vstd::ctn(equipped, i) && CGameObject::sameInstance(newItem, equipped.at(i))) {
@@ -1044,7 +1065,6 @@ bool CCreature::isNpc() { return npc; }
 
 void CCreature::setNpc(bool value) { npc = value; }
 
-// TODO: make this a CGameEvent
 void CCreature::useAction(std::shared_ptr<CInteraction> action, std::shared_ptr<CCreature> creature) {
     // Selectors (monster AI, fight panel) draw from the composed effective set, which
     // includes race/class-owned and level-unlocked instances that never live in the
@@ -1054,14 +1074,15 @@ void CCreature::useAction(std::shared_ptr<CInteraction> action, std::shared_ptr<
         !std::any_of(effective.begin(), effective.end(),
                      [action](const auto &candidate) { return CGameObject::sameInstance(candidate, action); }),
         "Tried to use action not in effective interaction set!");
-    if (action->getManaCost() < 0 || getMana() < action->getManaCost()) {
+    if (!canPayManaCost(action->getManaCost())) {
         return;
     }
     CNativeCombatScope combatScope(getGame());
     action->onAction(this->ptr<CCreature>(), creature);
-    if (creature->getArmor()) {
-        if (creature->getArmor()->getInteraction()) {
-            creature->getArmor()->getInteraction()->onAction(creature, this->ptr<CCreature>());
+    // Resolve the response after the cast. The action may have replaced the target's armor.
+    if (const auto armor = creature->getArmor()) {
+        if (const auto reaction = armor->getInteraction()) {
+            reaction->onAction(creature, this->ptr<CCreature>());
         }
     }
     combatScope.finish();
@@ -1136,7 +1157,7 @@ vstd::task<void> CCreature::useItemAsync(std::shared_ptr<CItem> item) {
                     throw vstd::task_cancelled();
                 }
                 policy->disposable = item->isDisposable();
-                policy->protectedQuestItem = vstd::castable<CPlayer>(self) && item->hasTag(CTag::Quest);
+                policy->protectedQuestItem = !self->canReleaseItem(item);
                 if (stop.stop_requested() || (context && !context->isActive())) {
                     throw vstd::task_cancelled();
                 }

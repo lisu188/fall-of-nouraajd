@@ -16,6 +16,7 @@ You should have received a copy of the GNU General Public License
 along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 #include "CStatsGraphicsObject.h"
+#include "gui/CStatsGraphicsUtil.h"
 #include "core/CMap.h"
 #include "core/CScript.h"
 #include "core/CUtil.h"
@@ -165,6 +166,8 @@ void CStatsGraphicsUtil::drawBar(std::shared_ptr<CGui> gui, int ratio, int index
 void CStatsGraphicsUtil::drawValues(std::shared_ptr<CGui> gui, const std::string &label, int left, int right, int index,
                                     int barCount, int x, int y, int w, int h) {
     h = h / std::max(1, barCount);
+    if (label == "HP")
+        left = std::max(0, left);
     gui->getTextManager()->drawTextStyled(label + " " + vstd::str(left) + " / " + vstd::str(right),
                                           CUtil::rect(x, y + index * h, w, h), "small", UiTheme::Ivory, true);
 }

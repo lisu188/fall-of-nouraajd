@@ -853,6 +853,24 @@ void test_map_load_activates_scope_for_map_local_assets() {
     expect_true(!provider->getPath("config/items.json").empty(),
                 "global assets must still resolve through the base search path with a map scope active");
 
+    auto otherInstance = CMapLoader::loadNewMap(game, mapName);
+    expect_true(otherInstance && otherInstance != map && provider->getScopedRoots().size() == 1,
+                "two map instances must share one canonical root");
+    game->setMap(map);
+    otherInstance.reset();
+    expect_true(provider->getPath(localAssetName) == resolvedLocal, "the retained instance still owns its scope");
+    const auto sessions = game->getContext()->getMapSessionStore();
+    sessions->put(map, "camp");
+    game->setMap(nullptr);
+    map.reset();
+    expect_true(provider->getScopedRoots().size() == 1, "an inactive cached map must keep its resource root");
+    game->setMap(sessions->get(mapName, "camp"));
+    expect_true(provider->getPath(localAssetName) == resolvedLocal,
+                "revisiting a cached instance must also reactivate its local resources");
+    game->setMap(nullptr);
+    expect_true(sessions->evict(mapName, "camp"), "the last session can be evicted");
+    expect_true(provider->getScopedRoots().empty(), "releasing the last loaded map must unregister its root");
+
     std::filesystem::remove_all(mapDir);
 }
 
@@ -881,6 +899,7 @@ void test_failed_save_restore_preserves_resource_scope() {
     auto activeMap = CMapLoader::loadNewMap(game, mapA);
     game->setMap(activeMap);
     const std::string slot = "scope-failure-" + nonce;
+    const auto rootsBeforeRestore = provider->getScopedRoots();
     auto snapshot = std::make_shared<json>(
         json{{"class", "CMap"},
              {"properties", {{"mapName", mapB}, {"objects", json::array({json{{"class", "MissingScopeActor"}}})}}}});
@@ -892,6 +911,7 @@ void test_failed_save_restore_preserves_resource_scope() {
         expect_true(game->getMap() == activeMap, "rejected save must preserve the active map");
         expect_true(provider->getActiveScope() == mapA, "rejected save must preserve the active asset scope");
         expect_true(provider->load(asset) == "active", "rejected save must still resolve active-map local assets");
+        expect_true(provider->getScopedRoots() == rootsBeforeRestore, "a rejected save must not leak its map root");
         const auto savePath = provider->getPath(CSaveFormat::primaryPath(slot));
         if (!savePath.empty()) {
             std::filesystem::remove(savePath);

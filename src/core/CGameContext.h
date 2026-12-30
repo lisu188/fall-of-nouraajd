@@ -34,12 +34,15 @@ class CGame;
 class CGameLoader;
 struct CSaveAdmissionState;
 class CCreature;
+class CGui;
 class CGuiHandler;
 class CConfigurationProvider;
 class CMap;
+class CNavigationService;
 class CObjectHandler;
 class CResourcesProvider;
 class CRngHandler;
+class CSceneManager;
 class CScriptHandler;
 class CSlotConfig;
 
@@ -136,6 +139,12 @@ class CGameContext {
 
     std::shared_ptr<CGuiHandler> getGuiHandler();
 
+    std::shared_ptr<CGui> getGui() const;
+
+    std::shared_ptr<CNavigationService> getNavigationService();
+
+    std::shared_ptr<CSceneManager> getSceneManager();
+
     std::shared_ptr<CScriptHandler> getScriptHandler();
 
     std::shared_ptr<CRngHandler> getRngHandler();
@@ -211,6 +220,8 @@ class CGameContext {
 
     void shutdown(CGame *owner);
 
+    void setGui(std::shared_ptr<CGui> replacement);
+
     friend class CFightHandler;
     std::shared_ptr<CRngHandler> getDefeatRngHandler(std::function<void()> requireCurrent);
 
@@ -219,6 +230,9 @@ class CGameContext {
     std::shared_ptr<std::recursive_mutex> resourceMutex;
     std::shared_ptr<CSaveAdmissionState> saveAdmission;
     std::weak_ptr<CGame> game;
+    std::shared_ptr<CGui> gui;
+    std::shared_ptr<CSceneManager> sceneManager;
+    std::shared_ptr<CNavigationService> navigationService;
     std::shared_ptr<CGuiHandler> guiHandler;
     std::shared_ptr<CObjectHandler> objectHandler;
     std::shared_ptr<CScriptHandler> scriptHandler;

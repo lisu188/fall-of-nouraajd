@@ -941,6 +941,75 @@ void test_creature_inventory_equipment_and_ratio_helpers() {
     expect_true(creature->getGold() == 20, "takeGold should subtract from creature gold");
 }
 
+void test_damage_channels_preserve_rounding_order_and_block_rolls() {
+    auto creature = std::make_shared<CCreature>();
+    auto base = stats_with_main(10, 10);
+    creature->setBaseStats(base);
+    creature->setLevelStats(std::make_shared<CStats>());
+    auto packet = std::make_shared<CDamage>();
+    packet->setNormal(33);
+    packet->setThunder(2);
+    packet->setFrost(11);
+    packet->setFire(7);
+    packet->setShadow(21);
+    base->setNormalResist(25);
+    base->setThunderResist(100);
+    base->setFrostResist(80);
+    base->setFireResist(-50);
+    base->setShadowResist(0);
+    // Independent post-resistance amounts in combat order. Every channel, including zero, uses a roll.
+    for (const int armor : {0, 37, 135}) {
+        base->setArmor(armor);
+        for (const int block : {0, 40, 100}) {
+            base->setBlock(block);
+            int hp = 1000;
+            srand(20261229u);
+            for (const int amount : {24, 0, 2, 10, 21, 0, 0, 0, 0, 0, 15, 0, 0, 0, 0}) {
+                const int mitigated = static_cast<int>(amount * ((100 - std::min(95, armor)) / 100.0));
+                if (rand() % 100 >= block && amount > 0) {
+                    hp -= std::max(1, mitigated);
+                }
+            }
+            const int next = rand();
+            srand(20261229u);
+            creature->setHp(1000);
+            creature->hurt(packet);
+            creature->hurt(0);
+            creature->hurt(20);
+            expect_true(creature->getHp() == hp && rand() == next,
+                        "mixed and follow-up packets must preserve per-channel rounding, order, and all block rolls");
+        }
+    }
+
+    constexpr int limit = std::numeric_limits<int>::max();
+    base->setBlock(0);
+    base->setArmor(0);
+    base->setNormalResist(50);
+    creature->setHp(limit);
+    creature->hurt(limit);
+    expect_true(creature->getHp() == 1073741824, "resistance multiplication must not wrap on a large hit");
+    base->setNormalResist(0);
+    creature->setHp(1);
+    creature->hurt(limit);
+    creature->hurt(limit);
+    expect_true(creature->getHp() == std::numeric_limits<int>::min(), "overkill must not revive the target");
+    creature->setHp(limit);
+    creature->hurt(std::numeric_limits<float>::max());
+    expect_true(creature->getHp() == 0, "a large floating hit must saturate before conversion to int");
+    creature->setHp(15);
+    creature->hurt(1.5f);
+    creature->hurt(std::numeric_limits<float>::quiet_NaN());
+    expect_true(creature->getHp() == 13, "round a half point up and treat undefined damage as zero");
+    base->setNormalResist(200);
+    creature->hurt(-100);
+    expect_true(creature->getHp() == 13, "resistance cannot turn a negative hit into damage");
+    base->setNormalResist(0);
+    base->setArmor(std::numeric_limits<int>::min());
+    creature->setHp(limit);
+    creature->hurt(100);
+    expect_true(creature->getHp() == 0, "extreme armor penalties must saturate without signed overflow");
+}
+
 void test_creature_armor_caps_mitigation_for_loot_stacks_and_effects() {
     auto game = CGameLoader::loadGame();
     auto creature = std::make_shared<CCreature>();
@@ -1039,6 +1108,9 @@ void test_equip_item_same_instance_is_noop_and_keeps_cursed_lock() {
     expect_true(!creature->hasInInventory(cursed_armor),
                 "re-equipping the equipped cursed instance must not move it into the inventory");
 
+    creature->unequipItem("3");
+    expect_true(CGameObject::sameInstance(creature->getItemAtSlot("3"), cursed_armor),
+                "the named unequip operation must honor cursed locks");
     creature->equipItem("3", nullptr);
     expect_true(CGameObject::sameInstance(creature->getItemAtSlot("3"), cursed_armor),
                 "cursed items must stay locked against explicit unequip");
@@ -1053,8 +1125,10 @@ void test_equip_item_same_instance_is_noop_and_keeps_cursed_lock() {
     expect_true(!creature->hasInInventory(plain_sword),
                 "a same-instance re-equip must not duplicate the item into the inventory");
 
-    creature->equipItem("0", nullptr);
+    creature->unequipItem("0");
+    creature->unequipItem("0");
     expect_true(creature->getItemAtSlot("0") == nullptr, "ordinary items must still unequip normally");
+    expect_true(creature->getItems().size() == 1, "an empty slot must stay a no-op");
     expect_true(creature->hasInInventory(plain_sword), "a normal unequip must return the item to the inventory");
 
     cursed_armor->removeTag(CTag::Cursed);
@@ -3410,6 +3484,28 @@ void test_paid_actions_reject_unaffordable_casts_and_bound_refunds() {
     action->onAction(nullptr, victim);
     CInteraction ordinary;
     expect_true(ordinary.getCommittedManaRefund(actor) == 0, "ordinary actions keep the zero-refund default");
+
+    class ReplaceArmor : public PaidActionProbe {
+      public:
+        std::shared_ptr<CArmor> replacement;
+        void performAction(std::shared_ptr<CCreature>, std::shared_ptr<CCreature> target) override {
+            ++performed;
+            target->setEquipped({{"3", replacement}});
+        }
+    };
+    auto replace = std::make_shared<ReplaceArmor>();
+    replace->setTypeId("replaceArmor");
+    replace->setManaCost(5);
+    replace->replacement = std::make_shared<CArmor>();
+    auto newResponse = std::make_shared<PaidActionProbe>();
+    newResponse->setManaCost(0);
+    replace->replacement->setInteraction(newResponse);
+    actor->addAction(replace);
+    actor->setMana(5);
+    actor->useAction(replace, victim);
+    expect_true(actor->getMana() == 3 && replace->performed == 1 && replace->queried == 1 && response->performed == 2 &&
+                    newResponse->performed == 1,
+                "a committed action must trigger exactly the armor that remains after the cast and refund");
 }
 
 void test_interaction_effect_routes_to_caster_via_self_target() {
@@ -4474,6 +4570,7 @@ int main() {
     test_animation_property_events_invalidate_cached_graphics_object();
     testCreatureExperienceBoundaries();
     test_creature_inventory_equipment_and_ratio_helpers();
+    test_damage_channels_preserve_rounding_order_and_block_rolls();
     test_creature_armor_caps_mitigation_for_loot_stacks_and_effects();
     test_equip_item_same_instance_is_noop_and_keeps_cursed_lock();
     test_stat_composition_matches_reflective_reference_and_reads_current_inputs();

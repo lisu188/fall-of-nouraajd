@@ -76,7 +76,7 @@ void CEffect::hurtVictim(int damage) {
     hurtVictim(packet);
 }
 
-void CEffect::hurtVictim(float damage) { hurtVictim(int(round(damage))); }
+void CEffect::hurtVictim(float damage) { hurtVictim(CDamage::roundedAmount(damage)); }
 
 void CEffect::setCaster(std::shared_ptr<CCreature> value) { caster = value; }
 

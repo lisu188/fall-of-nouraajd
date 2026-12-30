@@ -17,6 +17,7 @@
 #include <vector>
 
 namespace {
+thread_local std::size_t allocations = 0;
 thread_local bool parse_on_allocation = false;
 thread_local bool nested_parse_passed = false;
 } // namespace
@@ -26,6 +27,7 @@ void *operator new(std::size_t size) {
     if (!result) {
         throw std::bad_alloc();
     }
+    ++allocations;
     if (parse_on_allocation) {
         parse_on_allocation = false;
         try {
@@ -295,7 +297,79 @@ void reentrantTest() {
     require(counters.temporaryContexts == 1, "reentrant parse must use a temporary context");
 }
 
+void stringDumpTests() {
+    std::string controls;
+    for (int i = 0; i < 32; ++i)
+        controls.push_back(static_cast<char>(i));
+    const std::string escaped =
+        R"(\u0000\u0001\u0002\u0003\u0004\u0005\u0006\u0007\b\t\n\u000b\f\r\u000e\u000f)"
+        R"(\u0010\u0011\u0012\u0013\u0014\u0015\u0016\u0017\u0018\u0019\u001a\u001b\u001c\u001d\u001e\u001f)";
+    const std::string utf8 = "\xc5\x81\xc3\xb3\xd9\x86\xf0\x9f\x8c\x8d";
+    const std::string key = "\"/\\end";
+    const std::string text = controls + utf8 + " \"\\tail\n";
+    const json value = {{key, json::array({"", text})}};
+    for (const int indent : {-1, 0, 2, 4}) {
+        const std::string newline = indent < 0 ? "" : "\n";
+        const std::string space = indent < 0 ? "" : " ";
+        const std::string pad(indent < 0 ? 0 : indent, ' ');
+        const auto expected = "{" + newline + pad + R"("\"/\\end":)" + space + "[" + newline + pad + pad + R"("",)" +
+                              newline + pad + pad + "\"" + escaped + utf8 + R"( \"\\tail\n")" + newline + pad + "]" +
+                              newline + "}";
+        require(value.dump(indent) == expected, "string escaping or indentation changed");
+        require(json::parse(expected).at(key).at(1).get<std::string>() == text, "string did not round trip");
+    }
+}
+
+void stringDumpGuard() {
+    using namespace game::json_detail;
+    const std::string run(8192, 'x');
+    const json value = {{run, json::array({run, "", "\n" + run + "\\\"" + run + "\t"})}};
+    resetParseDiagnostics();
+    const auto output = value.dump();
+    const auto writes = parseDiagnostics().literalWrites;
+    std::cout << "JSON literal writes=" << writes << "/4 bytes=" << output.size() << '\n';
+    require(writes == 4, "dump must write each nonempty unescaped span once, including keys");
+    require(output == "{\"" + run + "\":[\"" + run + "\",\"\",\"\\n" + run + "\\\\\\\"" + run + "\\t\"]}",
+            "batched output lost or duplicated a byte");
+
+    const std::string quotes(1024, '"');
+    resetParseDiagnostics();
+    const auto quoted = json(quotes).dump();
+    require(parseDiagnostics().literalWrites == 0 && quoted.size() == 2 + 2 * quotes.size(),
+            "a sequence of escapes must not write empty literal spans");
+
+    std::string alternating;
+    for (std::size_t i = 0; i < quotes.size(); ++i)
+        alternating += "x\n";
+    resetParseDiagnostics();
+    const auto mixed = json(alternating).dump();
+    const auto shortWrites = parseDiagnostics().literalWrites;
+    std::cout << "JSON single-byte spans=" << shortWrites << '/' << quotes.size() << '\n';
+    require(shortWrites == quotes.size() && json::parse(mixed).get<std::string>() == alternating,
+            "a single ordinary byte between escapes is exactly one span");
+}
+
+void testDumpWork() {
+    json strings = json::array();
+    for (int i = 0; i < 128; ++i)
+        strings[i] = std::string(64, 'x');
+    const auto bytes = strings.dump().size();
+    auto count = [bytes](const json &value) {
+        const auto before = allocations;
+        const auto encoded = value.dump();
+        const auto calls = allocations - before;
+        require(encoded.size() == bytes, "dump workloads must have equal output size");
+        return calls;
+    };
+    const auto single = count(std::string(bytes - 2, 'x'));
+    const auto many = count(strings);
+    std::cout << "write allocations for " << bytes << " bytes, one string=" << single << " 128 strings=" << many
+              << '\n';
+    require(many <= single, "writing more strings must not allocate a copy per value");
+}
+
 void performanceGuards() {
+    testDumpWork();
     using namespace game::json_detail;
     const std::string text = "{\"a\":[1,2,3],\"b\":{\"c\":true,\"d\":\"owned\"}}";
     json::parse(text);
@@ -373,6 +447,7 @@ int main(int argc, char **argv) {
     try {
         if (argc == 2 && std::string(argv[1]) == "--performance") {
             performanceGuards();
+            stringDumpGuard();
         } else {
             // A null C-string is parsed as empty input and must throw, matching the
             // existing API.
@@ -384,7 +459,12 @@ int main(int argc, char **argv) {
             }
             require(threw, "null C-string unexpectedly parsed");
             regressionTests();
+            const json nested{{"k\n", json::array({1, json::object(), json::array()})}};
+            require(nested.dump(0) == "{\n\"k\\n\": [\n1,\n{},\n[]\n]\n}", "zero indentation must keep newlines");
+            require(nested.dump(2) == "{\n  \"k\\n\": [\n    1,\n    {},\n    []\n  ]\n}",
+                    "nested indentation changed");
             integerDumpTests();
+            stringDumpTests();
             concurrencyTests();
             reentrantTest();
             std::cout << "DOM oracle compatibility, depth boundaries, ownership, "

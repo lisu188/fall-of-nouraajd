@@ -56,7 +56,7 @@ class CWidget : public CGameGraphicsObject {
     bool keyboardEvent(std::shared_ptr<CGui> gui, SDL_EventType type, SDL_Keycode key) override;
 };
 
-// TODO: unify with CGameTextPanel
+// Inline labels share styled text rendering with panels and keep their own click and focus behavior.
 class CTextWidget : public CWidget {
     V_META(CTextWidget, CWidget, V_PROPERTY(CTextWidget, std::string, text, getText, setText),
            V_PROPERTY(CTextWidget, bool, centered, getCentered, setCentered),

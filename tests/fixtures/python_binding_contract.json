@@ -1,16 +1,18 @@
 {
   "baselineRevision": "72f3a74d09a9d3fde202cf1800f11849b45c2ca0",
   "description": "Reviewed Python binding registration baseline. Update deliberately when the public binding declarations or behavior change.",
+  "sessionInstanceReview": "Adds optional sourceInstanceId and targetInstanceId to CMapTransitionRequest and documents target coordinate precedence. Both keys default to None and retain the shared returnAnchor policy.",
+  "navigationEncounterReview": "Adds setVerticalRoute for authored columns and an addRandomEncounter overload with required keyword keepTemplateMovement. The original positional call remains registered with random movement and unchanged argument order.",
   "groups": [
     {
       "source": "src/core/bindings/CModuleFoundation.cpp",
       "registration": "bindFoundationAndSession",
-      "registrationTokenSha256": "aa9053facbce9f66fd6ef24c0f5ef72e06f0b12a677eab93ffcafbd985f81ec7"
+      "registrationTokenSha256": "c241d996d71ce6973e39ded3739d6530c4866a5009e1c8086e06ccb2de88fe0b"
     },
     {
       "source": "src/core/bindings/CModuleWorld.cpp",
       "registration": "bindGraphicsAndWorld",
-      "registrationTokenSha256": "ecae52d866af8191e51ed72d62c9896703fc5e297ce41483fddcffac689d6443"
+      "registrationTokenSha256": "31b141044a1df7c10a8bacfb099a171189c76f29059ae3bcd0b48fd71dbdfd12"
     },
     {
       "source": "src/core/bindings/CModuleGameplay.cpp",
@@ -25,7 +27,7 @@
     {
       "source": "src/core/bindings/CModuleCreatures.cpp",
       "registration": "bindCreatures",
-      "registrationTokenSha256": "ec2dfb904e4637c13ef974f053a732082fa78c16c8d1c685748a285e73132ad7"
+      "registrationTokenSha256": "f5eb8ad1c86560f36da56531ea925485b67c803e5c15ef8af9545a60f047e523"
     },
     {
       "source": "src/core/bindings/CModulePanels.cpp",
@@ -33,6 +35,7 @@
       "registrationTokenSha256": "9d1b7ad41639523915a0c9a2fa7b29fc6906c1b061929373a48d89ae60699295"
     }
   ],
+  "unequipReview": "Adds CCreature.unequipItem(slot) for the existing slot operation. Empty slots are a no-op and cursed equipment stays locked. Removing this declaration restores every previous creature registration, including the equipItem(slot, None) contract.",
   "runtimeAdapterReview": "Only the private seed hook delegates to per-consumer adapters; public registrations, arguments, defaults and docs remain unchanged.",
   "alliedEncounterReview": "Adds fightManyWithAllies(hero, opponents, allies) and fightManyWithAlliesOutcome(hero, opponents, allies); existing signatures, defaults and registration order are retained. Native allied-combat tests cover bounded AI participants, rewards and stale contexts.",
   "pendingMoveOriginReview": "Adds a readonly copied optional move origin during existing movement hooks; no setter or movement behavior changes. Native doorway and copy-lifetime regression is authored for CI.",

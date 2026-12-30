@@ -55,7 +55,39 @@ std::set<std::string> get_saved_map_dependencies(const std::shared_ptr<CGame> &g
 bool load_map_resources(const std::shared_ptr<CGame> &game, const std::string &mapName,
                         const std::function<bool()> &isCurrent = {});
 
-void activate_map_scope(const std::shared_ptr<CGame> &game, const std::string &mapName);
+// The same registration survives a cached revisit. A failed restore releases its
+// provisional registration even if snapshot construction throws before a map exists.
+class CMapResourceScope {
+  public:
+    CMapResourceScope(const std::shared_ptr<CResourcesProvider> &provider, std::string name, const std::string &root)
+        : provider(provider), name(std::move(name)) {
+        provider->addScopedRoot(this->name, root);
+    }
+
+    CMapResourceScope(const CMapResourceScope &) = delete;
+    CMapResourceScope &operator=(const CMapResourceScope &) = delete;
+
+    ~CMapResourceScope() {
+        if (auto owner = provider.lock()) {
+            owner->releaseScopedRoot(name);
+        }
+    }
+
+  private:
+    std::weak_ptr<CResourcesProvider> provider;
+    std::string name;
+};
+
+std::shared_ptr<CMapResourceScope> activateMapScope(const std::shared_ptr<CGame> &game, const std::string &mapName) {
+    const auto provider = game->getResourcesProvider();
+    const auto root = provider->getPathFromBaseSearchPath("maps/" + mapName);
+    if (root.empty() || mapName.empty()) {
+        return {};
+    }
+    auto scope = std::make_shared<CMapResourceScope>(provider, mapName, root);
+    provider->setActiveScope(mapName);
+    return scope;
+}
 
 class CScopedGameMap {
   public:
@@ -1142,6 +1174,7 @@ restore_save_document(const std::shared_ptr<CGame> &game, const CSaveFormat::Dec
     };
     const auto canRestore = [&] { return isCurrent() && ownsScene(); };
     ScopedResourceScope resourceScope(game->getResourcesProvider(), canRestore);
+    std::shared_ptr<CMapResourceScope> savedResources;
 
     try {
         if (!isCurrent())
@@ -1167,7 +1200,7 @@ restore_save_document(const std::shared_ptr<CGame> &game, const CSaveFormat::Dec
                 return std::unexpected("saved map resource load changed the active scene");
             }
             // Dependency resources must not leave another map's asset scope selected.
-            activate_map_scope(game, saveDocument.mapName);
+            savedResources = activateMapScope(game, saveDocument.mapName);
         }
         if (diagnostics)
             diagnostics->mark("resources.end");
@@ -1216,6 +1249,7 @@ restore_save_document(const std::shared_ptr<CGame> &game, const CSaveFormat::Dec
         }
         if (diagnostics)
             diagnostics->mark("registrations.commit.end");
+        map->retainResourceScope(std::move(savedResources));
         resourceScope.commit();
         return map;
     } catch (const std::exception &exception) {
@@ -1684,25 +1718,6 @@ bool load_map_resources(const std::shared_ptr<CGame> &game, const std::string &m
     return true;
 }
 
-// Register the map's directory as a scoped search root and make it the active scope so that
-// map-local assets (animations/textures declared by a bare name) resolve through it. Global
-// assets keep their precedence: the base search path is always consulted first, and the scope
-// only adds map-local names that are not found globally. Absolute/traversal paths remain rejected
-// by the provider's existing safe-path guard. Called for the map that becomes active after a load;
-// dependency maps loaded only for config/quest data do not steal the active scope.
-void activate_map_scope(const std::shared_ptr<CGame> &game, const std::string &mapName) {
-    const auto provider = game->getResourcesProvider();
-    if (!provider) {
-        return;
-    }
-    const auto mapRoot = provider->getPath("maps/" + mapName);
-    if (mapRoot.empty()) {
-        return;
-    }
-    provider->addScopedRoot(mapName, mapRoot);
-    provider->setActiveScope(mapName);
-}
-
 std::shared_ptr<CMap> CMapLoader::loadNewMap(const std::shared_ptr<CGame> &game, const std::string &mapName) {
     const auto oldMap = game->getMap();
     const auto oldScope = game->getResourcesProvider()->getActiveScope();
@@ -1733,7 +1748,7 @@ std::shared_ptr<CMap> CMapLoader::loadNewMapForOperation(const std::shared_ptr<C
             *installed = true;
         }
         load_map_resources(game, mapName);
-        activate_map_scope(game, mapName);
+        map->retainResourceScope(activateMapScope(game, mapName));
         loadFromTmx(map, mapc);
         map->setMapName(mapName);
         return map;
@@ -1770,7 +1785,6 @@ std::shared_ptr<CMap> CMapLoader::loadNewMapWithPlayer(const std::shared_ptr<CGa
     return map;
 }
 
-// TODO: move to map, set player as well as triggers
 std::shared_ptr<CPlayer> CMapLoader::createPlayer(const std::shared_ptr<CGame> &game, std::string &player,
                                                   const std::string &raceId) {
     // Resolve and type-check the requested race BEFORE the caller replaces the active map. An empty
@@ -2003,36 +2017,45 @@ void CMapLoader::handleObjectLayer(const std::shared_ptr<CMap> &map, const json 
     }
 }
 
-std::shared_ptr<CMap> CRandomMapGenerator::loadRandomMap(const std::shared_ptr<CGame> &game) {
-    auto map = CMapLoader::loadNewMap(game, "");
-
-    // TODO: this should be passed
-    auto options = rdg::Options();
-
+rdg::Options CRandomMapGenerator::defaultDungeonOptions() {
+    rdg::Options options;
     options.n_rows = 555;
     options.n_cols = 555;
     options.corridor_layout = rdg::CorridorLayout::BENT;
+    return options;
+}
 
-    auto dungeon = rdg::create_dungeon(options);
-    const auto &container = dungeon.getStairs();
-    auto stairs = vstd::any(container);
-
-    if (stairs != container.end()) {
-        map->setEntryX(stairs->row);
-        map->setEntryY(stairs->col);
-        map->setEntryZ(0);
+void CRandomMapGenerator::installTerrain(std::shared_ptr<CMap> &map, const rdg::Dungeon &dungeon) {
+    const auto &stairs = dungeon.getStairs();
+    if (!stairs.empty()) {
+        const auto entry = vstd::any(stairs);
+        map->setEntryX(entry->row);
+        map->setEntryY(entry->col);
+    } else {
+        // A caller can disable stairs. Choose the first walkable cell without spending another RNG draw.
+        const auto &cells = dungeon.getCells();
+        const auto entry = std::ranges::find_if(cells, [](const auto &cell) { return cell.isOpenspace(); });
+        if (entry == cells.end()) {
+            throw std::invalid_argument("Generated map has no walkable entry");
+        }
+        const auto index = std::distance(cells.begin(), entry);
+        map->setEntryX(static_cast<int>(index / dungeon.colCount()));
+        map->setEntryY(static_cast<int>(index % dungeon.colCount()));
     }
-
+    map->setEntryZ(0);
     generateTiles(map, dungeon);
+}
 
-    const auto &rooms = dungeon.getRooms();
-
-    generateEncounters(game, map, rooms);
-
+std::shared_ptr<CMap> CRandomMapGenerator::loadRandomMap(const std::shared_ptr<CGame> &game, rdg::Options options) {
+    auto map = CMapLoader::loadNewMap(game, "");
+    auto dungeon = rdg::create_dungeon(options);
+    installTerrain(map, dungeon);
+    generateEncounters(game, map, dungeon.getRooms());
     return map;
 }
 
-vstd::task<std::shared_ptr<CMap>> CRandomMapGenerator::loadRandomMapAsync(std::weak_ptr<CGame> weakGame) {
+vstd::task<std::shared_ptr<CMap>> CRandomMapGenerator::loadRandomMapAsync(std::weak_ptr<CGame> weakGame,
+                                                                          rdg::Options options) {
     auto loop = vstd::event_loop<>::instance();
     if (!loop->isMainThread()) {
         co_await vstd::post(loop);
@@ -2042,19 +2065,8 @@ vstd::task<std::shared_ptr<CMap>> CRandomMapGenerator::loadRandomMapAsync(std::w
         throw vstd::task_cancelled();
     }
     auto map = CMapLoader::loadNewMap(game, "");
-    auto options = rdg::Options();
-    options.n_rows = 555;
-    options.n_cols = 555;
-    options.corridor_layout = rdg::CorridorLayout::BENT;
     auto dungeon = rdg::create_dungeon(options);
-    const auto &stairs = dungeon.getStairs();
-    const auto entry = vstd::any(stairs);
-    if (entry != stairs.end()) {
-        map->setEntryX(entry->row);
-        map->setEntryY(entry->col);
-        map->setEntryZ(0);
-    }
-    generateTiles(map, dungeon);
+    installTerrain(map, dungeon);
     game.reset();
     co_await generateEncountersAsync(weakGame, map, dungeon.getRooms());
     co_return map;
@@ -2274,6 +2286,7 @@ void CGameLoader::loadGui(const std::shared_ptr<CGame> &game) {
     }
 
     game->setGui(gui);
+    gui->loadWindowIcon();
 
     std::weak_ptr<CGame> weakGame = game;
     std::weak_ptr<CGameContext> weakContext = context;
