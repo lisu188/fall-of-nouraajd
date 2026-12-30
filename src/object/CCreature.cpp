@@ -635,7 +635,7 @@ int CCreature::getManaRatio() {
 
 int CCreature::getHp() { return hp; }
 
-int CCreature::getManaMax() { return getStats()->getMainValue() * 7; }
+int CCreature::getManaMax() { return getStats()->getManaMax(); }
 
 int CCreature::getLevel() { return level; }
 
@@ -645,9 +645,13 @@ void CCreature::setArmor(std::shared_ptr<CArmor> armor) { this->equipItem(std::t
 
 // TODO: make method unequip instead of equip null
 void CCreature::equipItem(std::string i, std::shared_ptr<CItem> newItem) {
-    // Re-equipping the same instance is a no-op: falling through to the swap logic
-    // below would unequip the item instead, letting a cursed item escape its slot lock.
-    if (vstd::ctn(equipped, i) && CGameObject::sameInstance(newItem, equipped.at(i))) {
+    // An instance can occupy only one slot. Reject it before displacing anything in the target slot.
+    if (newItem && hasEquipped(newItem)) {
+        return;
+    }
+    const bool playerQuestItem =
+        newItem && newItem->hasTag(CTag::Quest) && vstd::castable<CPlayer>(this->ptr<CCreature>());
+    if (playerQuestItem && (newItem->isQuestEquipmentLocked() || !hasInInventory(newItem))) {
         return;
     }
 
@@ -695,7 +699,7 @@ void CCreature::equipItem(std::string i, std::shared_ptr<CItem> newItem) {
         getMap()->getEventHandler()->gameEvent(
             newItem, std::make_shared<CGameEventCaused>(CGameEvent::CType::onEquip, this->ptr<CCreature>()));
         game_detail::requireCurrentDefeatConstruction();
-        removeItem(newItem);
+        removeItem(newItem, playerQuestItem);
         equipped[i] = newItem;
         recordDirectPropertyChanged("equipped");
         signal("equippedChanged");
@@ -706,10 +710,17 @@ void CCreature::equipItem(std::string i, std::shared_ptr<CItem> newItem) {
         }
     }
 
+    clampResourcesToMax();
+}
+
+void CCreature::clampResourcesToMax(const std::shared_ptr<CStats> &removedBonus) {
+    const auto stats = getStats();
     const int previousHp = hp;
     const int previousMana = mana;
-    hp = std::min(hp, getHpMax());
-    mana = std::min(mana, getManaMax());
+    if (!removedBonus || removedBonus->getStamina() > 0)
+        hp = std::min(hp, stats->getHpMax(level));
+    if (!removedBonus || removedBonus->getNumericProperty(stats->getMainStat()) > 0)
+        mana = std::min(mana, stats->getManaMax());
     if (hp != previousHp) {
         recordDirectPropertyChanged("hp");
     }
@@ -794,10 +805,7 @@ std::shared_ptr<CStats> CCreature::getBaseStats() { return baseStats; }
 
 void CCreature::setBaseStats(std::shared_ptr<CStats> _value) { baseStats = _value; }
 
-int CCreature::getHpMax() {
-    return getStats()->getStamina() * 7;
-    ;
-}
+int CCreature::getHpMax() { return getStats()->getHpMax(level); }
 
 std::shared_ptr<CItem> CCreature::getItemAtSlot(std::string slot) {
     if (vstd::ctn(equipped, slot)) {
@@ -820,7 +828,7 @@ void CCreature::setHp(int value) {
     recordDirectPropertyChanged("hp");
 }
 
-int CCreature::getManaRegRate() { return getStats()->getMainValue() / 10 + 1; }
+int CCreature::getManaRegRate() { return std::max(0, getStats()->getMainValue() / 10 + 1); }
 
 int CCreature::getGold() { return gold; }
 
@@ -1077,6 +1085,8 @@ void CCreature::removeEffect(std::shared_ptr<CEffect> effect) {
         if (effects.empty()) {
             releaseEffectReferences();
         }
+        if (const auto bonus = effect->getBonus(); bonus && bonus->modifier() != StatsModifier{})
+            clampResourcesToMax(bonus);
         recordDirectPropertyChanged("effects");
     }
     signal("effectsChanged");

@@ -314,6 +314,17 @@ void test_market_guard_paths_and_item_transfers() {
     expect_true(creature->getGold() == 460, "market purchase should pay the creature");
     expect_true(!creature->hasInInventory(item), "market purchase should remove the item from inventory");
     expect_true(market->getItems().contains(item), "market purchase should move the item into stock");
+
+    auto player = std::make_shared<CPlayer>();
+    auto quest = std::make_shared<CItem>();
+    quest->addTag(CTag::Quest);
+    quest->setPower(1);
+    player->setGold(321);
+    player->addItem(quest);
+    expect_true(market->getBuyCost(quest) == 0, "protected quest items must not receive a buyback quote");
+    market->buyItem(player, quest);
+    expect_true(player->hasInInventory(quest) && player->getGold() == 321 && !market->getItems().contains(quest),
+                "refusing a quest item must preserve ownership, market stock and gold");
 }
 
 void test_market_prices_are_bounded_and_non_exploitable() {
@@ -941,6 +952,41 @@ void test_creature_inventory_equipment_and_ratio_helpers() {
     expect_true(creature->getGold() == 20, "takeGold should subtract from creature gold");
 }
 
+void testResourceCapsAfterPenaltiesAndEffectRemoval() {
+    auto creature = std::make_shared<CCreature>();
+    creature->setLevel(1);
+    constexpr int limit = std::numeric_limits<int>::max();
+    creature->setBaseStats(stats_with_main(limit / 7, limit / 7 + 1));
+    expect_true(creature->getHpMax() == limit / 7 * 7 && creature->getManaMax() == limit,
+                "resource limits must preserve the largest safe multiple of seven and saturate above it");
+    creature->setBaseStats(stats_with_main(0, 0));
+    expect_true(creature->getHpMax() == 1 && creature->getManaMax() == 0,
+                "a penalty reaching zero stamina must leave a leveled creature alive");
+    creature->setBaseStats(stats_with_main(-4, -15));
+    expect_true(creature->getHpMax() == 1 && creature->getManaMax() == 0 && creature->getManaRegRate() == 0,
+                "negative stats must leave at least one maximum HP and cannot drain mana each turn");
+    creature->setBaseStats(stats_with_main(10, 5));
+    const auto normalHp = creature->getHpMax();
+    const auto normalMana = creature->getManaMax();
+    auto effect = std::make_shared<CEffect>();
+    effect->setTypeId("unitVitalityEffect");
+    effect->setBonus(stats_with_main(4, 3));
+    creature->addEffect(effect);
+    creature->setHp(creature->getHpMax());
+    creature->setMana(creature->getManaMax());
+    expect_true(creature->getHp() > normalHp && creature->getMana() > normalMana,
+                "the temporary bonus must raise both resources");
+    creature->removeEffect(effect);
+    expect_true(creature->getHp() == normalHp && creature->getMana() == normalMana,
+                "removing the bonus must release both temporary resource increases");
+    creature->addEffect(effect);
+    creature->setHp(0);
+    creature->setMana(1);
+    creature->removeEffect(effect);
+    expect_true(!creature->isAlive() && creature->getHp() == 0 && creature->getMana() == 1,
+                "effect removal must never revive or refill a creature");
+}
+
 void test_creature_armor_caps_mitigation_for_loot_stacks_and_effects() {
     auto game = CGameLoader::loadGame();
     auto creature = std::make_shared<CCreature>();
@@ -1046,6 +1092,11 @@ void test_equip_item_same_instance_is_noop_and_keeps_cursed_lock() {
     auto plain_sword = std::make_shared<CItem>();
     plain_sword->setTypeId("plainTestSword");
     creature->setEquipped({{"0", plain_sword}, {"3", cursed_armor}});
+
+    creature->equipItem("0", cursed_armor);
+    expect_true(creature->getItemAtSlot("0") == plain_sword && creature->getItemAtSlot("3") == cursed_armor &&
+                    !creature->hasInInventory(plain_sword) && !creature->hasInInventory(cursed_armor),
+                "one item instance must not occupy two slots or displace another equipped item");
 
     creature->equipItem("0", plain_sword);
     expect_true(CGameObject::sameInstance(creature->getItemAtSlot("0"), plain_sword),
@@ -4475,6 +4526,7 @@ int main() {
     test_animation_property_events_invalidate_cached_graphics_object();
     testCreatureExperienceBoundaries();
     test_creature_inventory_equipment_and_ratio_helpers();
+    testResourceCapsAfterPenaltiesAndEffectRemoval();
     test_creature_armor_caps_mitigation_for_loot_stacks_and_effects();
     test_equip_item_same_instance_is_noop_and_keeps_cursed_lock();
     test_stat_composition_matches_reflective_reference_and_reads_current_inputs();

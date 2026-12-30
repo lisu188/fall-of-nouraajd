@@ -132,7 +132,7 @@ void CMarket::buyItem(std::shared_ptr<CCreature> cre, std::shared_ptr<CItem> ite
 }
 
 int CMarket::getBuyCost(std::shared_ptr<CItem> item) {
-    if (!item) {
+    if (!item || item->hasTag(CTag::Quest)) {
         return 0;
     }
     return std::min(boundedMarketCost(item, getBuy(), MAX_MARKET_BUYBACK_PRICE), getSellCost(item));

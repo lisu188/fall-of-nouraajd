@@ -40,9 +40,9 @@ CStatsGraphicsUtil::Resources CStatsGraphicsUtil::captureResources(const std::sh
     const auto stats = creature->getStats();
     Resources result;
     result.hp = creature->getHp();
-    result.hpMax = stats->getStamina() * 7;
+    result.hpMax = stats->getHpMax(creature->getLevel());
     result.mana = creature->getMana();
-    result.manaMax = stats->getMainValue() * 7;
+    result.manaMax = stats->getManaMax();
     if (result.hp > result.hpMax) {
         result.hpRatio = 100;
     } else if (result.hpMax <= 0) {

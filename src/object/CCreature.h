@@ -358,6 +358,8 @@ class CCreature : public CMapObject, public CMoveable, public CVisitable {
     virtual void levelUp();
 
   private:
+    void clampResourcesToMax(const std::shared_ptr<CStats> &removedBonus = nullptr);
+
     void updateEffectOwnerContext(const std::shared_ptr<CGame> &game);
 
     void releaseEffectReferences();

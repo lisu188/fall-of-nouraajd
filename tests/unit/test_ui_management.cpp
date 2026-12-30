@@ -1001,6 +1001,12 @@ void testManagementButtonsExposeAuthoritativeAvailability() {
     potion->addTag(CTag::Quest);
     inventory->renderObject(h.gui, rect, 0);
     expect_true(!use->getEnabled(), "quest protection must disable use even when the resource is depleted");
+    potion->setBoolProperty("plugin_questUsable", true);
+    inventory->renderObject(h.gui, rect, 0);
+    expect_true(use->getEnabled() && !equip->getEnabled() && !inventory->inventoryDragStart(h.gui, 0, potion),
+                "a usable quest item must opt in only to Use");
+    expect_true(inventory->getSelectionDetails(h.gui).find("delivery") != std::string::npos,
+                "using a delivery item should explain the trade-off");
 
     auto weapon = std::make_shared<CWeapon>();
     weapon->setGame(h.game);
@@ -1009,7 +1015,18 @@ void testManagementButtonsExposeAuthoritativeAvailability() {
     inventory->inventoryCallback(h.gui, 0, weapon);
     inventory->renderObject(h.gui, rect, 0);
     expect_true(equip->getEnabled(), "compatible bag equipment must enable Equip");
+    weapon->addTag(CTag::Quest);
+    inventory->renderObject(h.gui, rect, 0);
+    expect_true(!equip->getEnabled() && !inventory->inventoryDragStart(h.gui, 0, weapon),
+                "ordinary quest equipment must remain protected");
+    weapon->setBoolProperty("plugin_questEquippable", true);
+    inventory->renderObject(h.gui, rect, 0);
+    expect_true(equip->getEnabled() && !use->getEnabled() && inventory->inventoryDragStart(h.gui, 0, weapon),
+                "wearable quest rewards should allow equipping without enabling Use");
     inventory->equipSelected(h.gui);
+    inventory->renderObject(h.gui, rect, 0);
+    expect_true(h.player->hasEquipped(weapon) && unequip->getEnabled(),
+                "uncursed wearable quest rewards should be removable");
     weapon->addTag(CTag::Cursed);
     inventory->renderObject(h.gui, rect, 0);
     expect_true(!unequip->getEnabled(), "cursed equipment must visibly disable Unequip");
@@ -1046,6 +1063,41 @@ void testManagementButtonsExposeAuthoritativeAvailability() {
     trade->renderObject(h.gui, rect, 0);
     expect_true(!addSale->getEnabled() && reviewSale->getEnabled(),
                 "the final copy must disable Add and enable Review");
+
+    trade->clearSelection(h.gui);
+    auto addPurchase = button(trade, "addSelectedForPurchase");
+    for (const auto *name : {"merchantCopyA", "merchantCopyB"}) {
+        auto stock = std::make_shared<CWeapon>();
+        stock->setName(name);
+        stock->setTypeId("merchantBlade");
+        market->add(stock);
+    }
+    const auto stock = market->getItems();
+    const auto &first = *stock.begin();
+    const auto &second = *stock.rbegin();
+    first->setPower(1);
+    second->setPower(3);
+    trade->marketCallback(h.gui, 1, second);
+    expect_true(addPurchase->getEnabled(), "the selected merchant copy should be available");
+    trade->addSelectedForPurchase(h.gui);
+    expect_true(trade->getTotalBuyCost() == market->getSellCost(second) && !addPurchase->getEnabled(),
+                "the basket must contain the inspected copy at its own price, exactly once");
+    trade->addSelectedForPurchase(h.gui);
+    expect_true(trade->getTotalBuyCost() == market->getSellCost(second),
+                "repeating Add must not substitute a different copy");
+    trade->marketCallback(h.gui, 0, first);
+    expect_true(addPurchase->getEnabled(), "another merchant row should remain selectable");
+    trade->clearSelection(h.gui);
+    first->setPower(-2000);
+    trade->marketCallback(h.gui, 0, first);
+    trade->addSelectedForPurchase(h.gui);
+    expect_true(!addPurchase->getEnabled() && trade->getTotalBuyCost() == 0,
+                "a valid sibling must not enable an unpriced merchant row");
+    trade->marketCallback(h.gui, 1, second);
+    market->remove(second);
+    first->setPower(1);
+    trade->addSelectedForPurchase(h.gui);
+    expect_true(trade->getTotalBuyCost() == 0, "stale selections must never add a sibling in their place");
 
     expect_true(CTooltipHandler::getSlotLabel("RightHand") == "Right hand" &&
                     CTooltipHandler::getSlotLabel("LeftHand") == "Left hand",

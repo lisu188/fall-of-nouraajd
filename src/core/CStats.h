@@ -167,6 +167,10 @@ class CStats : public CGameObject {
 
     int getMainValue();
 
+    int getHpMax(int creatureLevel) const;
+
+    int getManaMax();
+
   private:
     std::string mainStat;
 };

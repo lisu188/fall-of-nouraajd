@@ -2082,6 +2082,8 @@ XVFB_GAMEPLAY_CHILD_TESTS = (
     "test_inventory_drag_close_or_modal_panel_cancels_without_equip",
     "test_inventory_equipped_selection_resets_inventory_selection",
     "test_inventory_quest_item_selection_is_inspection_only",
+    "testIdentifyScrollCanBeUsedFromInventory",
+    "testWearableQuestRewardRespectsCurseInInventory",
     "test_trade_grouped_sale_adds_copies_explicitly",
     "test_fight_quest_item_selection_is_inspection_only",
     "test_cave_loss_does_not_reopen_fight_panel",
@@ -14171,6 +14173,61 @@ class GameTest(unittest.TestCase):
         finally:
             cleanup_save_slot(save_name)
 
+    def testSmallWeaponInstanceCannotOccupyBothHands(self):
+        g, _, player = load_game_map_with_player("test", "Warrior")
+        player.equipItem("0", None)
+        player.equipItem("1", None)
+        weapon = g.createObject("CSmallWeapon")
+        spare = g.createObject("CSmallWeapon")
+        bonus = g.createObject("CStats")
+        bonus.strength = 7
+        weapon.bonus = bonus
+        player.addItem(weapon)
+        player.addItem(spare)
+        strength = player.getStats().getNumericProperty("strength")
+        player.equipItem("0", weapon)
+        player.equipItem("1", weapon)
+        self.assertIs(weapon, player.getItemAtSlot("0"))
+        self.assertIsNone(player.getItemAtSlot("1"))
+        self.assertEqual(strength + 7, player.getStats().getNumericProperty("strength"))
+        self.assertNotIn(weapon, player.getItems())
+
+        player.equipItem("1", spare)
+        player.equipItem("1", weapon)
+        self.assertIs(spare, player.getItemAtSlot("1"))
+        self.assertNotIn(spare, player.getItems())
+        player.equipItem("0", None)
+        self.assertIn(weapon, player.getItems())
+        self.assertIs(spare, player.getItemAtSlot("1"))
+        self.assertEqual(strength, player.getStats().getNumericProperty("strength"))
+
+    def testIronThornCannotGiveTheSorcererNegativeResourceLimits(self):
+        g, _, player = load_game_map_with_player("test", "Sorcerer")
+        item = g.createObject("TheIronThorn")
+        player.addItem(item)
+        player.equipItem("0", item)
+        self.assertIs(item, player.getWeapon())
+        self.assertTrue(player.isAlive())
+        self.assertEqual((1, 1, 0, 0), (player.getHp(), player.getHpMax(), player.getMana(), player.getManaMax()))
+        player.equipItem("0", None)
+        self.assertIs(item, player.getWeapon(), "the curse must still bind the equipped weapon")
+
+    def testHolyMightExpiryRemovesTemporaryHealthAndMana(self):
+        game = load_game_module()
+        g, _, player = load_game_map_with_player("test", "Warrior")
+        baseline = (player.getHpMax(), player.getManaMax())
+        g.createObject("DrawUponHolyMight").onAction(player, player)
+        player.heal(0)
+        player.addMana(0)
+        self.assertGreater(player.getHp(), baseline[0])
+        self.assertGreater(player.getMana(), baseline[1])
+        effect = next(e for e in player.getEffects() if e.getTypeId() == "DrawUponHolyMightEffect")
+        for _ in range(effect.getTimeLeft() + 1):
+            game.CFightHandler.applyEffects(player)
+        self.assertNotIn(effect, player.getEffects())
+        self.assertEqual(baseline, (player.getHpMax(), player.getManaMax()))
+        self.assertEqual(baseline, (player.getHp(), player.getMana()))
+
     @game_test
     def test_cursed_items_cannot_be_unequipped_until_curse_lifted(self):
         game = load_game_module()
@@ -23598,6 +23655,54 @@ class XvfbGameplayProcessTest(unittest.TestCase):
         self.assertFalse(g.getGui().hasPointerCapture())
         self.assertEqual(original_weapon, current_weapon)
         self.assertEqual(1, player.countItems("ChaosSword"))
+
+    def questInventorySession(self, map_name):
+        # Resolve the opening reader before attaching the GUI to exercise just the inventory controls.
+        g, game_map, player = load_game_map_with_player(map_name, "Warrior")
+        self.addCleanup(g.getContext().shutdown)
+        load_game_module().CGameLoader.loadGui(g)
+        pump_event_loop(5)
+        return g, game_map, player
+
+    def testIdentifyScrollCanBeUsedFromInventory(self):
+        g, game_map, player = self.questInventorySession("candlekeep")
+        scroll = g.createObject("candlekeepIdentifyScroll")
+        dagger = g.createObject("candlekeepDaggerPlusOne")
+        player.setItems({scroll, dagger})
+        self.assertTrue(scroll.hasTag("quest"))
+        self.assertTrue(dagger.getBoolProperty("plugin_candlekeepUnidentified"))
+        before = game_map.getNumericProperty("candlekeepIdentifications")
+        panel = open_panel_for_screenshot(self, g, "inventoryPanel", "CGameInventoryPanel")
+        inventory = find_list_view(panel, "inventoryCollection")
+        column, row, _ = find_visible_list_cell_by_type(inventory, g.getGui(), "candlekeepIdentifyScroll")
+        push_sdl_mouse_click(*list_cell_center(inventory, column, row))
+        pump_event_loop(3)
+        self.activateManagementAction(panel, g, "useSelected")
+        self.assertNotIn(scroll, player.getItems())
+        self.assertIn(dagger, player.getItems())
+        self.assertFalse(dagger.getBoolProperty("plugin_candlekeepUnidentified"))
+        self.assertEqual(before + 1, game_map.getNumericProperty("candlekeepIdentifications"))
+
+    def testWearableQuestRewardRespectsCurseInInventory(self):
+        g, _, player = self.questInventorySession("ninemarches")
+        reward = g.createObject("ninefoldCrown")
+        player.setItems({reward})
+        panel = open_panel_for_screenshot(self, g, "inventoryPanel", "CGameInventoryPanel")
+        inventory = find_list_view(panel, "inventoryCollection")
+        column, row, _ = find_visible_list_cell_by_type(inventory, g.getGui(), "ninefoldCrown")
+        push_sdl_mouse_click(*list_cell_center(inventory, column, row))
+        pump_event_loop(3)
+        self.activateManagementAction(panel, g, "equipSelected")
+        self.assertIs(reward, player.getItemAtSlot("2"))
+        self.assertNotIn(reward, player.getItems())
+        self.activateManagementAction(panel, g, "unequipSelected")
+        self.assertIs(reward, player.getItemAtSlot("2"))
+        reward.removeTag("cursed")
+        pump_event_loop(3)
+        self.activateManagementAction(panel, g, "unequipSelected")
+        self.assertIn(reward, player.getItems())
+        self.assertIsNone(player.getItemAtSlot("2"))
+        self.assertTrue(reward.hasTag("quest"))
 
     def test_inventory_quest_item_selection_is_inspection_only(self):
         game, g, _, player = create_xvfb_gameplay_session(self, map_name="nouraajd")

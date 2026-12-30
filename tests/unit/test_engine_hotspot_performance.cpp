@@ -1103,6 +1103,34 @@ void expectResourceSnapshot(const std::shared_ptr<CCreature> &creature) {
                 "resource snapshots must retain the public maxima and exact HP/mana ratio semantics");
 }
 
+void testEffectRemovalResourceComposition() {
+    auto creature = std::make_shared<CCreature>();
+    creature->getBaseStats()->setMainStat("intelligence");
+    creature->getBaseStats()->setStamina(8);
+    creature->getBaseStats()->setIntelligence(6);
+    auto effect = std::make_shared<CEffect>();
+    effect->setTypeId("temporaryVitality");
+    effect->getBonus()->setStamina(1);
+    effect->getBonus()->setIntelligence(1);
+    creature->addEffect(effect);
+    creature->setHp(63);
+    creature->setMana(49);
+    {
+        StatCompositionProbe probe;
+        creature->removeEffect(effect);
+        expect_true(probe.count() == 1 && creature->getHp() == 56 && creature->getMana() == 42,
+                    "effect removal must clamp both resources from one composition");
+    }
+    effect->setBonus(std::make_shared<CStats>());
+    creature->addEffect(effect);
+    {
+        StatCompositionProbe probe;
+        creature->removeEffect(effect);
+        creature->removeEffect(effect);
+        expect_true(probe.count() == 0, "neutral and repeated effect removal must not compose stats");
+    }
+}
+
 void testResourceSnapshotsPreserveRatiosAndFreshStatOwnership() {
     auto creature = std::make_shared<CCreature>();
     creature->getBaseStats()->setMainStat("intelligence");
@@ -2778,6 +2806,7 @@ void run_engine_hotspot_performance_tests() {
     test_stat_composition_eliminates_repeated_reflective_increments();
     testClassTrackSelectionWork();
     testResourceSnapshotsPreserveRatiosAndFreshStatOwnership();
+    testEffectRemovalResourceComposition();
     testStatsHudComposesOncePerDraw();
     testInitiativeSnapshotsComposeOncePerActiveParticipant();
     testSuspendedPlayerNavigationWorkIsBounded();
