@@ -107,6 +107,8 @@ class CGameFightPanel : public CGamePanel {
     bool keyboardEvent(std::shared_ptr<CGui> gui, SDL_EventType type, SDL_Keycode key) override;
 
   private:
+    template <typename Result> vstd::task<Result> awaitChoiceAsync();
+
     void updateActionAvailability(const std::shared_ptr<CGui> &gui);
     DetailViewport::ScrollView details;
     std::vector<std::shared_ptr<CCreature>> enemies;
