@@ -1,4 +1,4 @@
-# Copyright (C) 2026 Andrzej Lis
+# Copyright (C) 2026-2027 Andrzej Lis
 # SPDX-License-Identifier: GPL-3.0-or-later
 """City route plans. Only actual MCP movement/choice/combat receipts constitute gameplay evidence."""
 
@@ -1858,7 +1858,7 @@ def tamokoEarlyTopology(
                 d.test.assertEqual("active", state(d, "rescueEltan"))
                 d.test.assertTrue(d.flag("plugin_cityFlag_eltanCarried"))
                 carried = d.call(d.player, "getItems")
-                d.test.assertIn("MISC55", d.stringProperties(carried, "sourceItem"))
+                d.test.assertIn("MISC55", d.stringProperties(carried, "plugin_citySourceItem"))
             else:
                 d.test.assertFalse(d.flag("plugin_cityFlag_eltanCarried"))
                 d.test.assertFalse(d.flag("plugin_cityFlag_eltanSafe"))

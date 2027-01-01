@@ -1,4 +1,4 @@
-# Copyright (C) 2026 Andrzej Lis
+# Copyright (C) 2026-2027 Andrzej Lis
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Route-planning and assertion regressions; these doubles are not native MCP gameplay evidence."""
 
@@ -4157,6 +4157,25 @@ class BaldursGateCityRoutesTest(unittest.TestCase):
                     for owner in (duke, model.player):
                         for index in (0, 1):
                             self.assertIn((owner.getName(), index), reads)
+
+    def testRescuedTamokoMeetingRequiresTheDukesActualInventoryItem(self):
+        case = next(case for case in routes.CASES if case.id == "baldurs-gate-native-early-tamoko-rescued")
+        model, _, _, _, _ = self.eltanRouteModel("carry")
+        driver = mock.Mock(test=self, player=model.player)
+        driver.flag.side_effect = model.game_map.getBoolProperty
+        driver.call.side_effect = lambda owner, method: getattr(owner, method)()
+        driver.stringProperties.side_effect = lambda items, key: [item.getStringProperty(key) for item in items]
+        with (
+            mock.patch.object(routes, "start"),
+            mock.patch.object(routes, "QuestRoute"),
+            mock.patch.object(routes, "state", return_value="active"),
+            mock.patch.object(routes, "tamokoEarlyNativeChoice", return_value={"sourceEltanState": 1}),
+        ):
+            case.run(driver)
+            driver.check.assert_called_once()
+            model.player.removeQuestItem(lambda item: item.getStringProperty("plugin_citySourceItem") == "MISC55")
+            with self.assertRaisesRegex(AssertionError, "MISC55"):
+                case.run(driver)
 
     def testEltanDeliveryRouteMeasuresActualInputAndRecipientBagsAcrossReload(self):
         model, harbor, _, reads, reloads = self.eltanRouteModel("complete")
