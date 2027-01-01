@@ -475,6 +475,10 @@ class CMap : public CGameObject {
     std::size_t navigationTileExtentCount = 0;
     bool navigationTileExtentOverflow = false;
     void includeNavigationTile(Coords coords);
+    using LayerTile = std::pair<Coords, std::shared_ptr<CTile>>;
+    bool canBatchLayerTiles() const;
+    void appendLayerTiles(std::span<const LayerTile> batch);
+    void insertLayerTile(const std::shared_ptr<CMap> &map, Coords coords, const std::shared_ptr<CTile> &tile);
 
     void updateCoordinateNormalization(IntMap &setting, IntMap values);
 

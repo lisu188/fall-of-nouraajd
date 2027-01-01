@@ -20,6 +20,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "core/CJsonUtil.h"
 #include "core/CProvider.h"
 #include "core/CPythonOverrides.h"
+#include "core/CTypes.h"
 #include "core/CWrapper.h"
 #include "object/CTile.h"
 
@@ -181,6 +182,17 @@ void CObjectHandler::refreshTileRecipes() {
     }
 }
 
+bool CObjectHandler::canBatchTile(const std::string &type) {
+    if (!nativeTileFactory || defeatConstructionState ||
+        !constructors.at("CTile").target<CTypes::DefaultBuilder<CTile>>() ||
+        CTypes::findCodec(typeid(std::shared_ptr<CGameObject>)) != game_object_pointer_serializer())
+        return false;
+    const auto config = getConfig(type);
+    prepareTileRecipe(config);
+    const auto recipe = tileRecipes.find(config.get());
+    return recipe != tileRecipes.end() && recipe->second->eligible;
+}
+
 void CObjectHandler::prepareTileRecipe(const std::shared_ptr<const json> &config) {
     refreshTileRecipes();
     if (!nativeTileFactory || !config || tileRecipes.contains(config.get()))
@@ -194,22 +206,36 @@ void CObjectHandler::prepareTileRecipe(const std::shared_ptr<const json> &config
     // Retain rejected documents as immutable owners too; a reused allocation must never inherit an old recipe.
     tileRecipes.emplace(config.get(), recipe);
     for (const auto &[key, value] : (*config)["properties"].items()) {
-        if (key == "animation" || key == "label" || key == "description" || key == "tileType" || key == "name" ||
-            key == "type" || key == "typeId") {
-            if (!value.is_string())
-                return;
-            recipe->properties.push_back({key, value.get<std::string>()});
-        } else if (key == "canStep") {
-            if (!value.is_boolean())
-                return;
-            recipe->properties.push_back({key, value.get<bool>()});
-        } else if (key == "movementCost" || key == "posx" || key == "posy" || key == "posz") {
-            if (!value.is_number_integer())
-                return;
-            recipe->properties.push_back({key, value.get<int>()});
-        } else {
+        const auto bind = [&](auto setter, auto argument) {
+            recipe->properties.push_back(
+                {key, [setter, argument = std::move(argument)](CTile &tile) { (tile.*setter)(argument); }});
+        };
+        if (key == "animation" && value.is_string())
+            bind(&CTile::setAnimation, value.get<std::string>());
+        else if (key == "label" && value.is_string())
+            bind(&CTile::setLabel, value.get<std::string>());
+        else if (key == "description" && value.is_string())
+            bind(&CTile::setDescription, value.get<std::string>());
+        else if (key == "tileType" && value.is_string())
+            bind(&CTile::setTileType, value.get<std::string>());
+        else if (key == "name" && value.is_string())
+            bind(&CTile::setName, value.get<std::string>());
+        else if (key == "type" && value.is_string())
+            bind(&CTile::setType, value.get<std::string>());
+        else if (key == "typeId" && value.is_string())
+            bind(&CTile::setTypeId, value.get<std::string>());
+        else if (key == "canStep" && value.is_boolean())
+            bind(&CTile::setCanStep, value.get<bool>());
+        else if (key == "movementCost" && value.is_number_integer())
+            bind(&CTile::setMovementCost, value.get<int>());
+        else if (key == "posx" && value.is_number_integer())
+            bind(&CTile::setPosx, value.get<int>());
+        else if (key == "posy" && value.is_number_integer())
+            bind(&CTile::setPosy, value.get<int>());
+        else if (key == "posz" && value.is_number_integer())
+            bind(&CTile::setPosz, value.get<int>());
+        else
             return;
-        }
     }
     recipe->eligible = true;
     ++tileRecipeDiagnostics.compilations;
@@ -220,7 +246,7 @@ CObjectHandler::TileRecipeDiagnostics CObjectHandler::getTileRecipeDiagnostics()
 bool CObjectHandler::applyTileRecipe(const std::shared_ptr<CGameObject> &object, const json &config) {
     refreshTileRecipes();
     // Native registration alone does not authorize bypassing a plugin's derived metadata or setters.
-    if (!nativeTileFactory || !object)
+    if (!nativeTileFactory || !object || defeatConstructionState || !object->propertyNotificationBatchDepth)
         return false;
     const bool native_wrapper = typeid(*object) == typeid(CWrapper<CTile>);
     if (typeid(*object) != typeid(CTile) && !native_wrapper)
@@ -234,8 +260,14 @@ bool CObjectHandler::applyTileRecipe(const std::shared_ptr<CGameObject> &object,
     if (found == tileRecipes.end() || !found->second->eligible)
         return false;
     auto recipe = found->second;
+    for (const auto &property : recipe->properties)
+        if (vstd::meta::find_dynamic_property(property.key, object))
+            return false;
+    auto &tile = static_cast<CTile &>(*object);
     for (const auto &property : recipe->properties) {
-        std::visit([&](const auto &value) { object->setProperty(property.key, value); }, property.value);
+        property.apply(tile);
+        object->recordPropertyChanged(property.key);
+        ++tileRecipeDiagnostics.typedWrites;
     }
     ++tileRecipeDiagnostics.applications;
     return true;

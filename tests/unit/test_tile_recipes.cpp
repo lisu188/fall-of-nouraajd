@@ -19,6 +19,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 #include "core/CGame.h"
 #include "core/CLoader.h"
+#include "core/CMap.h"
 #include "core/CPythonOverrides.h"
 #include "core/CWrapper.h"
 #include "core/CSerialization.h"
@@ -135,13 +136,15 @@ void testRecipePropertiesIdentityAndRngMatchRegularCodec() {
 }
 
 class NotificationProbe : public CGameObject {
-    V_META(NotificationProbe, CGameObject,
+    V_META(NotificationProbe, CGameObject, V_METHOD(NotificationProbe, onTileChanged, void, Coords),
            V_METHOD(NotificationProbe, onPropertiesChanged, void, std::set<std::string>),
            V_METHOD(NotificationProbe, onPropertyChanged, void, std::string))
 
   public:
     void onPropertiesChanged(std::set<std::string> names) { batches.push_back(std::move(names)); }
     void onPropertyChanged(std::string) { ++individualChanges; }
+    void onTileChanged(Coords coords) { changedTiles.push_back(coords); }
+    std::vector<Coords> changedTiles;
     std::vector<std::set<std::string>> batches;
     std::size_t individualChanges = 0;
 };
@@ -396,6 +399,99 @@ void testStrictFailuresAndRegisteredCodecArePreserved() {
                 "recipe preparation never bypasses the currently registered typed object codec");
 }
 
+void testAuthoredTileBatchesPreserveLayerOrderAndObservers() {
+    CTypes::register_type<CTile, CGameObject>();
+    auto game = std::make_shared<CGame>();
+    auto handler = game->getObjectHandler();
+    handler->registerNativeType("CTile", CTypes::builders()->at("CTile"));
+    handler->registerConfig("floorRecipe", std::make_shared<const json>(tileConfig()));
+    handler->registerConfig("wallRecipe", std::make_shared<const json>(tileConfig("Wall", false)));
+    auto newMap = [&] {
+        auto map = std::make_shared<CMap>();
+        map->setGame(game);
+        game->setMap(map);
+        return map;
+    };
+    auto terrain = [](int width, int height, int id) {
+        json layer = {{"type", "tilelayer"},
+                      {"width", width},
+                      {"height", height},
+                      {"properties", {{"level", 0}, {"xBound", width - 1}, {"yBound", height - 1}}}};
+        for (int i = 0; i < width * height; ++i)
+            layer["data"][i] = id;
+        auto document = std::make_shared<json>();
+        (*document)["tilesets"][0]["tileproperties"] =
+            json{{"0", {{"type", "floorRecipe"}}}, {"1", {{"type", "wallRecipe"}}}, {"2", {{"type", "observed"}}}};
+        (*document)["layers"][0] = std::move(layer);
+        return document;
+    };
+    auto empty = newMap();
+    CMapLoader::loadFromTmx(empty, terrain(64, 64, 0));
+    auto bulk = newMap();
+    CMapLoader::loadFromTmx(bulk, terrain(64, 64, 1));
+    const auto changes = bulk->getNavigationRevision() - empty->getNavigationRevision();
+    std::cout << "[performance] authored tiles=4096 navigation revisions=" << changes << "/4\n";
+    expect_true(changes > 0 && changes <= 4 && bulk->getTiles().size() == 4096,
+                "native layer insertion must publish at most one revision per 1024 cells");
+    auto first = bulk->getTile(0, 0, 0);
+    auto last = bulk->getTile(63, 63, 0);
+    expect_true(first != last && first->getCoords() == ZERO && last->getCoords() == Coords(63, 63, 0) &&
+                    first->getName() != last->getName() && first->getMap() == bulk,
+                "materialized tiles need independent names, ownership and normalized coordinates");
+    const auto epoch = bulk->getRoutingEpoch();
+    first->setCanStep(false);
+    expect_true(bulk->getRoutingEpoch() > epoch && !bulk->canStep(ZERO) && last->canStep(),
+                "the installed tile must invalidate navigation on mutation");
+
+    auto mixed = newMap();
+    bool sawPrefix = false;
+    handler->registerType("observed", [weak = std::weak_ptr(mixed), &sawPrefix] {
+        auto map = weak.lock();
+        sawPrefix = map && map->contains(0, 0, 0) && !map->contains(2, 0, 0);
+        return std::make_shared<CTile>();
+    });
+    auto document = terrain(4, 1, 1);
+    (*document)["layers"][0]["data"][1] = 3;
+    (*document)["layers"][0]["data"][3] = 0;
+    (*document)["layers"][1] = terrain(4, 1, 2)->at("layers")[0];
+    CMapLoader::loadFromTmx(mixed, document);
+    expect_true(sawPrefix && mixed->getTile(0, 0, 0)->canStep() && mixed->getTile(2, 0, 0)->canStep() &&
+                    !mixed->getTile(3, 0, 0)->canStep() && mixed->getTiles().size() == 4,
+                "custom construction must see the preceding run and a later layer fills only unoccupied cells");
+
+    auto wrapped = terrain(4, 1, 1);
+    auto &props = (*wrapped)["layers"][0]["properties"];
+    props["xBound"] = 1;
+    props["wrapX"] = true;
+    (*wrapped)["layers"][0]["data"][2] = 2;
+    auto unobserved = newMap();
+    CMapLoader::loadFromTmx(unobserved, wrapped);
+    expect_true(unobserved->getTiles().size() == 2 && unobserved->getTile(2, 0, 0)->canStep(),
+                "batched duplicates must keep the first tile at a wrapped coordinate");
+
+    auto watched = newMap();
+    auto listener = std::make_shared<NotificationProbe>();
+    watched->connect("tileChanged", listener, "onTileChanged");
+    CMapLoader::loadFromTmx(watched, wrapped);
+    vstd::event_loop<>::instance()->runUntilIdle();
+    expect_true(listener->changedTiles == std::vector<Coords>{ZERO, EAST} && watched->getTiles().size() == 2,
+                "an observed layer must publish every first insertion in authored order, including across wraparound");
+
+    auto customGame = std::make_shared<CGame>();
+    auto customMap = std::make_shared<CMap>();
+    customMap->setGame(customGame);
+    customGame->setMap(customMap);
+    std::vector<std::size_t> seen;
+    customGame->getObjectHandler()->registerNativeType("CTile", [weak = std::weak_ptr(customMap), &seen] {
+        seen.push_back(weak.lock()->getTiles().size());
+        return std::make_shared<CTile>();
+    });
+    customGame->getObjectHandler()->registerConfig("floorRecipe", std::make_shared<const json>(tileConfig()));
+    CMapLoader::loadFromTmx(customMap, terrain(4, 1, 1));
+    expect_true(seen == std::vector<std::size_t>{0, 1, 2, 3},
+                "even a native factory returning plain tiles may observe every preceding placement");
+}
+
 void testRecipeCompilationWorkIsBounded() {
     Fixture fixture;
     constexpr std::size_t tile_count = 256;
@@ -415,8 +511,12 @@ void testRecipeCompilationWorkIsBounded() {
     const auto after = fixture.handler->getTileRecipeDiagnostics();
     const auto compilations = after.compilations - before.compilations;
     const auto applications = after.applications - before.applications;
+    const auto writes = after.typedWrites - before.typedWrites;
+    const auto expected_writes = tile_count * tileConfig()["properties"].size();
     std::cout << "[performance] tile recipes objects=" << tile_count << " compilations=" << compilations
-              << " budget=2 applications=" << applications << " independent=" << identities.size() << '\n';
+              << " budget=2 applications=" << applications << " independent=" << identities.size()
+              << " typed writes=" << writes << "/" << expected_writes << '\n';
+    expect_true(writes == expected_writes, "all plain terrain properties should use their prebound setters");
     expect_true(compilations == 2 && applications == tile_count && identities.size() == tile_count,
                 "one immutable recipe per terrain document must serve every independently constructed tile");
     fixture.configure("GroundTile", tileConfig("reloaded"));
@@ -441,7 +541,11 @@ void run_tile_recipe_tests() {
     testConstructorRegistrationRollbackInvalidatesRecipes();
     testCustomConstructorsAndUnsupportedPropertiesUseRegularCodec();
     testStrictFailuresAndRegisteredCodecArePreserved();
+    testAuthoredTileBatchesPreserveLayerOrderAndObservers();
     testRecipeCompilationWorkIsBounded();
 }
 
-void run_tile_recipe_performance_tests() { testRecipeCompilationWorkIsBounded(); }
+void run_tile_recipe_performance_tests() {
+    testRecipeCompilationWorkIsBounded();
+    testAuthoredTileBatchesPreserveLayerOrderAndObservers();
+}
