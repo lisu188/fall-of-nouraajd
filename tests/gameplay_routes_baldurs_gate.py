@@ -107,6 +107,29 @@ def pathBetween(start_area, destination, connections, allowed):
     raise AssertionError(f"No currently permitted source route from {start_area} to {destination}")
 
 
+MAZE_SILENT_REGIONS = {
+    "AR0146#region8": "GTMM",
+    "AR0146#region9": "GTMM",
+    "AR0146#region10": "GTMM",
+    "AR0146#region16": "GTLB",
+    "AR0146#region17": "GTLB",
+    "AR0146#region18": "GTLB",
+    "AR0146#region19": "GTFB",
+}
+MAZE_ENCOUNTERS = {
+    "AR0146#actor1": "JELLYGR",
+    "AR0146#actor2": "JELLYGR",
+    "AR0146#actor3": "JELLOC",
+    "AR0146#actor4": "JELLYMU",
+    "AR0146#actor5": "JELLYMU",
+    "AR0146#actor6": "JELLGR",
+    "AR0146#actor7": "JELLGR",
+    "AR0146#actor10": "DOOMGU",
+    "AR0146#actor19": "SKELWA03",
+    "AR0146#actor20": "SKELWA03",
+}
+
+
 def blocksCityTransit(definition):
     kind = definition.get("class")
     if kind == "BaldursGateContainer":
@@ -120,9 +143,31 @@ def blocksCityTransit(definition):
             and properties.get("trapped") is False
             and properties.get("sourceScript") == ""
         )
+    if kind == "BaldursGateRegion":
+        properties = definition.get("properties", {})
+        # These silent regions record entry through the normal turn hook. Do not waive
+        # a prompt or assume a future implementation of the source script is safe.
+        return not (
+            properties.get("sourceArea") == "AR0146"
+            and properties.get("sourceScript")
+            and properties["sourceScript"] == MAZE_SILENT_REGIONS.get(properties.get("sourceRegion"))
+            and properties.get("canStep") is True
+            and properties.get("regionEnabled") is True
+            and properties.get("regionEffectApproved") is False
+            and not properties.get("cueText")
+        )
     if kind != "CCreature":
-        return kind in {"BaldursGateDoor", "BaldursGateRegion"}
+        return kind == "BaldursGateDoor"
     properties = definition["properties"]
+    # Approaching an enemy uses ordinary movement and native combat, including any interrupted step.
+    if properties.get("sourceArea") == "AR0146":
+        return not (
+            properties.get("sourceCreature")
+            and properties["sourceCreature"] == MAZE_ENCOUNTERS.get(properties.get("sourceActor"))
+            and properties.get("sourceDialogue") in ("", "NONE")
+            and properties.get("npc") is False
+            and properties.get("canStep") is True
+        )
     # Every cardinal approach to the temple crosses a passable bat. The presented turn
     # dismisses its incidental panel with Escape while still walking through the cell.
     return not (
@@ -179,10 +224,25 @@ def cityTransitCells(d, destination=None):
     return walkable | (endpoints & cityMovementCells()[0]), portals
 
 
+@lru_cache(maxsize=1)
+def cityWallCrossings(rows):
+    crossings = set()
+    for x, y, z, other_x, other_y in decodeCityData(rows):
+        first, second = (x, y, z), (other_x, other_y, z)
+        crossings.update(((first, second), (second, first)))
+    return frozenset(crossings)
+
+
+def cityWalls():
+    maze = documents().get("config", {}).get("cityMazeWalls")
+    return cityWallCrossings(maze["properties"]["plugin_cityWallCells"]) if maze else ()
+
+
 def cityApproachParents(origin, bounds, walkable, portals):
     """Reach street cells and portal endpoints without continuing through a compulsory entrance."""
     origin = tuple(origin)
     x, y, z, width, height = bounds
+    crossings = cityWalls()
 
     def permitted(point):
         return point in walkable and point[2] == z and x <= point[0] < x + width and y <= point[1] < y + height
@@ -194,7 +254,7 @@ def cityApproachParents(origin, bounds, walkable, portals):
             point = pending.popleft()
             px, py, pz = point
             for candidate in ((px - 1, py, pz), (px + 1, py, pz), (px, py - 1, pz), (px, py + 1, pz)):
-                if candidate not in previous and permitted(candidate):
+                if candidate not in previous and permitted(candidate) and (point, candidate) not in crossings:
                     previous[candidate] = point
                     if candidate not in portals:
                         pending.append(candidate)
@@ -289,6 +349,8 @@ def approachCityObject(d, name, *, reenter=False, movement_cells=None):
     if reenter and origin == target:
         for dx, dy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
             candidate = (origin[0] + dx, origin[1] + dy, origin[2])
+            if (origin, candidate) in cityWalls():
+                continue
             if candidate in walkable and candidate not in portals and d.canStep(candidate):
                 x, y, z, width, height = bounds
                 if not (candidate[2] == z and x <= candidate[0] < x + width and y <= candidate[1] < y + height):
@@ -298,7 +360,10 @@ def approachCityObject(d, name, *, reenter=False, movement_cells=None):
                 break
         else:
             d.test.fail(("No portal-safe city re-entry departure", name, target))
-    for point in cityApproachPath(origin, target, bounds, walkable, portals):
+    path = cityApproachPath(origin, target, bounds, walkable, portals)
+    if area_id == "AR0146":
+        budget = max(budget, len(path) + 128)
+    for point in path:
         advance(point, final=point == target)
 
 
@@ -332,7 +397,10 @@ def contactCityObject(d, name):
         if pending:
             d.test.assertLess(used, budget, ("City contact turn budget exhausted", name, budget))
 
-    for point in cityApproachPath(origin, target, bounds, walkable, portals)[:-1]:
+    path = cityApproachPath(origin, target, bounds, walkable, portals)
+    if area_id == "AR0146":
+        budget = max(budget, len(path) + 128)
+    for point in path[:-1]:
         requireCurrent(pending=True)
         d.navigateCoords(point, limit=budget - (d.turns - initial_turns))
         requireCurrent()
@@ -345,6 +413,7 @@ def contactCityObject(d, name):
         return (
             point not in portals
             and point in walkable
+            and (target, point) not in cityWalls()
             and point[2] == z
             and x <= point[0] < x + width
             and y <= point[1] < y + height
@@ -6099,9 +6168,22 @@ def voletaApproach(d):
 
 
 def voletaRoute(d):
+
+    def assertMazeWall():
+        # Two walkable corridors near the entrance share a wall. Both have a west exit.
+        for y, other_y in ((75, 76), (76, 75)):
+            floor = (110, y, 2)
+            d.test.assertTrue(d.canStep(floor), floor)
+            neighbors = d.call(d.game_map, "getNavigationNeighbors", d._coordinateHandle(floor))
+            exits = {tuple(point) for point in neighbors}
+            d.test.assertIn((109, y, 2), exits)
+            d.test.assertNotIn((110, other_y, 2), exits, f"Maze wall missing from {floor}")
+
     coords = voletaApproach(d)
+    assertMazeWall()
     d.check(VOLETA_PREFIX + "mazeEntry", True, actor=VOLETA_ACTOR, coordinates=coords)
     voletaConversations(d)
+    assertMazeWall()
 
 
 def waitForVoletaTurn(d, turn, loop, *, opening):

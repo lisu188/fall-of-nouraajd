@@ -157,6 +157,10 @@ class CityPlayer(ModelPlayer, CityObject):
 
 
 class CityMap(ModelMap):
+
+    def setNavigationWalls(self, walls):
+        self.navigationWalls = walls
+
     def setViewAreas(self, areas):
         self.viewAreas = areas
 

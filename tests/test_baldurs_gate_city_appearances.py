@@ -201,6 +201,13 @@ def projectInteriorNames(config, geometry, dialogs):
     clock["areaAtlas"] = "city-json:" + json.dumps(atlas, separators=(",", ":"))
 
 
+def projectMazeWalls(config):
+    """Reconstruct the pre-wall snapshots only for the reviewed 709 crossings."""
+    if digest(config.get("cityMazeWalls")) != "f1b2359a900d8d0693a081a3e3af7d91dd5725ba89bb9c7458ddafcecffa6e71":
+        raise ValueError("The reviewed Maze crossings changed")
+    del config["cityMazeWalls"]
+
+
 def projectPalaceAndMaze(config, standalone):
     """Retain only the requested standalone change when checking its historical snapshot."""
     clock = config["cityClock"]["properties"]
@@ -262,6 +269,7 @@ def withoutAppearance(document, config, geometry, dialogs, *, standalone=None):
     projectCompanionOptions(config)
     projectCharmScroll(config)
     projectPalaceAndMaze(config, standalone)
+    projectMazeWalls(config)
     projectMaltzShop(config)
     geometry, dialogs = deepcopy(geometry), deepcopy(dialogs)
     projectInteriorNames(config, geometry, dialogs)
@@ -671,6 +679,18 @@ class BaldursGateCityAppearanceTest(unittest.TestCase):
                 previous = beforeNadineRestoration(withoutDucalCaptive(withoutItemNameRestoration(current)))
                 self.assertEqual(gameplay, digest(previous))
                 self.assertEqual(harbor, digest(withoutHarborDelivery(previous)))
+
+    def testFrozenMazeReviewRejectsMissingOrChangedCrossings(self):
+        with self.assertRaisesRegex(ValueError, "Maze crossings"):
+            projectMazeWalls({})
+        walls = deepcopy(self.config["cityMazeWalls"])
+        cells = walls["properties"]["plugin_cityWallCells"]
+        rows = json.loads(cells.removeprefix("city-json:"))
+        self.assertEqual(709, len(rows))
+        rows[0] = rows[1]
+        walls["properties"]["plugin_cityWallCells"] = "city-json:" + json.dumps(rows, separators=(",", ":"))
+        with self.assertRaisesRegex(ValueError, "Maze crossings"):
+            projectMazeWalls({"cityMazeWalls": walls})
 
     def testProjectionRejectsUnreviewedPalaceFactoriesAndMazeJournalChanges(self):
         props = self.config["cityPalaceGdopp71"]["properties"]

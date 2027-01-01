@@ -908,6 +908,49 @@ def rowsFromRuns(search):
     return result
 
 
+def navigationWalls(raster, bounds):
+    """Keep thin partitions that are lost when any open search sample admits a floor tile."""
+    left, top, z, width, height = bounds
+    floors = {}
+    anchors = {}
+    for y in range(height):
+        for x in range(width):
+            samples = {
+                (u, v)
+                for v in range(y * 64 // 12, min(math.ceil((y + 1) * 64 / 12), len(raster)))
+                for u in range(x * 4, min((x + 1) * 4, len(raster[v])))
+                if raster[v][u] not in BLOCKED_TERRAINS
+            }
+            if samples:
+                floors[x, y] = samples
+                # A search sample covers 16 by 12 source pixels. Use one stable representative
+                # on every side of a tile, including when a wall runs through its centre.
+                cx, cy = x * 4 + 2, (y * 64 + 32) // 12
+                anchors[x, y] = min(samples, key=lambda p: (16 * abs(cx - p[0]) + 12 * abs(cy - p[1]), p))
+
+    def connected(first, second):
+        # Crossing from one tile to its neighbor may not take a detour through a third tile.
+        open_samples = floors[first] | floors[second]
+        pending = [anchors[first]]
+        open_samples.remove(anchors[first])
+        while pending:
+            u, v = pending.pop()
+            if (u, v) == anchors[second]:
+                return True
+            for point in ((u - 1, v), (u + 1, v), (u, v - 1), (u, v + 1)):
+                if point in open_samples:
+                    open_samples.remove(point)
+                    pending.append(point)
+        return False
+
+    return [
+        [left + x, top + y, z, left + u, top + v]
+        for x, y in floors
+        for u, v in ((x + 1, y), (x, y + 1))
+        if (u, v) in floors and not connected((x, y), (u, v))
+    ]
+
+
 def layoutAreas(areas):
     result, width, height = {}, 224, 192
     x_offsets = [4, 78, 154]
@@ -1219,6 +1262,10 @@ def compileCity(source, quests=None):
                     (6 if area_id in source["exteriors"] else 10) if walkable else 12
                 )
         areas_metadata[area_id] = {"bounds": region, "label": area["label"], "classification": area["classification"]}
+        if area_id == "AR0146":
+            config["cityMazeWalls"] = definition(
+                "CGameObject", plugin_cityWallCells=json.dumps(navigationWalls(raster, region), separators=(",", ":"))
+            )
 
     def rawPosition(area_id, source_position):
         x, y, z, w, h = atlas[area_id]

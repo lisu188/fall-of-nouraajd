@@ -8846,6 +8846,10 @@ def load(self, context):
             if not game_map.getStringProperty("label"):
                 game_map.setStringProperty("label", "Baldur's Gate")
             areas = read(self, "areaAtlas", {})
+            if "AR0146" in areas:
+                # Read static geometry from the staged resources even for saves made before walls existed.
+                template = self.getGame().createObject("cityMazeWalls")
+                game_map.setNavigationWalls(read(template, "plugin_cityWallCells", []))
             game_map.setViewAreas(
                 [
                     (

@@ -1,4 +1,4 @@
-# Copyright (C) 2026 Andrzej Lis
+# Copyright (C) 2026-2027 Andrzej Lis
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Actual projected map callbacks over native-shaped doubles; not native/MCP/save/visual acceptance."""
 
@@ -21,7 +21,14 @@ class NoNative(importlib.abc.MetaPathFinder):
             raise AssertionError("Native import forbidden for source-only evidence")
 
 
-from tests.test_baldurs_gate_custody_source import CompactGame, CompactMap, Creature, Fixture, NativeGameObject, NativeObject
+from tests.test_baldurs_gate_custody_source import (
+    CompactGame,
+    CompactMap,
+    Creature,
+    Fixture,
+    NativeGameObject,
+    NativeObject,
+)
 
 
 def addExp(actor, value):
@@ -136,7 +143,7 @@ class BaldursGatePoisonSourceTest(unittest.TestCase):
                 obj.properties.update(deepcopy(row["properties"]))
                 return obj
             obj = ordinary_factory(name)
-            if name.startswith("cityItem"):
+            if name == "cityMazeWalls" or name.startswith("cityItem"):
                 obj.properties.update(deepcopy(self.config[name].get("properties", {})))
             return obj
 
@@ -753,6 +760,8 @@ class BaldursGatePoisonSourceTest(unittest.TestCase):
         self.fixture.game.map_epoch += 1
         self.writeState(json.loads(json.dumps(snapshot)))
         list(self.clock.resumeAfterVerifiedLoadFlow())
+        wall_cells = self.config["cityMazeWalls"]["properties"]["plugin_cityWallCells"]
+        self.assertEqual(json.loads(wall_cells.removeprefix("city-json:")), self.world.navigationWalls)
         for index, actor in enumerate(restored):
             self.assertEqual(sessions[index], self.clock.poisonBeginDialogue(actor))
             self.assertIs(actor, self.clock.poisonMakeActorDialog(actor).actor())
