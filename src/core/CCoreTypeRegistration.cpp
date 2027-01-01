@@ -82,6 +82,18 @@ template <PrimitiveJsonScalar Key, PrimitiveJsonScalar Value> void registerMapVa
         });
 }
 
+const auto &builtinTagCodec() {
+    static const auto codec = std::make_shared<CTypedJsonCodec<CTags>>(
+        [](const CTags &tags) { return toJsonArray(tags, [](CTag tag) { return std::string(CTags::toString(tag)); }); },
+        [](const std::shared_ptr<CGame> &, const json &array) {
+            CTags tags;
+            for (const auto &value : array)
+                tags.insert(CTags::fromString(value.get<std::string>()));
+            return tags;
+        });
+    return codec;
+}
+
 void registerCustomValueTypes() {
     auto readStringList = [](const std::shared_ptr<CGame> &, const json &object,
                              CSerializationReadContext &context) -> CSerializationResult<std::list<std::string>> {
@@ -107,14 +119,8 @@ void registerCustomValueTypes() {
     registerSetValueCodec<std::string>();
     CTypes::registerJsonType<std::list<std::string>>(
         [](const std::list<std::string> &values) { return toJsonArray(values); }, readStringList);
-    CTypes::registerJsonType<CTags>(
-        [](const CTags &tags) { return toJsonArray(tags, [](CTag tag) { return std::string(CTags::toString(tag)); }); },
-        [](const std::shared_ptr<CGame> &, const json &array) {
-            CTags tags;
-            for (const auto &value : array)
-                tags.insert(CTags::fromString(value.get<std::string>()));
-            return tags;
-        });
+    CTypes::registerCodec(typeid(CTags), builtinTagCodec());
+    CTypes::register_custom_setter<CTags>();
     registerSetValueCodec<int>();
     registerMapValueCodec<std::string, std::string>();
     registerMapValueCodec<std::string, int>();
@@ -124,6 +130,8 @@ void registerCustomValueTypes() {
 } // namespace
 
 namespace type_registration {
+bool usesBuiltinTagCodec() { return CTypes::findCodec(typeid(CTags)) == builtinTagCodec(); }
+
 void registerCoreTypes() {
     CTypes::register_type<CGameObject>();
     CTypes::register_type<CGame>();

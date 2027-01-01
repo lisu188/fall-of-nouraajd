@@ -50,7 +50,7 @@ a mutable JSON pointer seals a copy. The caller keeps a borrowed input document
 alive for the duration of the synchronous operation. Decoders must not retain
 borrowed JSON references after returning.
 
-The on-disk save schema remains **2** and the effect graph version remains **1**.
+The on-disk save schema is **3**. The effect graph version remains **1**.
 Effect identities, detached actor links, clone behavior, legacy save migrations,
 structural limits, notification batching, and primary/backup recovery keep their
 existing contracts. Standalone object collections retain their per-entry graph
@@ -75,5 +75,40 @@ malformed envelopes return `MalformedGraph`. `$gameGraphEnvelope` and `effectGra
 are always reserved at codec roots, including value-only codecs that record no
 actors; writers reject either collision with `InvalidInput`. The reservation does
 not apply to nested JSON payload fields or authored object property names. Object
-save roots retain their original `class`, `properties`, and `effectGraph` layout.
+save roots keep their `class`, `properties`, and `effectGraph` fields.
 A non-object result without an operation-owned graph retains its original representation.
+
+## Saved map tiles
+
+Schema 3 lets the map snapshot carry an optional `tilePalette` array. The writer
+uses it only for saves. Calls to `jsonify(map)` and regular object serialization
+continue to return full tile objects.
+
+Each palette entry holds the saved class and a complete set of shared scalar
+properties. For example, a grass tile could use this entry at index zero.
+
+```json
+{
+  "class": "CTile",
+  "properties": {
+    "animation": "images/tiles/grass", "canStep": true, "description": "",
+    "label": "Grass", "movementCost": 1, "tags": [], "tileType": "grass", "typeId": "GrassTile"
+  }
+}
+```
+
+In `snapshot.properties.tiles`, the placement `[0, "grass17", 5, 9, -1]` selects
+that entry and supplies `name`, `posx`, `posy`, and `posz` in order. The loader
+creates a separate tile for every placement. It reads the saved values directly,
+so changing a terrain template later cannot rewrite an existing save.
+
+Full records and placements can occur in the same array in their original order.
+The writer keeps full records for derived or tagged tiles, dynamic properties,
+and shapes it cannot represent. Each palette holds at most 4,096 entries with at
+most 512 bytes of shared text per entry. The reader validates the entry shape,
+index, name and coordinate types before loading a map. The document limit also
+accounts for the nodes that would be present in each expanded tile.
+
+This build still reads unversioned snapshots and schemas 0 through 2. Those
+formats cannot use a tile palette. Builds that support only earlier save schemas
+reject schema 3. Keep a copy of older saves for use with those builds.

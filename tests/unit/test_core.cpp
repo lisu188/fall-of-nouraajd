@@ -2955,7 +2955,7 @@ void verifySaveEnvelopeOwnership() {
     auto snapshot = makeSnapshot();
     const auto snapshotBytes = snapshot->dump();
     const auto envelopeBytes = std::string("{\"format\":\"fall-of-nouraajd-save\",\"mapName\":\"test\",") +
-                               "\"schemaVersion\":2,\"snapshot\":" + snapshotBytes + "}";
+                               "\"schemaVersion\":3,\"snapshot\":" + snapshotBytes + "}";
     const auto expectedChecksum = checksum(envelopeBytes);
     const auto *sourceTile = &snapshot->at("properties").at("tiles").at(std::size_t(0));
     auto copied = CSaveFormat::buildEnvelope(snapshot, "test");
@@ -3069,8 +3069,71 @@ void verifySaveEnvelopeOwnership() {
                 "empty map names must retain their existing valid envelope behavior");
 }
 
+void verifySavedTileValidation() {
+    auto snapshot = make_save_snapshot();
+    const json prototype = {{"class", "CTile"},
+                            {"properties",
+                             {{"animation", "ground"},
+                              {"canStep", true},
+                              {"description", ""},
+                              {"label", "floor"},
+                              {"movementCost", 1},
+                              {"tags", json::array()},
+                              {"tileType", "ground"},
+                              {"typeId", "GroundTile"}}}};
+    (*snapshot)["tilePalette"] = json::array({prototype});
+    (*snapshot)["properties"]["tiles"] = json::array({json::array({0, "floor", -1, 0, 3})});
+    auto envelope = CSaveFormat::buildEnvelope(snapshot, "test").value();
+    expect_true(CSaveFormat::decodeDocument(envelope).has_value(), "valid placements allow signed coordinates");
+    expect_true(!CSaveFormat::decodeDocument(snapshot), "unversioned saves cannot opt in to compact tiles");
+    (*envelope)["tilePalette"] = json::array({prototype});
+    expect_true(!CSaveFormat::decodeDocument(envelope), "an envelope cannot provide a second tile palette");
+    envelope->erase("tilePalette");
+    for (const json &version : {json(1), json(2), json(4294967299ULL)}) {
+        (*envelope)["schemaVersion"] = version;
+        expect_true(!CSaveFormat::decodeDocument(envelope), "a wrong or overflowing schema must reject tile palettes");
+    }
+    (*envelope)["schemaVersion"] = CSaveFormat::SCHEMA_VERSION;
+    auto &data = (*envelope)["snapshot"];
+    auto &placement = data["properties"]["tiles"][0];
+    for (const auto &invalid :
+         {json::array(), json::array({0, "a", 0, 1}), json::array({0, "a", 0, 1, 2, 3}), json::array({1, "a", 0, 1, 2}),
+          json::array({-1, "a", 0, 1, 2}), json::array({0, 1, 0, 1, 2}), json::array({0, "a", 0.1, 1, 2}),
+          json::array({0, "a", 0, 2147483648ULL, 2}), json::array({0, "a", 0, 1, -2147483649LL}),
+          json::array({4294967296ULL, "a", 0, 1, 2})}) {
+        placement = invalid;
+        expect_true(!CSaveFormat::decodeDocument(envelope), "a malformed placement must fail before construction");
+    }
+    placement = json::array({0, "a", 0, 1, 2});
+    auto &palette = data["tilePalette"];
+    palette[0] = nullptr;
+    expect_true(!CSaveFormat::decodeDocument(envelope), "a prototype must be an object");
+    palette[0] = prototype;
+    palette[0]["class"] = "CCreature";
+    expect_true(!CSaveFormat::decodeDocument(envelope), "a placement cannot request an arbitrary class");
+    palette[0] = prototype;
+    for (const auto &entry : std::map<std::string, json>{{"movementCost", 0},
+                                                         {"label", 1},
+                                                         {"canStep", "true"},
+                                                         {"tags", json::array({"quest"})},
+                                                         {"posx", 1},
+                                                         {"extra", json::object()},
+                                                         {"description", std::string(600, 'x')}}) {
+        palette[0]["properties"][entry.first] = entry.second;
+        expect_true(!CSaveFormat::decodeDocument(envelope), "an unsupported prototype must fail before construction");
+        palette[0] = prototype;
+    }
+    palette[0]["effectReferences"] = json::object();
+    expect_true(!CSaveFormat::decodeDocument(envelope), "graph metadata cannot be shared between tile instances");
+    palette = json::array();
+    expect_true(!CSaveFormat::decodeDocument(envelope), "empty tile palettes are invalid");
+    palette[CSaveFormat::MAX_TILE_PROTOTYPES] = prototype;
+    expect_true(!CSaveFormat::decodeDocument(envelope), "oversized palettes are invalid");
+}
+
 void test_save_format_codec_validation() {
     verifySaveEnvelopeOwnership();
+    verifySavedTileValidation();
     auto snapshot = make_save_snapshot();
     auto envelope = CSaveFormat::buildEnvelope(snapshot, "test");
     expect_true(envelope.has_value(), "save format should build a valid envelope");
@@ -3078,14 +3141,22 @@ void test_save_format_codec_validation() {
                 "save envelope should use the canonical format marker");
     expect_true((*envelope)->at("schemaVersion").get<int>() == CSaveFormat::SCHEMA_VERSION,
                 "save envelope should use the canonical schema version");
-    expect_true(CSaveFormat::SCHEMA_VERSION == 2,
-                "effect actor references require a schema version that older readers reject");
+    expect_true(CSaveFormat::SCHEMA_VERSION == 3,
+                "saved tile palettes require a schema version that older readers reject");
 
     auto decoded = CSaveFormat::decodeDocument(*envelope);
     expect_true(
         decoded.has_value() && decoded->mapName == "test" && decoded->encoding == CSaveFormat::Encoding::Versioned &&
             decoded->snapshot.get() == &(*envelope)->at("snapshot") && save_snapshot_has_map(decoded->snapshot, "test"),
         "save migration registry should no-op current schema envelopes");
+
+    auto schema_two = std::make_shared<json>(**envelope);
+    (*schema_two)["schemaVersion"] = 2;
+    const auto schema_two_before = schema_two->dump();
+    const auto decodedTwo = CSaveFormat::decodeDocument(schema_two);
+    expect_true(decodedTwo && decodedTwo->snapshot->dump() == snapshot->dump() &&
+                    schema_two->dump() == schema_two_before,
+                "schema-v2 snapshots must remain readable without rewriting their contents");
 
     auto schema_one = std::make_shared<json>(**envelope);
     (*schema_one)["schemaVersion"] = 1;

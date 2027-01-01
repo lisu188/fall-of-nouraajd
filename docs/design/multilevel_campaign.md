@@ -85,7 +85,8 @@ orchestration, not plumbing.
   in saves today. This is where campaign state goes (see below).
 - **Saves are a single-map snapshot with the player embedded.**
   `CSaveFormat` (`src/core/CSaveFormat.h`) wraps one `CMap` snapshot
-  (versioned envelope, `schemaVersion: 2`; see [effect persistence](save_effects.md));
+  (versioned envelope, `schemaVersion: 3`, with [tile placements](serialization.md#saved-map-tiles)
+  and [effect persistence](save_effects.md))
   the player — including dynamic properties — serializes inside it. So campaign
   position stored on the player is persisted for free.
 - **Briefing raw material exists.** `CDialog` state machines

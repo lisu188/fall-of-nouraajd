@@ -22,7 +22,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 namespace CSaveFormat {
 
 inline constexpr const char *FORMAT = "fall-of-nouraajd-save";
-inline constexpr int SCHEMA_VERSION = 2;
+inline constexpr int SCHEMA_VERSION = 3;
 inline constexpr const char *BACKUP_SUFFIX = ".bak";
 
 // Structural limits applied to a decoded save document before any reference traversal or strict
@@ -34,6 +34,11 @@ inline constexpr const char *BACKUP_SUFFIX = ".bak";
 inline constexpr std::size_t MAX_DOCUMENT_DEPTH = 200;
 inline constexpr std::size_t MAX_DOCUMENT_NODES = 8'000'000;
 inline constexpr std::size_t MAX_CONTAINER_ENTRIES = 1'000'000;
+
+// Keep repeated text bounded independently of the size of the table on disk.
+inline constexpr std::size_t MAX_TILE_PROTOTYPES = 4096;
+inline constexpr std::size_t MAX_TILE_PROTOTYPE_TEXT = 512;
+bool isTilePrototype(const json &value);
 
 enum class Encoding { Versioned, Legacy };
 

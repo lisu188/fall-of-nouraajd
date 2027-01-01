@@ -92,6 +92,9 @@ template <fn::JsonMapPointer T> bool isType(T object) {
             if (!value.is_object()) {
                 return false;
             }
+        } else if (key == "tilePalette") {
+            if (!value.is_array() || object->at("class").template get<std::string>() != "CMap")
+                return false;
         } else if (key != "class" && key != "effectActorId" && key != "effectActorReference" &&
                    key != "effectReferences" && key != "effectGraph") {
             return false;

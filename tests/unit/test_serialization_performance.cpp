@@ -1206,6 +1206,149 @@ void testSavedObjectOrderDoesNotDependOnAddresses() {
     expect_true(forward == reverse, "the same saved actors must have the same turn order regardless of pointer order");
 }
 
+void testSaveTilePaletteBoundsWorkAndRestoresInstances() {
+    CTypes::register_type<CGameObject>();
+    CTypes::register_type<CMap, CGameObject>();
+    CTypes::register_type<CTile, CGameObject>();
+    auto game = std::make_shared<CGame>();
+    for (const auto &[name, builder] : *CTypes::builders())
+        game->getObjectHandler()->registerNativeType(name, builder);
+    auto map = std::make_shared<CMap>();
+    map->setGame(game);
+    map->setMapName("test");
+    game->setMap(map);
+    constexpr int count = 1024;
+    for (int i = 0; i < count; ++i) {
+        auto tile = std::make_shared<CTile>();
+        tile->setGame(game);
+        tile->setType("CTile");
+        tile->setTypeId("GroundTile");
+        tile->setName("ground" + std::to_string(i));
+        tile->setTileType("ground");
+        tile->setDescription("a tiled path");
+        tile->setAnimation("images/tiles/ground");
+        tile->setCanStep(true);
+        if (i == 0)
+            tile->setMovementCost(7);
+        if (i == 1)
+            tile->setLabel("renamed");
+        if (i == 2)
+            tile->setStringProperty("customSurface", "ice");
+        if (i == 3)
+            tile->setTags({CTag::Quest});
+        if (i == 4)
+            tile->setDescription(std::string(600, 'x'));
+        expect_true(map->addTile(tile, i % 32, i / 32, -1), "each fixture tile needs its own square");
+    }
+
+    const auto full = serializationValueOrThrow(CSerialization::serializeExpected(map));
+    expect_true(!full.contains("tilePalette") && full["properties"]["tiles"].size() == count,
+                "ordinary map inspection must retain full tile objects");
+    ScopedEnvironmentVariable diagnostics("GAME_SAVE_STAGE_DIAGNOSTICS", "1");
+    CSerializationProgress progress("write");
+    CSerializationWriteContext writer("test");
+    writer.enableSaveTilePalette();
+    auto snapshot = std::make_shared<json>(serializationValueOrThrow(CSerialization::serializeExpected(map, writer)));
+    progress.finished();
+    progress.end();
+    const auto work = progress.counters();
+    const auto bytes = snapshot->dump().size();
+    const auto previous = full.dump().size();
+    std::cout << "[performance] tiles=" << count << " reflected objects=" << work.objects << "/16 bytes=" << bytes
+              << "/" << previous << '\n';
+    expect_true(work.objects >= 7 && work.objects <= 16 && work.arrayEntries >= count && bytes * 4 < previous,
+                "reflect only the map, distinct prototypes and full fallback records");
+    expect_true(snapshot->contains("tilePalette") && snapshot->at("tilePalette").size() == 3,
+                "a cost change and a label change must create distinct prototypes");
+    if (!snapshot->contains("tilePalette"))
+        return;
+    const auto &palette = snapshot->at("tilePalette");
+    const auto &rows = snapshot->at("properties").at("tiles");
+    std::size_t fallback = 0;
+    for (std::size_t i = 0; i < rows.size(); ++i) {
+        const auto &row = rows[i];
+        auto expanded = row.is_object() ? row : palette.at(row[0].get<std::size_t>());
+        if (row.is_object()) {
+            ++fallback;
+        } else {
+            auto &properties = expanded.at("properties");
+            properties["name"] = row[1];
+            properties["posx"] = row[2];
+            properties["posy"] = row[3];
+            properties["posz"] = row[4];
+        }
+        expect_true(expanded.dump() == full["properties"]["tiles"][i].dump(),
+                    "each placement must expand to the original tile bytes at the same index");
+    }
+    expect_true(rows.size() == count && fallback == 3, "dynamic, tagged and oversized tiles need full records");
+    auto envelope = CSaveFormat::buildEnvelope(snapshot, "test");
+    expect_true(envelope.has_value(), "the compact snapshot must fit in a save envelope");
+    if (!envelope)
+        return;
+    auto decoded = CSaveFormat::decodeDocument(std::make_shared<json>(json::parse((*envelope)->dump())));
+    expect_true(decoded.has_value(), "serialized compact terrain must pass document validation");
+    if (!decoded)
+        return;
+    CSerializationProgress reading("read");
+    CSerialization::StrictScope reader("test");
+    const auto restored = serializationValueOrThrow(
+        CSerialization::deserializeExpected<std::shared_ptr<CMap>>(game, *decoded->snapshot, reader));
+    reading.finished();
+    reading.end();
+    const auto reads = reading.counters();
+    std::cout << "[performance] restored tiles=" << count << " reflected property reads=" << reads.properties << "/"
+              << 2 * count << '\n';
+    expect_true(reads.objects >= count && reads.properties <= 2 * count,
+                "restore compact scalar values without reflective dispatch per field");
+    expect_true(restored && restored->getTiles().size() == count, "restore a separate instance per placement");
+    for (const auto &tile : map->getTiles()) {
+        auto copy = restored->getTile(tile->getCoords());
+        expect_true(copy && copy != tile && object_serialize(copy)->dump() == object_serialize(tile)->dump(),
+                    "the strict reader must preserve every reflected property at its authored square");
+    }
+    restored->getTile(5, 0, -1)->setLabel("changed");
+    expect_true(restored->getTile(6, 0, -1)->getLabel().empty(), "sharing a prototype must never alias tile state");
+    expect_true(decoded->snapshot->dump() == snapshot->dump(), "a reader must leave the saved palette unchanged");
+
+    auto other = std::make_shared<CGame>();
+    auto otherHandler = other->getObjectHandler();
+    int calls = 0;
+    otherHandler->registerType("CTile", [&calls] {
+        ++calls;
+        auto tile = std::make_shared<CTile>();
+        tile->setStringProperty("factory", "custom");
+        return tile;
+    });
+    for (const auto &[name, builder] : *CTypes::builders())
+        otherHandler->registerType(name, builder);
+    CSerializationProgress fallbackReading("read");
+    const auto custom = serializationValueOrThrow(
+        CSerialization::deserializeExpected<std::shared_ptr<CMap>>(other, *decoded->snapshot, reader));
+    fallbackReading.finished();
+    fallbackReading.end();
+    expect_true(custom && calls == count && fallbackReading.counters().properties >= 12 * count &&
+                    custom->getTile(5, 0, -1)->getStringProperty("factory") == "custom",
+                "custom factories must retain the ordinary property codec on every placement");
+
+    const auto tags = CTypes::findCodec(typeid(CTags));
+    auto encoded = std::make_shared<int>(0);
+    auto read = std::make_shared<int>(0);
+    CTypes::registerJsonCodec<CTags>(
+        [tags, encoded](const CTags &value, CSerializationWriteContext &context) {
+            ++*encoded;
+            return serializationValueOrThrow(tags->serialize(std::any(value), context));
+        },
+        [tags, read](const std::shared_ptr<CGame> &owner, const json &value, CSerializationReadContext &context) {
+            ++*read;
+            return std::any_cast<CTags>(serializationValueOrThrow(tags->deserialize(owner, value, context)));
+        });
+    const auto extended = CSerialization::serializeExpected(map, writer);
+    const auto reloaded = CSerialization::deserializeExpected<std::shared_ptr<CMap>>(game, *decoded->snapshot, reader);
+    CTypes::registerCodec(typeid(CTags), tags);
+    expect_true(extended && !extended->contains("tilePalette") && *encoded >= count && reloaded && *read >= count,
+                "custom tag codecs must see every tile when saving or reading previous placements");
+}
+
 void testOwnedSaveEnvelopesHaveZeroNestedGraphCopies() {
     constexpr int records = 1024;
     constexpr int samples = 8;
@@ -1271,4 +1414,5 @@ void run_serialization_performance_tests() {
     testSavedWaitSnapshotsHaveBoundedClockWorkAndOneAliasDefinition();
     testSavedObjectOrderDoesNotDependOnAddresses();
     testOwnedSaveEnvelopesHaveZeroNestedGraphCopies();
+    testSaveTilePaletteBoundsWorkAndRestoresInstances();
 }

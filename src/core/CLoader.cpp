@@ -1039,8 +1039,10 @@ std::expected<std::shared_ptr<json>, std::string> build_save_envelope(const std:
     diagnostics.mark("journal.end");
     diagnostics.mark("graph.begin");
     auto snapshot = [&] {
+        CSerializationWriteContext context(map->getMapName());
+        context.enableSaveTilePalette();
         CSerializationProgress progress("write");
-        auto result = CSerialization::serializeExpected(map, map->getMapName());
+        auto result = CSerialization::serializeExpected(map, context);
         if (result)
             progress.finished();
         return result;

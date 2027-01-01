@@ -32,6 +32,7 @@ class CTile : public CGameObject {
     friend class CMap;
     friend class CGameObject;
     friend class CRandomMapGenerator;
+    friend class CSerializationConstructionGuard;
 
     V_META(CTile, CGameObject, V_PROPERTY(CTile, bool, canStep, canStep, setCanStep),
            V_PROPERTY(CTile, int, posx, getPosx, setPosx), V_PROPERTY(CTile, int, posy, getPosy, setPosy),

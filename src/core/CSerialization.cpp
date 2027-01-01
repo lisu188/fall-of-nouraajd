@@ -24,9 +24,12 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "core/CMap.h"
 #include "core/CScript.h"
 #include "core/CTypes.h"
+#include "core/CTypeRegistration.h"
+#include "core/CWrapper.h"
 #include "handler/CObjectHandler.h"
 #include "object/CCreature.h"
 #include "object/CEffect.h"
+#include "object/CTile.h"
 
 #include <algorithm>
 #include <atomic>
@@ -35,8 +38,10 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include <cstdlib>
 #include <exception>
 #include <limits>
+#include <map>
 #include <mutex>
 #include <stdexcept>
+#include <tuple>
 #include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
@@ -94,6 +99,41 @@ class CSerializationConstructionGuard {
     }
 
     static std::string typeName(const std::shared_ptr<CGameObject> &object) { return metadata(object)->name(); }
+
+    static bool hasDynamicProperties(const std::shared_ptr<CGameObject> &object) {
+        bool dynamic = false;
+        object->meta()->for_properties(object, [&](const auto &property) {
+            dynamic = vstd::meta::find_dynamic_property(property->name(), object) != nullptr;
+            return dynamic;
+        });
+        return dynamic;
+    }
+
+    // Called only for a placement whose prototype and coordinates have passed the save format checks.
+    static bool restoreTile(const CObjectHandler &handler, const std::shared_ptr<CGameObject> &object,
+                            const json &properties) {
+        if (!handler.nativeTileFactory || CObjectHandler::defeatConstructionState || typeid(*object) != typeid(CTile) ||
+            !type_registration::usesBuiltinTagCodec())
+            return false;
+        if (hasDynamicProperties(object))
+            return false;
+        auto &tile = static_cast<CTile &>(*object);
+        tile.setAnimation(properties.at("animation").get<std::string>());
+        tile.setCanStep(properties.at("canStep").get<bool>());
+        tile.setDescription(properties.at("description").get<std::string>());
+        tile.setLabel(properties.at("label").get<std::string>());
+        tile.setMovementCost(properties.at("movementCost").get<int>());
+        tile.setName(properties.at("name").get<std::string>());
+        tile.setPosx(properties.at("posx").get<int>());
+        tile.setPosy(properties.at("posy").get<int>());
+        tile.setPosz(properties.at("posz").get<int>());
+        tile.setTags({});
+        tile.setTileType(properties.at("tileType").get<std::string>());
+        tile.setTypeId(properties.at("typeId").get<std::string>());
+        for (const auto &[key, value] : properties.items())
+            tile.recordDirectPropertyChanged(key);
+        return true;
+    }
 };
 
 namespace {
@@ -598,6 +638,7 @@ class CSerializationWriteContext::State {
     explicit State(bool includeDetached) : effects(includeDetached) {}
     EffectWriteContext effects;
     std::size_t objectDepth = 0;
+    json tilePalette;
 };
 
 class CSerializationReadContext::State {
@@ -606,6 +647,8 @@ class CSerializationReadContext::State {
         : effects(context, external) {}
     EffectReadContext effects;
     std::size_t objectDepth = 0;
+    const json *tileRows = nullptr;
+    json tilePalette;
 };
 
 CSerializationWriteContext::CSerializationWriteContext(std::string source, bool includeDetached)
@@ -681,6 +724,14 @@ CSerializationReadContext::State &CSerializationReadContext::state() {
 }
 const json &CSerializationReadContext::prepare(const std::shared_ptr<CGame> &game, const json &document) {
     const json *payload = &document;
+    if (isRootOperation() && document.is_object() && document.contains("tilePalette") &&
+        document["class"].is_string() && document["class"].get<std::string>() == "CMap") {
+        if (auto error = CSaveFormat::validateDocumentStructure(document))
+            throw CSerializationException(
+                {CSerializationErrorCode::InvalidInput, sourceName, propertyPath, typeName, *error});
+        state().tileRows = &document["properties"]["tiles"];
+        state().tilePalette = document["tilePalette"];
+    }
     if (document.is_object() && document.contains(graphEnvelopeKey)) {
         const auto &envelope = document.at(graphEnvelopeKey);
         if (document.size() != 2 || !document.contains("effectGraph") || !envelope.is_object() ||
@@ -823,6 +874,53 @@ using serialization_detail::ObjectMap;
 using serialization_detail::ObjectPtr;
 using serialization_detail::ObjectSet;
 
+// Only the built-in scalar shape is reusable. Reflect each new combination once, so an added
+// property or a different codec produces a full entry instead of losing state.
+class SavedTileWriter {
+  public:
+    json encode(const ObjectPtr &entry, CSerializationWriteContext &context) {
+        const auto full = [&] { return std::move(*object_serialize(entry, context)); };
+        if (!entry || (typeid(*entry) != typeid(CTile) && typeid(*entry) != typeid(CWrapper<CTile>)) ||
+            CSerializationConstructionGuard::hasDynamicProperties(entry) || !entry->getTags().empty() ||
+            !type_registration::usesBuiltinTagCodec())
+            return full();
+        auto &tile = static_cast<CTile &>(*entry);
+        auto type = tile.getType();
+        if (type.empty())
+            type = tile.meta()->name();
+        auto key = std::make_tuple(std::move(type), tile.getAnimation(), tile.canStep(), tile.getDescription(),
+                                   tile.getLabel(), tile.getMovementCost(), tile.getTileType(), tile.getTypeId());
+        auto found = indices.find(key);
+        if (found == indices.end()) {
+            auto &palette = context.state().tilePalette;
+            auto prototype = full();
+            if (palette.size() >= CSaveFormat::MAX_TILE_PROTOTYPES || !prototype.contains("properties"))
+                return prototype;
+            auto &properties = prototype.at("properties");
+            if (properties.size() != 12 || !properties.contains("name") || !properties.contains("posx") ||
+                !properties.contains("posy") || !properties.contains("posz"))
+                return prototype;
+            for (const auto *name : {"name", "posx", "posy", "posz"})
+                properties.erase(name);
+            if (!CSaveFormat::isTilePrototype(prototype)) {
+                properties["name"] = tile.getName();
+                properties["posx"] = tile.getPosx();
+                properties["posy"] = tile.getPosy();
+                properties["posz"] = tile.getPosz();
+                return prototype;
+            }
+            const auto index = palette.size();
+            palette[index] = std::move(prototype);
+            found = indices.emplace(std::move(key), index).first;
+        }
+        return json::array({found->second, tile.getName(), tile.getPosx(), tile.getPosy(), tile.getPosz()});
+    }
+
+  private:
+    using Key = std::tuple<std::string, std::string, bool, std::string, std::string, int, std::string, std::string>;
+    std::map<Key, std::size_t> indices;
+};
+
 template <typename Entries>
 std::shared_ptr<json> writeCollection(const Entries &objects, CSerializationWriteContext &context) {
     auto result = std::make_shared<json>();
@@ -837,9 +935,13 @@ std::shared_ptr<json> writeCollection(const Entries &objects, CSerializationWrit
             (*result)[key] = encode(object);
         }
     } else {
+        std::optional<SavedTileWriter> tiles;
+        if (context.usesSaveTilePalette() && context.state().objectDepth == 1 && context.objectType() == "CMap" &&
+            context.path() == "tiles")
+            tiles.emplace();
         for (const auto &object : objects) {
             context.visit(CSerializationVisit::ArrayEntry);
-            (*result)[result->size()] = encode(object);
+            (*result)[result->size()] = tiles ? tiles->encode(object, context) : encode(object);
         }
     }
     return result;
@@ -1131,6 +1233,8 @@ std::shared_ptr<json> object_serialize(const std::shared_ptr<CGameObject> &objec
             CSerialization::setProperty(properties, name, value, context);
         });
         (*config)["properties"] = std::move(*properties);
+        if (map && state.objectDepth == 1 && !state.tilePalette.empty())
+            (*config)["tilePalette"] = std::move(state.tilePalette);
         state.effects.complete(object);
     }
     return config;
@@ -1147,8 +1251,8 @@ std::shared_ptr<CGameObject> object_deserialize(const std::shared_ptr<CGame> &ga
     return readDocument<ObjectPtr>(game, config, context, object_deserialize);
 }
 
-std::shared_ptr<CGameObject> object_deserialize(const std::shared_ptr<CGame> &game, const json *config,
-                                                CSerializationReadContext &context) {
+static std::shared_ptr<CGameObject> readGameObject(const std::shared_ptr<CGame> &game, const json *config,
+                                                   CSerializationReadContext &context, bool savedPlacement) {
     context.visit(CSerializationVisit::Object);
     CSerializationConstructionGuard::check();
     if (!game || !config || !config->is_object()) {
@@ -1196,7 +1300,10 @@ std::shared_ptr<CGameObject> object_deserialize(const std::shared_ptr<CGame> &ga
     }
     if (object && config->contains("properties")) {
         CGameObject::PropertyNotificationBatch notificationBatch(*object);
-        if (!game->getObjectHandler()->applyTileRecipe(object, *config)) {
+        auto handler = game->getObjectHandler();
+        const bool restored =
+            savedPlacement && CSerializationConstructionGuard::restoreTile(*handler, object, config->at("properties"));
+        if (!restored && !handler->applyTileRecipe(object, *config)) {
             for (const auto &[key, value] : (*config)["properties"].items()) {
                 CSerializationConstructionGuard::check();
                 try {
@@ -1217,6 +1324,11 @@ std::shared_ptr<CGameObject> object_deserialize(const std::shared_ptr<CGame> &ga
     CSerializationConstructionGuard::check();
     effects.complete(config);
     return object;
+}
+
+std::shared_ptr<CGameObject> object_deserialize(const std::shared_ptr<CGame> &game, const json *config,
+                                                CSerializationReadContext &context) {
+    return readGameObject(game, config, context, false);
 }
 
 std::shared_ptr<CGameObject> CSerialization::cloneObject(const std::shared_ptr<CGameObject> &object) {
@@ -1372,7 +1484,20 @@ std::set<std::shared_ptr<CGameObject>> array_deserialize(const std::shared_ptr<C
     for (std::size_t index = 0; index < document->size(); ++index) {
         context.visit(CSerializationVisit::ArrayEntry);
         CSerializationReadContext::PropertyScope path(context, "[" + std::to_string(index) + "]", {}, true);
-        const auto &entry = (*document)[index];
+        const auto &row = (*document)[index];
+        const json *expanded = &row;
+        if (document == context.state().tileRows && row.is_array()) {
+            // Reuse one private copy per prototype. readGameObject constructs a fresh object with the
+            // usual factory, generated name, hooks and strict property checks for every placement.
+            auto &prototype = context.state().tilePalette.at(row[0].get<std::size_t>());
+            auto &props = prototype.at("properties");
+            props["name"] = row[1];
+            props["posx"] = row[2];
+            props["posy"] = row[3];
+            props["posz"] = row[4];
+            expanded = &prototype;
+        }
+        const auto &entry = *expanded;
         if (!entry.is_object()) {
             if (context.isStrict() && !shouldSkipInvalidArrayEntryInStrictMode(context))
                 throw CSerializationException({CSerializationErrorCode::InvalidInput, context.source(), context.path(),
@@ -1382,7 +1507,11 @@ std::set<std::shared_ptr<CGameObject>> array_deserialize(const std::shared_ptr<C
                                   "- skipping non-object entry");
             continue;
         }
-        auto object = readEntry(game, entry, context, independentEntries);
+        auto object = expanded != &row ? readGameObject(game, expanded, context, true)
+                                       : readEntry(game, entry, context, independentEntries);
+        if (expanded != &row && !std::dynamic_pointer_cast<CTile>(object))
+            throw CSerializationException({CSerializationErrorCode::InvalidInput, context.source(), context.path(),
+                                           context.objectType(), "Saved tile prototype did not create a tile"});
         if (!object) {
             if (context.isStrict())
                 throw CSerializationException(

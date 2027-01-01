@@ -123,6 +123,8 @@ class CSerializationWriteContext {
     void finish(json &document);
     bool isRootOperation() const noexcept { return depth == 1; }
     State &state();
+    void enableSaveTilePalette() noexcept { saveTilePalette = true; }
+    bool usesSaveTilePalette() const noexcept { return saveTilePalette; }
     void visit(CSerializationVisit kind) noexcept { progress.visit(kind); }
     const CSerializationProgressCounters &progressCounters() const noexcept { return progress.counters(); }
     const std::string &source() const noexcept { return sourceName; }
@@ -135,6 +137,7 @@ class CSerializationWriteContext {
     std::string propertyPath;
     std::string typeName;
     bool includeDetached;
+    bool saveTilePalette = false;
     std::size_t depth = 0;
     CSerializationProgress progress;
     std::unique_ptr<State> operationState;

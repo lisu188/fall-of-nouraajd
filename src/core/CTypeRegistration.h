@@ -26,6 +26,7 @@ void registerObjectTypes();
 void registerGameplayTypeMetadata();
 void registerGameplayTypes(const std::shared_ptr<CGame> &game);
 void registerCoreTypes();
+bool usesBuiltinTagCodec();
 void registerHandlerTypes();
 void registerGuiTypes();
 void registerGuiPanelTypes();
