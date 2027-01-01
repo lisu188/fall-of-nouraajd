@@ -455,7 +455,7 @@ void CMap::updateCoordinateNormalization(IntMap &setting, IntMap values) {
             normalizedObjects.reserve(mapObjects.size());
         for (const auto &[name, object] : mapObjects)
             if (object)
-                normalizedObjects.emplace(normalizeCoords(object->getCoords()), name);
+                normalizedObjects.emplace(normalizeCoords(indexedCoordsLocked(name, object)), name);
         mapObjectsCache.swap(normalizedObjects);
     } catch (...) {
         setting.swap(values);
@@ -504,8 +504,9 @@ void CMap::replaceTile(std::string name, Coords coords) {
 }
 
 Coords CMap::getLocationByName(std::string name) {
-    auto object = this->getObjectByName(name);
-    return object ? object->getCoords() : ZERO;
+    std::lock_guard lock(navigationMutex);
+    auto registered = mapObjects.find(name);
+    return registered != mapObjects.end() ? indexedCoordsLocked(name, registered->second) : ZERO;
 }
 
 std::shared_ptr<CPlayer> CMap::getAssignedPlayer() const { return player; }
@@ -684,10 +685,6 @@ bool CMap::restorePlayerAfterLoad(std::string &error) {
     for (const auto &object : getObjects()) {
         if (auto loadedPlayer = std::dynamic_pointer_cast<CPlayer>(object)) {
             restoredPlayerCount++;
-            if (object->getName() != "player") {
-                error = "saved player object is not named player";
-                return false;
-            }
             if (restoredPlayer) {
                 error = "saved map contains multiple player objects";
                 return false;
@@ -696,6 +693,10 @@ bool CMap::restorePlayerAfterLoad(std::string &error) {
         }
     }
 
+    if (restoredPlayer && restoredPlayer->getName() != "player") {
+        error = "saved player object is not named player";
+        return false;
+    }
     if (defeatedPlayer) {
         if (!permanentPlayerDeath) {
             error = "saved defeated player requires permanent player death";
@@ -941,13 +942,63 @@ void CMap::restorePublishedWaypoints() {
     routingChanged();
 }
 
+std::uint8_t CNavigationWalls::direction(Coords from, Coords to) {
+    if (from.z != to.z)
+        return 0;
+    const auto dx = static_cast<std::int64_t>(to.x) - from.x;
+    const auto dy = static_cast<std::int64_t>(to.y) - from.y;
+    if (dy == 0)
+        return dx == 1 ? East : dx == -1 ? West : 0;
+    if (dx == 0)
+        return dy == 1 ? South : dy == -1 ? North : 0;
+    return 0;
+}
+
+std::uint8_t CNavigationWalls::at(Coords coords) const {
+    const auto it = sides.find(coords);
+    return it == sides.end() ? 0 : it->second;
+}
+
+bool CNavigationWalls::blocks(Coords from, Coords to) const { return (at(from) & direction(from, to)) != 0; }
+
+void CMap::setNavigationWalls(const std::vector<std::array<int, 5>> &walls) {
+    auto next = std::make_shared<CNavigationWalls>();
+    std::lock_guard lock(navigationMutex);
+    for (const auto &[x, y, z, otherX, otherY] : walls) {
+        const Coords rawFrom(x, y, z), rawTo(otherX, otherY, z);
+        const auto from = normalizeCoords(rawFrom), to = normalizeCoords(rawTo);
+        const auto side = CNavigationWalls::direction(from, to);
+        if (!side || side != CNavigationWalls::direction(rawFrom, rawTo))
+            throw std::invalid_argument("A navigation wall must separate adjacent cardinal cells within one map copy");
+        next->sides[from] |= side;
+        next->sides[to] |= CNavigationWalls::direction(to, from);
+    }
+    if (navigationWalls ? navigationWalls->sides == next->sides : walls.empty())
+        return;
+    navigationWalls = walls.empty() ? nullptr : std::move(next);
+    bumpNavigationRevision();
+    routingChanged();
+}
+
+std::uint8_t CMap::navigationWallsAt(Coords coords) const {
+    std::lock_guard lock(navigationMutex);
+    return navigationWalls ? navigationWalls->at(normalizeCoords(coords)) : 0;
+}
+
+bool CMap::isNavigationBlocked(Coords from, Coords to) const {
+    std::lock_guard lock(navigationMutex);
+    return navigationWalls && navigationWalls->blocks(normalizeCoords(from), normalizeCoords(to));
+}
+
 std::vector<Coords> CMap::getNavigationNeighbors(Coords coords, bool includeSelf) const {
     std::lock_guard lock(navigationMutex);
     coords = normalizeCoords(coords);
     auto neighbors = getAdjacentCoords(coords, includeSelf);
 
-    auto add_unique = [&neighbors, this](Coords candidate) {
+    auto add_unique = [&neighbors, this, coords](Coords candidate) {
         candidate = normalizeCoords(candidate);
+        if (navigationWalls && navigationWalls->blocks(coords, candidate))
+            return;
         if (std::ranges::find(neighbors, candidate) == neighbors.end()) {
             neighbors.push_back(candidate);
         }
@@ -1399,8 +1450,7 @@ bool CMap::addObjectWithoutEvents(const std::shared_ptr<CMapObject> &mapObject) 
         return false;
     }
     invalidateObjectSnapshot();
-    mapObjects.insert(std::make_pair(mapObject->getName(), mapObject));
-    mapObjectsCache.insert(std::make_pair(normalizeCoords(mapObject->getCoords()), mapObject->getName()));
+    registerObjectLocked(mapObject);
     bumpNavigationRevision();
     if (!mapObject->getCanStep())
         routingChanged(mapObject->getCoords());
@@ -1454,11 +1504,12 @@ vstd::task<void> CMap::removeObjectAsync(std::shared_ptr<CMapObject> mapObject) 
             co_return;
         }
         map->invalidateObjectSnapshot();
-        map->eraseObjectCoordinate(registered->first, object->getCoords());
+        const auto coords = map->indexedCoordsLocked(registered->first, object);
+        map->eraseObjectCoordinate(registered->first, coords);
         map->mapObjects.erase(registered);
         map->bumpNavigationRevision();
         if (!object->getCanStep()) {
-            map->routingChanged(object->getCoords());
+            map->routingChanged(coords);
         }
         map->recordDirectPropertyChanged("objects");
         lock.unlock();
@@ -1503,7 +1554,7 @@ vstd::task<void> CMap::removeObjectAsync(std::shared_ptr<CMapObject> mapObject) 
         }
         removalOwner.finish();
         try {
-            map->signal("objectChanged", object->getCoords());
+            map->signal("objectChanged", coords);
         } catch (...) {
             if (!failure) {
                 failure = std::current_exception();
@@ -1528,14 +1579,14 @@ bool CMap::removeObjectWithoutEvents(const std::shared_ptr<CMapObject> &mapObjec
         return false;
     }
 
-    const auto coords = mapObject->getCoords();
+    const auto coords = indexedCoordsLocked(map_object_it->first, mapObject);
     invalidateObjectSnapshot();
     eraseObjectCoordinate(map_object_it->first, coords);
     mapObjects.erase(map_object_it);
     mapObject->clearOwningMap(this->ptr<CMap>());
     bumpNavigationRevision();
     if (!mapObject->getCanStep())
-        routingChanged(mapObject->getCoords());
+        routingChanged(coords);
     recordDirectPropertyChanged("objects");
     signal("objectChanged", coords);
     return true;
@@ -1916,7 +1967,7 @@ vstd::task<void> CMap::moveOwnedAsync(std::shared_ptr<CMap> map, CMovementPresen
                 controller_ptr->interrupt(creature);
                 continue;
             }
-            if (!map->canStep(target)) {
+            if (map->isNavigationBlocked(current, target) || !map->canStep(target)) {
                 controller_ptr->interrupt(creature);
                 continue;
             }
@@ -1933,7 +1984,8 @@ vstd::task<void> CMap::moveOwnedAsync(std::shared_ptr<CMap> map, CMovementPresen
                 }
                 if (!canApplyDeferredMoveWork() || creature->getController() != controller_ptr ||
                     !is_active_creature(creature) || map->normalizeCoords(creature->getCoords()) != current ||
-                    !map->canStep(target) || (player_controller && player_controller->getMovementSuspended())) {
+                    map->isNavigationBlocked(current, target) || !map->canStep(target) ||
+                    (player_controller && player_controller->getMovementSuspended())) {
                     controller_ptr->interrupt(creature);
                     continue;
                 }
@@ -2151,6 +2203,57 @@ void CMap::setObjects(std::set<std::shared_ptr<CMapObject>> objects) {
     replaceObjectsLocked(objects);
 }
 
+void CMap::renameObject(CGameObject &object, std::string name) {
+    std::lock_guard lock(navigationMutex);
+    auto registered = mapObjects.find(object.name);
+    if (registered == mapObjects.end() || registered->second.get() != &object) {
+        object.name = std::move(name);
+        return;
+    }
+    if (name.empty() || name == "player" || object.name == "player" || mapObjects.contains(name)) {
+        vstd::logger::warning("Ignoring invalid registered object rename:", object.name, name);
+        return;
+    }
+
+    const auto renamed = registered->second;
+    const auto coords = normalizeCoords(renamed->getCoords());
+    invalidateObjectSnapshot();
+    auto entry = mapObjects.extract(registered);
+    entry.key() = name;
+    mapObjects.insert(std::move(entry));
+    const auto [first, last] = mapObjectsCache.equal_range(coords);
+    for (auto it = first; it != last; ++it) {
+        if (it->second == object.name)
+            it->second = name;
+    }
+    bool renamedEdge = false;
+    for (auto &edge : navigationEdges) {
+        if (edge.sourceObjectName == object.name) {
+            edge.sourceObjectName = name;
+            renamedEdge = true;
+        }
+    }
+    object.name = std::move(name);
+    bumpNavigationRevision();
+    if (renamedEdge)
+        routingChanged();
+    recordDirectPropertyChanged("objects");
+    renamed->recordDirectPropertyChanged("name");
+}
+
+Coords CMap::indexedCoordsLocked(const std::string &name, const std::shared_ptr<CMapObject> &object) const {
+    return name == "player" ? indexedPlayerCoords : object->getCoords();
+}
+
+void CMap::registerObjectLocked(const std::shared_ptr<CMapObject> &object) {
+    const auto name = object->getName();
+    const auto coords = object->getCoords();
+    mapObjects[name] = object;
+    mapObjectsCache.emplace(normalizeCoords(coords), name);
+    if (name == "player")
+        indexedPlayerCoords = coords;
+}
+
 void CMap::replaceObjectsLocked(const auto &objects) {
     invalidateObjectSnapshot();
     auto map = this->ptr<CMap>();
@@ -2167,8 +2270,7 @@ void CMap::replaceObjectsLocked(const auto &objects) {
             continue;
         }
         ob->setOwningMap(map);
-        mapObjects[ob->getName()] = ob;
-        mapObjectsCache.insert(std::make_pair(normalizeCoords(ob->getCoords()), ob->getName()));
+        registerObjectLocked(ob);
     }
     bumpNavigationRevision();
     routingChanged();
@@ -2230,6 +2332,11 @@ void CMap::objectMoved(const std::shared_ptr<CMapObject> &object, Coords _old, C
     if (!object) {
         return;
     }
+    const auto name = object->getName();
+    if (name == "player") {
+        _old = indexedPlayerCoords;
+        indexedPlayerCoords = _new;
+    }
     _old = normalizeCoords(_old);
     _new = normalizeCoords(_new);
     if (CPlaytestTrace::enabled() && _old != _new) {
@@ -2244,13 +2351,13 @@ void CMap::objectMoved(const std::shared_ptr<CMapObject> &object, Coords _old, C
     }
     auto range = mapObjectsCache.equal_range(_old);
     for (auto it = range.first; it != range.second;) {
-        if (it->second == object->getName())
+        if (it->second == name)
             it = mapObjectsCache.erase(it);
         else
             ++it;
     }
 
-    mapObjectsCache.insert(std::make_pair(_new, object->getName()));
+    mapObjectsCache.emplace(_new, name);
     bumpNavigationRevision();
     if (!object->getCanStep() && _old != _new) {
         routingChanged(_old);
@@ -2444,10 +2551,14 @@ Coords CMap::normalizeCoords(Coords coords) const {
 }
 
 std::vector<Coords> CMap::getAdjacentCoords(Coords coords, bool includeSelf) const {
+    const auto walls = navigationWallsAt(coords);
+    const auto origin = walls ? normalizeCoords(coords) : coords;
     std::vector<Coords> adjacent;
     adjacent.reserve(includeSelf ? 5 : 4);
     auto add = [&](Coords candidate) {
         candidate = normalizeCoords(candidate);
+        if (walls && (walls & CNavigationWalls::direction(origin, candidate)))
+            return;
         if (std::ranges::find(adjacent, candidate) == adjacent.end())
             adjacent.push_back(candidate);
     };

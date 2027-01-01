@@ -48,6 +48,8 @@ class CItem : public CMapObject, public CVisitable, public CWearable, public CUs
 
     void onLeave(std::shared_ptr<CGameEvent>) override;
 
+    bool isQuestEquipmentLocked();
+
     int getPower() const;
 
     void setPower(int value);

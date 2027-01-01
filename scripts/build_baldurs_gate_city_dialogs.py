@@ -84,17 +84,18 @@ def renderCallbacks(document):
     lines = []
     for quest in entries:
         key = upperFirst(quest["id"])
+        quest_id = json.dumps(quest["id"], ensure_ascii=False)
         lines += [
             f"        def canAccept{key}(self):",
-            f"            return self.canAcceptQuest({quest['id']!r})",
+            f"            return self.canAcceptQuest({quest_id})",
             "",
             f"        def accept{key}(self):",
-            f"            return self.acceptQuest({quest['id']!r})",
+            f"            return self.acceptQuest({quest_id})",
             "",
         ]
         for outcome in quest["outcomes"]:
             action = "quest" + key + upperFirst(outcome["id"])
-            arguments = repr(quest["id"]) + ", " + repr(outcome["id"])
+            arguments = quest_id + ", " + json.dumps(outcome["id"], ensure_ascii=False)
             lines += [
                 f"        def can{upperFirst(action)}(self):",
                 f"            return self.canQuestOutcome({arguments})",
@@ -107,16 +108,18 @@ def renderCallbacks(document):
     if isinstance(document, dict):
         for excursion in document.get("excursions", []):
             token = upperFirst(excursion["id"])
+            excursion_id = json.dumps(excursion["id"], ensure_ascii=False)
             lines += [
                 f"        def canExcursion{token}(self):",
-                f"            return self.canExcursion({excursion['id']!r})",
+                f"            return self.canExcursion({excursion_id})",
                 "",
             ]
             for choice in excursion["choices"]:
+                choice_id = json.dumps(choice["id"], ensure_ascii=False)
                 lines += [
                     "        @resumableHook",
                     f"        def excursion{token}{upperFirst(choice['id'])}(self):",
-                    f"            return (yield from self.excursionFlow({excursion['id']!r}, {choice['id']!r}))",
+                    f"            return (yield from self.excursionFlow({excursion_id}, {choice_id}))",
                     "",
                 ]
     return "\n".join(lines)
@@ -207,7 +210,8 @@ def renderStoreCallbacks(stores):
     lines = []
     for store_id, store in stores.items():
         token = storeToken(store_id)
-        lines += [f"        def canUseStore{token}(self):", f"            return self.canUseStore({store_id!r})", ""]
+        store_literal = json.dumps(store_id, ensure_ascii=False)
+        lines += [f"        def canUseStore{token}(self):", f"            return self.canUseStore({store_literal})", ""]
         for action, key, method, capability in (
             ("buy", "stock", "buyStock", 1),
             ("drink", "drinks", "buyDrink", 64),
@@ -218,18 +222,22 @@ def renderStoreCallbacks(stores):
             for index, _row in enumerate(store.get(key, [])):
                 lines += [
                     f"        def {action}Store{token}{index}(self):",
-                    f"            return self.{method}({store_id!r}, {index})",
+                    f"            return self.{method}({store_literal}, {index})",
                     "",
                 ]
         for index in range(4):
             if store.get("room_flags", 0) & (1 << index):
                 lines += [
                     f"        def restStore{token}{index}(self):",
-                    f"            return self.rest({store_id!r}, {index})",
+                    f"            return self.rest({store_literal}, {index})",
                     "",
                 ]
         if store.get("flags", 0) & 4:
-            lines += [f"        def identifyStore{token}(self):", f"            return self.identify({store_id!r})", ""]
+            lines += [
+                f"        def identifyStore{token}(self):",
+                f"            return self.identify({store_literal})",
+                "",
+            ]
     return "\n".join(lines)
 
 

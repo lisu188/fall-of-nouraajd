@@ -21,6 +21,7 @@ along with this program.  If not, see <https://www.gnu.org/licenses/>.
 #include "gui/CLayout.h"
 #include <algorithm>
 #include <string>
+#include <type_traits>
 #include <unordered_set>
 
 #include "core/CGame.h"
@@ -275,14 +276,14 @@ std::shared_ptr<CInteraction> CGameFightPanel::selectInteraction() {
 }
 
 vstd::task<std::shared_ptr<CInteraction>> CGameFightPanel::selectInteractionAsync() {
-    return [](std::shared_ptr<CGameFightPanel> self) -> vstd::task<std::shared_ptr<CInteraction>> {
-        auto choice = co_await self->selectActionAsync();
-        co_return choice.action;
-    }(this->ptr<CGameFightPanel>());
+    return awaitChoiceAsync<std::shared_ptr<CInteraction>>();
 }
 
-vstd::task<CGameFightPanel::Choice> CGameFightPanel::selectActionAsync() {
-    return [](std::shared_ptr<CGameFightPanel> self) -> vstd::task<Choice> {
+vstd::task<CGameFightPanel::Choice> CGameFightPanel::selectActionAsync() { return awaitChoiceAsync<Choice>(); }
+
+// Project the result inside the wait. Awaiting a second task would post a continuation even on immediate cancellation.
+template <typename Result> vstd::task<Result> CGameFightPanel::awaitChoiceAsync() {
+    return [](std::shared_ptr<CGameFightPanel> self) -> vstd::task<Result> {
         auto loop = vstd::event_loop<>::instance();
         if (!loop->isMainThread()) {
             co_await vstd::post(loop);
@@ -334,7 +335,11 @@ vstd::task<CGameFightPanel::Choice> CGameFightPanel::selectActionAsync() {
         auto ret = std::exchange(self->confirmed, Choice{});
         self->selected.reset();
         self->refreshEncounterViews();
-        co_return ret;
+        if constexpr (std::is_same_v<Result, Choice>) {
+            co_return ret;
+        } else {
+            co_return ret.action;
+        }
     }(this->ptr<CGameFightPanel>());
 }
 
@@ -488,7 +493,8 @@ std::string CGameFightPanel::getSelectionDetails(std::shared_ptr<CGui> gui) {
     auto target = enemy.lock();
     const bool selfTarget = action->getSelfTarget() || action->effectRoutesToCaster(action->getEffect());
     text += "\nTarget: " + (selfTarget ? std::string("Yourself") : target ? target->getLabel() : "No target");
-    text += "\nChoose Execute action to commit.";
+    if (action->getBlockReason(player).empty())
+        text += "\nChoose Execute action to commit.";
     return text;
 }
 
@@ -500,8 +506,7 @@ void CGameFightPanel::renderSelectionDetails(std::shared_ptr<CGui> gui, std::sha
 bool CGameFightPanel::canCommit(const std::shared_ptr<CCreature> &actor, const Choice &choice) const {
     const auto &[action, target] = choice;
     if (cancelled || !actor || !actor->isAlive() || !action || !target || !target->isAlive() ||
-        !actor->canPayManaCost(action->getManaCost()) || target != enemy.lock() ||
-        !std::ranges::contains(enemies, target))
+        target != enemy.lock() || !std::ranges::contains(enemies, target) || !action->getBlockReason(actor).empty())
         return false;
     return std::ranges::any_of(actor->getEffectiveInteractions(),
                                [&](const auto &candidate) { return CGameObject::sameInstance(candidate, action); });
@@ -524,8 +529,8 @@ void CGameFightPanel::executeSelectedAction(std::shared_ptr<CGui> gui) {
         actionMessage = "This action is no longer available.";
         return;
     }
-    if (!player->canPayManaCost(action->getManaCost())) {
-        actionMessage = action->getManaCost() < 0 ? "Invalid mana cost." : "Not enough mana.";
+    if (const auto reason = action->getBlockReason(player); !reason.empty()) {
+        actionMessage = reason;
         return;
     }
     confirmed = {action, target};

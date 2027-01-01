@@ -4404,6 +4404,72 @@ void test_fight_handler_reports_cancelled_closed_fight_panel() {
                 "panel cancellation should publish the cancelled status text");
 }
 
+void testFightPanelUsesTheTargetAtConfirmation() {
+    struct TargetProbe final : CInteraction {
+        std::shared_ptr<CCreature> recipient;
+        void performAction(std::shared_ptr<CCreature>, std::shared_ptr<CCreature> target) override {
+            recipient = std::move(target);
+        }
+    };
+    SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
+    SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
+    auto game = load_empty_game();
+    attachFightPanelGuiFixture(game);
+    auto player = add_test_player(game);
+    auto first = add_test_creature(game, "unitFirstTarget", 1, 0);
+    auto second = add_test_creature(game, "unitSecondTarget", 0, 1);
+    auto action = std::make_shared<TargetProbe>();
+    action->setGame(game);
+    action->setName("unitPlayerTargetProbe");
+    action->setTypeId("unitPlayerTargetProbe");
+    player->addAction(action);
+    auto controller = std::dynamic_pointer_cast<CPlayerFightController>(player->getFightController());
+    auto gui = game->getGui();
+    auto confirm = [&](auto changeAfterClick, bool shouldAct, const char *message) {
+        controller->start(player, first);
+        controller->setOpponents(player, {first, second});
+        auto panel = vstd::cast<CGameFightPanel>(gui->findChild("CGameFightPanel"));
+        expect_true(panel && panel->getEnemy() == first, "the fight must start on the first enemy");
+        if (!panel)
+            return;
+        action->recipient.reset();
+        action->setManaCost(1);
+        player->setMana(1);
+        auto pending = game->getContext()->spawnTask(controller->controlAsync(player, first));
+        vstd::event_loop<>::instance()->runReady();
+        expect_true(!pending.finished(), "player control must be waiting for input");
+        panel->enemiesCallback(gui, 1, second);
+        panel->interactionsCallback(gui, 0, action);
+        panel->executeSelectedAction(gui);
+        changeAfterClick(panel);
+        const auto mana = player->getMana();
+        expect_true(pumpHandlerUntil([&] { return pending.finished(); }) && pending.get() == shouldAct, message);
+        const auto expectedTarget = shouldAct ? second : nullptr;
+        expect_true(action->recipient == expectedTarget && controller->getConfirmedOpponent() == expectedTarget &&
+                        player->getMana() == mana - (shouldAct ? 1 : 0) &&
+                        controller->isCancelled(player, first) == !shouldAct,
+                    message);
+        controller->end(player, first);
+    };
+
+    confirm([&](const auto &panel) { panel->enemiesCallback(gui, 0, first); }, true,
+            "a later click must not redirect the confirmed action");
+    confirm([&](const auto &) { controller->setOpponents(player, {first}); }, false,
+            "an opponent leaving the fight must cancel the confirmed action");
+    confirm([&](const auto &) { controller->setOpponents(player, {}); }, false,
+            "clearing the last opponents must invalidate the confirmed action");
+    const auto hp = player->getHp();
+    confirm([&](const auto &) { player->setHp(0); }, false, "a defeated player must not execute a pending action");
+    player->setHp(hp);
+    confirm([&](const auto &) { action->setRequiresWeapon(true); }, false,
+            "an unarmed player must not spend a turn if the action now requires a weapon");
+    action->setRequiresWeapon(false);
+    confirm([&](const auto &) { player->setMana(0); }, false,
+            "an action that can no longer be paid for must not count as a turn");
+    confirm([&](const auto &) { player->setFightController(std::make_shared<CPlayerFightController>()); }, false,
+            "a replaced controller must not spend mana or attack on the player's behalf");
+}
+
 void test_player_fight_controller_returns_cancelled_when_attached_fight_panel_cancels() {
     SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "dummy");
     SDL_SetHint(SDL_HINT_RENDER_DRIVER, "software");
@@ -9428,6 +9494,7 @@ int main() {
         runTimedGuiCancellationTest("test_fight_handler_reports_cancelled_closed_fight_panel",
                                     test_fight_handler_reports_cancelled_closed_fight_panel);
     });
+    nativeTestProfile().run("testFightPanelUsesTheTargetAtConfirmation", testFightPanelUsesTheTargetAtConfirmation);
     nativeTestProfile().run("test_player_fight_controller_returns_cancelled_when_attached_fight_panel_cancels", [&] {
         runTimedGuiCancellationTest("test_player_fight_controller_returns_cancelled_when_attached_fight_panel_cancels",
                                     test_player_fight_controller_returns_cancelled_when_attached_fight_panel_cancels);

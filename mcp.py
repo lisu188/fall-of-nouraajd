@@ -2600,7 +2600,9 @@ class EngineMcpServer:
                     getattr(cls, "__name__", "") == "CPlayer" for cls in getattr(type(target), "__mro__", ())
                 )
                 if player_type and item.hasTag("quest"):
-                    return {"error": "equipItem rejected: player quest-tagged items cannot leave inventory"}
+                    get_flag = getattr(item, "getBoolProperty", None)
+                    if get_flag is None or get_flag("plugin_questEquippable") is not True:
+                        return {"error": "equipItem rejected: player quest-tagged items cannot leave inventory"}
             game_map = target.getMap()
             if game_map is None:
                 return {"error": f"{method} rejected: creature has no map"}

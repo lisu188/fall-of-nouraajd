@@ -44,7 +44,7 @@ std::shared_ptr<CPlayer> inventory_player(const std::shared_ptr<CGui> &gui) {
 
 std::shared_ptr<CItem> usable_item(std::shared_ptr<CGameObject> object) {
     auto item = vstd::cast<CItem>(object);
-    if (!item || item->hasTag(CTag::Quest)) {
+    if (!item || item->isQuestEquipmentLocked()) {
         return nullptr;
     }
     return item;
@@ -79,7 +79,7 @@ bool slot_exists(const std::shared_ptr<CGui> &gui, const std::string &slotName) 
 
 bool target_allows_drop(std::shared_ptr<CGameObject> object) {
     auto item = vstd::cast<CItem>(object);
-    return !item || !item->hasTag(CTag::Quest);
+    return !item || !item->isQuestEquipmentLocked();
 }
 bool drag_release_over_inventory_list(CGameInventoryPanel &panel, const std::shared_ptr<CGui> &gui) {
     if (!gui || !gui->hasDragSession()) {
@@ -292,7 +292,7 @@ void CGameInventoryPanel::updateActionAvailability(const std::shared_ptr<CGui> &
         {{"useSelected", !usingItem && ManagementActions::itemUseReason(player, bagItem).empty()},
          {"equipSelected", ManagementActions::equipReason(player, bagItem, slot).empty()},
          {"unequipSelected", player && equippedItem && player->hasEquipped(equippedItem) &&
-                                 !equippedItem->hasTag(CTag::Quest) && !equippedItem->hasTag(CTag::Cursed)}});
+                                 !equippedItem->isQuestEquipmentLocked() && !equippedItem->hasTag(CTag::Cursed)}});
 }
 
 bool CGameInventoryPanel::mouseEvent(std::shared_ptr<CGui> gui, SDL_EventType type, int button, int x, int y) {
@@ -360,8 +360,11 @@ std::string CGameInventoryPanel::getSelectionDetails(std::shared_ptr<CGui> gui) 
         }
     }
     if (item->hasTag(CTag::Quest)) {
-        text += "\nQuest item - kept for your journey.";
-    } else if (!inBag && item->hasTag(CTag::Cursed)) {
+        text += item->getBoolProperty("plugin_questUsable")
+                    ? "\nUsing this quest item successfully consumes it and prevents delivery."
+                    : "\nQuest item - kept for your journey.";
+    }
+    if (!inBag && item->hasTag(CTag::Cursed)) {
         text += "\nCursed - cannot be unequipped until the curse is lifted.";
     }
     if (inBag && item->hasTag(CTag::Heal) && player->getHp() >= player->getHpMax()) {
@@ -430,7 +433,7 @@ void CGameInventoryPanel::useSelected(std::shared_ptr<CGui> gui) {
 void CGameInventoryPanel::equipSelected(std::shared_ptr<CGui> gui) {
     auto player = inventory_player(gui);
     auto item = selectedInventory.lock();
-    if (!player || !item || !player->hasInInventory(item) || !player->canReleaseItem(item)) {
+    if (!player || !item || !player->hasInInventory(item) || item->isQuestEquipmentLocked()) {
         actionMessage = "Select equipment from your bag.";
         return;
     }
@@ -454,8 +457,8 @@ void CGameInventoryPanel::equipSelected(std::shared_ptr<CGui> gui) {
 void CGameInventoryPanel::unequipSelected(std::shared_ptr<CGui> gui) {
     auto player = inventory_player(gui);
     auto item = selectedEquipped.lock();
-    if (!player || !item || !player->canReleaseItem(item) || item->hasTag(CTag::Cursed)) {
-        actionMessage = "Select removable equipment. Quest and cursed items cannot be removed.";
+    if (!player || !item || item->isQuestEquipmentLocked() || item->hasTag(CTag::Cursed)) {
+        actionMessage = "Select removable equipment. Protected quest items and cursed items cannot be removed.";
         return;
     }
     auto slot = player->getSlotWithItem(item);

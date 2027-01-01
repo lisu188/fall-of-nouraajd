@@ -2082,6 +2082,8 @@ XVFB_GAMEPLAY_CHILD_TESTS = (
     "test_inventory_drag_close_or_modal_panel_cancels_without_equip",
     "test_inventory_equipped_selection_resets_inventory_selection",
     "test_inventory_quest_item_selection_is_inspection_only",
+    "testIdentifyScrollCanBeUsedFromInventory",
+    "testWearableQuestRewardRespectsCurseInInventory",
     "test_trade_grouped_sale_adds_copies_explicitly",
     "test_fight_quest_item_selection_is_inspection_only",
     "test_cave_loss_does_not_reopen_fight_panel",
@@ -8805,6 +8807,8 @@ class GameTest(unittest.TestCase):
         self.assertEqual(9, ritual_map.getTurn())
         self.assertTrue(store.contains("test", "camp"))
         self.assertTrue(store.get("test", "camp") == game_map)
+        self.assertEqual(coords_tuple(origin), coords_tuple(game_map.getLocationByName("player")))
+        self.assertIn(player, game_map.getObjectsAtCoords(origin))
         self.assertEqual(
             (ritual_map.getEntryX(), ritual_map.getEntryY(), ritual_map.getEntryZ()),
             coords_tuple(player.getCoords()),
@@ -8839,6 +8843,9 @@ class GameTest(unittest.TestCase):
         self.assertEqual(9, restored_map.getTurn())
         self.assertTrue(restored_map.getPlayer() == player)
         self.assertEqual(coords_tuple(return_target), coords_tuple(player.getCoords()))
+        self.assertEqual(coords_tuple(return_target), coords_tuple(restored_map.getLocationByName("player")))
+        self.assertNotIn(player, restored_map.getObjectsAtCoords(origin))
+        self.assertIn(player, restored_map.getObjectsAtCoords(return_target))
         self.assertEqual(1, count_player_objects(restored_map))
         self.assertEqual("Idle", scene_manager.getTransitionStateName())
 
@@ -14307,6 +14314,61 @@ class GameTest(unittest.TestCase):
             return True, json.dumps(report, sort_keys=True)
         finally:
             cleanup_save_slot(save_name)
+
+    def testSmallWeaponInstanceCannotOccupyBothHands(self):
+        g, _, player = load_game_map_with_player("test", "Warrior")
+        player.equipItem("0", None)
+        player.equipItem("1", None)
+        weapon = g.createObject("CSmallWeapon")
+        spare = g.createObject("CSmallWeapon")
+        bonus = g.createObject("CStats")
+        bonus.strength = 7
+        weapon.bonus = bonus
+        player.addItem(weapon)
+        player.addItem(spare)
+        strength = player.getStats().getNumericProperty("strength")
+        player.equipItem("0", weapon)
+        player.equipItem("1", weapon)
+        self.assertIs(weapon, player.getItemAtSlot("0"))
+        self.assertIsNone(player.getItemAtSlot("1"))
+        self.assertEqual(strength + 7, player.getStats().getNumericProperty("strength"))
+        self.assertNotIn(weapon, player.getItems())
+
+        player.equipItem("1", spare)
+        player.equipItem("1", weapon)
+        self.assertIs(spare, player.getItemAtSlot("1"))
+        self.assertNotIn(spare, player.getItems())
+        player.equipItem("0", None)
+        self.assertIn(weapon, player.getItems())
+        self.assertIs(spare, player.getItemAtSlot("1"))
+        self.assertEqual(strength, player.getStats().getNumericProperty("strength"))
+
+    def testIronThornCannotGiveTheSorcererNegativeResourceLimits(self):
+        g, _, player = load_game_map_with_player("test", "Sorcerer")
+        item = g.createObject("TheIronThorn")
+        player.addItem(item)
+        player.equipItem("0", item)
+        self.assertIs(item, player.getWeapon())
+        self.assertTrue(player.isAlive())
+        self.assertEqual((1, 1, 0, 0), (player.getHp(), player.getHpMax(), player.getMana(), player.getManaMax()))
+        player.equipItem("0", None)
+        self.assertIs(item, player.getWeapon(), "the curse must still bind the equipped weapon")
+
+    def testHolyMightExpiryRemovesTemporaryHealthAndMana(self):
+        game = load_game_module()
+        g, _, player = load_game_map_with_player("test", "Warrior")
+        baseline = (player.getHpMax(), player.getManaMax())
+        g.createObject("DrawUponHolyMight").onAction(player, player)
+        player.heal(0)
+        player.addMana(0)
+        self.assertGreater(player.getHp(), baseline[0])
+        self.assertGreater(player.getMana(), baseline[1])
+        effect = next(e for e in player.getEffects() if e.getTypeId() == "DrawUponHolyMightEffect")
+        for _ in range(effect.getTimeLeft() + 1):
+            game.CFightHandler.applyEffects(player)
+        self.assertNotIn(effect, player.getEffects())
+        self.assertEqual(baseline, (player.getHpMax(), player.getManaMax()))
+        self.assertEqual(baseline, (player.getHp(), player.getMana()))
 
     @game_test
     def test_cursed_items_cannot_be_unequipped_until_curse_lifted(self):
@@ -23817,6 +23879,54 @@ class XvfbGameplayProcessTest(unittest.TestCase):
         self.assertEqual(original_weapon, current_weapon)
         self.assertEqual(1, player.countItems("ChaosSword"))
 
+    def questInventorySession(self, map_name):
+        # Resolve the opening reader before attaching the GUI to exercise just the inventory controls.
+        g, game_map, player = load_game_map_with_player(map_name, "Warrior")
+        self.addCleanup(g.getContext().shutdown)
+        load_game_module().CGameLoader.loadGui(g)
+        pump_event_loop(5)
+        return g, game_map, player
+
+    def testIdentifyScrollCanBeUsedFromInventory(self):
+        g, game_map, player = self.questInventorySession("candlekeep")
+        scroll = g.createObject("candlekeepIdentifyScroll")
+        dagger = g.createObject("candlekeepDaggerPlusOne")
+        player.setItems({scroll, dagger})
+        self.assertTrue(scroll.hasTag("quest"))
+        self.assertTrue(dagger.getBoolProperty("plugin_candlekeepUnidentified"))
+        before = game_map.getNumericProperty("candlekeepIdentifications")
+        panel = open_panel_for_screenshot(self, g, "inventoryPanel", "CGameInventoryPanel")
+        inventory = find_list_view(panel, "inventoryCollection")
+        column, row, _ = find_visible_list_cell_by_type(inventory, g.getGui(), "candlekeepIdentifyScroll")
+        push_sdl_mouse_click(*list_cell_center(inventory, column, row))
+        pump_event_loop(3)
+        self.activateManagementAction(panel, g, "useSelected")
+        self.assertNotIn(scroll, player.getItems())
+        self.assertIn(dagger, player.getItems())
+        self.assertFalse(dagger.getBoolProperty("plugin_candlekeepUnidentified"))
+        self.assertEqual(before + 1, game_map.getNumericProperty("candlekeepIdentifications"))
+
+    def testWearableQuestRewardRespectsCurseInInventory(self):
+        g, _, player = self.questInventorySession("ninemarches")
+        reward = g.createObject("ninefoldCrown")
+        player.setItems({reward})
+        panel = open_panel_for_screenshot(self, g, "inventoryPanel", "CGameInventoryPanel")
+        inventory = find_list_view(panel, "inventoryCollection")
+        column, row, _ = find_visible_list_cell_by_type(inventory, g.getGui(), "ninefoldCrown")
+        push_sdl_mouse_click(*list_cell_center(inventory, column, row))
+        pump_event_loop(3)
+        self.activateManagementAction(panel, g, "equipSelected")
+        self.assertIs(reward, player.getItemAtSlot("2"))
+        self.assertNotIn(reward, player.getItems())
+        self.activateManagementAction(panel, g, "unequipSelected")
+        self.assertIs(reward, player.getItemAtSlot("2"))
+        reward.removeTag("cursed")
+        pump_event_loop(3)
+        self.activateManagementAction(panel, g, "unequipSelected")
+        self.assertIn(reward, player.getItems())
+        self.assertIsNone(player.getItemAtSlot("2"))
+        self.assertTrue(reward.hasTag("quest"))
+
     def test_inventory_quest_item_selection_is_inspection_only(self):
         game, g, _, player = create_xvfb_gameplay_session(self, map_name="nouraajd")
         quest_item = g.createObject("letterToBeren")
@@ -27622,8 +27732,14 @@ runpy.run_path("test.py", run_name="__main__")
         return_target = types.SimpleNamespace(x=2, y=1, z=0)
         player = Mock()
         player.isPlayer.return_value = True
-        player.getCoords.return_value = origin
+
+        def placePlayer(game_map, position):
+            player.getCoords.return_value = position
+            game_map.getLocationByName.side_effect = {"player": position}.get
+            game_map.getObjectsAtCoords.side_effect = lambda coords: [player] if coords == position else []
+
         original_map = Mock(mapName="test")
+        placePlayer(original_map, origin)
         original_map.getTurn.return_value = 9
         original_map.getBoolProperty.return_value = True
         original_map.getPlayer.return_value = player
@@ -27634,10 +27750,12 @@ runpy.run_path("test.py", run_name="__main__")
         ritual_map.getEntryY.return_value = entry.y
         ritual_map.getEntryZ.return_value = entry.z
         state = {"map": original_map, "request": None, "time": 0.0}
-        store = Mock()
-        store.contains.return_value = True
-        store.get.return_value = original_map
-        store.size.return_value = 1
+        retained = {}
+        store = types.SimpleNamespace(
+            contains=lambda name, key: (name, key) in retained,
+            get=lambda name, key: retained.get((name, key)),
+            size=lambda: len(retained),
+        )
         scene_manager = Mock()
         scene_manager.isTransitionPending.side_effect = lambda: state["request"] is not None
         scene_manager.getTransitionStateName.side_effect = lambda: "TransitionPending" if state["request"] else "Idle"
@@ -27655,15 +27773,26 @@ runpy.run_path("test.py", run_name="__main__")
             request = state["request"]
             self.assertIsNotNone(request)
             state["time"] += 3.0
-            state["map"] = ritual_map if request.targetMap == "ritual" else original_map
-            player.getCoords.return_value = entry if request.targetMap == "ritual" else request.targetCoords
+            if request.retainSourceMap:
+                source = state["map"]
+                key = request.sourceInstanceId if request.sourceInstanceId is not None else request.returnAnchor
+                retained[(source.mapName, key)] = source
+            if request.reuseLoadedMap:
+                key = request.targetInstanceId if request.targetInstanceId is not None else request.returnAnchor
+                state["map"] = retained[(request.targetMap, key)]
+            else:
+                self.assertEqual("ritual", request.targetMap)
+                state["map"] = ritual_map
+            placePlayer(state["map"], entry if request.targetMap == "ritual" else request.targetCoords)
             state["request"] = None
 
         g.requestMapTransition.side_effect = requestTransition
         loop = Mock()
         loop.run.side_effect = completeTransition
         game = types.SimpleNamespace(
-            CMapTransitionRequest=types.SimpleNamespace,
+            CMapTransitionRequest=lambda: types.SimpleNamespace(
+                sourceInstanceId=None, targetInstanceId=None, retainSourceMap=False, reuseLoadedMap=False
+            ),
             event_loop=types.SimpleNamespace(instance=lambda: loop),
         )
         result = unittest.TestResult()
@@ -27676,6 +27805,11 @@ runpy.run_path("test.py", run_name="__main__")
         ):
             GameTest("test_explicit_transition_request_round_trips_persistent_session").run(result)
         self.assertTrue(result.wasSuccessful(), result.failures + result.errors)
+        self.assertEqual({("test", "camp"): original_map, ("ritual", "shrine"): ritual_map}, retained)
+        self.assertEqual(entry, ritual_map.getLocationByName("player"))
+        self.assertEqual(return_target, original_map.getLocationByName("player"))
+        self.assertNotIn(player, original_map.getObjectsAtCoords(origin))
+        self.assertIn(player, original_map.getObjectsAtCoords(return_target))
         self.assertEqual(2, loop.run.call_count)
         self.assertEqual(6.0, state["time"])
         sleep.assert_not_called()
