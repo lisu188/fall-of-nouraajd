@@ -31,9 +31,23 @@ The city now uses all twelve terrain materials. The explicit decisions for all 2
 one of the 203 interiors and underground areas, are recorded in `baldurs_gate_city_floor_materials.json`.
 The manifest distinguishes 53 classic-guide location/floor identities from the chosen artistic materials.
 Unidentified ordinary interiors receive a neutral wooden floor without inventing a building identity.
-The palace, temples and Sorcerous Sundries use marble; civic/trading premises use flagstone; the maze and
-final temple use worn dungeon paving; the Undercity uses earth; and the three sewer areas use wet masonry.
-These are visual adaptations, not claims about original BG1 TIS or WED pixels.
+The palace, temples and Sorcerous Sundries use marble. Civic and trading premises use flagstone. The
+Maze and final temple use worn dungeon paving, the Undercity uses earth and the sewers use wet masonry.
+
+Seven areas use a second ground texture where a distinct walkable search value dominates the cell.
+The existing projection breaks ties by the lowest value. The manifest records each choice under
+`floorAccents`. The table describes artistic choices for this engine. Original BG1 artwork remains unverified.
+
+| Area | Raw value | Accent | Cells |
+| --- | --- | --- | ---: |
+| Undercellar (AR0112) | 7 | Flagstone paving | 231 |
+| Undercity (AR0123) | 7 | Worn dungeon paving | 111 |
+| Final temple (AR0125) | 5 | Marble | 9 |
+| Thieves' Guild (AR0153) | 5 | Flagstone paving | 23 |
+| West, central and east sewers (AR0224–AR0226) | 9 | Wooden flooring | 4, 7 and 4 |
+
+The same raw value can serve different rooms. These accents reuse existing textures. Water retains
+its separate rule, and movement still uses the original walkable and blocked cell masks.
 
 Outdoor grass, earth, boardwalk and water accents follow the dominant raw search-map samples in each
 already projected native cell. Source value 12 also supplies water appearances in already blocked cells.

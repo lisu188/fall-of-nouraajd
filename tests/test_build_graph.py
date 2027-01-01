@@ -107,6 +107,36 @@ class ProductionGraphConfigurationTest(unittest.TestCase):
                     copy = root / name.removeprefix("res/")
                     self.assertEqual((root / name).read_bytes(), copy.read_bytes())
 
+    @unittest.skipUnless(shutil.which("cmake") and shutil.which("ninja"), "CMake and Ninja are required")
+    def testIncrementalBuildDiscoversNewGameSources(self):
+        cmake = (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")
+        sources = re.search(r"^file\(GLOB_RECURSE\s+GAME_SRC\s+[^)]*\)", cmake, re.MULTILINE)
+        self.assertIsNotNone(sources)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            panel = root / "src/gui/panel"
+            panel.mkdir(parents=True)
+            (panel / "existing.cpp").touch()
+            (root / "CMakeLists.txt").write_text(
+                "cmake_minimum_required(VERSION 3.28)\n"
+                "project(source_graph LANGUAGES NONE)\n"
+                f"{sources[0]}\n"
+                'file(WRITE "${CMAKE_BINARY_DIR}/sources.txt" "${GAME_SRC}")\n',
+                encoding="utf-8",
+            )
+            build = root / "build"
+            configured = runConfigure(root, build)
+            self.assertEqual(configured.returncode, 0, configured.stdout + configured.stderr)
+            manifest = build / "sources.txt"
+            self.assertIn("existing.cpp", manifest.read_text(encoding="utf-8"))
+            (panel / "newPanel.cpp").touch()
+            (panel / "newPanel.h").touch()
+            rebuilt = subprocess.run(["cmake", "--build", str(build)], capture_output=True, text=True, timeout=60)
+            self.assertEqual(rebuilt.returncode, 0, rebuilt.stdout + rebuilt.stderr)
+            updated = manifest.read_text(encoding="utf-8")
+            self.assertIn("newPanel.cpp", updated)
+            self.assertIn("newPanel.h", updated)
+
     def testProjectedGraphKeepsNestedTestSourcesOutsideTheTemporaryRoot(self):
         projected = projectBuildGraph((ROOT / "CMakeLists.txt").read_text(encoding="utf-8"))
         self.assertIn(

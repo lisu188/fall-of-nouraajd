@@ -148,6 +148,8 @@ std::string CTooltipHandler::buildAbilityDetails(const std::shared_ptr<CInteract
         } else if (!actor->canPayManaCost(action->getManaCost())) {
             const auto shortfall = std::int64_t{action->getManaCost()} - actor->getMana();
             vstd::add_line(text, "Unavailable: Needs " + std::to_string(shortfall) + " more mana.");
+        } else if (const auto reason = action->getBlockReason(actor); !reason.empty()) {
+            vstd::add_line(text, std::string(reason));
         } else {
             vstd::add_line(text, "Available in combat. Select a living enemy to execute.");
         }

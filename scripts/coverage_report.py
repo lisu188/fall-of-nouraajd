@@ -297,6 +297,9 @@ def main():
     reports = collect_gcov_reports(build_dir, args.jobs, args.gcov_timeout, args.gcov_executable)
     merged = merge_line_counts(root, reports, include_prefixes)
     summary, covered_lines, total_lines, total_percentage = summarize(root, merged)
+    if total_lines == 0:
+        print("ERROR: no eligible instrumented lines found. Check the inputs and source roots.", file=sys.stderr)
+        return 2
 
     write_text_report(report_dir / "coverage.txt", summary, covered_lines, total_lines, total_percentage)
     write_html_report(report_dir / "coverage.html", summary, covered_lines, total_lines, total_percentage)

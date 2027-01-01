@@ -387,6 +387,9 @@ class CMap : public CGameObject {
                                            CMovementPresentation presentation = {});
 
     void replaceObjectsLocked(const auto &objects);
+    void registerObjectLocked(const std::shared_ptr<CMapObject> &object);
+    Coords indexedCoordsLocked(const std::string &name, const std::shared_ptr<CMapObject> &object) const;
+    void renameObject(CGameObject &object, std::string name);
     std::unordered_map<std::string, std::shared_ptr<CMapObject>> mapObjects;
     struct ObjectSnapshot;
     struct SimulationSnapshot;
@@ -403,6 +406,8 @@ class CMap : public CGameObject {
 
     // Derived from mapObjects. Checked replacement rebuilds this index using normalized coordinates.
     std::unordered_multimap<Coords, std::string> mapObjectsCache;
+    // Retained maps share the player instance, but each map owns its indexed position.
+    Coords indexedPlayerCoords{};
 
     std::unordered_map<Coords, std::shared_ptr<CTile>> tiles;
     std::vector<CNavigationEdge> navigationEdges;

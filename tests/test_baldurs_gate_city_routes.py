@@ -2345,11 +2345,26 @@ class BaldursGateCityRoutesTest(unittest.TestCase):
         from types import SimpleNamespace
 
         name = "cityCampaignNpc13"
-        for fault in (None, "earlyJoin", "changedKit", "orphan", "duplicate", "restoredItem", "lostAlly"):
+        for fault in (
+            None,
+            "earlyJoin",
+            "changedKit",
+            "orphan",
+            "duplicate",
+            "restoredItem",
+            "lostAlly",
+            "renamedType",
+            "duplicateName",
+            "healed",
+            "readerChangedQuantity",
+            "temporaryEquipmentLoss",
+        ):
             with self.subTest(fault=fault):
                 item = {"name": "backpackItem", "plugin_citySourceItem": "DART02", "plugin_cityQuantity": 3}
                 hero = {"items": [], "affiliation": "ally"}
                 actor = {"items": [item], "affiliation": "guest", "npc": True, "label": "Quayle"}
+                equipped = {"rightHand": {"name": "retainedWeapon", "plugin_citySourceItem": "SW1H01"}}
+                actor["equipped"] = equipped
                 clock = {"plugin_cityRoster": "[]"}
                 panels, saves, receipts = [], [], {}
                 objects = {"cityClock": clock, name: actor}
@@ -2364,9 +2379,11 @@ class BaldursGateCityRoutesTest(unittest.TestCase):
                     if method == "isPlayer":
                         return owner is hero
                     if method == "getHp":
-                        return 17
+                        return owner.get("hp", 17)
+                    if method == "getTypeId":
+                        return owner.get("typeId", "cityItemDart02")
                     if method == "getEquipped":
-                        return {}
+                        return owner.get("equipped", {})
                     self.assertIn(
                         method, {"getStringProperty", "getBoolProperty", "getNumericProperty", "getObjectProperty"}
                     )
@@ -2386,10 +2403,15 @@ class BaldursGateCityRoutesTest(unittest.TestCase):
                         clock["plugin_cityRoster"] = json.dumps([name])
                         clock["plugin_cityCompanion_" + name] = actor
                     if action == "inspectCompanion":
-                        self.assertEqual(["DART02 x3"], kwargs["reader_lines"])
+                        self.assertCountEqual(["DART02 x3", "SW1H01 x1"], kwargs["reader_lines"])
+                        if fault == "readerChangedQuantity":
+                            item["plugin_cityQuantity"] = 4
                     if action == "takeCompanionItem":
                         self.assertEqual(item["name"], kwargs["selected_id"])
+                        item["plugin_cityQuantity"] = 3
                         hero["items"].append(actor["items"].pop())
+                        if fault == "temporaryEquipmentLoss":
+                            actor["equipped"] = {}
                     return {"action": action}
 
                 def reload(label):
@@ -2402,6 +2424,13 @@ class BaldursGateCityRoutesTest(unittest.TestCase):
                     if label == "city-before-companion-inventory" and fault == "orphan":
                         clock["plugin_cityCompanion_" + name] = None
                     if label == "city-after-companion-item-transfer":
+                        actor["equipped"] = equipped
+                        if fault == "renamedType":
+                            item["typeId"] = "cityItemDart03"
+                        if fault == "duplicateName":
+                            hero["items"].append({"name": item["name"]})
+                        if fault == "healed":
+                            actor["hp"] = 18
                         if fault == "duplicate":
                             clock["plugin_cityRoster"] = json.dumps([name, name])
                         if fault == "lostAlly":
@@ -2471,6 +2500,166 @@ class BaldursGateCityRoutesTest(unittest.TestCase):
                 spent += row["price"]
         self.assertEqual(49, 1000 - spent)
 
+    def testExcursionsPresentTheirOwnReadersAndPreserveEveryChoiceAcrossReload(self):
+        cases = {case.id: case for case in routes.CASES if case.id.startswith("baldurs-gate-excursion-")}
+        document = json.loads((ROOT / "tests/fixtures/baldurs_gate_city_quests.json").read_text(encoding="utf-8"))
+        self.assertEqual(7, len(cases))
+        for excursion in document["excursions"]:
+            for choice in excursion["choices"]:
+                key, option = excursion["id"], choice["id"]
+                with self.subTest(key=key, option=option):
+                    case = cases["baldurs-gate-excursion-" + key + "-" + option]
+                    self.assertTrue(case.isolated_gui)
+                    self.assertEqual(("baldursGate.excursion." + key + "." + option,), case.branches)
+                    driver = mock.Mock(test=self, case=case)
+                    planner = routes.QuestRoute(driver)
+                    planner.reply(
+                        "giverDialog", "accept" + routes.upperFirst(excursion["quest"]), quest=excursion["quest"]
+                    )
+                    driver.chooseUi.assert_called_once_with(
+                        "giverDialog", "accept" + routes.upperFirst(excursion["quest"]), immediate=True
+                    )
+                    driver.choose.assert_not_called()
+                    self.replayExcursion(excursion, choice, case)
+
+    def testExcursionCreditRejectsLostOrDuplicatedState(self):
+        cases = {case.id: case for case in routes.CASES}
+        data = json.loads((ROOT / "tests/fixtures/baldurs_gate_city_quests.json").read_text(encoding="utf-8"))
+        for key, option, mutation in (
+            ("nester", "recover", "swapItem"),
+            ("algernon", "steal", "stolen"),
+            ("algernon", "kill", "standing"),
+            ("algernon", "kill", "reputation"),
+            ("nester", "later", "time"),
+            ("sil", "kill", "flag"),
+            ("sil", "spare", "choice"),
+            ("sil", "spare", "stage"),
+            ("algernon", "later", "offer"),
+            ("nester", "recover", "duplicate"),
+        ):
+            with self.subTest(key=key, option=option, mutation=mutation):
+                excursion = next(row for row in data["excursions"] if row["id"] == key)
+                choice = next(row for row in excursion["choices"] if row["id"] == option)
+                case = cases["baldurs-gate-excursion-" + key + "-" + option]
+                self.replayExcursion(excursion, choice, case, mutation)
+
+    def testAlgernonShortfallUsesTheHumanWarriorBeforeDeferring(self):
+        plan = {case.id: case for case in routes.CASES}
+        name = "baldurs-gate-algernon-agility-shortfall"
+        self.assertIn(name, plan)
+        case = plan[name]
+        self.assertTrue(case.isolated_gui)
+        self.assertEqual((("Warrior",), "humanRace"), (case.classes, case.race))
+        expected = "baldursGate.excursion.algernon.insufficientAgility"
+        self.assertEqual((expected, "baldursGate.excursion.algernon.later"), case.branches)
+        prefix = "res/maps/baldursGate/script.py:BaldursGateDialog."
+        for callback in ("canExcursionAlgernon", "excursionAlgernonSteal"):
+            self.assertIn(expected, routes.SOURCE_BRANCHES[prefix + callback])
+        document = json.loads((ROOT / "tests/fixtures/baldurs_gate_city_quests.json").read_text(encoding="utf-8"))
+        excursion = next(row for row in document["excursions"] if row["id"] == "algernon")
+        choice = next(row for row in excursion["choices"] if row["id"] == "later")
+        self.replayExcursion(excursion, choice, case, shortfall=True)
+
+    def replayExcursion(self, excursion, choice, case, mutation=None, *, shortfall=False):
+        d = mock.Mock(test=self, case=case, player="hero")
+        key, option, quest = excursion["id"], choice["id"], excursion["quest"]
+        pending = choice.get("pending", False)
+        numbers = {"plugin_cityTicks": 81, "plugin_cityStanding": 1, "plugin_cityReputation": 10}
+        flags, items, strings = {}, {}, {"plugin_cityQuest_" + quest: "active"}
+        d.coords.return_value = (1, 2, 3)
+        d.number.side_effect = lambda name: numbers.get(name, 0)
+        d.flag.side_effect = lambda name: flags.get(name, False)
+        d.string.side_effect = lambda name: strings.get(name, "")
+        d.condition.side_effect = lambda *_: not flags.get("plugin_cityExcursion_" + key)
+        d.questNames.side_effect = lambda completed=False: (
+            [] if completed else ["city" + routes.upperFirst(quest) + "Quest"]
+        )
+        d.gold.return_value = 1000
+
+        def call(owner, method, *args):
+            if method == "getStats":
+                return "stats"
+            if method == "getItems":
+                return list(items)
+            if method == "getEquipped":
+                return {}
+            if owner == "hero" and args == ("exp",):
+                return 10000
+            if owner == "stats" and args == ("agility",):
+                return 15 if shortfall else 16
+            if method == "getUiHistory":
+                return json.dumps(["You cannot carry out that plan with your present skills."])
+            if method == "getName":
+                return owner
+            if method == "getTypeId":
+                return routes.sourceItemId(items[owner]["plugin_citySourceItem"])
+            return items[owner][args[0]]
+
+        def respond(*_args, **_kwargs):
+            if not pending:
+                numbers["plugin_cityTicks"] += excursion["hours"] * 50
+                for field in ("plugin_cityStanding", "plugin_cityReputation"):
+                    numbers[field] += choice.get("crime", 0)
+                strings["plugin_cityExcursionChoice_" + key] = option
+                flags["plugin_cityExcursion_" + key] = True
+                flags.update({"plugin_cityFlag_" + k: v for k, v in choice.get("flags", {}).items()})
+                for item in choice.get("items", []):
+                    items["new-item"] = {
+                        "plugin_citySourceItem": item["item"],
+                        "plugin_cityQuantity": 1,
+                        "plugin_citySourceFlags": item["flags"],
+                        "plugin_cityStolen": option == "steal",
+                    }
+            return {"kind": "nativeReader", "title": excursion["title"], "body": choice["text"]}
+
+        def reload(_label):
+            if mutation == "swapItem":
+                items["replacement"] = items.pop("new-item")
+            elif mutation == "duplicate":
+                items["extra"] = dict(items["new-item"])
+            elif mutation == "stolen":
+                items["new-item"]["plugin_cityStolen"] = False
+            elif mutation in ("standing", "reputation", "time"):
+                numbers["plugin_city" + {"time": "Ticks"}.get(mutation, mutation.title())] += 1
+            elif mutation == "flag":
+                flags["plugin_cityFlag_excursionSilResolved"] = False
+            elif mutation == "choice":
+                strings["plugin_cityExcursionChoice_" + key] = "kill"
+            elif mutation == "stage":
+                strings["plugin_cityQuest_" + quest] = "complete"
+            elif mutation == "offer":
+                d.condition.side_effect = None
+                d.condition.return_value = False
+
+        d.call.side_effect, d.chooseUi.side_effect, d.saveAndReload.side_effect = call, respond, reload
+        d.choose.side_effect = respond
+        d.check.side_effect = lambda _branch, condition, **_evidence: self.assertTrue(condition)
+        with (
+            mock.patch.object(routes, "start"),
+            mock.patch.object(routes, "read", return_value={"excursions": [excursion]}),
+            mock.patch.object(routes, "QuestRoute") as planner,
+        ):
+            planner.return_value.actorName.return_value = "giver"
+            planner.return_value.accept.return_value = {"kind": "nativeImmediate"}
+            if mutation:
+                with self.assertRaises(AssertionError):
+                    case.run(d)
+                d.saveAndReload.assert_called_once()
+                return
+            case.run(d)
+        planner.return_value.accept.assert_called_once_with(quest)
+        d.choose.assert_not_called()
+        d.saveAndReload.assert_called_once()
+        expected = mock.call(
+            "giverDialog",
+            "excursion" + routes.upperFirst(key) + routes.upperFirst(option),
+            reader_title=excursion["title"],
+            reader_lines=choice["text"].splitlines(),
+        )
+        refusal = [mock.call("giverDialog", "excursionAlgernonSteal", immediate=True)] if shortfall else []
+        self.assertEqual(refusal + [expected] * (2 if pending else 1), d.chooseUi.call_args_list)
+        self.assertEqual([(branch, True) for branch in case.branches], [row.args for row in d.check.call_args_list])
+
     def testInventorySelectionCallbacksHaveExplicitIsolatedNativePlans(self):
         cases = {case.id: case for case in routes.CASES if case.isolated_gui}
         inventory_ids = {
@@ -2533,6 +2722,16 @@ class BaldursGateCityRoutesTest(unittest.TestCase):
                 "baldurs-gate-scar-audience-killed",
             }
             | {"baldurs-gate-tick-" + outcome for outcome in routes.TICK_REPLIES}
+            | {
+                "baldurs-gate-algernon-agility-shortfall",
+                "baldurs-gate-excursion-nester-recover",
+                "baldurs-gate-excursion-nester-later",
+                "baldurs-gate-excursion-algernon-steal",
+                "baldurs-gate-excursion-algernon-kill",
+                "baldurs-gate-excursion-algernon-later",
+                "baldurs-gate-excursion-sil-kill",
+                "baldurs-gate-excursion-sil-spare",
+            }
             | {case.id for case in routes.sevenSunsWarningCases()}
             | {case.id for case in routes.sevenSunsMerchantCases()}
             | {case.id for case in routes.generatedQuestCases() if case.isolated_gui}

@@ -1,4 +1,4 @@
-# Copyright (C) 2026 Andrzej Lis
+# Copyright (C) 2026-2027 Andrzej Lis
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Actual bounded custody callbacks over compact doubles; no native/save/parity evidence."""
 
@@ -236,6 +236,9 @@ class CompactMap(NativeObject):
     def getObjects(self):
         return set(self.objects.values())
 
+    def setNavigationWalls(self, walls):
+        self.navigationWalls = walls
+
     def setViewAreas(self, areas):
         self.viewAreas = areas
 
@@ -471,7 +474,9 @@ class BaldursGateCustodySourceTest(unittest.TestCase):
                 guard = m.installCustody()
                 effect = NativeEffect()
                 effect.kind = kind
-                effect.properties.update(timeLeft=duration, plugin_cityCharmArea=area, plugin_cityCharmExpiresAt=deadline)
+                effect.properties.update(
+                    timeLeft=duration, plugin_cityCharmArea=area, plugin_cityCharmExpiresAt=deadline
+                )
                 holder = m.player if other_owner else guard
                 holder.properties["effects"] = [effect]
                 m.world.setNumericProperty("plugin_cityTicks", 20)
@@ -687,7 +692,15 @@ class BaldursGateCustodySourceTest(unittest.TestCase):
         initial = quest.getObjective()
         self.assertIn("Flaming Fist patrols", quest.getHint())
         self.assertNotIn("cell", quest.getHint())
-        for phrase in ("charmed guard", "surrendered", "refused arrest", "Neb says", "Shar-Teel", "claims his place", "hang"):
+        for phrase in (
+            "charmed guard",
+            "surrendered",
+            "refused arrest",
+            "Neb says",
+            "Shar-Teel",
+            "claims his place",
+            "hang",
+        ):
             self.assertEqual(1, initial.count(phrase))
         # Surviving original and legacy identities still address the same journal entry.
         m.owner.journal(26843)
@@ -1428,7 +1441,12 @@ class BaldursGateCustodySourceTest(unittest.TestCase):
         self.assertEqual(name, actor.getTypeId())
 
     def testFreshEscortReceivesItsInitialHealthOnlyWhenAddedToTheMap(self):
-        for health, level, heals, succeeds in ((0, 0, True, True), (0, 1, True, False), (-1, 0, True, False), (0, 0, False, False)):
+        for health, level, heals, succeeds in (
+            (0, 0, True, True),
+            (0, 1, True, False),
+            (-1, 0, True, False),
+            (0, 0, False, False),
+        ):
             with self.subTest(health=health, level=level, heals=heals):
                 m = Fixture()
                 name = self.freshCustodyEscort(m)
@@ -1454,6 +1472,7 @@ class BaldursGateCustodySourceTest(unittest.TestCase):
                 else:
                     self.assertIsInstance(error, m.owner.CustodyBindingChanged)
                     self.assertIsNone(m.owner.getObjectProperty("plugin_cityActor_" + name))
+
     def testOnlyFreshLevelZeroEscortCanAwaitInitialHealth(self):
         for hp, level, registered_hp in ((0, 0, 10), (0, 0, 0), (0, 1, 10), (-1, 0, 10)):
             with self.subTest(hp=hp, level=level, registered_hp=registered_hp):

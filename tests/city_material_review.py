@@ -56,6 +56,15 @@ REVIEWED_VARIANTS = (
 )
 ROCK_AREAS = frozenset("AR0123 AR0146 AR0224 AR0225 AR0226".split())
 SEWERS = frozenset("AR0224 AR0225 AR0226".split())
+REVIEWED_FLOOR_ACCENTS = {
+    "AR0112": (7, "flagstonePaving"),
+    "AR0123": (7, "dungeonFlagstone"),
+    "AR0125": (5, "marbleFloor"),
+    "AR0153": (5, "flagstonePaving"),
+    "AR0224": (9, "woodenFloor"),
+    "AR0225": (9, "woodenFloor"),
+    "AR0226": (9, "woodenFloor"),
+}
 BASES = {
     6: {
         "class": "CTile",
@@ -150,6 +159,8 @@ def reviewedMaterialCells():
                         material = "streetCobble"
                 else:
                     material = "sewerWater" if area_id in SEWERS and dominant in (6, 11) else assignments[area_id]
+                    if area_id in REVIEWED_FLOOR_ACCENTS and dominant == REVIEWED_FLOOR_ACCENTS[area_id][0]:
+                        material = REVIEWED_FLOOR_ACCENTS[area_id][1]
                 index = (y + row) * 224 + x + column
                 old_cells[level][index], expected[level][index] = base, gids[base, material]
     for level, cells in old_cells.items():

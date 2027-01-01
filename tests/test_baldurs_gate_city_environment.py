@@ -14,6 +14,7 @@ from unittest.mock import patch
 from scripts import build_baldurs_gate_city as builder
 from tests.city_material_review import (
     REVIEWED_AREA_MATERIALS,
+    REVIEWED_FLOOR_ACCENTS,
     normalizeFloorMaterials,
     reviewedMaterialCells,
     reviewedRecipes,
@@ -130,6 +131,7 @@ def normalizeDoorAnimations(config):
             raise ValueError("Unexpected reviewed City door: " + name)
         props["animation"] = "images/misc/closed_door"
 
+
 def normalizeEnvironmentAnimations(config):
     for name, (current, original) in reviewedEnvironmentAnimations().items():
         if config[name]["properties"].get("animation") != current:
@@ -157,7 +159,11 @@ class BaldursGateCityEnvironmentTest(unittest.TestCase):
         )
         self.assertEqual(
             {"images/interactions/closedDoor.png", "images/interactions/openDoor.png"},
-            {row["path"] for row in self.document["assets"] if row["path"] in {"images/interactions/closedDoor.png", "images/interactions/openDoor.png"}},
+            {
+                row["path"]
+                for row in self.document["assets"]
+                if row["path"] in {"images/interactions/closedDoor.png", "images/interactions/openDoor.png"}
+            },
         )
         model = CityModel(agility=18)
         model.resources.update(self.config)
@@ -352,6 +358,41 @@ class BaldursGateCityEnvironmentTest(unittest.TestCase):
         self.assertEqual(
             {"maps/baldursGate/images/tiles/" + material for material in REVIEWED_TILE_ASSETS}, active_tiles
         )
+
+    def testUndergroundAndGuildAccentsStayOnTheirSourceCells(self):
+        manifest = readJson(ROOT / "docs/art/baldurs_gate_city_floor_materials.json")
+        accents = {key: row["floorAccents"] for key, row in manifest["areas"].items() if "floorAccents" in row}
+        expected_counts = {
+            "AR0112": 231,
+            "AR0123": 111,
+            "AR0125": 9,
+            "AR0153": 23,
+            "AR0224": 4,
+            "AR0225": 7,
+            "AR0226": 4,
+        }
+        layers = {
+            int(row["properties"]["level"]): row["data"]
+            for row in self.document["layers"]
+            if row["type"] == "tilelayer"
+        }
+        _, expected, _ = reviewedMaterialCells()
+        palette = self.document["tilesets"][0]["tileproperties"]
+        for area, (sample, material) in REVIEWED_FLOOR_ACCENTS.items():
+            with self.subTest(area=area):
+                x, y, level, width, height = self.geometry["atlas"][area]["bounds"]
+                cells = [
+                    row * self.document["width"] + column
+                    for row in range(y, y + height)
+                    for column in range(x, x + width)
+                ]
+                name = "cityMaterialGround" + material[0].upper() + material[1:] + "Tile"
+                (gid,) = [int(key) + 1 for key, row in palette.items() if row["type"] == name]
+                actual = [index for index in cells if layers[level][index] == gid]
+                self.assertEqual(expected_counts[area], len(actual))
+                self.assertEqual([index for index in cells if expected[level][index] == gid], actual)
+                self.assertEqual({str(sample): material}, accents[area])
+        self.assertEqual(set(expected_counts), set(accents))
 
     def testEveryDeclaredAreaHasAnExplicitMaterialDecisionAndEveryCellKeepsItsNativeSemantics(self):
         manifest = readJson(ROOT / "docs/art/baldurs_gate_city_floor_materials.json")

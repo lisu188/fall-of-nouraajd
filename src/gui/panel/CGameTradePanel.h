@@ -115,6 +115,7 @@ class CGameTradePanel : public CGamePanel {
                                                                   std::shared_ptr<CItem> selection);
 
     bool isInventorySelected(std::shared_ptr<CItem> item);
+    bool canAddPurchase(const std::shared_ptr<CItem> &item) const;
 
     std::vector<std::string> getItemNames(std::list<std::weak_ptr<CItem>> items);
 

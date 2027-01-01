@@ -94,7 +94,8 @@ struct MapFixture {
 class NotificationCountProbe : public CGameObject {
     V_META(NotificationCountProbe, CGameObject, V_METHOD(NotificationCountProbe, onPropertyChanged, void, std::string),
            V_METHOD(NotificationCountProbe, onPropertiesChanged, void, std::set<std::string>),
-           V_METHOD(NotificationCountProbe, onInventoryChanged))
+           V_METHOD(NotificationCountProbe, onInventoryChanged),
+           V_METHOD(NotificationCountProbe, onObjectChanged, void, Coords))
 
   public:
     void onPropertyChanged(std::string property_name) {
@@ -108,6 +109,9 @@ class NotificationCountProbe : public CGameObject {
     }
 
     void onInventoryChanged() { ++inventory_changed_calls; }
+    void onObjectChanged(Coords coords) { changedCells.push_back(coords); }
+
+    std::vector<Coords> changedCells;
 
     int property_changed_calls = 0;
     int properties_changed_calls = 0;
@@ -626,6 +630,17 @@ void test_coordinate_cache_lookup_cardinality_and_move_updates() {
     expect_true(performance_guard::mapCoordinateLookupProbeCount() == SPATIAL_HOTSPOT_MARKERS,
                 "forObjectsAtCoords should probe only the matching coordinate bucket");
 
+    const auto oldName = markers.front()->getName();
+    markers.front()->setName("renamedSpatialMarker");
+    performance_guard::resetMapCoordinateLookupProbe();
+    expect_true(!fixture.map->getObjectByName(oldName) &&
+                    fixture.map->getObjectByName("renamedSpatialMarker") == markers.front() &&
+                    fixture.map->getObjectsAtCoords(hotspot).contains(markers.front()),
+                "renaming a marker must update both registry and coordinate lookup");
+    expect_true(performance_guard::mapCoordinateLookupProbeCount() == SPATIAL_HOTSPOT_MARKERS &&
+                    fixture.map->getObjectCacheEntryCountForTesting() == SPATIAL_MARKERS,
+                "renaming must preserve the bucket size and exactly one entry per marker");
+
     const auto revision_before_move = fixture.map->getNavigationRevision();
     markers.front()->moveTo(destination);
     expect_true(fixture.map->getNavigationRevision() == revision_before_move + 1,
@@ -639,6 +654,66 @@ void test_coordinate_cache_lookup_cardinality_and_move_updates() {
     expect_true(fixture.map->getObjectCacheEntryCountForTesting() == SPATIAL_MARKERS,
                 "moving one cached marker should keep one coordinate entry per object");
     performance_guard::disableMapCoordinateLookupProbe();
+}
+
+void testRetainedPlayerHasOneSpatialEntryPerMap() {
+    auto first = make_open_map(8, 8);
+    auto second = make_open_map(8, 8);
+    auto game = first.game;
+    second.map->setGame(game);
+    game->getObjectHandler()->registerType("CPlayerController", [] { return std::make_shared<CPlayerController>(); });
+    game->getObjectHandler()->registerType("CPlayerFightController",
+                                           [] { return std::make_shared<CPlayerFightController>(); });
+    auto player = std::make_shared<CPlayer>();
+    player->setGame(game);
+    player->setBaseStats(make_actor_stats());
+    player->setLevelStats(std::make_shared<CStats>());
+    player->setHp(20);
+
+    auto enter = [&](const std::shared_ptr<CMap> &map, Coords target) {
+        game->setMap(map);
+        game_async::run(map->attachPlayerAsync(player, target), game_async::WaitMode::PostedWork);
+    };
+    Coords old(4, 4, 0), next(6, 6, 0);
+    enter(first.map, old);
+    for (int visit = 0; visit < 8; ++visit) {
+        enter(second.map, Coords(1, 1, 0));
+        enter(first.map, next);
+        performance_guard::resetMapCoordinateLookupProbe();
+        expect_true(first.map->getObjectsAtCoords(old).empty() && first.map->getObjectsAtCoords(next).contains(player),
+                    "returning to a new cell must release the old player cell");
+        expect_true(performance_guard::mapCoordinateLookupProbeCount() == 1 &&
+                        first.map->getObjectCacheEntryCountForTesting() == 1 &&
+                        second.map->getObjectCacheEntryCountForTesting() == 1,
+                    "repeated player handoffs must retain one index entry and one matching lookup per return");
+        performance_guard::disableMapCoordinateLookupProbe();
+        std::swap(old, next);
+    }
+
+    const Coords destination(1, 1, 0);
+    for (int i = 0; i < 16; ++i)
+        add_object(first, make_object(first, "stationary" + std::to_string(i), Coords(2, 2, 0)));
+    enter(second.map, destination);
+    expect_true(first.map->getLocationByName("player") == old && second.map->getLocationByName("player") == destination,
+                "named lookups must use the player's position in the queried map");
+    CTypes::register_type_metadata<NotificationCountProbe, CGameObject>();
+    auto probe = std::make_shared<NotificationCountProbe>();
+    first.map->connect("objectChanged", probe, "onObjectChanged");
+    performance_guard::resetMapCoordinateLookupProbe();
+    auto detached = first.map->detachPlayer();
+    const auto inspected = performance_guard::mapCoordinateLookupProbeCount();
+    performance_guard::disableMapCoordinateLookupProbe();
+    vstd::event_loop<>::instance()->runReady();
+    first.map->disconnect("objectChanged", probe, "onObjectChanged");
+    std::cout << "Retained player removal probes=" << inspected << " budget=1\n";
+    expect_true(inspected == 1, "detaching a retained player must inspect only its local coordinate bucket");
+    expect_true(probe->changedCells == std::vector<Coords>{old},
+                "a retained map must invalidate the cell its player occupied on that map");
+    expect_true(detached == player && first.map->getObjectCacheEntryCountForTesting() == 16 &&
+                    first.map->getObjectsAtCoords(old).empty() && player->getMap() == second.map &&
+                    second.map->getObjectsAtCoords(destination).contains(player),
+                "detaching the retained registration must leave the active player in place");
+    game->getContext()->shutdown();
 }
 
 void test_moderate_actor_map_move_turn_state_and_revision_bounds() {
@@ -1144,6 +1219,34 @@ void expectResourceSnapshot(const std::shared_ptr<CCreature> &creature) {
                 "resource snapshots must retain the public maxima and exact HP/mana ratio semantics");
 }
 
+void testEffectRemovalResourceComposition() {
+    auto creature = std::make_shared<CCreature>();
+    creature->getBaseStats()->setMainStat("intelligence");
+    creature->getBaseStats()->setStamina(8);
+    creature->getBaseStats()->setIntelligence(6);
+    auto effect = std::make_shared<CEffect>();
+    effect->setTypeId("temporaryVitality");
+    effect->getBonus()->setStamina(1);
+    effect->getBonus()->setIntelligence(1);
+    creature->addEffect(effect);
+    creature->setHp(63);
+    creature->setMana(49);
+    {
+        StatCompositionProbe probe;
+        creature->removeEffect(effect);
+        expect_true(probe.count() == 1 && creature->getHp() == 56 && creature->getMana() == 42,
+                    "effect removal must clamp both resources from one composition");
+    }
+    effect->setBonus(std::make_shared<CStats>());
+    creature->addEffect(effect);
+    {
+        StatCompositionProbe probe;
+        creature->removeEffect(effect);
+        creature->removeEffect(effect);
+        expect_true(probe.count() == 0, "neutral and repeated effect removal must not compose stats");
+    }
+}
+
 void testResourceSnapshotsPreserveRatiosAndFreshStatOwnership() {
     auto creature = std::make_shared<CCreature>();
     creature->getBaseStats()->setMainStat("intelligence");
@@ -1547,6 +1650,12 @@ void testOpponentEffectCreditSelectionWorkIsBounded() {
     unaffordableAction->setTypeId("unaffordableDirectAction");
     unaffordableAction->setManaCost(actor->getManaMax() + 1);
     actor->addAction(unaffordableAction);
+    auto weaponAction = std::make_shared<EffectCreditActionProbe>();
+    weaponAction->setGame(fixture.game);
+    weaponAction->setTypeId("weaponAction");
+    weaponAction->setBoolProperty("requiresWeapon", true);
+    actor->addAction(weaponAction);
+    expect_true(!actor->getWeapon(), "the offensive selection fixture must be unarmed");
     performance_guard::InteractionSelectionWork directWork;
     {
         SelectionProbeScope probe;
@@ -1561,8 +1670,8 @@ void testOpponentEffectCreditSelectionWorkIsBounded() {
                     directWork.admissionLookups == 0 &&
                     directWork.weakeningEvaluations == 2 * (actionCount - 1) * turns && directCalls == turns,
                 "pure direct actions must preserve a zero target-effect work budget");
-    expect_true(unaffordableAction->calls == 0,
-                "unaffordable direct actions must be excluded before ranking and execution");
+    expect_true(unaffordableAction->calls == 0 && weaponAction->calls == 0,
+                "unaffordable and weapon-gated actions must be excluded before ranking and execution");
     actor->setActions({});
     std::vector<std::shared_ptr<EffectCreditActionProbe>> anonymousProbes;
     for (std::size_t index = 0; index < actionCount; ++index) {
@@ -2853,6 +2962,7 @@ void run_engine_hotspot_performance_tests() {
     test_stat_composition_eliminates_repeated_reflective_increments();
     testClassTrackSelectionWork();
     testResourceSnapshotsPreserveRatiosAndFreshStatOwnership();
+    testEffectRemovalResourceComposition();
     testStatsHudComposesOncePerDraw();
     testInitiativeSnapshotsComposeOncePerActiveParticipant();
     testSuspendedPlayerNavigationWorkIsBounded();
@@ -2866,6 +2976,7 @@ void run_engine_hotspot_performance_tests() {
     testRemovalVisitsOnlyTheRegisteredCoordinate();
     testRemovalHandlesStalePositionAndDuplicateNotice();
     test_coordinate_cache_lookup_cardinality_and_move_updates();
+    testRetainedPlayerHasOneSpatialEntryPerMap();
     test_moderate_actor_map_move_turn_state_and_revision_bounds();
     testCommittedMapMovesReleaseActorReferences();
     testEquipmentTailChecksKeepFixedWork();

@@ -51,7 +51,7 @@ AUTHORED_MAPS = (
 EVENT_CALLBACKS = frozenset(
     {"trigger", "onEnter", "onTurn", "onCreate", "onDestroy", "onOpen", "onUse", "onComplete", "isCompleted"}
 )
-REVIEWED_GAMEPLAY_DIGEST = "b307de456c3e89ff9ba2b00eb60b2fcf294340d92c51a83b185881ffb4b24ca5"
+REVIEWED_GAMEPLAY_DIGEST = "c20ff75850e84551eb2ceb422cc846a1708694da95d33a03d4ced49f4ebc8063"
 
 
 @dataclass(frozen=True)
@@ -729,6 +729,9 @@ def sourceBranches():
 
 def defensiveContracts():
     result = {
+        "candlekeep.scroll.armorAlreadyActive": (
+            "The inn office grants one Armor Scroll. Recasting during its effect needs a second copy in a fixture."
+        ),
         "res/maps/nouraajd/script.py:ChangeMap.onEnter": "Legacy callback has no actor instance in the shipped Nouraajd map; Beren owns the real transition.",
         "nouraajd.letter.missingRecovery": "Ordinary inventory operations cannot discard the protected quest letter; recovery is a save-repair contract.",
         "nouraajd.victor.blockedSpawns": "Requires artificial blocked placement/insertion failure; authored courtyard cells are available.",
@@ -838,6 +841,11 @@ def contractEvidence():
             "source-double",
             "tests/test_baldurs_gate_city_content.py:BaldursGateCityContentTest."
             "testPortalDestroyUnregistersOnlyItsOwnedNavigationEdge",
+        ),
+        "candlekeep.scroll.armorAlreadyActive": (
+            "source-double",
+            "tests/test_candlekeep_content.py:CandlekeepModelTest."
+            "testArmorScrollCommitsOneNativeEffectAndUnsupportedVisionKeepsItsOwnedScroll",
         ),
         "res/maps/candlekeep/script.py:CandlekeepPortal.onDestroy": (
             "source-double",

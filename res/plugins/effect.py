@@ -71,7 +71,8 @@ def load(self, context):
     @register(context)
     class ChloroformEffect(CEffect):
         def onEffect(self):
-            if self.getVictim().getHpRatio() > 25:
+            victim = self.getVictim()
+            if victim.getHp() * 4 > victim.getHpMax():
                 self.removeTag(CTag.STUN)
             else:
                 self.addTag(CTag.STUN)

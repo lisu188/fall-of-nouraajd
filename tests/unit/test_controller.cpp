@@ -2202,6 +2202,15 @@ void testMonsterRolesUseEligibleSignatureOnceAndKeepFallback() {
         if (std::string(trigger) != "opening") {
             expect_true(controller->control(monster, opponent), "healthy monster should retain its ordinary attack");
             expect_true(signature->calls == 0 && attack->calls == 1, "signature condition must gate the action");
+            if (std::string(trigger) == "wounded" || std::string(trigger) == "guarded") {
+                monster->getBaseStats()->setStamina(9);
+                monster->setHp(32);
+                expect_true(monster->getHpMax() == 63 && monster->getHpRatio() == 50,
+                            "32/63 HP must display as 50 percent while still above half");
+                expect_true(controller->control(monster, opponent) && attack->calls == 2 && signature->calls == 0 &&
+                                !monster->getBoolProperty("enemyRoleUsed"),
+                            "rounded health must not spend the once-per-fight signature early");
+            }
             if (std::string(trigger) == "wounded") {
                 monster->setHp(monster->getHpMax() / 2);
             } else if (std::string(trigger) == "critical") {
@@ -2399,7 +2408,13 @@ void testOctobogzPhasesAreExclusiveBoundedAndNeverStallWithoutMana() {
         expect_true(controller->control(actor, opponent), "healthy hunt actors must execute their selected Attack");
         if (role == std::string("alpha")) {
             expect_true(attack->calls == 1 && charge->calls == 0, "the Alpha warning must wait for half health");
-            actor->setHp(std::max(1, actor->getHpMax() / 2));
+            actor->getBaseStats()->setStamina(20);
+            actor->setHp(71);
+            expect_true(actor->getHpMax() == 140 && actor->getHpRatio() == 50,
+                        "71/140 HP must expose percentage truncation");
+            expect_true(controller->control(actor, opponent) && charge->calls == 0 && attack->calls == 2,
+                        "the Alpha must not charge above exact half health");
+            actor->setHp(actor->getHpMax() / 2);
             expect_true(controller->control(actor, opponent), "the wounded Alpha should warn on its selected Attack");
         } else {
             expect_true(attack->calls == 0 && charge->calls == 1,

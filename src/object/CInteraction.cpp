@@ -25,15 +25,26 @@ CInteraction::CInteraction() {}
 
 CInteraction::~CInteraction() {}
 
+std::string_view CInteraction::getBlockReason(const std::shared_ptr<CCreature> &actor) const {
+    if (!actor)
+        return "Select a combatant.";
+    if (requiresWeapon && !actor->getWeapon())
+        return "Equip a weapon in your right hand.";
+    if (preventEffectRecast && effect && effectRoutesToCaster(effect) && actor->hasEffectOfType(effect))
+        return "That effect is already active.";
+    if (!actor->canPayManaCost(manaCost))
+        return manaCost < 0 ? "Invalid mana cost." : "Not enough mana.";
+    return {};
+}
+
 void CInteraction::onAction(std::shared_ptr<CCreature> first, std::shared_ptr<CCreature> second) {
     if (!first) {
         vstd::logger::warning("Skipping interaction without actor:", this->to_string());
         return;
     }
-    const int paid_cost = getManaCost();
-    if (!first->canPayManaCost(paid_cost)) {
+    if (!getBlockReason(first).empty())
         return;
-    }
+    const int paid_cost = getManaCost();
 
     vstd::logger::debug(first->to_string(), "used", this->to_string(), "against",
                         second ? second->to_string() : "<no target>");

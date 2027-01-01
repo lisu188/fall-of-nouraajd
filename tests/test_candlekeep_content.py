@@ -754,6 +754,12 @@ class CandlekeepModelTest(unittest.TestCase):
         self.assertEqual(1, len(model.player.getEffects()))
         self.assertEqual("candlekeepArmorEffect", model.player.getEffects()[0].getTypeId())
         self.assertNotIn(armor, model.player.getItems())
+        second = model.createObject("candlekeepArmorScroll")
+        model.player.addItem(second)
+        active = model.player.getEffects()[0]
+        self.assertFalse(second.onUse(event))
+        self.assertIn(second, model.player.getItems())
+        self.assertEqual([active], model.player.getEffects())
         self.assertFalse(vision.onUse(event))
         self.assertIn(vision, model.player.getItems())
         self.assertEqual(1, len(model.player.getEffects()))

@@ -71,6 +71,11 @@ bool CWidget::mouseEvent(std::shared_ptr<CGui> gui, SDL_EventType type, int butt
     return false;
 }
 
+bool CWidget::mouseCancelEvent(std::shared_ptr<CGui>, SDL_EventType) {
+    clickPressed = false;
+    return false;
+}
+
 CWidget::CWidget() {}
 
 bool CWidget::activate(std::shared_ptr<CGui> gui) {
@@ -145,13 +150,29 @@ void CButton::renderObject(std::shared_ptr<CGui> gui, std::shared_ptr<SDL_Rect> 
     CTextWidget::renderObject(gui, label, frameTime);
 }
 
-bool CButton::mouseEvent(std::shared_ptr<CGui> sharedPtr, SDL_EventType type, int button, int x, int y) {
-    if (type == SDL_EVENT_MOUSE_BUTTON_DOWN && button == SDL_BUTTON_LEFT) {
+bool CButton::mouseEvent(std::shared_ptr<CGui> gui, SDL_EventType type, int button, int x, int y) {
+    if (type == SDL_EVENT_MOUSE_BUTTON_UP && button == SDL_BUTTON_LEFT)
+        releasePress();
+
+    // List rows also use buttons as backgrounds. Only an accepted press owns the matching release.
+    const bool handled = CTextWidget::mouseEvent(gui, type, button, x, y);
+    if (handled && type == SDL_EVENT_MOUSE_BUTTON_DOWN && !getModal()) {
+        modalForPress = true;
         setModal(true);
-    } else if (type == SDL_EVENT_MOUSE_BUTTON_UP && button == SDL_BUTTON_LEFT) {
+    }
+    return handled;
+}
+
+bool CButton::mouseCancelEvent(std::shared_ptr<CGui> gui, SDL_EventType type) {
+    releasePress();
+    return CTextWidget::mouseCancelEvent(gui, type);
+}
+
+void CButton::releasePress() {
+    if (modalForPress) {
+        modalForPress = false;
         setModal(false);
     }
-    return CTextWidget::mouseEvent(sharedPtr, type, button, x, y);
 }
 
 bool CTextWidget::getCentered() const { return centered; }

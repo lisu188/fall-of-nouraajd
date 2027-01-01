@@ -14,6 +14,10 @@ from tests.gameplay_branch_types import RouteCase
 
 ROOT = Path(__file__).resolve().parents[1]
 MAP = "baldursGate"
+CITY_EXCURSIONS = json.loads((ROOT / "tests/fixtures/baldurs_gate_city_quests.json").read_text(encoding="utf-8"))[
+    "excursions"
+]
+EXCURSION_QUESTS = frozenset(row["quest"] for row in CITY_EXCURSIONS)
 ACTOR_CLASSES = frozenset({"CCreature", "BaldursGateActor"})
 SOURCES = tuple(f"res/maps/{MAP}/{name}" for name in ("map.json", "config.json", "dialog.json", "script.py"))
 SOURCES += ("tests/fixtures/baldurs_gate_city_source.json", "tests/fixtures/baldurs_gate_city_quests.json")
@@ -1132,7 +1136,7 @@ class QuestRoute:
     def reply(self, dialog, action, *, reader=False, quest=None):
         phase_quests = ("scarSevenSuns", "scarDoppelgangers", "scarSewers", "eltanIronThrone")
         if getattr(getattr(self.d, "case", None), "isolated_gui", False) is True and (
-            quest is None or quest in phase_quests
+            quest is None or quest in phase_quests or quest in EXCURSION_QUESTS
         ):
             if reader:
                 return self.d.chooseUi(dialog, action, dialogue_choices=[])
@@ -1186,9 +1190,10 @@ class QuestRoute:
             self.contact(name)
             self.d.choose(name + "Dialog", "restoreStatue")
             self.d.test.assertFalse(self.d.call(self.d.object(name), "getBoolProperty", "plugin_cityPetrified"))
-        self.reply(name + "Dialog", "accept" + upperFirst(key), quest=key)
+        receipt = self.reply(name + "Dialog", "accept" + upperFirst(key), quest=key)
         self.d.test.assertEqual("active", state(self.d, key), key)
         self.d.test.assertIn("city" + upperFirst(key) + "Quest", self.d.questNames())
+        return receipt
 
     def tamokoMeetings(self):
         self.ensurePhase(7)
@@ -2543,36 +2548,107 @@ def skieRefusal(d):
     )
 
 
-def excursionRoute(d, key, choice_key):
+def excursionRoute(d, key, choice_key, *, check_shortfall=False):
     start(d)
     planner = QuestRoute(d)
     document = read(d, d.object("cityClock"), "questDefinitions", {})
     excursion = next(entry for entry in document["excursions"] if entry["id"] == key)
+    d.test.assertEqual(next(row for row in CITY_EXCURSIONS if row["id"] == key), excursion)
     choice = next(entry for entry in excursion["choices"] if entry["id"] == choice_key)
-    planner.accept(excursion["quest"])
+    quest = excursion["quest"]
+    accepted = planner.accept(quest)
+    d.test.assertIsNotNone(accepted, "The quest must start through its presented offer")
     name = planner.actorName(excursion["at"])
     planner.contact(name)
-    before, ticks = resources(d), d.number("plugin_cityTicks")
+    dialog = name + "Dialog"
+    condition = "canExcursion" + upperFirst(key)
+    d.test.assertTrue(d.condition(dialog, condition))
     agility = d.call(d.call(d.player, "getStats"), "getNumericProperty", "agility")
     d.test.assertGreaterEqual(agility, choice.get("conditions", {}).get("minAgility", 0))
-    d.choose(name + "Dialog", "excursion" + upperFirst(key) + upperFirst(choice_key))
-    if choice.get("pending"):
-        d.test.assertEqual(before, resources(d))
-        d.test.assertEqual(ticks, d.number("plugin_cityTicks"))
-        d.test.assertFalse(d.flag("plugin_cityExcursion_" + key))
-    else:
-        d.test.assertEqual(ticks + excursion["hours"] * 50, d.number("plugin_cityTicks"))
-        d.test.assertTrue(d.flag("plugin_cityExcursion_" + key))
-        d.test.assertEqual(choice_key, d.string("plugin_cityExcursionChoice_" + key))
-        for item in choice.get("items", []):
-            d.test.assertEqual(before[2][item["item"]] + item.get("quantity", 1), resources(d)[2][item["item"]])
-    d.test.assertEqual("active", state(d, excursion["quest"]), "An excursion must not auto-complete the city turn-in")
-    before = resources(d)
+    origin, ticks = d.coords(), d.number("plugin_cityTicks")
+    standing, reputation = d.number("plugin_cityStanding"), d.number("plugin_cityReputation")
+    gold, xp, items = resources(d)
+    bag, equipment = custodyInventory(d, d.player)
+    pending = choice.get("pending", False)
+    delta = choice.get("crime", 0)
+    expected_flags = {
+        flag: d.flag("plugin_cityFlag_" + flag) for row in excursion["choices"] for flag in row.get("flags", {})
+    }
+    expected_flags.update(choice.get("flags", {}))
+    rewards = Counter()
+    for item in choice.get("items", []):
+        quantity, flags = sourceQuantity(item), item.get("flags", 0)
+        items[item["item"]] += quantity
+        rewards[(sourceItemId(item["item"]), item["item"], quantity, flags, bool(flags & 4))] += 1
+
+    def choose():
+        return d.chooseUi(
+            dialog,
+            "excursion" + upperFirst(key) + upperFirst(choice_key),
+            reader_title=excursion["title"],
+            reader_lines=choice["text"].splitlines(),
+        )
+
+    def verify():
+        d.test.assertEqual(origin, d.coords())
+        d.test.assertEqual(ticks + (0 if pending else excursion["hours"] * 50), d.number("plugin_cityTicks"))
+        d.test.assertEqual(standing + delta, d.number("plugin_cityStanding"))
+        d.test.assertEqual(max(1, min(20, reputation + delta)), d.number("plugin_cityReputation"))
+        d.test.assertEqual(not pending, d.flag("plugin_cityExcursion_" + key))
+        d.test.assertEqual("" if pending else choice_key, d.string("plugin_cityExcursionChoice_" + key))
+        d.test.assertEqual(pending, d.condition(dialog, condition))
+        for flag, value in expected_flags.items():
+            d.test.assertEqual(value, d.flag("plugin_cityFlag_" + flag), flag)
+        d.test.assertEqual("active", state(d, quest), "The excursion cannot complete the city turn-in")
+        journal_id = "city" + upperFirst(quest) + "Quest"
+        d.test.assertEqual(1, d.questNames().count(journal_id))
+        d.test.assertNotIn(journal_id, d.questNames(completed=True))
+        d.test.assertEqual((gold, xp, items), resources(d))
+        carried, worn = custodyInventory(d, d.player)
+        d.test.assertEqual(equipment, worn)
+        d.test.assertEqual(bag, {name: carried.get(name) for name in bag})
+        added = sorted(carried.keys() - bag.keys())
+        owned = itemInstances(d, d.player)
+        actual = Counter(
+            (
+                *carried[item_id],
+                d.call(owned[item_id], "getNumericProperty", "plugin_citySourceFlags"),
+                d.call(owned[item_id], "getBoolProperty", "plugin_cityStolen"),
+            )
+            for item_id in added
+        )
+        d.test.assertEqual(rewards, actual)
+        return added
+
+    if check_shortfall:
+        d.test.assertEqual(("algernon", "later"), (key, choice_key))
+        steal = next(row for row in excursion["choices"] if row["id"] == "steal")
+        threshold = steal["conditions"]["minAgility"]
+        d.test.assertEqual(threshold - 1, agility)
+        gui = d.enableIsolatedGui()
+        refused = d.chooseUi(dialog, "excursionAlgernonSteal", immediate=True)
+        history = json.loads(d.call(gui, "getUiHistory"))
+        d.test.assertEqual("You cannot carry out that plan with your present skills.", history[-1])
+        d.check(
+            "baldursGate.excursion.algernon.insufficientAgility",
+            verify() == [],
+            nativeReply=refused,
+            agility=agility,
+            requiredAgility=threshold,
+        )
+    replies = [choose()]
+    received = verify()
     d.saveAndReload("city-explicit-excursion-" + key + "-" + choice_key)
+    if pending:
+        d.test.assertEqual(received, verify())
+        replies.append(choose())
     d.check(
         "baldursGate.excursion." + key + "." + choice_key,
-        before == resources(d),
-        scope="authored outside-city narrative choice; no outside native combat claim",
+        received == verify(),
+        acceptance=accepted,
+        nativeReaders=replies,
+        received=received,
+        scope="Authored outside-city narrative choice. No outside native combat claim.",
     )
 
 
@@ -3507,32 +3583,48 @@ def companionInventoryUi(d):
     planner.contact(name)
     d.test.assertEqual([], read(d, d.object("cityClock"), "plugin_cityRoster", []))
     candidate = companionState(d, (name,))
+    hero_bag, hero_slots = custodyInventory(d, d.player)
+    companion_bag, companion_slots = custodyInventory(d, d.object(name))
+    d.test.assertTrue(hero_bag.keys().isdisjoint(companion_bag))
+    hero_hp = d.call(d.player, "getHp")
+
+    def checkBelongings(actor):
+        d.test.assertEqual((hero_bag, hero_slots), custodyInventory(d, d.player))
+        d.test.assertEqual((companion_bag, companion_slots), custodyInventory(d, actor))
+        d.test.assertEqual(hero_hp, d.call(d.player, "getHp"))
+        d.test.assertEqual(candidate[name][0], d.call(actor, "getHp"))
+
     d.saveAndReload("city-before-native-recruitment")
     d.test.assertEqual(candidate, companionState(d, (name,)))
+    checkBelongings(d.object(name))
     d.test.assertEqual([], read(d, d.object("cityClock"), "plugin_cityRoster", []))
     recruitment = d.chooseUi(name + "Dialog", "recruit", immediate=True)
     owner = soleInventoryCompanion(d, name)
     d.test.assertEqual(initial, resources(d))
     joined = companionState(d, (name,))
     d.test.assertEqual(candidate[name][:3], joined[name][:3], "Recruiting must preserve HP, backpack and equipment")
-    before, before_items, before_owner = resources(d), itemInstances(d, d.player), itemInstances(d, owner)
-    choices = [item for item in before_owner.values() if not d.call(item, "getBoolProperty", "plugin_cityUndroppable")]
+    checkBelongings(owner)
+    choices = [
+        key
+        for key, item in itemInstances(d, owner).items()
+        if not d.call(item, "getBoolProperty", "plugin_cityUndroppable")
+    ]
     d.test.assertTrue(choices, "Quayle must retain an actual transferable source backpack item")
-    item = min(choices, key=lambda item: d.call(item, "getName"))
-    selected, code = d.call(item, "getName"), d.call(item, "getStringProperty", "plugin_citySourceItem")
-    count = max(1, d.call(item, "getNumericProperty", "plugin_cityQuantity"))
-    before_equipped = {slot: d.call(value, "getName") for slot, value in d.call(owner, "getEquipped").items() if value}
+    selected = min(choices)
+    type_id, code, quantity = companion_bag[selected]
+    d.test.assertTrue(type_id and code)
     d.saveAndReload("city-before-companion-inventory")
     owner = soleInventoryCompanion(d, name)
     d.test.assertEqual(joined, companionState(d, (name,)))
+    checkBelongings(owner)
     reader = d.chooseUi(
         name + "Dialog",
         "inspectCompanion",
         reader_title=d.call(owner, "getStringProperty", "label"),
         reader_lines=inventoryReaderLines(d, owner),
     )
-    d.test.assertEqual(before, resources(d))
-    d.test.assertEqual(set(before_owner), set(itemInstances(d, owner)))
+    d.test.assertEqual(initial, resources(d))
+    checkBelongings(owner)
     d.check(
         "baldursGate.companions.nativeInventory",
         True,
@@ -3542,20 +3634,13 @@ def companionInventoryUi(d):
         companion=name,
     )
     witness = d.chooseUi(name + "Dialog", "takeCompanionItem", selected_id=selected)
-    d.test.assertEqual(set(before_items) | {selected}, set(itemInstances(d, d.player)))
-    d.test.assertEqual(set(before_owner) - {selected}, set(itemInstances(d, owner)))
-    d.test.assertEqual(before[0:2], resources(d)[0:2])
-    d.test.assertEqual(before[2] + Counter({code: count}), resources(d)[2])
-    after = resources(d)
+    hero_bag[selected] = companion_bag.pop(selected)
+    checkBelongings(soleInventoryCompanion(d, name))
+    expected = (*initial[:2], initial[2] + Counter({code: max(1, quantity)}))
+    d.test.assertEqual(expected, resources(d))
     d.saveAndReload("city-after-companion-item-transfer")
-    d.test.assertEqual(after, resources(d))
-    owner = soleInventoryCompanion(d, name)
-    d.test.assertEqual(set(before_items) | {selected}, set(itemInstances(d, d.player)))
-    d.test.assertEqual(set(before_owner) - {selected}, set(itemInstances(d, owner)))
-    d.test.assertEqual(
-        before_equipped,
-        {slot: d.call(value, "getName") for slot, value in d.call(owner, "getEquipped").items() if value},
-    )
+    d.test.assertEqual(expected, resources(d))
+    checkBelongings(soleInventoryCompanion(d, name))
     d.check("baldursGate.companions.nativeItemTransfer", True, nativePanel=witness, companion=name, item=selected)
 
 
@@ -3908,10 +3993,9 @@ CASES = (
             race="wandererRace" if excursion["id"] == "algernon" else "humanRace",
             sources=SOURCES,
             duration_seconds=900,
+            isolated_gui=True,
         )
-        for excursion in json.loads(
-            (ROOT / "tests/fixtures/baldurs_gate_city_quests.json").read_text(encoding="utf-8")
-        )["excursions"]
+        for excursion in CITY_EXCURSIONS
         for choice in excursion["choices"]
     )
 )
@@ -3938,6 +4022,17 @@ CASES += (
         classes=("Warrior",),
         sources=SOURCES,
         duration_seconds=600,
+        isolated_gui=True,
+    ),
+    RouteCase(
+        "baldurs-gate-algernon-agility-shortfall",
+        MAP,
+        (MAP,),
+        ("baldursGate.excursion.algernon.insufficientAgility", "baldursGate.excursion.algernon.later"),
+        partial(excursionRoute, key="algernon", choice_key="later", check_shortfall=True),
+        classes=("Warrior",),
+        sources=SOURCES,
+        duration_seconds=900,
         isolated_gui=True,
     ),
     RouteCase(
@@ -4578,9 +4673,7 @@ SOURCE_BRANCHES.update(
         "res/maps/baldursGate/script.py:BaldursGateDialog.attack": ("baldursGate.quest.bherenCat.complete",),
     }
 )
-for _excursion in json.loads((ROOT / "tests/fixtures/baldurs_gate_city_quests.json").read_text(encoding="utf-8"))[
-    "excursions"
-]:
+for _excursion in CITY_EXCURSIONS:
     _branches = tuple(
         "baldursGate.excursion." + _excursion["id"] + "." + choice["id"] for choice in _excursion["choices"]
     )
@@ -4593,6 +4686,10 @@ for _excursion in json.loads((ROOT / "tests/fixtures/baldurs_gate_city_quests.js
             + upperFirst(_excursion["id"])
             + upperFirst(_choice["id"])
         ] = (_branch,)
+for _action in ("canExcursionAlgernon", "excursionAlgernonSteal"):
+    SOURCE_BRANCHES["res/maps/baldursGate/script.py:BaldursGateDialog." + _action] += (
+        "baldursGate.excursion.algernon.insufficientAgility",
+    )
 SOURCE_BRANCHES.update(
     {
         "res/maps/baldursGate/script.py:BaldursGateDialog.pressPalaceSwitchOne": ("baldursGate.palace.twoSwitches",),
@@ -4627,6 +4724,9 @@ SOURCE_BRANCHES.update(
     {
         "res/maps/baldursGate/script.py:BaldursGateDialog." + method: (branch,)
         for method, branch in (
+            ("canAskAboutRecruitment", "baldursGate.companions.nativeInventory"),
+            ("canManageCompanion", "baldursGate.companions.nativeInventory"),
+            ("canTakeCompanionItem", "baldursGate.companions.nativeItemTransfer"),
             ("recruit", "baldursGate.companions.fiveAndReload"),
             ("dismiss", "baldursGate.companions.dismissAndReturn"),
             ("helpAloraLookout", "baldursGate.companions.fiveAndReload"),

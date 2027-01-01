@@ -1063,6 +1063,8 @@ def addDucalCaptive(source, facts, config, place, usablePosition):
             state("CHARMED", "I am only a captive. They tell me nothing.", option(0, "Leave.")),
         ],
     )
+
+
 def voletaDialogStates(classic, utilities):
     states = []
     for index, row in enumerate(classic["states"]):
@@ -1101,7 +1103,9 @@ def compileCity(source, quests=None):
     container_types = json.loads(CONTAINER_TYPES.read_text(encoding="utf-8"))["areas"]
     if source["areas"].keys() != container_types.keys():
         raise ValueError("City areas differ from the audited container records")
-    palace_original = json.loads((ROOT / "tests/fixtures/baldurs_gate_palace_original.json").read_text(encoding="utf-8"))
+    palace_original = json.loads(
+        (ROOT / "tests/fixtures/baldurs_gate_palace_original.json").read_text(encoding="utf-8")
+    )
     original_dukes = palace_original["original"]["dukes"]
     custody_source = json.loads(CUSTODY_SOURCE.read_text(encoding="utf-8"))
     prepareCustodyActors(source, custody_source)
@@ -1513,12 +1517,12 @@ def compileCity(source, quests=None):
             utilities = []
             if actor["creature"].startswith(("ALORA", "TIAX", "SKIE", "ELDOTH", "QUAYLE")):
                 utilities.extend(
-                    definition("CDialogOption", text=text, action=action, nextStateId="ENTRY")
-                    for text, action in (
-                        ("Ask about recruitment.", "recruit"),
-                        ("Discuss this companion.", "inspectCompanion"),
-                        ("Dismiss this companion.", "dismiss"),
-                        ("Transfer a companion possession.", "takeCompanionItem"),
+                    definition("CDialogOption", text=text, action=action, condition=condition, nextStateId="ENTRY")
+                    for text, action, condition in (
+                        ("Ask about recruitment.", "recruit", "canAskAboutRecruitment"),
+                        ("Discuss this companion.", "inspectCompanion", "canManageCompanion"),
+                        ("Dismiss this companion.", "dismiss", "canManageCompanion"),
+                        ("Transfer a companion possession.", "takeCompanionItem", "canTakeCompanionItem"),
                     )
                 )
             if actor["creature"].startswith("ALORA"):
@@ -2087,7 +2091,9 @@ def compileDialogs(config, quests):
             )
         if class_id == "BaldursGateStart":
             options.extend(
-                definition("CDialogOption", text=label, action=action, condition="canRecordScarHistory", nextStateId="ENTRY")
+                definition(
+                    "CDialogOption", text=label, action=action, condition="canRecordScarHistory", nextStateId="ENTRY"
+                )
                 for label, action in (
                     ("Earlier history: I denied involvement at Nashkel when Scar asked.", "historyScarDenied"),
                     ("Earlier history: I turned down Scar's offer at the bridge.", "historyScarDeclined"),

@@ -80,7 +80,8 @@ class DefeatContinuationSourceTest(unittest.TestCase):
         text = " ".join(body.split())
         self.assertIn(
             "CGameEvent::CType::onEquip, this->ptr<CCreature>())); "
-            "game_detail::requireCurrentDefeatConstruction(); removeItem(newItem); equipped[i] = newItem;",
+            "game_detail::requireCurrentDefeatConstruction(); removeItem(newItem, playerQuestItem); "
+            "equipped[i] = newItem;",
             text,
         )
 
